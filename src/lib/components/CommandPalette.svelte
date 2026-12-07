@@ -20,7 +20,7 @@
     ShieldAlert, ShieldCheck,
     Ban, Crown, Newspaper, Bookmark, BookmarkPlus,
     ChevronDown, ChevronUp, ChevronsUpDown,
-    PanelBottom, PanelOff, PanelRight, SortNewest, SortOldest, SortSender, PopOut,
+    PanelBottom, PanelOff, PanelRight, SortNewest, SortOldest, SortSender, PopOut, ZoomIn, ZoomOut,
   } from '../icons';
   import { vips } from '../stores/vips.svelte';
   import { runSearch, saveSearch } from '../stores/searches.svelte';
@@ -76,6 +76,7 @@
     { id: 'read-all', label: t('palette.markAllRead'), group: 'actions', icon: Mail, run: () => mail.markAllRead() },
     { id: 'subscriptions', label: t('palette.subscriptions'), group: 'actions', icon: Newspaper, keywords: `${t('palette.kw.subscriptions')} unsubscribe newsletter`, run: () => ui.open('subscriptions') },
     { id: 'theme', label: ui.isDark ? t('palette.lightTheme') : t('palette.darkTheme'), group: 'actions', icon: ui.isDark ? Sun : Moon, keywords: `${t('palette.kw.theme')} dark light theme appearance`, run: () => ui.set('theme', ui.isDark ? 'light' : 'dark') },
+    ...zoomCommands(),
     { id: 'calendar', label: t('palette.openCalendar'), group: 'goTo', icon: Calendar, hint: 'G C', run: () => (ui.view = 'calendar') },
     { id: 'inbox', label: t('mailbox.inbox'), group: 'goTo', icon: Inbox, hint: 'G I', run: () => mail.setMailbox({ kind: 'unified', role: 'inbox' }) },
     { id: 'starred', label: t('mailbox.starred'), group: 'goTo', icon: Star, hint: 'G S', run: () => mail.setMailbox({ kind: 'starred' }) },
@@ -141,6 +142,19 @@
         ]
       : [],
   );
+
+  /** Zooming in, out and back to 100% (found by searching), as Ctrl +, Ctrl − and Ctrl 0 do. */
+  function zoomCommands(): Command[] {
+    const keywords = `${t('palette.kw.zoom')} zoom bigger smaller larger text font size scale`;
+    const ctrl = t('keys.ctrl');
+    return [
+      { id: 'zoom-in', label: t('palette.zoomIn'), group: 'actions', icon: ZoomIn, hint: `${ctrl} +`, searchOnly: true, keywords, run: () => ui.zoom(1) },
+      { id: 'zoom-out', label: t('palette.zoomOut'), group: 'actions', icon: ZoomOut, hint: `${ctrl} −`, searchOnly: true, keywords, run: () => ui.zoom(-1) },
+      ...(ui.settings.zoom !== 1
+        ? [{ id: 'zoom-reset', label: t('palette.zoomReset'), group: 'actions', icon: Search, hint: `${ctrl} 0`, searchOnly: true, keywords, run: () => ui.zoom(0) } satisfies Command]
+        : []),
+    ];
+  }
 
   /** The View menu's choices: the reading pane, conversations or messages one by one, the order (found by searching). */
   function viewCommands(): Command[] {

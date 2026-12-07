@@ -1,7 +1,9 @@
 import { MediaQuery } from 'svelte/reactivity';
 import { api } from '../api';
 import type { SortOrder } from '../api';
-import { setLanguage, type LanguageSetting } from '../i18n';
+import { setLanguage, t, type LanguageSetting } from '../i18n';
+import { toasts } from './toasts.svelte';
+import { zoomPercent, zoomStep } from '../utils/zoom';
 
 export type Theme = 'system' | 'light' | 'dark';
 export type Density = 'comfortable' | 'compact';
@@ -61,6 +63,8 @@ export interface Settings {
   theme: Theme;
   accentHue: number;
   density: Density;
+  /** How large every window draws everything (1 = 100%). */
+  zoom: number;
   splitInbox: boolean;
   /** Replies are listed with what they answer; off, the list shows messages one by one. */
   conversationView: boolean;
@@ -126,6 +130,7 @@ export const defaultSettings: Settings = {
   theme: 'system',
   accentHue: 280,
   density: 'comfortable',
+  zoom: 1,
   splitInbox: true,
   conversationView: true,
   readingPane: 'right',
@@ -207,6 +212,8 @@ class Ui {
   isDark = $derived(this.settings.theme === 'dark' || (this.settings.theme === 'system' && this.systemDark));
   /** Told of settings another window changed. */
   private listeners = new Set<(key: keyof Settings) => void>();
+  /** The toast saying how far the window is zoomed, while it shows. */
+  private zoomToast = 0;
 
   constructor() {
     const w = windowOf();
@@ -253,6 +260,19 @@ class Ui {
     if (key === 'accentHue') localStorage.setItem('envelope.accent', String(value));
     if (key === 'nativeTitlebar') api.setDecorations(Boolean(value));
     if (key === 'language') setLanguage(value as LanguageSetting);
+  }
+
+  /**
+   * Zooms every window a step in (+1) or out (−1), or back to 100% (0), and says how far in a toast
+   * (one, kept up to date while the keys are pressed), with a way back to 100%.
+   */
+  zoom(step: 1 | -1 | 0) {
+    const level = step === 0 ? 1 : zoomStep(this.settings.zoom, step);
+    if (level !== this.settings.zoom) this.set('zoom', level);
+    const message = t('zoom.level', { percent: zoomPercent(level) });
+    const action = level === 1 ? undefined : { label: t('zoom.reset'), run: () => this.zoom(0) };
+    if (toasts.items.some((x) => x.id === this.zoomToast)) toasts.update(this.zoomToast, { message, action });
+    else this.zoomToast = toasts.show(message, { action, duration: 2500 });
   }
 
   /** A setting changed in another window: this one follows. */

@@ -1138,6 +1138,11 @@ export function createMockApi(): Api {
       setTitle: async (title) => {
         document.title = title;
       },
+      // A page cannot zoom itself the way the app's web view does (the browser's own zoom does);
+      // the level asked for is kept on the page for the walkthrough to read.
+      setZoom: async (level) => {
+        document.documentElement.dataset.zoom = String(level);
+      },
       onCloseRequested: (cb) => {
         const run = () => void cb();
         addEventListener('pagehide', run);

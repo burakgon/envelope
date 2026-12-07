@@ -319,6 +319,8 @@ export interface Api {
     isMaximized(): Promise<boolean>;
     onResized(cb: () => void): () => void;
     setTitle(title: string): Promise<void>;
+    /** Draws this window's page at `level` times its size (1 = 100%), as a browser's zoom does. */
+    setZoom(level: number): Promise<void>;
     /** Runs `cb` before this window closes, however it is closed (its button, Alt+F4, the window manager), and waits for it. */
     onCloseRequested(cb: () => Promise<void>): () => void;
   };

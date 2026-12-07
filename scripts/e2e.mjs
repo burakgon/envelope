@@ -2439,6 +2439,56 @@ await step('a newsletter laid out wider than the reading pane is shrunk to fit i
   }
 });
 
+await step('Ctrl +, Ctrl − and Ctrl 0 zoom and say how far; Settings and the palette zoom too, and it is kept', async () => {
+  const p = await fresh();
+  try {
+    // The demo cannot zoom its page as the app's web view does: it keeps the level asked for.
+    const level = () => p.evaluate(() => document.documentElement.dataset.zoom);
+    const zoomed = (want, failure) => eventually(p, async () => (await level()) === want, async () => `${failure} (the level is ${await level()})`);
+    await zoomed('1', 'the window does not start at 100%');
+    await p.keyboard.press('Control+=');
+    await toast(p, 'Zoom 110%');
+    await zoomed('1.1', 'Ctrl + did not zoom in');
+    await p.keyboard.press('Control+=');
+    await toast(p, 'Zoom 125%');
+    await zoomed('1.25', 'a second Ctrl + did not zoom in further');
+    if ((await p.locator('.toast', { hasText: 'Zoom' }).count()) !== 1) throw new Error('each step showed a toast of its own');
+    await p.keyboard.press('Control+-');
+    await toast(p, 'Zoom 110%');
+    await zoomed('1.1', 'Ctrl − did not zoom out');
+    // The toast goes back to 100%.
+    await p.locator('.toast .action', { hasText: 'Reset' }).click();
+    await zoomed('1', 'Reset in the toast did not go back to 100%');
+    // Settings shows the level and sets it.
+    await p.keyboard.press('Control+-');
+    await zoomed('0.9', 'Ctrl − did not zoom out below 100%');
+    await p.keyboard.press('Control+,');
+    await p.locator('.window .tab', { hasText: 'Appearance' }).click();
+    const select = p.getByRole('combobox', { name: 'Zoom' });
+    const shown = await select.evaluate((s) => s.options[s.selectedIndex].text);
+    if (shown !== '90%') throw new Error(`Settings shows ${shown}, not 90%`);
+    await select.selectOption({ label: '150%' });
+    await zoomed('1.5', 'choosing 150% in Settings did not zoom');
+    await p.keyboard.press('Escape');
+    // The palette goes back to 100%, as Ctrl 0 does.
+    await p.keyboard.press('Control+k');
+    await p.keyboard.type('actual size');
+    await p.locator('.palette .row .label', { hasText: /^Actual size$/ }).click();
+    await zoomed('1', 'Actual size in the palette did not go back to 100%');
+    await p.keyboard.press('Control+-');
+    await p.keyboard.press('Control+0');
+    await zoomed('1', 'Ctrl 0 did not go back to 100%');
+    // The level is kept for the next start.
+    await p.keyboard.press('Control+=');
+    await zoomed('1.1', 'Ctrl + did not zoom in');
+    await p.reload();
+    await p.locator('.row').first().waitFor({ state: 'visible', timeout: 5000 });
+    await zoomed('1.1', 'the zoom was not kept');
+  } finally {
+    await p.close();
+  }
+});
+
 await step('no page errors', async () => {
   if (problems.length) throw new Error(problems.join('; '));
 });

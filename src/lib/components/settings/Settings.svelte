@@ -29,6 +29,7 @@
   import { dateFormat } from '../../utils/format';
   import Editor from '../Editor.svelte';
   import { languages, resolveLanguage, t, type LanguageSetting } from '../../i18n';
+  import { zoomLevels, zoomPercent } from '../../utils/zoom';
 
   const uid = $props.id();
   /** Takes someone off the VIPs, keeping the focus in the list: on the next one, else the window. */
@@ -385,6 +386,14 @@
               <button class:on={ui.settings.density === 'comfortable'} onclick={() => ui.set('density', 'comfortable')}>{t('settings.appearance.densityComfortable')}</button>
               <button class:on={ui.settings.density === 'compact'} onclick={() => ui.set('density', 'compact')}>{t('settings.appearance.densityCompact')}</button>
             </div>
+          </div>
+          <div class="row">
+            <div class="txt"><b>{t('settings.appearance.zoom')}</b><span>{t('settings.appearance.zoomDesc')}</span></div>
+            <select aria-label={t('settings.appearance.zoom')} class="input sel" value={String(ui.settings.zoom)} onchange={(e) => ui.set('zoom', Number((e.currentTarget as HTMLSelectElement).value))}>
+              {#each zoomLevels as level (level)}
+                <option value={String(level)}>{zoomPercent(level)}</option>
+              {/each}
+            </select>
           </div>
           <div class="row">
             <div class="txt"><b>{t('view.readingPane')}</b><span>{t('settings.appearance.readingPaneDesc')}</span></div>

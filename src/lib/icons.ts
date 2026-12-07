@@ -161,3 +161,5 @@ export { default as PanelOff } from '@lucide/svelte/icons/panel-right-close';
 export { default as SortNewest } from '@lucide/svelte/icons/arrow-down-wide-narrow';
 export { default as SortOldest } from '@lucide/svelte/icons/arrow-up-narrow-wide';
 export { default as SortSender } from '@lucide/svelte/icons/arrow-down-a-z';
+export { default as ZoomIn } from '@lucide/svelte/icons/zoom-in';
+export { default as ZoomOut } from '@lucide/svelte/icons/zoom-out';

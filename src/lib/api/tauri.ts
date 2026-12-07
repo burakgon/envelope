@@ -1,5 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -271,6 +272,7 @@ export function createTauriApi(): Api {
         return () => un?.();
       },
       setTitle: (title) => win.setTitle(title),
+      setZoom: (level) => getCurrentWebview().setZoom(level),
       onCloseRequested: (cb) => {
         let un: (() => void) | null = null;
         let cancelled = false;
