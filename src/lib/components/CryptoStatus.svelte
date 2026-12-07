@@ -270,29 +270,29 @@
     align-items: center;
     gap: 5px;
     max-width: 100%;
-    height: 24px;
-    padding: 0 9px;
-    border-radius: var(--r-xl);
+    height: 22px;
+    padding: 0 6px;
+    border-radius: var(--r-sm);
     font-size: var(--text-sm);
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-2);
-    background: var(--bg-active);
+  }
+  /* The status reads as text with its mark, lined up with the address above it. */
+  .pill:first-child {
+    margin-left: -6px;
   }
   .pill:hover {
-    filter: brightness(0.97);
+    background: var(--bg-hover);
   }
   .pill.enc,
   .pill.good {
     color: var(--green);
-    background: var(--green-soft);
   }
   .pill.warn {
     color: var(--amber-text);
-    background: var(--amber-soft);
   }
   .pill.bad {
     color: var(--red);
-    background: var(--red-soft);
   }
   .note {
     font-size: var(--text-sm);

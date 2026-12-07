@@ -203,8 +203,6 @@
     margin: 0 0 8px;
     font-size: var(--text-xs);
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
     color: var(--text-3);
   }
   /* A longer translation wraps onto a second line instead of running into the keys. */

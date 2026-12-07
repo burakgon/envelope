@@ -78,9 +78,6 @@
   .tile:hover {
     box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-md);
   }
-  .tile:active {
-    transform: scale(0.99);
-  }
   .icon {
     position: relative;
     width: 36px;

@@ -255,16 +255,16 @@ fn random_token(len: usize) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-const DONE_PAGE: &str = r#"<!doctype html><html><head><meta charset="utf-8"><title>Envelope</title>
-<style>body{margin:0;height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;background:#0f1117;color:#e7e9ee}
-.card{text-align:center;padding:48px 56px;border-radius:20px;background:#171a22;box-shadow:0 20px 60px rgba(0,0,0,.4)}
-.check{width:56px;height:56px;border-radius:50%;margin:0 auto 20px;display:grid;place-items:center;background:linear-gradient(135deg,#6d5efc,#b05cf6);font-size:28px}
-h1{font-size:22px;margin:0 0 8px}p{margin:0;color:#9aa0ad}</style></head>
-<body><div class="card"><div class="check">✓</div><h1>You're signed in</h1><p>You can close this tab and return to Envelope.</p></div></body></html>"#;
+const DONE_PAGE: &str = r#"<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Envelope</title>
+<style>body{margin:0;height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;background:light-dark(#f4f4f4,#151515);color:light-dark(#1b1b1b,#ededed)}
+.card{text-align:center;padding:40px 48px;border-radius:10px;background:light-dark(#fff,#1f1f1f);box-shadow:0 0 0 1px light-dark(rgb(0 0 0/.09),rgb(255 255 255/.08))}
+.check{width:48px;height:48px;margin:0 auto 18px;color:light-dark(#1d7348,#4cc38a)}
+h1{font-size:20px;font-weight:600;margin:0 0 6px}p{margin:0;color:light-dark(#505050,#ababab)}</style></head>
+<body><div class="card"><svg class="check" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M15.5 24.5 21.5 30.5 33 18.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg><h1>You're signed in</h1><p>You can close this tab and return to Envelope.</p></div></body></html>"#;
 
-const FAIL_PAGE: &str = r#"<!doctype html><html><head><meta charset="utf-8"><title>Envelope</title>
-<style>body{margin:0;height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;background:#0f1117;color:#e7e9ee}
-.card{text-align:center;padding:48px 56px;border-radius:20px;background:#171a22}h1{font-size:22px;margin:0 0 8px}p{margin:0;color:#9aa0ad}</style></head>
+const FAIL_PAGE: &str = r#"<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Envelope</title>
+<style>body{margin:0;height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;background:light-dark(#f4f4f4,#151515);color:light-dark(#1b1b1b,#ededed)}
+.card{text-align:center;padding:40px 48px;border-radius:10px;background:light-dark(#fff,#1f1f1f);box-shadow:0 0 0 1px light-dark(rgb(0 0 0/.09),rgb(255 255 255/.08))}h1{font-size:20px;font-weight:600;margin:0 0 6px}p{margin:0;color:light-dark(#505050,#ababab)}</style></head>
 <body><div class="card"><h1>Sign-in was not completed</h1><p>Return to Envelope and try again.</p></div></body></html>"#;
 
 /// Runs the interactive authorization flow. `open` must open the URL in the

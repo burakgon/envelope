@@ -39,7 +39,7 @@ const L = (id: number, accountId: number | null, kind: T.TaskListKind, name: str
 
 const lists: StoredList[] = [
   L(1, null, 'local', 'Tasks', '#14b8a6', true, 0),
-  L(2, 1, 'google', 'My Tasks', '#6d5efc', true, 0),
+  L(2, 1, 'google', 'My Tasks', '#3e72d8', true, 0),
   L(3, 1, 'google', 'Launch v0.3', '#ec4899', false, 1),
   L(4, 2, 'caldav', 'Reminders', '#0ea5e9', true, 0),
   L(5, 2, 'caldav', 'Home', '#f59e0b', false, 1),
@@ -403,7 +403,7 @@ export function listIdOf(id: number): number {
   return find(id).listId;
 }
 
-const palette = ['#8b5cf6', '#10b981', '#ef4444', '#06b6d4', '#84cc16', '#f97316'];
+const palette = ['#3e72d8', '#d48a1c', '#1a9b8c', '#d0453b', '#8a5bd6', '#3e9a4a'];
 
 export function createList(accountId: number | null, name: string): T.TaskList {
   const account = accountId == null ? null : accounts.find((a) => a.id === accountId);

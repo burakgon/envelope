@@ -187,8 +187,6 @@
     padding: 6px 8px 4px;
     font-size: var(--text-xs);
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--text-3);
   }
   .row {

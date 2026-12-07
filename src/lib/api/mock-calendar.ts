@@ -13,7 +13,7 @@ const today = startOfDay(new Date());
 const monday = new Date(today.getTime() - ((today.getDay() + 6) % 7) * DAY);
 
 export const calendars: T.CalendarInfo[] = [
-  { id: 1, accountId: 1, kind: 'google', name: 'Work', color: '#6d5efc', readOnly: false, isDefault: true, visible: true },
+  { id: 1, accountId: 1, kind: 'google', name: 'Work', color: '#3e72d8', readOnly: false, isDefault: true, visible: true },
   { id: 2, accountId: 2, kind: 'caldav', name: 'Personal', color: '#0ea5e9', readOnly: false, isDefault: true, visible: true },
   { id: 3, accountId: 2, kind: 'caldav', name: 'Family', color: '#f59e0b', readOnly: false, isDefault: false, visible: true },
   { id: 4, accountId: 1, kind: 'google', name: 'Holidays', color: '#10b981', readOnly: true, isDefault: false, visible: true },

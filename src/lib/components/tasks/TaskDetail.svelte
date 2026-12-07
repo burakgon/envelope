@@ -479,7 +479,7 @@
     padding: 2px 0;
     font-size: var(--text-xl);
     font-weight: 600;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.01em;
     line-height: 1.3;
     color: var(--text);
   }
@@ -505,9 +505,6 @@
   }
   .star.on {
     color: var(--star);
-  }
-  .star:active {
-    transform: scale(0.85);
   }
   .status {
     display: flex;
@@ -649,8 +646,6 @@
     padding: 0 0 6px;
     font-size: var(--text-sm);
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
     color: var(--text-3);
   }
   .sec-count {
@@ -742,8 +737,6 @@
   .src-txt small {
     font-size: var(--text-xs);
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
   }
   .src-txt b {
     font-weight: 600;

@@ -44,13 +44,13 @@
   .evc {
     height: 100%;
     overflow: hidden;
-    padding: 3px 7px 3px 8px;
-    border-radius: var(--r);
+    padding: 3px 7px 3px 7px;
+    border-radius: var(--r-sm);
     font-size: var(--text-sm);
     line-height: 1.3;
     color: color-mix(in oklab, var(--c) 55%, var(--text));
-    background: color-mix(in oklab, var(--c) 17%, var(--bg));
-    border-left: 3px solid var(--c);
+    background: color-mix(in oklab, var(--c) 15%, var(--bg));
+    border-left: 2px solid var(--c);
     cursor: grab;
     transition: background var(--dur-fast), box-shadow var(--dur-fast);
     user-select: none;
@@ -60,8 +60,7 @@
     background: color-mix(in oklab, var(--c) 26%, var(--bg));
   }
   .evc:hover {
-    background: color-mix(in oklab, var(--c) 25%, var(--bg));
-    box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+    background: color-mix(in oklab, var(--c) 23%, var(--bg));
   }
   :global([data-theme='dark']) .evc:hover {
     background: color-mix(in oklab, var(--c) 34%, var(--bg));
@@ -82,7 +81,7 @@
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c) 40%, transparent);
   }
   .title {
-    font-weight: 600;
+    font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

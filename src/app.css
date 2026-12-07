@@ -30,6 +30,9 @@
 
   --header-h: 52px;
   --row-h: 76px;
+
+  /* The accent as text on the dark surfaces that stay dark in both themes (toasts). */
+  --accent-on-ink: oklch(0.83 0.08 var(--accent-h));
 }
 
 :root[data-density='compact'] {

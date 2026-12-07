@@ -122,11 +122,11 @@
     align-items: center;
     gap: 10px;
     width: 100%;
-    height: 31px;
+    height: 30px;
     padding: 0 10px;
     border-radius: var(--r);
     color: var(--text-2);
-    font-weight: 500;
+    font-weight: 400;
     text-align: left;
     transition: background var(--dur-fast), color var(--dur-fast);
   }
@@ -136,6 +136,10 @@
   }
   .item.active {
     background: var(--bg-selected);
+    color: var(--text);
+    font-weight: 500;
+  }
+  .item.active > :global(svg) {
     color: var(--accent-text);
   }
   .item.drop {
@@ -165,7 +169,7 @@
     font-weight: 600;
   }
   .item.active .count {
-    color: var(--accent-text);
+    color: var(--text);
   }
   .label-dot {
     width: 9px;
@@ -199,8 +203,6 @@
     font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-3);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
   .account-title:hover {
     color: var(--text-2);

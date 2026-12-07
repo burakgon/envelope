@@ -499,7 +499,7 @@
     max-height: 66vh;
     display: flex;
     flex-direction: column;
-    border-radius: var(--r-xl);
+    border-radius: var(--r-lg);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     overflow: hidden;
@@ -509,9 +509,9 @@
   .search {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 0 16px;
-    height: 56px;
+    gap: 10px;
+    padding: 0 14px;
+    height: 50px;
     border-bottom: 1px solid var(--border);
     color: var(--text-3);
   }
@@ -524,24 +524,22 @@
   }
   .list {
     overflow-y: auto;
-    padding: 6px;
+    padding: 4px;
   }
   .group {
     padding: 10px 10px 4px;
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
     color: var(--text-3);
   }
   .row {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     width: 100%;
-    height: 40px;
+    height: 34px;
     padding: 0 10px;
-    border-radius: var(--r-lg);
+    border-radius: var(--r-sm);
     text-align: left;
   }
   .row.hi {
@@ -550,24 +548,17 @@
   .ico {
     display: grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
-    border-radius: var(--r);
-    background: var(--bg-active);
-    color: var(--text-2);
+    width: 22px;
+    height: 22px;
+    color: var(--text-3);
     flex-shrink: 0;
   }
   .row.hi .ico {
-    color: var(--accent-text);
-    background: var(--accent-soft);
-  }
-  .ico.ai {
-    color: var(--accent-text);
+    color: var(--text);
   }
   .label {
     flex: 1;
     min-width: 0;
-    font-weight: 500;
   }
   .label b {
     font-weight: 600;

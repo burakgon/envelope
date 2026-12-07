@@ -92,11 +92,7 @@
   .icon {
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: var(--r-lg);
-    background: var(--accent-soft);
-    color: var(--accent-text);
+    color: var(--text-2);
     flex-shrink: 0;
   }
   h3 {

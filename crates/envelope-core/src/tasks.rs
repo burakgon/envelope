@@ -1238,7 +1238,7 @@ mod tests {
                 kind: TaskListKind::Local,
                 remote_id: "local-1".into(),
                 name: LOCAL_LIST_NAME.into(),
-                color: "#6d5efc".into(),
+                color: "#3e72d8".into(),
                 read_only: false,
                 is_default: true,
                 sort_order: 0,
@@ -1252,7 +1252,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&list).ok(),
             Some(serde_json::json!({
-                "id": 3, "accountId": null, "kind": "local", "name": "Tasks", "color": "#6d5efc",
+                "id": 3, "accountId": null, "kind": "local", "name": "Tasks", "color": "#3e72d8",
                 "readOnly": false, "isDefault": true, "openCount": 2, "completedCount": 1,
                 "dueTimes": true, "importance": true, "subtasks": true, "reorder": true
             }))

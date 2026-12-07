@@ -402,8 +402,6 @@
     max-width: 100%;
     font-size: var(--text-xs);
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
     color: var(--text-3);
     overflow: hidden;
     text-overflow: ellipsis;

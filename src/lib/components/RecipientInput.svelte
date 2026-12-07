@@ -235,11 +235,11 @@
     gap: 4px;
     height: 24px;
     padding: 0 4px 0 9px;
-    border-radius: var(--r);
+    border-radius: var(--r-sm);
     font-weight: 500;
     font-size: var(--text-sm);
-    background: var(--accent-soft);
-    color: var(--accent-text);
+    background: var(--bg-active);
+    color: var(--text);
   }
   .chip-addr.sel {
     background: var(--accent-solid);

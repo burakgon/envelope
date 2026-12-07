@@ -138,8 +138,6 @@
     min-width: 0;
     font-size: var(--text-xs);
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
     color: var(--text-3);
     padding-left: 10px;
     overflow: hidden;

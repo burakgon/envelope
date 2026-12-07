@@ -399,9 +399,6 @@
   .ghead.overdue .gtitle {
     color: var(--red);
   }
-  .ghead.today .gtitle {
-    color: var(--accent-text);
-  }
   .gsub {
     min-width: 0;
     font-size: var(--text-sm);
@@ -475,9 +472,8 @@
     height: 56px;
     margin-bottom: 14px;
     border-radius: 50%;
-    color: var(--accent-text);
-    background: var(--accent-softer);
-    box-shadow: inset 0 0 0 1px var(--accent-soft);
+    color: var(--text-3);
+    box-shadow: inset 0 0 0 1.75px var(--text-4);
   }
   .empty h2 {
     margin: 0 0 6px;

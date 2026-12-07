@@ -163,9 +163,9 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 26px;
+    height: 28px;
     padding: 0 10px;
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-3);
     text-align: left;
@@ -195,10 +195,10 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    height: 31px;
+    height: 30px;
     padding: 0 4px 0 10px;
     color: var(--text-2);
-    font-weight: 500;
+    font-weight: 400;
     text-align: left;
   }
   .cal-row:hover .toggle {
@@ -245,10 +245,10 @@
     width: 24px;
     height: 24px;
     border-radius: 50%;
-    transition: transform var(--dur-fast);
+    transition: box-shadow var(--dur-fast);
   }
   .sw:hover {
-    transform: scale(1.12);
+    box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 3px var(--border-strong);
   }
   .sw.on {
     box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--text-3);

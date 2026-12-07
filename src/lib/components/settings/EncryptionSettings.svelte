@@ -768,7 +768,6 @@
   }
   .fp.big {
     font-size: var(--text-md);
-    letter-spacing: 0.02em;
     color: var(--text);
   }
   .meta {

@@ -135,12 +135,9 @@
   }
   .week-no {
     flex-shrink: 0;
-    padding: 2px 8px;
-    border-radius: var(--r-xl);
-    font-size: var(--text-xs);
-    font-weight: 600;
-    color: var(--text-2);
-    background: var(--bg-active);
+    font-size: var(--text-sm);
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
   }
   h1 {
     min-width: 0;
@@ -163,28 +160,28 @@
   .seg {
     display: flex;
     flex-shrink: 0;
-    padding: 3px;
+    padding: 2px;
     gap: 2px;
-    border-radius: var(--r-lg);
-    background: var(--bg-active);
+    border-radius: var(--r);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .seg button {
     height: 26px;
-    padding: 0 12px;
-    border-radius: var(--r);
+    padding: 0 11px;
+    border-radius: var(--r-sm);
     white-space: nowrap;
     font-weight: 500;
     font-size: var(--text-sm);
     color: var(--text-2);
-    transition: background var(--dur), color var(--dur), box-shadow var(--dur);
+    transition: background var(--dur-fast), color var(--dur-fast);
   }
   .seg button:hover {
     color: var(--text);
+    background: var(--bg-hover);
   }
   .seg button.on {
-    background: var(--bg-elevated);
+    background: var(--bg-active);
     color: var(--text);
-    box-shadow: var(--shadow-sm);
   }
   .new {
     gap: 5px;

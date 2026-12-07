@@ -221,7 +221,7 @@
     margin: 0 0 16px;
     font-size: var(--text-xl);
     font-weight: 600;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.01em;
   }
   .desc {
     color: var(--text-2);

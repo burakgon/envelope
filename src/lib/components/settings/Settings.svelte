@@ -93,7 +93,7 @@
     microsoft = { tenant: '', ...(await api.oauthClient('microsoft').catch(() => ({ clientId: '' }))) };
   });
 
-  const hues = [280, 250, 220, 195, 160, 140, 45, 25, 350, 320];
+  const hues = [250, 220, 195, 160, 140, 45, 25, 350, 320, 280];
 
   async function saveAccount(a: Account, patch: Parameters<typeof api.updateAccount>[1]) {
     try {
@@ -376,7 +376,7 @@
             <div class="txt"><b>{t('settings.appearance.accentColor')}</b></div>
             <div class="swatches">
               {#each hues as h (h)}
-                <button class="sw" class:on={ui.settings.accentHue === h} style:background="oklch(0.6 0.2 {h})" aria-label={t('settings.appearance.accentSwatch', { hue: h })} onclick={() => ui.set('accentHue', h)}></button>
+                <button class="sw" class:on={ui.settings.accentHue === h} style:--h={h} aria-label={t('settings.appearance.accentSwatch', { hue: h })} onclick={() => ui.set('accentHue', h)}></button>
               {/each}
             </div>
           </div>
@@ -691,11 +691,10 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    height: 34px;
+    height: 30px;
     padding: 0 10px;
-    border-radius: var(--r-lg);
+    border-radius: var(--r);
     color: var(--text-2);
-    font-weight: 500;
   }
   .tab:hover {
     background: var(--bg-hover);
@@ -703,6 +702,10 @@
   }
   .tab.on {
     background: var(--bg-selected);
+    color: var(--text);
+    font-weight: 500;
+  }
+  .tab.on > :global(svg) {
     color: var(--accent-text);
   }
   .content {
@@ -720,7 +723,7 @@
     margin: 0 0 16px;
     font-size: var(--text-xl);
     font-weight: 600;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.01em;
   }
   h3 {
     margin: 22px 0 8px;
@@ -731,17 +734,17 @@
     line-height: 1.55;
     margin: 0 0 14px;
   }
+  /* A boxed list of settings: hairlines around and between, no fill of its own. */
   .group {
-    border-radius: var(--r-xl);
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
     margin-bottom: 18px;
   }
   .row {
     display: flex;
     align-items: center;
     gap: 16px;
-    min-height: 58px;
+    min-height: 54px;
     padding: 10px 16px;
   }
   .row + .row {
@@ -754,7 +757,7 @@
     gap: 2px;
   }
   .txt b {
-    font-weight: 600;
+    font-weight: 500;
   }
   .txt span {
     color: var(--text-3);
@@ -768,39 +771,48 @@
   .seg {
     display: flex;
     gap: 2px;
-    padding: 3px;
-    border-radius: var(--r-lg);
-    background: var(--bg-active);
+    padding: 2px;
+    border-radius: var(--r);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .seg button {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 28px;
-    padding: 0 12px;
-    border-radius: var(--r);
+    height: 26px;
+    padding: 0 11px;
+    border-radius: var(--r-sm);
     color: var(--text-2);
     font-weight: 500;
     white-space: nowrap;
+    transition: background var(--dur-fast), color var(--dur-fast);
+  }
+  .seg button:hover {
+    background: var(--bg-hover);
+    color: var(--text);
   }
   .seg button.on {
-    background: var(--bg-elevated);
+    background: var(--bg-active);
     color: var(--text);
-    box-shadow: var(--shadow-sm);
   }
   .swatches {
     display: flex;
     gap: 8px;
   }
+  /* Each swatch is the accent its button would be, as the theme draws it. */
   .sw {
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
     border-radius: 50%;
+    background: oklch(0.53 0.15 var(--h));
     box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
-    transition: transform var(--dur) var(--ease-out);
+    transition: box-shadow var(--dur-fast);
+  }
+  :global([data-theme='dark']) .sw {
+    background: oklch(0.6 0.13 var(--h));
   }
   .sw:hover {
-    transform: scale(1.12);
+    box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 3px var(--border-strong);
   }
   .sw.on {
     box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px currentColor;

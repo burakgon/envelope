@@ -349,7 +349,7 @@ impl Engine {
 
     pub(crate) fn next_color(&self) -> Result<String> {
         const PALETTE: [&str; 8] = [
-            "#6d5efc", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6", "#14b8a6",
+            "#3e72d8", "#d48a1c", "#1a9b8c", "#d0453b", "#8a5bd6", "#3e9a4a", "#cc4f8e", "#6b7686",
         ];
         let n = self.db.read(|c| {
             Ok(c.query_row("SELECT count(*) FROM accounts", [], |r| r.get::<_, i64>(0))?)

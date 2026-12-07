@@ -185,7 +185,7 @@
     margin: 0;
     font-size: 24px;
     font-weight: 600;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.01em;
   }
   .who p {
     margin: 2px 0 0;
@@ -262,8 +262,6 @@
     padding: 10px 16px 6px;
     font-size: var(--text-sm);
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
     color: var(--text-3);
   }
   .groups {
@@ -276,16 +274,17 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 28px;
-    padding: 0 11px;
-    border-radius: var(--r-xl);
+    height: 26px;
+    padding: 0 9px;
+    border-radius: var(--r-sm);
     font-size: var(--text-sm);
     font-weight: 500;
-    color: var(--accent-text);
-    background: var(--accent-soft);
+    color: var(--text-2);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .group:hover {
-    background: color-mix(in oklab, var(--accent) 22%, transparent);
+    color: var(--text);
+    background: var(--bg-hover);
   }
   .thread {
     display: grid;

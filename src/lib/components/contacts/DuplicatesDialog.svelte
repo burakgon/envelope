@@ -139,11 +139,7 @@
     flex-shrink: 0;
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: var(--r-lg);
-    color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 14%, transparent);
+    color: var(--text-2);
   }
   h3 {
     margin: 0 0 2px;
@@ -205,12 +201,9 @@
     font-size: var(--text-sm);
   }
   .tag {
-    font-size: var(--text-xs);
-    font-weight: 600;
-    padding: 1px 8px;
-    border-radius: var(--r-xl);
+    font-size: var(--text-sm);
+    font-weight: 500;
     color: var(--accent-text);
-    background: var(--accent-soft);
   }
   .row-actions {
     display: flex;

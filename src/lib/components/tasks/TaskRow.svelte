@@ -222,9 +222,6 @@
   .star.on {
     color: var(--star);
   }
-  .star:active {
-    transform: scale(0.85);
-  }
   .done .star.on {
     opacity: 0.5;
   }

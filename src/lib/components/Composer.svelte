@@ -432,15 +432,15 @@
     background: var(--bg-elevated);
   }
   .composer.inline {
-    border-radius: var(--r-xl);
-    box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-md);
+    border-radius: var(--r-lg);
+    box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-xs);
     padding: 6px 16px 10px;
     animation: slide-up var(--dur) var(--ease-out);
   }
   .composer.floating {
     width: 580px;
     height: min(600px, calc(100vh - 80px));
-    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
     box-shadow: var(--shadow-lg);
     overflow: hidden;
     pointer-events: auto;
@@ -676,9 +676,6 @@
   .importance.on {
     color: var(--red);
     background: var(--red-soft);
-  }
-  .ai {
-    color: var(--accent-text);
   }
   .grow {
     flex: 1;
