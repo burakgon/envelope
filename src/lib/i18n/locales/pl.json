@@ -1738,10 +1738,13 @@
   "crypto.notice.tryAgain": "Spróbuj ponownie",
   "crypto.notice.smimeNoKey": "Ta wiadomość jest zaszyfrowana certyfikatem, którego klucza prywatnego nie ma na tym komputerze. Aby ją odczytać, zaimportuj ten certyfikat wraz z kluczem prywatnym (plik .p12 lub .pfx).",
   "crypto.notice.importCertificate": "Importuj certyfikat…",
+  "crypto.notice.noKey": "Ta wiadomość jest zaszyfrowana kluczem, którego nie ma na tym komputerze. Jeśli to Twój klucz, zaimportuj go, aby przeczytać wiadomość tutaj.",
+  "crypto.notice.importKey": "Importuj klucz…",
   "crypto.passphrase.title": "Odblokuj swój klucz",
   "crypto.passphrase.placeholder": "Hasło klucza",
   "crypto.passphrase.hint": "Envelope zapamięta je do zamknięcia aplikacji.",
   "crypto.passphrase.unlock": "Odblokuj",
+  "crypto.passphrase.wrong": "Nieprawidłowe hasło klucza. Spróbuj ponownie.",
 
   "fileViewer.openFailed": "Nie udało się otworzyć pliku: {error}",
   "fileViewer.toLine": "Do: {names}",

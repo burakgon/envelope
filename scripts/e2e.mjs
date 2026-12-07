@@ -2307,6 +2307,31 @@ await step('S/MIME: certificates in Settings, a .p12 password asked in the app, 
   }
 });
 
+await step('mail encrypted to a key or certificate not here says so in the interface’s words, and leads to importing one', async () => {
+  const cases = [
+    // Demo flag, subject, what the interface says, the engine's sentence, the button, the part of Settings it opens.
+    ['New onboarding flow', 'New onboarding flow', 'encrypted to a key that isn’t on this computer', 'was not encrypted to any of your keys', 'Import key…', 'OpenPGP'],
+    ['smime:Your trip to Berlin', 'Your trip to Berlin', 'certificate whose private key isn’t on this computer', 'private key is not on this computer', 'Import certificate…', 'S/MIME'],
+  ];
+  for (const [flag, subject, said, engine, button, part] of cases) {
+    const p = await fresh({ 'envelope.demo.noKey': flag });
+    try {
+      await openIn(p, subject);
+      const notice = p.locator('.reader .notice', { hasText: said });
+      await notice.waitFor({ timeout: 5000 });
+      if ((await p.locator('.reader').innerText()).includes(engine)) throw new Error(`the engine’s sentence is shown for ${part}`);
+      await p.locator('.reader .status .pill', { hasText: 'Encrypted — can’t decrypt' }).click();
+      await p.locator('.popover .details', { hasText: said }).waitFor({ timeout: 5000 });
+      await p.keyboard.press('Escape');
+      await notice.locator('.btn', { hasText: button }).click();
+      const settings = p.getByRole('dialog', { name: 'Settings' });
+      await settings.getByRole('tab', { name: part, selected: true }).waitFor({ timeout: 5000 });
+    } finally {
+      await p.close();
+    }
+  }
+});
+
 /** Picks an entry of the list's View menu. */
 async function view(p, name) {
   await p.locator('.list header button[aria-label="View"]').click();

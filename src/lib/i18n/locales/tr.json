@@ -1738,10 +1738,13 @@
   "crypto.notice.tryAgain": "Tekrar dene",
   "crypto.notice.smimeNoKey": "Bu ileti, özel anahtarı bu bilgisayarda bulunmayan bir sertifikayla şifrelenmiş. Okumak için bu sertifikayı özel anahtarıyla birlikte (.p12 ya da .pfx dosyası) içe aktarın.",
   "crypto.notice.importCertificate": "Sertifika içe aktar…",
+  "crypto.notice.noKey": "Bu ileti, bu bilgisayarda bulunmayan bir anahtarla şifrelenmiş. Anahtar sizinse, iletiyi burada okumak için içe aktarın.",
+  "crypto.notice.importKey": "Anahtar içe aktar…",
   "crypto.passphrase.title": "Anahtarınızın kilidini açın",
   "crypto.passphrase.placeholder": "Anahtar parolası",
   "crypto.passphrase.hint": "Parola, Envelope’tan çıkana kadar hatırlanır.",
   "crypto.passphrase.unlock": "Kilidi aç",
+  "crypto.passphrase.wrong": "Anahtar parolası yanlış. Tekrar deneyin.",
 
   "fileViewer.openFailed": "Dosya açılamadı: {error}",
   "fileViewer.toLine": "Kime: {names}",

@@ -1738,10 +1738,13 @@
   "crypto.notice.tryAgain": "Try again",
   "crypto.notice.smimeNoKey": "This message is encrypted to a certificate whose private key isn’t on this computer. Import that certificate with its private key (a .p12 or .pfx file) to read it.",
   "crypto.notice.importCertificate": "Import certificate…",
+  "crypto.notice.noKey": "This message is encrypted to a key that isn’t on this computer. If it’s your key, import it to read the message here.",
+  "crypto.notice.importKey": "Import key…",
   "crypto.passphrase.title": "Unlock your key",
   "crypto.passphrase.placeholder": "Passphrase",
   "crypto.passphrase.hint": "Envelope remembers it until you quit.",
   "crypto.passphrase.unlock": "Unlock",
+  "crypto.passphrase.wrong": "Wrong passphrase. Try again.",
 
   "fileViewer.openFailed": "Couldn’t open the file: {error}",
   "fileViewer.toLine": "To {names}",

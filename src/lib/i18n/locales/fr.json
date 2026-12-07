@@ -1738,10 +1738,13 @@
   "crypto.notice.tryAgain": "Réessayer",
   "crypto.notice.smimeNoKey": "Ce message est chiffré pour un certificat dont la clé privée ne se trouve pas sur cet ordinateur. Pour le lire, importez ce certificat avec sa clé privée (un fichier .p12 ou .pfx).",
   "crypto.notice.importCertificate": "Importer un certificat…",
+  "crypto.notice.noKey": "Ce message est chiffré pour une clé qui ne se trouve pas sur cet ordinateur. S’il s’agit de votre clé, importez-la pour lire le message ici.",
+  "crypto.notice.importKey": "Importer une clé…",
   "crypto.passphrase.title": "Déverrouiller votre clé",
   "crypto.passphrase.placeholder": "Phrase secrète",
   "crypto.passphrase.hint": "Envelope la mémorise jusqu’à ce que vous quittiez l’application.",
   "crypto.passphrase.unlock": "Déverrouiller",
+  "crypto.passphrase.wrong": "Phrase secrète incorrecte. Réessayez.",
 
   "fileViewer.openFailed": "Impossible d’ouvrir le fichier : {error}",
   "fileViewer.toLine": "À {names}",

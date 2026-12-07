@@ -1738,10 +1738,13 @@
   "crypto.notice.tryAgain": "再試行",
   "crypto.notice.smimeNoKey": "このメッセージは、秘密鍵がこのコンピュータにない証明書宛てに暗号化されています。読むには、その証明書を秘密鍵と一緒にインポートしてください（.p12 または .pfx ファイル）。",
   "crypto.notice.importCertificate": "証明書をインポート…",
+  "crypto.notice.noKey": "このメッセージは、このコンピュータにない鍵宛てに暗号化されています。あなたの鍵であれば、インポートするとここで読めます。",
+  "crypto.notice.importKey": "鍵をインポート…",
   "crypto.passphrase.title": "鍵のロックを解除",
   "crypto.passphrase.placeholder": "パスフレーズ",
   "crypto.passphrase.hint": "Envelope を終了するまで記憶されます。",
   "crypto.passphrase.unlock": "ロック解除",
+  "crypto.passphrase.wrong": "パスフレーズが正しくありません。もう一度お試しください。",
 
   "fileViewer.openFailed": "ファイルを開けませんでした：{error}",
   "fileViewer.toLine": "宛先：{names}",

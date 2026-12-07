@@ -1738,10 +1738,13 @@
   "crypto.notice.tryAgain": "重试",
   "crypto.notice.smimeNoKey": "此邮件是用某个证书加密的，但该证书的私钥不在本机上。要阅读此邮件，请导入该证书及其私钥（.p12 或 .pfx 文件）。",
   "crypto.notice.importCertificate": "导入证书…",
+  "crypto.notice.noKey": "此邮件是用不在本机上的密钥加密的。如果这是你的密钥，导入后即可在这里阅读。",
+  "crypto.notice.importKey": "导入密钥…",
   "crypto.passphrase.title": "解锁你的密钥",
   "crypto.passphrase.placeholder": "密码短语",
   "crypto.passphrase.hint": "Envelope 会记住此密码短语，直到你退出应用。",
   "crypto.passphrase.unlock": "解锁",
+  "crypto.passphrase.wrong": "密码短语错误，请重试。",
 
   "fileViewer.openFailed": "无法打开文件：{error}",
   "fileViewer.toLine": "收件人：{names}",

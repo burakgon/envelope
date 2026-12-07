@@ -697,8 +697,8 @@ export type EngineEvent =
 
 export interface ApiError {
   message: string;
-  /** `badPassword`: the password of a certificate file is wrong. */
-  kind: 'auth' | 'notFound' | 'invalid' | 'network' | 'badPassword' | 'error';
+  /** `badPassword`: the password of a certificate file is wrong; `badPassphrase`: the passphrase of an OpenPGP key. */
+  kind: 'auth' | 'notFound' | 'invalid' | 'network' | 'badPassword' | 'badPassphrase' | 'error';
 }
 
 // ----- AI --------------------------------------------------------------------
@@ -1185,6 +1185,7 @@ export interface OpenedMessage {
   kind: CryptoKind;
   encrypted: boolean;
   status: 'ok' | 'locked' | 'noKey' | 'error';
+  /** What went wrong; with `locked`, set only when the passphrase Envelope remembered no longer unlocks the key. */
   error: string | null;
   /** The key whose passphrase is needed. */
   lockedKey: KeyInfo | null;

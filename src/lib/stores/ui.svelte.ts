@@ -194,6 +194,8 @@ class Ui {
   view = $state<View>('mail');
   overlay = $state<Overlay>(null);
   settingsTab = $state('general');
+  /** The part of the Encryption tab to show (from a message encrypted to a key or certificate not here). */
+  encryptionPart = $state<'openpgp' | 'smime' | null>(null);
   /** A rule to open in the rules editor (from "Create rule…" on a message). */
   rulesDraft = $state<MailRule | null>(null);
   sidebarCollapsed = $state(false);

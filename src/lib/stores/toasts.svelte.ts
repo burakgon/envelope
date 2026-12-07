@@ -76,6 +76,10 @@ export const toasts = new Toasts();
 
 export function errorMessage(e: unknown): string {
   if (typeof e === 'string') return e;
+  // Errors that mean one thing only are said in the interface language.
+  const kind = e && typeof e === 'object' && 'kind' in e ? (e as { kind: unknown }).kind : null;
+  if (kind === 'badPassphrase') return t('crypto.passphrase.wrong');
+  if (kind === 'badPassword') return t('settings.encryption.wrongPassword');
   if (e && typeof e === 'object' && 'message' in e) return String((e as { message: unknown }).message);
   return t('common.somethingWentWrong');
 }

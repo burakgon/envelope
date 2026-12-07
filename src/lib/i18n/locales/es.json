@@ -1738,10 +1738,13 @@
   "crypto.notice.tryAgain": "Reintentar",
   "crypto.notice.smimeNoKey": "Este mensaje está cifrado para un certificado cuya clave privada no está en este equipo. Para leerlo, importa ese certificado con su clave privada (un archivo .p12 o .pfx).",
   "crypto.notice.importCertificate": "Importar certificado…",
+  "crypto.notice.noKey": "Este mensaje está cifrado para una clave que no está en este equipo. Si es tu clave, impórtala para leer el mensaje aquí.",
+  "crypto.notice.importKey": "Importar clave…",
   "crypto.passphrase.title": "Desbloquea tu clave",
   "crypto.passphrase.placeholder": "Frase de contraseña",
   "crypto.passphrase.hint": "Envelope la recordará hasta que salgas de la aplicación.",
   "crypto.passphrase.unlock": "Desbloquear",
+  "crypto.passphrase.wrong": "Frase de contraseña incorrecta. Inténtalo de nuevo.",
 
   "fileViewer.openFailed": "No se pudo abrir el archivo: {error}",
   "fileViewer.toLine": "Para: {names}",

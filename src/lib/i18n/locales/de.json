@@ -1738,10 +1738,13 @@
   "crypto.notice.tryAgain": "Erneut versuchen",
   "crypto.notice.smimeNoKey": "Diese Nachricht ist mit einem Zertifikat verschlüsselt, dessen privater Schlüssel sich nicht auf diesem Computer befindet. Importieren Sie das Zertifikat mit seinem privaten Schlüssel (eine .p12- oder .pfx-Datei), um sie zu lesen.",
   "crypto.notice.importCertificate": "Zertifikat importieren…",
+  "crypto.notice.noKey": "Diese Nachricht ist mit einem Schlüssel verschlüsselt, der sich nicht auf diesem Computer befindet. Wenn es Ihr Schlüssel ist, importieren Sie ihn, um die Nachricht hier zu lesen.",
+  "crypto.notice.importKey": "Schlüssel importieren…",
   "crypto.passphrase.title": "Schlüssel entsperren",
   "crypto.passphrase.placeholder": "Passphrase",
   "crypto.passphrase.hint": "Envelope merkt sie sich, bis Sie das Programm beenden.",
   "crypto.passphrase.unlock": "Entsperren",
+  "crypto.passphrase.wrong": "Falsche Passphrase. Versuchen Sie es erneut.",
 
   "fileViewer.openFailed": "Die Datei konnte nicht geöffnet werden: {error}",
   "fileViewer.toLine": "An {names}",

@@ -4,6 +4,7 @@
   import type { ApiError, CertificateInfo, CertificateSource, CryptoSettings, KeyInfo, KeySource, OwnKey } from '../../api';
   import { formatFingerprint, keyName, pgp } from '../../stores/pgp.svelte';
   import { errorMessage, toasts } from '../../stores/toasts.svelte';
+  import { ui } from '../../stores/ui.svelte';
   import { dialogs } from '../../stores/dialogs.svelte';
   import { t, type MessageKey } from '../../i18n';
   import { dateFormat, longDate } from '../../utils/format';
@@ -27,8 +28,10 @@
   /** S/MIME certificates: the user's own (private key here) and other people's. */
   let certs = $state<CertificateInfo[]>([]);
   /** OpenPGP or S/MIME, shown one at a time: S/MIME first for someone with a certificate and no key. */
-  let tab = $state<'openpgp' | 'smime'>('openpgp');
-  let tabChosen = false;
+  // Asked for (from a message for a key or certificate not here), it stays chosen.
+  let tab = $state<'openpgp' | 'smime'>(ui.encryptionPart ?? 'openpgp');
+  let tabChosen = ui.encryptionPart != null;
+  ui.encryptionPart = null;
   $effect(() => {
     if (tabChosen || (!own.length && !certs.length)) return;
     tabChosen = true;

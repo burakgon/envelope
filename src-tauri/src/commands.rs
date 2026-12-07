@@ -32,6 +32,7 @@ impl From<envelope_core::Error> for CmdError {
             E::Invalid(_) => "invalid",
             E::Locked(_) => "locked",
             E::BadPassword => "badPassword",
+            E::BadPassphrase => "badPassphrase",
             E::Network(_) => "network",
             E::Imap(i) if i.is_auth() => "auth",
             E::Imap(i) if i.is_transient() => "network",

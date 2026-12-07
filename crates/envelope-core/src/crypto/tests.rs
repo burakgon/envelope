@@ -330,7 +330,10 @@ async fn passphrases_bcc_drafts_and_kept_copies() {
         opened.locked_key.as_ref().unwrap().fingerprint,
         bob.fingerprint
     );
-    assert!(e.unlock_key(&bob.fingerprint, "wrong").await.is_err());
+    assert!(matches!(
+        e.unlock_key(&bob.fingerprint, "wrong").await,
+        Err(crate::Error::BadPassphrase)
+    ));
     e.unlock_key(&bob.fingerprint, "bob pass").await.unwrap();
     let opened = e.open_message(id).await.unwrap();
     assert_eq!(opened.status, "ok");

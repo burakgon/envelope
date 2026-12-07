@@ -3,6 +3,7 @@
 
 import { api } from '../api';
 import type { KeyInfo, MessageView, OpenedMessage } from '../api';
+import { t } from '../i18n';
 import { errorMessage } from './toasts.svelte';
 
 interface Ask {
@@ -14,6 +15,18 @@ interface Ask {
 /** Groups a fingerprint in fours for reading aloud and comparing. */
 export function formatFingerprint(fp: string): string {
   return (fp.match(/.{1,4}/g) ?? [fp]).join(' ');
+}
+
+/** Said of a message whose key is locked when the passphrase Envelope remembered no longer unlocks it. */
+export function lockedError(opened: OpenedMessage): string | null {
+  return opened.status === 'locked' && opened.error ? t('crypto.passphrase.wrong') : null;
+}
+
+/** Why an encrypted message stays closed: in the interface language where the reason is known. */
+export function closedReason(opened: OpenedMessage): string {
+  if (opened.status === 'noKey') return opened.kind.startsWith('smime-') ? t('crypto.notice.smimeNoKey') : t('crypto.notice.noKey');
+  if (opened.status === 'locked') return lockedError(opened) ?? t('crypto.messageNotDecrypted');
+  return opened.error ?? t('crypto.messageNotDecrypted');
 }
 
 /** The name in a key's first user id (or its address). */

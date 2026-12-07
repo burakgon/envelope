@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from '../api';
   import type { KeyInfo, KeySource, MessageView, OpenedMessage, SignatureView, SmimeSignature } from '../api';
-  import { formatFingerprint, isEncrypted, keyName, pgp } from '../stores/pgp.svelte';
+  import { closedReason, formatFingerprint, isEncrypted, keyName, lockedError, pgp } from '../stores/pgp.svelte';
   import { errorMessage, toasts } from '../stores/toasts.svelte';
   import { dialogs } from '../stores/dialogs.svelte';
   import { t, type MessageKey } from '../i18n';
@@ -155,8 +155,8 @@
     {:else if encrypted && opened}
       <button
         class="pill warn"
-        onclick={(e) => (opened.status === 'locked' && opened.lockedKey ? pgp.unlock(opened.lockedKey, opened.error) : open(e))}
-        title={opened.error ?? ''}
+        onclick={(e) => (opened.status === 'locked' && opened.lockedKey ? pgp.unlock(opened.lockedKey, lockedError(opened)) : open(e))}
+        title={opened.status === 'locked' ? (lockedError(opened) ?? '') : closedReason(opened)}
       >
         <Lock size={13} /><span class="truncate">{opened.status === 'locked' ? t('crypto.status.encryptedLocked') : t('crypto.status.encryptedCantDecrypt')}</span>
       </button>
@@ -186,8 +186,7 @@
           <h4><Lock size={14} />{opened.status === 'ok' ? t('crypto.status.encrypted') : t('crypto.status.encryptedNotDecrypted')}</h4>
           <p>
             {#if opened.status === 'ok'}{t('crypto.status.encryptedExplain')}
-            {:else if opened.status === 'noKey' && opened.kind.startsWith('smime-')}{t('crypto.notice.smimeNoKey')}
-            {:else}{opened.error ?? t('crypto.messageNotDecrypted')}{/if}
+            {:else}{closedReason(opened)}{/if}
           </p>
         </section>
       {/if}

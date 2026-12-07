@@ -102,6 +102,23 @@ export function createMockCrypto(identities: () => T.Identity[]): Api['crypto'] 
     smimeSigned.crypto = 'smime-signed';
     certs.push(certificate(smimeSigned.from.email, smimeSigned.from.name ?? smimeSigned.from.email, 'message', 'Harbor Trust Email CA'));
   }
+  // A message encrypted to a key that is not here, to show what is said then (screenshots, tests):
+  // `sessionStorage['envelope.demo.noKey']` is the start of its subject, after `smime:` for S/MIME.
+  let sealed: T.MessageView | undefined;
+  try {
+    const value = sessionStorage.getItem('envelope.demo.noKey') ?? '';
+    const subject = value.replace(/^smime:/, '');
+    sealed = subject ? data.messages.find((m) => m.subject.startsWith(subject)) : undefined;
+    if (sealed) {
+      sealed.crypto = value.startsWith('smime:') ? 'smime-encrypted' : 'encrypted';
+      // What is stored of it is unreadable: no text, no preview.
+      sealed.body = null;
+      sealed.snippet = '';
+    }
+  } catch {
+    /* none */
+  }
+
   const ownCert = (email: string) => certs.find((c) => c.secret && c.emails.includes(email.toLowerCase())) ?? null;
   const certFor = (email: string) => certs.find((c) => c.emails.includes(email.toLowerCase()) && c.canEncrypt) ?? null;
 
@@ -214,6 +231,18 @@ export function createMockCrypto(identities: () => T.Identity[]): Api['crypto'] 
         partiallySigned: false,
         partiallyEncrypted: false,
       };
+      if (m === sealed) {
+        // As the engine says it, in English: the interface has its own words for it.
+        return structuredClone({
+          ...opened,
+          encrypted: true,
+          status: 'noKey',
+          error: m.crypto === 'smime-encrypted'
+            ? 'This message was encrypted to a certificate whose private key is not on this computer.'
+            : 'This message was not encrypted to any of your keys. It can only be read where the key it was encrypted to is.',
+          signatures: [],
+        });
+      }
       return structuredClone(opened);
     },
     smime: {
