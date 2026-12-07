@@ -41,7 +41,7 @@ pub fn available() -> bool {
         #[cfg(target_os = "linux")]
         {
             ["libayatana-appindicator3.so.1", "libappindicator3.so.1"]
-                .iter()
+                .into_iter()
                 // SAFETY: only probes whether the library can be loaded; it is
                 // unloaded again right away and no symbols are used.
                 .any(|lib| unsafe { libloading::Library::new(lib) }.is_ok())
