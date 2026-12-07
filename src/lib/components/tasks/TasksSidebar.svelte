@@ -122,11 +122,11 @@
     align-items: center;
     gap: 10px;
     width: 100%;
-    height: 31px;
+    height: 30px;
     padding: 0 10px;
-    border-radius: 8px;
+    border-radius: var(--r);
     color: var(--text-2);
-    font-weight: 500;
+    font-weight: 400;
     text-align: left;
     transition: background var(--dur-fast), color var(--dur-fast);
   }
@@ -136,6 +136,10 @@
   }
   .item.active {
     background: var(--bg-selected);
+    color: var(--text);
+    font-weight: 500;
+  }
+  .item.active > :global(svg) {
     color: var(--accent-text);
   }
   .item.drop {
@@ -162,16 +166,16 @@
   }
   .count.strong {
     color: var(--text);
-    font-weight: 650;
+    font-weight: 600;
   }
   .item.active .count {
-    color: var(--accent-text);
+    color: var(--text);
   }
   .label-dot {
     width: 9px;
     height: 9px;
     margin: 0 3.5px;
-    border-radius: 3px;
+    border-radius: var(--r-xs);
     flex-shrink: 0;
   }
   .account {
@@ -195,15 +199,17 @@
     gap: 8px;
     height: 28px;
     padding: 0 10px;
-    border-radius: 8px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-3);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
   .account-title:hover {
     color: var(--text-2);
+  }
+  /* Not the global caption's margin: the name stays level with its dot. */
+  .account-title .label {
+    margin: 0;
   }
   .account-title .label.email {
     text-transform: none;

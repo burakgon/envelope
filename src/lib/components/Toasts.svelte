@@ -71,20 +71,19 @@
     gap: 10px;
     min-height: 40px;
     padding: 0 8px 0 14px;
-    border-radius: 12px;
-    background: #1d1e24;
-    color: #f2f2f5;
-    box-shadow: 0 12px 32px rgb(0 0 0 / 0.28), 0 0 0 1px rgb(255 255 255 / 0.06) inset;
+    border-radius: var(--r-lg);
+    background: #232323;
+    color: #f2f2f2;
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.24), 0 0 0 1px rgb(255 255 255 / 0.06) inset;
     font-size: var(--text-base);
-    font-weight: 500;
     max-width: min(560px, 90vw);
   }
   :global([data-theme='dark']) .toast {
-    background: #2a2b33;
+    background: #2e2e2e;
   }
   .toast.error {
-    background: #3a1517;
-    color: #ffd9da;
+    background: #3b1716;
+    color: #ffdad8;
   }
   .msg {
     flex: 1;
@@ -97,8 +96,8 @@
     gap: 6px;
     height: 26px;
     padding: 0 10px;
-    border-radius: 7px;
-    color: #c9c1ff;
+    border-radius: var(--r);
+    color: var(--accent-on-ink);
     font-weight: 600;
     white-space: nowrap;
   }
@@ -108,7 +107,7 @@
   .key {
     font-size: 10px;
     padding: 1px 5px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     background: rgb(255 255 255 / 0.1);
     color: rgb(255 255 255 / 0.6);
   }
@@ -117,7 +116,7 @@
     place-items: center;
     width: 24px;
     height: 24px;
-    border-radius: 6px;
+    border-radius: var(--r);
     color: rgb(255 255 255 / 0.5);
   }
   .close:hover {
@@ -134,7 +133,8 @@
     bottom: 0;
     height: 2px;
     width: 100%;
-    background: oklch(0.7 0.18 var(--accent-h));
+    background: var(--accent-on-ink);
+    opacity: 0.7;
     transform-origin: left;
     animation-name: shrink;
     animation-timing-function: linear;

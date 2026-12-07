@@ -184,8 +184,8 @@
   h2 {
     margin: 0;
     font-size: 24px;
-    font-weight: 700;
-    letter-spacing: -0.015em;
+    font-weight: 600;
+    letter-spacing: -0.01em;
   }
   .who p {
     margin: 2px 0 0;
@@ -213,9 +213,8 @@
   }
   .card {
     padding: 6px 4px;
-    border-radius: 14px;
-    background: var(--bg-elevated);
-    box-shadow: inset 0 0 0 1px var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .field {
     display: flex;
@@ -260,10 +259,8 @@
   }
   .head {
     padding: 10px 16px 6px;
-    font-size: 11.5px;
-    font-weight: 650;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+    font-size: var(--text-sm);
+    font-weight: 600;
     color: var(--text-3);
   }
   .groups {
@@ -276,16 +273,17 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 28px;
-    padding: 0 11px;
-    border-radius: 999px;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: var(--r-sm);
     font-size: var(--text-sm);
-    font-weight: 550;
-    color: var(--accent-text);
-    background: var(--accent-soft);
+    font-weight: 500;
+    color: var(--text-2);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .group:hover {
-    background: color-mix(in oklab, var(--accent) 22%, transparent);
+    color: var(--text);
+    background: var(--bg-hover);
   }
   .thread {
     display: grid;
@@ -295,14 +293,14 @@
     width: 100%;
     height: 38px;
     padding: 0 16px;
-    border-radius: 9px;
+    border-radius: var(--r-lg);
     text-align: left;
   }
   .thread:hover {
     background: var(--bg-hover);
   }
   .subject.unread {
-    font-weight: 650;
+    font-weight: 600;
   }
   .snippet {
     color: var(--text-3);

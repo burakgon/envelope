@@ -34,7 +34,7 @@ pub const POSITION_STEP: i64 = 1024;
 pub const UNANSWERED_SLACK_MS: i64 = 10 * 60_000;
 
 /// Color of lists on this computer.
-const LOCAL_COLOR: &str = "#6d5efc";
+const LOCAL_COLOR: &str = "#3e72d8";
 
 /// Per-list sync bookkeeping.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,7 +66,7 @@ pub struct ListRow {
 }
 
 const LIST_COLUMNS: &str = "l.id, l.account_id, l.kind, l.remote_id, l.name,
-    coalesce(nullif(l.color, ''), a.color, '#6d5efc') AS shown_color, l.read_only, l.is_default,
+    coalesce(nullif(l.color, ''), a.color, '#3e72d8') AS shown_color, l.read_only, l.is_default,
     l.sort_order, l.sync_state";
 
 /// The order lists are shown in: this computer's first (its default list

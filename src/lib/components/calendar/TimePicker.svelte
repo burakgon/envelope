@@ -190,7 +190,7 @@
     width: 100%;
     height: 30px;
     padding: 0 10px;
-    border-radius: 7px;
+    border-radius: var(--r);
     font-variant-numeric: tabular-nums;
     text-align: left;
   }

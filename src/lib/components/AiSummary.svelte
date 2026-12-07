@@ -138,28 +138,31 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 28px;
-    padding: 0 11px;
-    border-radius: 999px;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: var(--r-sm);
     font-size: var(--text-sm);
-    font-weight: 600;
-    color: var(--accent-text);
-    background: var(--accent-softer);
-    box-shadow: inset 0 0 0 1px var(--accent-soft);
-    transition: background var(--dur-fast);
+    font-weight: 500;
+    color: var(--text-2);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+    transition: background var(--dur-fast), color var(--dur-fast);
   }
   .pill:hover {
-    background: var(--accent-soft);
+    color: var(--text);
+    background: var(--bg-hover);
+  }
+  .pill :global(svg) {
+    color: var(--text-3);
   }
   .pill:disabled {
     opacity: 0.7;
   }
   .reply {
-    height: 28px;
-    padding: 0 12px;
-    border-radius: 999px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: var(--r-sm);
     font-size: var(--text-sm);
-    font-weight: 550;
+    font-weight: 500;
     color: var(--text);
     background: var(--bg-elevated);
     box-shadow: inset 0 0 0 1px var(--border-strong);
@@ -171,11 +174,11 @@
   .card {
     position: relative;
     margin: -4px 0 16px;
-    padding: 12px 16px 14px;
-    border-radius: 14px;
-    background: linear-gradient(135deg, var(--accent-softer), transparent 60%), var(--bg-elevated);
-    box-shadow: inset 0 0 0 1px var(--accent-soft), var(--shadow-xs);
-    animation: slide-up var(--dur) var(--ease-out);
+    padding: 10px 14px 12px;
+    border-radius: var(--r-lg);
+    background: var(--bg-sunken);
+    box-shadow: inset 0 0 0 1px var(--border);
+    animation: fade-in var(--dur) var(--ease-out);
   }
   .card.error {
     background: var(--red-soft);
@@ -191,11 +194,9 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 11.5px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--accent-text);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--text-2);
   }
   .grow {
     flex: 1;
@@ -222,8 +223,8 @@
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--accent);
-    animation: bounce 1s infinite ease-in-out;
+    background: var(--text-3);
+    animation: bounce 1.2s infinite ease-in-out;
   }
   .thinking span:nth-child(2) {
     animation-delay: 0.15s;
@@ -235,11 +236,9 @@
     0%,
     80%,
     100% {
-      transform: scale(0.6);
-      opacity: 0.4;
+      opacity: 0.25;
     }
     40% {
-      transform: scale(1);
       opacity: 1;
     }
   }

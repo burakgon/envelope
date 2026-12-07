@@ -220,8 +220,8 @@
   h2 {
     margin: 0 0 16px;
     font-size: var(--text-xl);
-    font-weight: 680;
-    letter-spacing: -0.02em;
+    font-weight: 600;
+    letter-spacing: -0.01em;
   }
   .desc {
     color: var(--text-2);
@@ -238,9 +238,8 @@
     align-items: center;
     gap: 12px;
     padding: 12px 14px;
-    border-radius: 14px;
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .acct-info {
     flex: 1;
@@ -257,9 +256,8 @@
     gap: 14px;
     padding: 16px;
     margin-top: 14px;
-    border-radius: 14px;
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .two {
     display: grid;
@@ -323,13 +321,13 @@
     gap: 6px;
     height: 28px;
     padding: 0 8px;
-    border-radius: 7px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
-    font-weight: 600;
+    font-weight: 500;
     color: var(--accent-text);
   }
   .add:hover {
-    background: var(--accent-softer);
+    background: var(--bg-hover);
   }
   .stop {
     display: flex;

@@ -94,7 +94,7 @@
     gap: 12px;
     min-height: 40px;
     padding: 9px 8px 9px 12px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     transition: background var(--dur-fast) var(--ease);
   }
   .task:hover {
@@ -186,7 +186,7 @@
   .list .dot {
     width: 7px;
     height: 7px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: var(--c);
     flex-shrink: 0;
   }
@@ -208,7 +208,7 @@
     color: var(--text-3);
     flex-shrink: 0;
     opacity: 0;
-    transition: opacity var(--dur-fast), color var(--dur-fast), background var(--dur-fast), transform var(--dur) var(--spring);
+    transition: opacity var(--dur-fast), color var(--dur-fast), background var(--dur-fast), transform var(--dur) var(--ease-out);
   }
   .task:hover .star,
   .task.selected .star,
@@ -221,9 +221,6 @@
   }
   .star.on {
     color: var(--star);
-  }
-  .star:active {
-    transform: scale(0.85);
   }
   .done .star.on {
     opacity: 0.5;

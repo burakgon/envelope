@@ -94,8 +94,8 @@
     align-items: flex-start;
   }
   .n {
-    font-size: 26px;
-    font-weight: 700;
+    font-size: var(--text-2xl);
+    font-weight: 600;
     line-height: 1;
     width: 40px;
     text-align: center;
@@ -128,7 +128,7 @@
     gap: 12px;
     min-height: 38px;
     padding: 0 10px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     text-align: left;
   }
   .row:hover {
@@ -137,7 +137,7 @@
   .bar {
     width: 4px;
     height: 22px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: var(--c);
     flex-shrink: 0;
   }
@@ -179,8 +179,8 @@
     gap: 5px;
     height: 26px;
     padding: 0 10px;
-    border-radius: 8px;
-    font-size: 12px;
+    border-radius: var(--r);
+    font-size: var(--text-sm);
     font-weight: 600;
     color: var(--accent-fg);
     background: var(--accent-solid);

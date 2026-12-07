@@ -27,7 +27,7 @@ const SCHEMA: &str = concat!(
     include_str!("vips.sql"),
     include_str!("smime.sql")
 );
-const SCHEMA_VERSION: i64 = 14;
+const SCHEMA_VERSION: i64 = 15;
 
 /// Steps from one schema version to the next, applied in order to older databases.
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -253,8 +253,49 @@ fn migrate(conn: &Connection) -> Result<()> {
                 "CREATE INDEX IF NOT EXISTS messages_important ON messages(thread_id) WHERE importance > 0;",
             )?;
         }
+        if version < 15 {
+            recolor(conn)?;
+        }
     }
     conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
+    Ok(())
+}
+
+/// The colors Envelope gave accounts, local and subscribed calendars and local task lists by
+/// itself before 0.6, and the calmer color that takes each one's place: the same hue where the new
+/// colors have it. Sky becomes teal and teal slate, so the first two accounts of earlier versions,
+/// violet and sky, stay far apart as blue and teal; each old set of colors stays distinct.
+const RECOLOR: [(&str, &str); 9] = [
+    ("#6d5efc", "#3e72d8"), // violet, the old default: blue
+    ("#0ea5e9", "#1a9b8c"), // sky: teal
+    ("#14b8a6", "#6b7686"), // teal: slate
+    ("#10b981", "#3e9a4a"), // emerald: green
+    ("#22c55e", "#3e9a4a"), // green
+    ("#f59e0b", "#d48a1c"), // amber
+    ("#ef4444", "#d0453b"), // red
+    ("#ec4899", "#cc4f8e"), // pink
+    ("#8b5cf6", "#8a5bd6"), // purple
+];
+
+/// Moves the colors of [`RECOLOR`] to their new ones, once. A calendar's or a task list's color
+/// that a server sent is left as the server has it.
+fn recolor(conn: &Connection) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    for (old, new) in RECOLOR {
+        tx.execute(
+            "UPDATE accounts SET color = ?2 WHERE lower(color) = ?1",
+            [old, new],
+        )?;
+        tx.execute(
+            "UPDATE calendars SET color = ?2 WHERE kind IN ('local', 'subscription') AND lower(color) = ?1",
+            [old, new],
+        )?;
+        tx.execute(
+            "UPDATE task_lists SET color = ?2 WHERE kind = 'local' AND lower(color) = ?1",
+            [old, new],
+        )?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -361,6 +402,97 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    #[test]
+    fn recolors_what_envelope_chose_before_0_6() {
+        let path = std::env::temp_dir().join(format!("envelope-v14-{}.db", uuid::Uuid::new_v4()));
+        {
+            // A version 14 database: colors 0.5 chose by itself, one a person chose, and colors
+            // servers sent.
+            let db = Db::open(&path).unwrap();
+            db.write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO accounts (id, kind, provider, email, name, color, config, created_at) VALUES
+                         (1, 'imap', 'generic', 'a@example.com', 'A', '#6D5EFC', '{}', 0),
+                         (2, 'imap', 'generic', 'b@example.com', 'B', '#0ea5e9', '{}', 0),
+                         (3, 'imap', 'generic', 'c@example.com', 'C', '#123456', '{}', 0);
+                     INSERT INTO calendars (account_id, kind, remote_id, name, color) VALUES
+                         (NULL, 'local', 'local-1', 'Personal', '#6d5efc'),
+                         (NULL, 'subscription', 'https://example.com/a.ics', 'Holidays', '#14b8a6'),
+                         (1, 'caldav', '/calendars/work/', 'Work', '#0ea5e9');
+                     INSERT INTO task_lists (account_id, kind, remote_id, name, color) VALUES
+                         (NULL, 'local', 'local-1', 'Tasks', '#6d5efc'),
+                         (1, 'caldav', '/tasks/', 'Shared', '#ef4444');
+                     PRAGMA user_version = 14;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let colors = |sql: &str| -> Vec<String> {
+            db.read(|c| {
+                let mut st = c.prepare(sql)?;
+                let colors = st
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()?;
+                Ok(colors)
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            colors("SELECT color FROM accounts ORDER BY id"),
+            ["#3e72d8", "#1a9b8c", "#123456"]
+        );
+        assert_eq!(
+            colors("SELECT color FROM calendars ORDER BY id"),
+            ["#3e72d8", "#6b7686", "#0ea5e9"]
+        );
+        assert_eq!(
+            colors("SELECT color FROM task_lists ORDER BY id"),
+            ["#3e72d8", "#ef4444"]
+        );
+        let version: i64 = db
+            .read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        drop(db);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+
+    #[test]
+    fn each_old_set_of_colors_stays_distinct() {
+        let new = |old: &str| {
+            RECOLOR
+                .iter()
+                .find(|(o, _)| *o == old)
+                .map(|(_, n)| *n)
+                .unwrap()
+        };
+        // The colors 0.5 gave accounts, then subscribed calendars, in their order.
+        for set in [
+            &[
+                "#6d5efc", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6",
+                "#14b8a6",
+            ][..],
+            &[
+                "#0ea5e9", "#14b8a6", "#f59e0b", "#ec4899", "#8b5cf6", "#22c55e",
+            ][..],
+        ] {
+            let mut moved: Vec<&str> = set.iter().map(|c| new(c)).collect();
+            moved.sort_unstable();
+            moved.dedup();
+            assert_eq!(moved.len(), set.len());
+        }
+        // No new color is an old one, so the order of the updates does not matter.
+        assert!(
+            RECOLOR
+                .iter()
+                .all(|(_, n)| RECOLOR.iter().all(|(o, _)| o != n))
+        );
     }
 
     #[test]

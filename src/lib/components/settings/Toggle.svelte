@@ -27,7 +27,7 @@
     position: relative;
     width: 38px;
     height: 22px;
-    border-radius: 11px;
+    border-radius: var(--r-lg);
     flex-shrink: 0;
     background: var(--border-strong);
     transition: background var(--dur) var(--ease);
@@ -44,7 +44,7 @@
     border-radius: 50%;
     background: #fff;
     box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
-    transition: transform var(--dur) var(--spring);
+    transition: transform var(--dur) var(--ease-out);
   }
   .on .knob {
     transform: translateX(16px);

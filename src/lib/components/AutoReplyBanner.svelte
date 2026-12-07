@@ -32,7 +32,7 @@
     gap: 10px;
     margin: 0 10px 8px;
     padding: 9px 12px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     text-align: left;
     font-size: var(--text-sm);
     color: var(--text-2);

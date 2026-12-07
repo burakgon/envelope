@@ -57,7 +57,7 @@ def event(path, summary, start, end, *, all_day=False, rrule=None, location=None
         f.write("\r\n".join(lines))
 
 
-work = collection("work", "Work", "#6d5efc")
+work = collection("work", "Work", "#3e72d8")
 home = collection("personal", "Personal", "#0ea5e9")
 
 team = [("Priya Raman", "priya@lumen.dev", "ACCEPTED"), ("Daniel Okafor", "daniel@lumen.dev", "ACCEPTED"),

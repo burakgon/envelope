@@ -50,7 +50,7 @@
     max-width: min(640px, calc(100% - 28px));
     min-height: 28px;
     padding: 4px 12px 4px 9px;
-    border-radius: 14px;
+    border-radius: var(--r-lg);
     font-size: var(--text-sm);
     color: var(--text-2);
     background: var(--bg-elevated);
@@ -65,7 +65,7 @@
     color: var(--text-3);
   }
   b {
-    font-weight: 650;
+    font-weight: 600;
     color: var(--text);
   }
   .dim {

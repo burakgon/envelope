@@ -432,15 +432,15 @@
     background: var(--bg-elevated);
   }
   .composer.inline {
-    border-radius: 14px;
-    box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-md);
+    border-radius: var(--r-lg);
+    box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-xs);
     padding: 6px 16px 10px;
     animation: slide-up var(--dur) var(--ease-out);
   }
   .composer.floating {
     width: 580px;
     height: min(600px, calc(100vh - 80px));
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
     box-shadow: var(--shadow-lg);
     overflow: hidden;
     pointer-events: auto;
@@ -466,7 +466,7 @@
     inset: 6vh 8vw;
     width: auto;
     height: auto;
-    border-radius: 16px;
+    border-radius: var(--r-xl);
     z-index: 800;
   }
   .bar {
@@ -485,7 +485,7 @@
     font-weight: 600;
   }
   .saved {
-    font-size: 11.5px;
+    font-size: var(--text-sm);
     color: var(--text-3);
     margin-right: 6px;
     min-width: 0;
@@ -529,7 +529,7 @@
     font-size: var(--text-sm);
     color: var(--text-3);
     padding: 2px 6px;
-    border-radius: 6px;
+    border-radius: var(--r);
   }
   .ccbcc button:hover {
     color: var(--text);
@@ -559,8 +559,8 @@
     padding: 0 9px;
     height: 18px;
     line-height: 16px;
-    border-radius: 9px;
-    font-size: 13px;
+    border-radius: var(--r-lg);
+    font-size: var(--text-base);
     letter-spacing: 1px;
     color: var(--text-3);
     background: var(--bg-active);
@@ -576,7 +576,7 @@
     height: 28px;
     padding: 0 6px;
     white-space: nowrap;
-    border-radius: 7px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
     font-weight: 500;
     color: var(--text-2);
@@ -621,7 +621,7 @@
     max-width: 260px;
     height: 30px;
     padding: 0 6px 0 10px;
-    border-radius: 8px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
     font-weight: 500;
     background: var(--bg-sunken);
@@ -636,7 +636,7 @@
     place-items: center;
     width: 18px;
     height: 18px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     color: var(--text-3);
   }
   .att button:hover {
@@ -658,27 +658,24 @@
     margin-right: 6px;
   }
   .send-main {
-    border-radius: 9px 0 0 9px;
+    border-radius: var(--r-lg) 0 0 var(--r-lg);
     height: 32px;
     padding: 0 14px;
   }
   .send-more {
-    border-radius: 0 9px 9px 0;
+    border-radius: 0 var(--r-lg) var(--r-lg) 0;
     height: 32px;
     padding: 0 7px;
     margin-left: 1px;
   }
   /* High importance: a red "!" when on, as Outlook marks it. */
   .importance {
-    font-size: 16px;
-    font-weight: 800;
+    font-size: var(--text-lg);
+    font-weight: 600;
   }
   .importance.on {
     color: var(--red);
     background: var(--red-soft);
-  }
-  .ai {
-    color: var(--accent-text);
   }
   .grow {
     flex: 1;
@@ -686,7 +683,7 @@
   .drop {
     position: absolute;
     inset: 8px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     border: 2px dashed var(--accent);
     background: color-mix(in oklab, var(--bg-elevated) 85%, var(--accent));
     display: grid;

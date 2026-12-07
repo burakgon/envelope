@@ -152,7 +152,7 @@
     max-height: 90vh;
     overflow-y: auto;
     padding: 20px 20px 16px;
-    border-radius: 16px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     animation: pop-in var(--dur) var(--ease-out);
@@ -160,7 +160,7 @@
   h3 {
     margin: 0 0 16px;
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
   }
   .line,
   .ends label {
@@ -231,7 +231,7 @@
     align-items: flex-start;
     margin-top: 18px;
     padding: 10px 12px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     line-height: 1.4;
     font-weight: 500;
   }

@@ -184,7 +184,7 @@
     gap: 12px;
     height: 42px;
     padding: 0 10px 0 12px;
-    border-radius: 11px;
+    border-radius: var(--r-lg);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border);
     color: var(--text-3);
@@ -192,7 +192,7 @@
   }
   .quick.focused {
     background: var(--bg-input);
-    box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 2px var(--accent-soft);
   }
   .quick.disabled {
     opacity: 0.7;
@@ -243,9 +243,10 @@
     gap: 5px;
     height: 24px;
     padding: 0 4px 0 8px;
-    border-radius: var(--r-full);
+    border-radius: var(--r-sm);
+    background: var(--bg-active);
     font-size: var(--text-sm);
-    font-weight: 550;
+    font-weight: 500;
     white-space: nowrap;
     animation: pop-in var(--dur) var(--ease-out);
   }
@@ -263,19 +264,16 @@
   }
   .due {
     color: var(--accent-text);
-    background: var(--accent-soft);
   }
   .when {
     font-variant-numeric: tabular-nums;
   }
   .important {
-    color: color-mix(in oklab, var(--star) 70%, var(--text));
-    background: color-mix(in oklab, var(--star) 16%, transparent);
+    color: var(--amber-text);
   }
   .list {
     padding: 0 8px;
     color: var(--text-2);
-    background: var(--bg-active);
   }
   .list:hover {
     color: var(--text);
@@ -284,7 +282,7 @@
   .pick-dot {
     width: 8px;
     height: 8px;
-    border-radius: 3px;
+    border-radius: var(--r-xs);
     background: var(--c);
     flex-shrink: 0;
   }

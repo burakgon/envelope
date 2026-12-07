@@ -72,7 +72,7 @@
   .dialog {
     width: min(440px, calc(100vw - 32px));
     padding: 20px;
-    border-radius: 16px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     animation: pop-in var(--dur) var(--ease-out);
@@ -80,7 +80,7 @@
   h3 {
     margin: 0 0 6px;
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
   }
   p {
     margin: 0 0 14px;

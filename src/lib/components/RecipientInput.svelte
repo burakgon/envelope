@@ -235,11 +235,11 @@
     gap: 4px;
     height: 24px;
     padding: 0 4px 0 9px;
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     font-weight: 500;
     font-size: var(--text-sm);
-    background: var(--accent-soft);
-    color: var(--accent-text);
+    background: var(--bg-active);
+    color: var(--text);
   }
   .chip-addr.sel {
     background: var(--accent-solid);
@@ -254,7 +254,7 @@
     place-items: center;
     width: 16px;
     height: 16px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     opacity: 0.7;
   }
   .chip-addr button:hover {
@@ -274,7 +274,7 @@
     gap: 10px;
     width: 100%;
     padding: 6px 8px;
-    border-radius: 8px;
+    border-radius: var(--r);
     text-align: left;
   }
   .opt.hi {
@@ -286,7 +286,7 @@
     min-width: 0;
   }
   .n {
-    font-weight: 550;
+    font-weight: 500;
   }
   .e {
     font-size: var(--text-sm);
@@ -300,8 +300,8 @@
     height: 26px;
     flex-shrink: 0;
     border-radius: 50%;
-    color: var(--accent-text);
-    background: var(--accent-soft);
+    color: var(--text-2);
+    background: var(--bg-active);
   }
   .count {
     font-weight: 400;

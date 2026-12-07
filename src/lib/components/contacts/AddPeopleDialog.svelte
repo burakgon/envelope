@@ -125,7 +125,7 @@
     width: min(480px, calc(100vw - 32px));
     max-height: calc(100vh - 48px);
     padding: 20px;
-    border-radius: 16px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     animation: pop-in var(--dur) var(--ease-out);
@@ -140,16 +140,12 @@
     flex-shrink: 0;
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-    color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 14%, transparent);
+    color: var(--text-2);
   }
   h3 {
     margin: 0 0 2px;
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
     overflow-wrap: anywhere;
   }
   .sub {
@@ -163,7 +159,7 @@
     height: 36px;
     padding: 0 12px;
     margin-bottom: 8px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     color: var(--text-3);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border);
@@ -191,7 +187,7 @@
     align-items: center;
     gap: 10px;
     padding: 6px 8px;
-    border-radius: 8px;
+    border-radius: var(--r);
     cursor: pointer;
   }
   .person:hover {

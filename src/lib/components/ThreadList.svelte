@@ -398,8 +398,6 @@
       }}><Sliders size={13} /></button>
     {#if query}
       <button class="clear" aria-label={t('threadList.clearSearch')} onclick={clearSearch}><X size={13} /></button>
-    {:else}
-      <span class="kbd">/</span>
     {/if}
     {#if (searchWithin && !hushed) || building}<SearchPanel {query} {building} onpick={pick} bind:open={panelOpen} />{/if}
   </div>
@@ -663,9 +661,8 @@
   h1 {
     margin: 0;
     min-width: 0;
-    font-size: 17px;
-    font-weight: 650;
-    letter-spacing: -0.015em;
+    font-size: var(--text-lg);
+    font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -686,10 +683,10 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 34px;
-    margin: 0 12px 8px;
-    padding: 0 8px 0 11px;
-    border-radius: 10px;
+    height: 32px;
+    margin: 0 12px 10px;
+    padding: 0 6px 0 10px;
+    border-radius: var(--r);
     background: var(--bg-sunken);
     color: var(--text-3);
     box-shadow: inset 0 0 0 1px var(--border);
@@ -697,7 +694,7 @@
   }
   .search.focused {
     background: var(--bg-input);
-    box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 2px var(--accent-soft);
   }
   .search input {
     flex: 1;
@@ -707,34 +704,28 @@
     height: 100%;
     color: var(--text);
   }
-  .search .kbd {
-    font-size: 11px;
-    padding: 0 6px;
-    border-radius: 5px;
-    background: var(--bg-active);
-    color: var(--text-3);
-  }
   .ai-search {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     height: 22px;
     padding: 0 7px;
-    border-radius: 7px;
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--accent-text);
-    background: var(--accent-soft);
+    border-radius: var(--r-sm);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    color: var(--text-2);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
-  .ask {
-    color: var(--accent-text);
+  .ai-search:hover {
+    color: var(--text);
+    background: var(--bg-hover);
   }
   .opts {
     display: grid;
     place-items: center;
     width: 24px;
     height: 24px;
-    border-radius: 6px;
+    border-radius: var(--r);
     color: var(--text-3);
   }
   .opts:hover,
@@ -754,34 +745,35 @@
     background: var(--bg-active);
     color: var(--text-2);
   }
+  /* People, Newsletters, Notifications, All: text tabs over a hairline, the one shown underlined. */
   .tabs {
     display: flex;
-    gap: 2px;
-    padding: 0 12px 8px;
+    gap: 16px;
+    padding: 0 18px;
     flex-shrink: 0;
+    box-shadow: inset 0 -1px 0 var(--border);
   }
   .tabs button {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 28px;
-    padding: 0 8px;
+    height: 30px;
+    padding: 0;
     /* Long translations shorten with an ellipsis (the full name is the tooltip) instead of wrapping. */
     min-width: 0;
     white-space: nowrap;
-    border-radius: 8px;
     color: var(--text-3);
-    font-weight: 550;
+    font-weight: 500;
     font-size: var(--text-sm);
-    transition: background var(--dur-fast), color var(--dur-fast);
+    box-shadow: inset 0 -2px 0 transparent;
+    transition: color var(--dur-fast), box-shadow var(--dur-fast);
   }
   .tabs button:hover {
     color: var(--text);
-    background: var(--bg-hover);
   }
   .tabs button.on {
-    color: var(--accent-text);
-    background: var(--accent-soft);
+    color: var(--text);
+    box-shadow: inset 0 -2px 0 var(--accent);
   }
   .tab-label {
     overflow: hidden;
@@ -789,16 +781,13 @@
   }
   .badge {
     flex-shrink: 0;
-    font-size: 10.5px;
-    font-weight: 700;
-    min-width: 16px;
-    height: 16px;
-    padding: 0 4px;
-    border-radius: 8px;
-    display: grid;
-    place-items: center;
-    background: var(--accent-solid);
-    color: var(--accent-fg);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-3);
+  }
+  .tabs button.on .badge {
+    color: var(--accent-text);
   }
   .bulk {
     display: flex;
@@ -806,8 +795,8 @@
     gap: 4px;
     margin: 0 10px 6px;
     padding: 4px 6px;
-    border-radius: 10px;
-    background: var(--accent-soft);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
     animation: slide-up var(--dur) var(--ease-out);
   }
   .sel-box {

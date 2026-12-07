@@ -92,13 +92,13 @@
   });
 
   const providers = $derived([
-    { id: 'gmail', name: 'Google', sub: 'Gmail & Workspace', mark: 'G', bg: 'linear-gradient(135deg,#4285f4,#34a853 55%,#fbbc05 80%,#ea4335)' },
-    { id: 'outlook', name: 'Microsoft', sub: 'Outlook & Microsoft 365', mark: 'M', bg: 'linear-gradient(135deg,#0078d4,#28a8ea)' },
-    { id: 'exchange', name: 'Exchange', sub: t('onboarding.providerExchangeSub'), mark: 'E', bg: 'linear-gradient(135deg,#123a73,#1c9bd6)' },
-    { id: 'icloud', name: 'iCloud', sub: 'iCloud Mail', mark: '☁', bg: 'linear-gradient(135deg,#5ac8fa,#007aff)' },
-    { id: 'yahoo', name: 'Yahoo', sub: 'Yahoo & AOL', mark: 'Y!', bg: 'linear-gradient(135deg,#7e1fff,#6001d2)' },
-    { id: 'fastmail', name: 'Fastmail', sub: 'Fastmail', mark: 'F', bg: 'linear-gradient(135deg,#2268c5,#0b4ea2)' },
-    { id: 'generic', name: t('onboarding.providerOther'), sub: 'IMAP / SMTP', mark: '@', bg: 'linear-gradient(135deg,#6b7280,#374151)' },
+    { id: 'gmail', name: 'Google', sub: 'Gmail & Workspace' },
+    { id: 'outlook', name: 'Microsoft', sub: 'Outlook & Microsoft 365' },
+    { id: 'exchange', name: 'Exchange', sub: t('onboarding.providerExchangeSub') },
+    { id: 'icloud', name: 'iCloud', sub: 'iCloud Mail' },
+    { id: 'yahoo', name: 'Yahoo', sub: 'Yahoo & AOL' },
+    { id: 'fastmail', name: 'Fastmail', sub: 'Fastmail' },
+    { id: 'generic', name: t('onboarding.providerOther'), sub: 'IMAP / SMTP' },
   ]);
 
   function close() {
@@ -308,7 +308,7 @@
   <div class="card">
     {#if step === 'welcome'}
       <div class="welcome">
-        <div class="logo-wrap"><Logo size={84} /></div>
+        <div class="logo-wrap"><Logo size={56} /></div>
         <h1 id="{uid}-title">{t('onboarding.welcomeTitle')}</h1>
         <p class="lead">{t('onboarding.welcomeLead')}</p>
         <div class="features">
@@ -341,7 +341,6 @@
       <div class="grid">
         {#each providers as p (p.id)}
           <button class="prov" onclick={() => pick(p.id)}>
-            <span class="mark" style:background={p.bg}>{p.mark}</span>
             <span class="pname">{p.name}</span>
             <span class="psub">{p.sub}</span>
           </button>
@@ -484,7 +483,7 @@
       </form>
     {:else}
       <div class="welcome">
-        <div class="success"><Check size={34} strokeWidth={3} /></div>
+        <div class="success"><Check size={26} strokeWidth={2.25} /></div>
         <h1 id="{uid}-title">{t('onboarding.doneTitle')}</h1>
         <p class="lead">{t('onboarding.doneLead', { email: added ?? '' })}</p>
         <div class="themes">
@@ -513,10 +512,7 @@
     overflow: auto;
   }
   .screen.first {
-    background:
-      radial-gradient(1200px 600px at 15% -10%, oklch(0.75 0.14 var(--accent-h) / 0.35), transparent 60%),
-      radial-gradient(900px 500px at 110% 110%, oklch(0.7 0.16 calc(var(--accent-h) + 60) / 0.25), transparent 60%),
-      var(--bg-app);
+    background: var(--bg-app);
   }
   .drag {
     position: fixed;
@@ -536,8 +532,8 @@
   .card {
     width: min(560px, 92vw);
     margin: 70px 0 40px;
-    padding: 34px 38px 34px;
-    border-radius: 22px;
+    padding: 30px 32px;
+    border-radius: var(--r-lg);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     animation: pop-in var(--dur-slow) var(--ease-out);
@@ -549,21 +545,19 @@
     text-align: center;
   }
   .logo-wrap {
-    filter: drop-shadow(0 14px 30px oklch(0.5 0.22 var(--accent-h) / 0.35));
     margin-bottom: 18px;
-    animation: pop-in 600ms var(--spring);
   }
   h1 {
     margin: 0 0 8px;
     font-size: var(--text-2xl);
-    font-weight: 720;
-    letter-spacing: -0.025em;
+    font-weight: 600;
+    letter-spacing: -0.01em;
   }
   h2 {
     margin: 0 0 6px;
     font-size: var(--text-xl);
-    font-weight: 680;
-    letter-spacing: -0.02em;
+    font-weight: 600;
+    letter-spacing: -0.01em;
   }
   .lead {
     margin: 0 0 22px;
@@ -579,19 +573,18 @@
   }
   .features {
     display: grid;
-    gap: 12px;
+    gap: 14px;
     text-align: left;
-    margin: 4px 0 26px;
+    margin: 6px 0 28px;
+    padding: 16px 0 0;
+    border-top: 1px solid var(--border);
     width: 100%;
   }
   .features div {
     display: flex;
     gap: 12px;
     align-items: flex-start;
-    padding: 12px 14px;
-    border-radius: 14px;
-    background: var(--bg-sunken);
-    color: var(--accent-text);
+    color: var(--text-3);
   }
   .features span {
     color: var(--text-2);
@@ -600,7 +593,7 @@
   .features b {
     display: block;
     color: var(--text);
-    font-weight: 650;
+    font-weight: 600;
   }
   .detect {
     display: flex;
@@ -614,7 +607,6 @@
   .detect .btn {
     height: 40px;
     padding: 0 18px;
-    border-radius: 10px;
   }
   .found {
     display: flex;
@@ -632,15 +624,15 @@
     align-items: center;
     gap: 12px;
     padding: 10px 14px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border);
     text-align: left;
     transition: background var(--dur-fast), box-shadow var(--dur-fast);
   }
   .found-row:hover {
-    background: var(--bg-elevated);
-    box-shadow: inset 0 0 0 1px var(--border-strong), var(--shadow-sm);
+    background: var(--bg-hover);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .found-who {
     flex: 1;
@@ -666,52 +658,36 @@
     font-weight: 600;
     color: var(--accent-text);
   }
+  /* The providers: a list of names, each with what it covers. */
   .grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 10px;
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--border);
   }
   .prov {
     display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 6px;
-    padding: 18px 8px 14px;
-    border-radius: 14px;
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
-    transition: transform var(--dur) var(--ease-out), box-shadow var(--dur-fast), background var(--dur-fast);
-    /* Translated names and descriptions wrap inside the tile instead of overflowing it. */
-    text-align: center;
-    overflow-wrap: anywhere;
+    align-items: baseline;
+    gap: 12px;
+    min-height: 42px;
+    padding: 10px 8px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    transition: background var(--dur-fast);
   }
   .prov:hover {
-    transform: translateY(-2px);
-    background: var(--bg-elevated);
-    box-shadow: inset 0 0 0 1px var(--border-strong), var(--shadow-md);
-  }
-  /* A tile alone in the last row sits in the middle. */
-  .prov:last-child:nth-child(3n + 1) {
-    grid-column: 2;
-  }
-  .mark {
-    width: 42px;
-    height: 42px;
-    border-radius: 12px;
-    display: grid;
-    place-items: center;
-    color: #fff;
-    font-weight: 800;
-    font-size: 18px;
-    margin-bottom: 4px;
-    box-shadow: 0 4px 12px rgb(0 0 0 / 0.15), inset 0 1px 0 rgb(255 255 255 / 0.25);
+    background: var(--bg-hover);
   }
   .pname {
-    font-weight: 650;
+    flex-shrink: 0;
+    font-weight: 500;
   }
   .psub {
-    font-size: 11.5px;
+    flex: 1;
+    min-width: 0;
+    text-align: right;
+    font-size: var(--text-sm);
     color: var(--text-3);
+    overflow-wrap: anywhere;
   }
   .back {
     display: inline-flex;
@@ -730,15 +706,15 @@
     align-items: flex-start;
     padding: 12px 14px;
     margin: 12px 0 16px;
-    border-radius: 12px;
-    background: var(--accent-softer);
+    border-radius: var(--r-lg);
+    background: var(--bg-sunken);
     color: var(--text-2);
     line-height: 1.5;
   }
   .note :global(svg) {
     flex-shrink: 0;
     margin-top: 2px;
-    color: var(--accent-text);
+    color: var(--text-3);
   }
   .inline-link {
     color: var(--accent-text);
@@ -755,7 +731,7 @@
     align-items: center;
     gap: 6px;
     color: var(--text-2);
-    font-weight: 550;
+    font-weight: 500;
     justify-self: start;
   }
   .chev {
@@ -770,8 +746,8 @@
     display: grid;
     gap: 14px;
     padding: 14px;
-    border-radius: 14px;
-    background: var(--bg-sunken);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
     animation: fade-in var(--dur);
   }
   .srv {
@@ -797,7 +773,7 @@
   .field-hint {
     display: block;
     margin-top: 6px;
-    font-size: 11.5px;
+    font-size: var(--text-sm);
     color: var(--text-3);
     line-height: 1.45;
   }
@@ -814,7 +790,7 @@
   .error {
     margin: 12px 0 0;
     padding: 10px 12px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--red-soft);
     color: var(--red);
     line-height: 1.45;
@@ -825,23 +801,21 @@
     animation: spin 0.9s linear infinite;
   }
   .success {
-    width: 72px;
-    height: 72px;
+    width: 56px;
+    height: 56px;
     border-radius: 50%;
     display: grid;
     place-items: center;
     margin-bottom: 18px;
-    color: #fff;
-    background: linear-gradient(135deg, var(--green), oklch(0.7 0.15 170));
-    box-shadow: 0 12px 30px rgb(47 158 107 / 0.35);
-    animation: pop-in 500ms var(--spring);
+    color: var(--green);
+    box-shadow: inset 0 0 0 1.75px var(--green);
   }
   .themes {
     display: flex;
-    gap: 6px;
-    padding: 4px;
-    border-radius: 12px;
-    background: var(--bg-sunken);
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--r);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .themes button {
     display: inline-flex;
@@ -849,13 +823,12 @@
     gap: 6px;
     height: 32px;
     padding: 0 14px;
-    border-radius: 9px;
-    font-weight: 550;
+    border-radius: var(--r-lg);
+    font-weight: 500;
     color: var(--text-2);
   }
   .themes button.on {
-    background: var(--bg-elevated);
+    background: var(--bg-active);
     color: var(--text);
-    box-shadow: var(--shadow-sm);
   }
 </style>

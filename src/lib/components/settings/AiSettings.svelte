@@ -178,7 +178,7 @@
   h2 {
     margin: 0 0 8px;
     font-size: var(--text-xl);
-    font-weight: 680;
+    font-weight: 600;
   }
   h3 {
     margin: 22px 0 10px;
@@ -190,9 +190,8 @@
     margin: 0 0 16px;
   }
   .group {
-    border-radius: 14px;
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .row {
     display: flex;
@@ -224,23 +223,22 @@
     align-items: flex-start;
     gap: 2px;
     padding: 10px 12px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     text-align: left;
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
-  }
-  .prov:hover {
     box-shadow: inset 0 0 0 1px var(--border-strong);
   }
+  .prov:hover {
+    background: var(--bg-hover);
+  }
   .prov.on {
-    background: var(--accent-softer);
+    background: none;
     box-shadow: inset 0 0 0 1.5px var(--accent);
   }
   .pname {
-    font-weight: 650;
+    font-weight: 600;
   }
   .pkind {
-    font-size: 11.5px;
+    font-size: var(--text-sm);
     color: var(--text-3);
   }
   .form {
@@ -258,15 +256,14 @@
     gap: 4px;
     margin-left: 8px;
     color: var(--green);
-    font-weight: 550;
+    font-weight: 500;
   }
   .models {
     margin-top: 8px;
     max-height: 220px;
     overflow-y: auto;
-    border-radius: 10px;
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
     padding: 4px;
   }
   .model {
@@ -276,7 +273,7 @@
     width: 100%;
     height: 32px;
     padding: 0 10px;
-    border-radius: 7px;
+    border-radius: var(--r);
     text-align: left;
   }
   .model:hover {
@@ -286,17 +283,17 @@
     background: var(--accent-soft);
   }
   .mname {
-    font-weight: 550;
+    font-weight: 500;
     max-width: 40%;
   }
   .mid {
     flex: 1;
     color: var(--text-3);
-    font-size: 11.5px;
+    font-size: var(--text-sm);
     font-family: var(--font-mono);
   }
   .mprice {
-    font-size: 11px;
+    font-size: var(--text-xs);
     color: var(--text-3);
     flex-shrink: 0;
   }
@@ -310,7 +307,7 @@
     align-items: center;
     gap: 6px;
     padding: 10px 12px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--red-soft);
     color: var(--red);
     margin: 14px 0 0;

@@ -60,7 +60,7 @@
     min-width: 340px;
     max-width: min(460px, 94vw);
     padding: 20px 20px 16px;
-    border-radius: 16px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     animation: pop-in var(--dur) var(--ease-out);
@@ -68,7 +68,7 @@
   h3 {
     margin: 0 0 14px;
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
   }
   .opts {
     display: flex;
@@ -81,7 +81,7 @@
     gap: 10px;
     min-height: 34px;
     padding: 6px 8px;
-    border-radius: 8px;
+    border-radius: var(--r);
     font-weight: 500;
     cursor: pointer;
   }

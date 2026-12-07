@@ -174,7 +174,7 @@
   .sw {
     width: 12px;
     height: 12px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     background: var(--c);
     margin: 5px 4px 0 2px;
     flex-shrink: 0;
@@ -183,7 +183,7 @@
     flex: 1;
     margin: 0;
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
     line-height: 1.35;
   }
   .line {
@@ -215,7 +215,7 @@
     justify-content: center;
     gap: 8px;
     height: 34px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     font-weight: 600;
     color: var(--accent-fg);
     background: var(--accent-solid);
@@ -228,18 +228,16 @@
     flex-direction: column;
     gap: 4px;
     padding: 8px 10px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--bg-sunken);
   }
   .label {
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 11.5px;
-    font-weight: 650;
+    font-size: var(--text-xs);
+    font-weight: 600;
     color: var(--text-3);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
     margin-bottom: 2px;
   }
   .person {
@@ -255,7 +253,7 @@
   .org {
     flex-shrink: 0;
     white-space: nowrap;
-    font-size: 10.5px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--text-3);
   }
@@ -275,7 +273,7 @@
     color: var(--text-3);
   }
   .more {
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     color: var(--text-3);
   }
   .rsvp {
@@ -296,7 +294,7 @@
     white-space: nowrap;
     height: 28px;
     padding: 0 12px;
-    border-radius: 8px;
+    border-radius: var(--r);
     font-weight: 600;
     font-size: var(--text-sm);
     box-shadow: inset 0 0 0 1px var(--border-strong);

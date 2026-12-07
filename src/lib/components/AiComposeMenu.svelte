@@ -210,7 +210,7 @@
     place-items: center;
     width: 28px;
     height: 28px;
-    border-radius: 8px;
+    border-radius: var(--r);
     background: var(--accent-solid);
     color: var(--accent-fg);
   }
@@ -229,12 +229,11 @@
     gap: 5px;
     min-height: 26px;
     padding: 3px 10px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 550;
+    border-radius: var(--r);
+    font-size: var(--text-sm);
+    font-weight: 500;
     color: var(--text-2);
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .chip-btn:hover {
     color: var(--text);
@@ -243,7 +242,7 @@
   .result {
     margin: 2px 6px 8px;
     padding: 10px 12px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--bg-sunken);
     max-height: 260px;
     overflow: auto;
@@ -284,7 +283,6 @@
   @keyframes pulse {
     50% {
       opacity: 0.3;
-      transform: scale(0.7);
     }
   }
 </style>

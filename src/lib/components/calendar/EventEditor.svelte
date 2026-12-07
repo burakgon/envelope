@@ -349,7 +349,7 @@
     width: min(640px, 94vw);
     max-height: 90vh;
     overflow-y: auto;
-    border-radius: 18px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     animation: pop-in var(--dur) var(--ease-out);
@@ -363,7 +363,7 @@
   .sw {
     width: 14px;
     height: 14px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     background: var(--c);
     flex-shrink: 0;
   }
@@ -372,7 +372,7 @@
     border: none;
     background: none;
     font-size: var(--text-xl);
-    font-weight: 650;
+    font-weight: 600;
     height: 36px;
   }
   .rows {
@@ -468,7 +468,7 @@
     gap: 6px;
     height: 30px;
     padding: 0 6px 0 11px;
-    border-radius: 8px;
+    border-radius: var(--r);
     font-weight: 500;
     color: var(--text);
     background: var(--bg-sunken);
@@ -479,7 +479,7 @@
     place-items: center;
     width: 18px;
     height: 18px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     color: var(--text-3);
   }
   .add {

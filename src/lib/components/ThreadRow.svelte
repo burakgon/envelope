@@ -156,15 +156,14 @@
 </div>
 
 <style>
+  /* Rows run the list's width; a hairline under the text column parts them. */
   .row {
     position: relative;
     display: flex;
     align-items: stretch;
     gap: 12px;
     height: var(--row-h);
-    padding: 0 14px 0 10px;
-    border-radius: 10px;
-    margin: 0 6px;
+    padding: 0 14px 0 16px;
     transition: background var(--dur-fast) var(--ease);
     contain: layout style;
   }
@@ -180,14 +179,15 @@
   .row.checked.selected {
     background: var(--bg-selected);
   }
+  /* The account a conversation belongs to, when several share the list. */
   .acct {
     position: absolute;
-    left: 2px;
+    left: 0;
     top: 14px;
     bottom: 14px;
     width: 3px;
-    border-radius: 3px;
-    opacity: 0.85;
+    border-radius: 0 2px 2px 0;
+    opacity: 0.8;
   }
   .lead {
     position: relative;
@@ -202,13 +202,12 @@
   }
   .dot {
     position: absolute;
-    left: -3px;
+    left: -7px;
     top: 26px;
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
     background: var(--accent);
-    box-shadow: 0 0 0 2px oklch(0.6 0.2 var(--accent-h) / 0.18);
   }
   .compact .dot {
     top: calc(50% - 3.5px);
@@ -226,18 +225,16 @@
     display: grid;
     place-items: center;
     border-radius: 50%;
-    transition: opacity var(--dur-fast), transform var(--dur) var(--spring);
+    transition: opacity var(--dur-fast);
   }
   .tick {
     opacity: 0;
-    transform: scale(0.6);
-    background: var(--accent);
+    background: var(--accent-solid);
     color: #fff;
   }
   .avatar-btn.on .tick,
   .avatar-btn:hover .tick {
     opacity: 1;
-    transform: scale(1);
   }
   .avatar-btn:hover:not(.on) .tick {
     background: var(--bg-elevated);
@@ -251,7 +248,7 @@
   .checkbox {
     width: 16px;
     height: 16px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     margin-top: 3px;
     display: grid;
     place-items: center;
@@ -262,7 +259,7 @@
     margin-top: 0;
   }
   .checkbox.on {
-    background: var(--accent);
+    background: var(--accent-solid);
     box-shadow: none;
   }
   .body {
@@ -272,6 +269,9 @@
     flex-direction: column;
     justify-content: center;
     gap: 1px;
+    margin-right: -14px;
+    padding-right: 14px;
+    box-shadow: inset 0 -1px 0 var(--border);
   }
   .line {
     display: flex;
@@ -286,19 +286,17 @@
     min-width: 0;
   }
   .unread .from {
-    font-weight: 650;
+    font-weight: 600;
   }
   .n {
-    font-size: 11px;
-    font-weight: 600;
+    flex-shrink: 0;
+    font-size: var(--text-sm);
     color: var(--text-3);
-    padding: 0 5px;
-    border-radius: 6px;
-    background: var(--bg-active);
+    font-variant-numeric: tabular-nums;
   }
   .draft {
     flex-shrink: 0;
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--red);
     white-space: nowrap;
@@ -330,12 +328,12 @@
     flex-shrink: 0;
   }
   .unread .meta time {
-    color: var(--accent-text);
-    font-weight: 600;
+    color: var(--text-2);
+    font-weight: 500;
   }
   .subject {
     color: var(--text);
-    font-weight: 450;
+    font-weight: 400;
     min-width: 0;
   }
   .unread .subject {
@@ -355,29 +353,29 @@
   }
   /* Marked important by its sender, as Outlook shows it. */
   .important {
-    font-size: 13px;
-    font-weight: 800;
+    font-size: var(--text-base);
+    font-weight: 600;
     line-height: 1;
     color: var(--red);
   }
-  .place {
-    flex-shrink: 0;
-    font-size: 10.5px;
-    font-weight: 600;
-    padding: 1px 7px;
-    border-radius: 999px;
-    color: var(--text-2);
-    background: var(--bg-active);
-  }
+  /* Where the conversation is, and its labels: small text, a label led by its color. */
+  .place,
   .label {
     flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     margin: 0;
-    font-size: 10.5px;
-    font-weight: 600;
-    padding: 1px 7px;
-    border-radius: 999px;
-    color: color-mix(in oklab, var(--c) 55%, var(--text));
-    background: color-mix(in oklab, var(--c) 14%, transparent);
+    font-size: var(--text-sm);
+    color: var(--text-3);
+    white-space: nowrap;
+  }
+  .label::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--c);
   }
   .star {
     color: var(--star);
@@ -390,25 +388,22 @@
     translate: 0 -50%;
     display: flex;
     gap: 1px;
-    padding: 3px;
-    border-radius: 10px;
+    padding: 2px;
+    border-radius: var(--r);
     background: var(--bg-elevated);
-    box-shadow: var(--shadow-md);
+    box-shadow: var(--shadow-sm);
     opacity: 0;
     pointer-events: none;
-    transform: translateX(6px);
-    transition: opacity var(--dur-fast), transform var(--dur) var(--ease-out);
+    transition: opacity var(--dur-fast);
   }
   /* With the pointer over the row, or the keyboard on one of its buttons. */
   .row:hover .actions,
   .actions:focus-within {
     opacity: 1;
     pointer-events: auto;
-    transform: none;
   }
   .avatar-btn:focus-visible .tick {
     opacity: 1;
-    transform: scale(1);
   }
   .avatar-btn:focus-visible .av {
     opacity: 0;

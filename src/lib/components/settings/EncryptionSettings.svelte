@@ -623,30 +623,36 @@
 {/if}
 
 <style>
+  /* OpenPGP or S/MIME, drawn like the other segmented controls in Settings. */
   .standards {
     display: inline-flex;
     gap: 2px;
-    padding: 3px;
+    padding: 2px;
     margin: 4px 0 6px;
-    border-radius: 10px;
-    background: var(--bg-active);
+    border-radius: var(--r);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .standards button {
-    padding: 5px 14px;
-    border-radius: 7px;
+    height: 26px;
+    padding: 0 12px;
+    border-radius: var(--r-sm);
     font-size: var(--text-sm);
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-2);
+    transition: background var(--dur-fast), color var(--dur-fast);
+  }
+  .standards button:hover {
+    color: var(--text);
+    background: var(--bg-hover);
   }
   .standards button.on {
     color: var(--text);
-    background: var(--bg-elevated);
-    box-shadow: var(--shadow-sm);
+    background: var(--bg-active);
   }
   h2 {
     margin: 0 0 8px;
     font-size: var(--text-xl);
-    font-weight: 680;
+    font-weight: 600;
   }
   h3 {
     margin: 22px 0 10px;
@@ -672,9 +678,8 @@
     margin: 0 0 16px;
   }
   .group {
-    border-radius: 14px;
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .row {
     display: flex;
@@ -692,7 +697,7 @@
     gap: 2px;
   }
   .txt b {
-    font-weight: 600;
+    font-weight: 500;
   }
   .txt span {
     color: var(--text-3);
@@ -708,9 +713,8 @@
     display: grid;
     gap: 8px;
     padding: 12px 14px;
-    border-radius: 14px;
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .card {
     margin-bottom: 8px;
@@ -730,7 +734,7 @@
     flex-direction: column;
   }
   .who b {
-    font-weight: 650;
+    font-weight: 500;
   }
   .who span {
     color: var(--text-3);
@@ -742,33 +746,35 @@
     gap: 4px;
     flex-shrink: 0;
     height: 20px;
-    padding: 0 8px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 600;
+    padding: 0 6px;
+    border-radius: var(--r-xs);
+    font-size: var(--text-xs);
+    font-weight: 500;
     color: var(--text-2);
     background: var(--bg-active);
   }
+  /* Verified, expiring: said in color with their mark, without a tinted box. */
   .badge.good {
+    padding: 0;
     color: var(--green);
-    background: var(--green-soft);
+    background: none;
   }
   .badge.warn {
+    padding: 0;
     color: var(--amber-text);
-    background: var(--amber-soft);
+    background: none;
   }
   .badge.muted {
     color: var(--text-3);
   }
   .fp {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
     color: var(--text-2);
     word-break: break-word;
   }
   .fp.big {
-    font-size: 14px;
-    letter-spacing: 0.02em;
+    font-size: var(--text-md);
     color: var(--text);
   }
   .meta {
@@ -808,7 +814,7 @@
   }
   .mono {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
     height: auto;
     padding: 8px 10px;
     resize: vertical;
@@ -831,7 +837,7 @@
     gap: 8px;
     height: 32px;
     padding: 0 10px;
-    border-radius: 9px;
+    border-radius: var(--r-lg);
     background: var(--bg-input);
     box-shadow: inset 0 0 0 1px var(--border-strong);
     color: var(--text-3);

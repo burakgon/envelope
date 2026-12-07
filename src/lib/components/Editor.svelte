@@ -319,7 +319,7 @@
     gap: 1px;
     padding: 4px;
     margin-bottom: 6px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--bg-sunken);
   }
   .sep {
@@ -337,7 +337,7 @@
     right: 7px;
     bottom: 3px;
     height: 3px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     box-shadow: inset 0 0 0 1px var(--border);
   }
   .picker {
@@ -355,10 +355,10 @@
     border-radius: 50%;
     background: var(--c);
     box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12);
-    transition: transform var(--dur-fast) var(--ease);
+    transition: box-shadow var(--dur-fast) var(--ease);
   }
   .swatch:hover {
-    transform: scale(1.12);
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12), 0 0 0 2px var(--bg-elevated), 0 0 0 3px var(--border-strong);
   }
   .swatch.on {
     box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--accent);
@@ -423,12 +423,12 @@
     font-family: var(--font-mono);
     font-size: 12.5px;
     padding: 1px 5px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     background: var(--bg-active);
   }
   .editor :global(.prose img) {
     max-width: 100%;
-    border-radius: 8px;
+    border-radius: var(--r);
   }
   .editor :global(.prose img.ProseMirror-selectednode) {
     outline: 2px solid var(--accent);

@@ -118,7 +118,7 @@
     height: 38px;
     display: grid;
     place-items: center;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     color: rgb(255 255 255 / 0.85);
   }
   .tool:hover {
@@ -140,7 +140,7 @@
     max-width: 100%;
     max-height: calc(100vh - 100px);
     object-fit: contain;
-    border-radius: 6px;
+    border-radius: var(--r);
     box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
     cursor: zoom-in;
     animation: pop-in var(--dur) var(--ease-out);

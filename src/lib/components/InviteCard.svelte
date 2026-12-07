@@ -179,9 +179,9 @@
 <style>
   .invite {
     margin-top: 14px;
-    border-radius: 14px;
-    background: var(--accent-softer);
-    box-shadow: inset 0 0 0 1px var(--accent-soft);
+    border-radius: var(--r-lg);
+    background: var(--bg-sunken);
+    box-shadow: inset 0 0 0 1px var(--border);
     overflow: hidden;
   }
   .invite.cancelled {
@@ -200,32 +200,30 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 6px 0 7px;
-    border-radius: 12px;
+    padding: 5px 0 6px;
+    border-radius: var(--r);
     background: var(--bg-elevated);
-    box-shadow: var(--shadow-sm);
-    transition: transform var(--dur-fast) var(--ease);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+    transition: background var(--dur-fast);
   }
   .date:hover {
-    transform: translateY(-1px);
+    background: var(--bg-hover);
   }
   .date .m {
-    font-size: 10.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--accent-text);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--red);
   }
   .cancelled .date .m {
     color: var(--red);
   }
   .date .d {
     font-size: 22px;
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1.1;
   }
   .date .w {
-    font-size: 10.5px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--text-3);
   }
@@ -237,11 +235,9 @@
     gap: 3px;
   }
   .kind {
-    font-size: 11px;
-    font-weight: 650;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--accent-text);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    color: var(--text-2);
   }
   .from {
     margin-left: 4px;
@@ -255,7 +251,7 @@
   }
   .title {
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
     line-height: 1.3;
   }
   .cancelled .title {
@@ -295,8 +291,7 @@
     align-items: center;
     gap: 6px;
     padding: 10px 16px;
-    border-top: 1px solid var(--accent-soft);
-    background: color-mix(in oklab, var(--bg-elevated) 55%, transparent);
+    border-top: 1px solid var(--border);
   }
   .cancelled .actions {
     border-top-color: color-mix(in oklab, var(--red) 18%, transparent);
@@ -310,10 +305,10 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 30px;
-    padding: 0 14px;
-    border-radius: 9px;
-    font-weight: 600;
+    height: 28px;
+    padding: 0 12px;
+    border-radius: var(--r);
+    font-weight: 500;
     font-size: var(--text-sm);
     background: var(--bg-elevated);
     box-shadow: inset 0 0 0 1px var(--border-strong);
@@ -361,14 +356,15 @@
   .icon {
     width: 36px;
     height: 36px;
-    border-radius: 10px;
+    border-radius: var(--r);
     display: grid;
     place-items: center;
-    color: var(--accent-fg);
-    background: var(--accent-solid);
+    color: var(--text-2);
+    background: var(--bg-elevated);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .cancelled .icon {
-    background: var(--red);
+    color: var(--red);
   }
   .simple .title {
     font-size: var(--text-md);

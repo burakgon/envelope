@@ -28,13 +28,13 @@
     flex-shrink: 0;
     border-radius: 50%;
     font-weight: 600;
-    letter-spacing: 0.01em;
-    color: oklch(0.42 0.12 var(--h));
-    background: linear-gradient(145deg, oklch(0.93 0.06 var(--h)), oklch(0.87 0.09 var(--h)));
+    color: oklch(0.42 0.05 var(--h));
+    background: oklch(0.92 0.025 var(--h));
     user-select: none;
   }
+  /* A hue for each person, kept quiet: told apart, not decorated. */
   :global([data-theme='dark']) .avatar {
-    color: oklch(0.9 0.08 var(--h));
-    background: linear-gradient(145deg, oklch(0.42 0.1 var(--h)), oklch(0.34 0.09 var(--h)));
+    color: oklch(0.86 0.04 var(--h));
+    background: oklch(0.33 0.025 var(--h));
   }
 </style>

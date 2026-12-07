@@ -230,7 +230,7 @@ impl Engine {
         // Subscriptions are read-only: events need a calendar of their own.
         if self.db.read(cdb::writable_calendar_count)? == 0 {
             self.db
-                .write(|tx| cdb::create_local_calendar(tx, "Personal", "#6d5efc"))?;
+                .write(|tx| cdb::create_local_calendar(tx, "Personal", "#3e72d8"))?;
         }
         Ok(())
     }

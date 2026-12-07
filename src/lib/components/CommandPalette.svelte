@@ -465,7 +465,7 @@
   .dot {
     width: 10px;
     height: 10px;
-    border-radius: 3px;
+    border-radius: var(--r-xs);
   }
   .ring {
     width: 13px;
@@ -478,7 +478,7 @@
   }
   .open-contact {
     padding: 2px 8px;
-    border-radius: 6px;
+    border-radius: var(--r);
   }
   .open-contact:hover {
     background: var(--bg-active);
@@ -499,7 +499,7 @@
     max-height: 66vh;
     display: flex;
     flex-direction: column;
-    border-radius: 16px;
+    border-radius: var(--r-lg);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     overflow: hidden;
@@ -509,9 +509,9 @@
   .search {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 0 16px;
-    height: 56px;
+    gap: 10px;
+    padding: 0 14px;
+    height: 50px;
     border-bottom: 1px solid var(--border);
     color: var(--text-3);
   }
@@ -524,24 +524,22 @@
   }
   .list {
     overflow-y: auto;
-    padding: 6px;
+    padding: 4px;
   }
   .group {
     padding: 10px 10px 4px;
-    font-size: 11px;
-    font-weight: 650;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
+    font-size: var(--text-sm);
+    font-weight: 600;
     color: var(--text-3);
   }
   .row {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     width: 100%;
-    height: 40px;
+    height: 34px;
     padding: 0 10px;
-    border-radius: 9px;
+    border-radius: var(--r-sm);
     text-align: left;
   }
   .row.hi {
@@ -550,27 +548,25 @@
   .ico {
     display: grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
-    background: var(--bg-active);
-    color: var(--text-2);
+    width: 22px;
+    height: 22px;
+    color: var(--text-3);
     flex-shrink: 0;
   }
   .row.hi .ico {
-    color: var(--accent-text);
-    background: var(--accent-soft);
+    color: var(--text);
   }
-  .ico.ai {
-    color: var(--accent-text);
-  }
+  /* The global .label is a field's caption (small, grey, with a margin below); a command reads like a menu item. */
   .label {
     flex: 1;
     min-width: 0;
-    font-weight: 500;
+    margin: 0;
+    font-size: var(--text-base);
+    font-weight: 400;
+    color: var(--text);
   }
   .label b {
-    font-weight: 650;
+    font-weight: 600;
   }
   .hint {
     font-size: var(--text-sm);

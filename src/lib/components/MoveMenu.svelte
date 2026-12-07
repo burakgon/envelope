@@ -117,12 +117,12 @@
   .sw {
     width: 9px;
     height: 9px;
-    border-radius: 3px;
+    border-radius: var(--r-xs);
     margin: 0 3px;
   }
   .create {
     color: var(--accent-text);
-    font-weight: 550;
+    font-weight: 500;
   }
   .empty {
     display: flex;

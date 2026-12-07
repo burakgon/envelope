@@ -177,7 +177,7 @@ impl Fixture {
     fn local_calendar(&self) -> i64 {
         self.engine
             .db
-            .write(|tx| cdb::create_local_calendar(tx, "Personal", "#6d5efc"))
+            .write(|tx| cdb::create_local_calendar(tx, "Personal", "#3e72d8"))
             .unwrap()
     }
 
@@ -194,7 +194,7 @@ impl Fixture {
                     &[CalendarUpsert {
                         remote_id: collection.into(),
                         name: "Work".into(),
-                        color: "#6d5efc".into(),
+                        color: "#3e72d8".into(),
                         read_only: false,
                         is_default: true,
                         timezone: None,

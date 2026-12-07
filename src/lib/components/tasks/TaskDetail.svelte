@@ -433,9 +433,9 @@
     min-width: 0;
     height: 28px;
     padding: 0 8px;
-    border-radius: 8px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
-    font-weight: 550;
+    font-weight: 500;
     color: var(--text-2);
   }
   button.crumb:hover {
@@ -448,7 +448,7 @@
   .dot {
     width: 8px;
     height: 8px;
-    border-radius: 3px;
+    border-radius: var(--r-xs);
     flex-shrink: 0;
   }
   .grow {
@@ -478,8 +478,8 @@
     overflow: hidden;
     padding: 2px 0;
     font-size: var(--text-xl);
-    font-weight: 650;
-    letter-spacing: -0.015em;
+    font-weight: 600;
+    letter-spacing: -0.01em;
     line-height: 1.3;
     color: var(--text);
   }
@@ -497,7 +497,7 @@
     border-radius: var(--r);
     color: var(--text-3);
     flex-shrink: 0;
-    transition: color var(--dur-fast), background var(--dur-fast), transform var(--dur) var(--spring);
+    transition: color var(--dur-fast), background var(--dur-fast), transform var(--dur) var(--ease-out);
   }
   .star:hover {
     color: var(--text);
@@ -506,16 +506,13 @@
   .star.on {
     color: var(--star);
   }
-  .star:active {
-    transform: scale(0.85);
-  }
   .status {
     display: flex;
     align-items: flex-start;
     gap: 8px;
     margin: 0 0 10px 34px;
     padding: 8px 10px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     font-size: var(--text-sm);
     line-height: 1.45;
     color: var(--text-2);
@@ -582,7 +579,7 @@
     padding: 0 9px;
     border-radius: var(--r);
     font-size: var(--text-sm);
-    font-weight: 550;
+    font-weight: 500;
     color: var(--text-2);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border);
@@ -601,14 +598,14 @@
     gap: 5px;
     height: 30px;
     padding: 0 8px;
-    border-radius: 7px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
-    font-weight: 600;
+    font-weight: 500;
     color: var(--accent-text);
     white-space: nowrap;
   }
   .link:hover {
-    background: var(--accent-softer);
+    background: var(--bg-hover);
   }
   .link.quiet {
     color: var(--text-3);
@@ -647,10 +644,8 @@
     align-items: baseline;
     gap: 8px;
     padding: 0 0 6px;
-    font-size: 11.5px;
-    font-weight: 650;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+    font-size: var(--text-sm);
+    font-weight: 600;
     color: var(--text-3);
   }
   .sec-count {
@@ -663,7 +658,7 @@
     gap: 10px;
     min-height: 34px;
     padding: 0 4px 0 2px;
-    border-radius: 8px;
+    border-radius: var(--r);
   }
   .sub:hover {
     background: var(--bg-hover);
@@ -711,7 +706,7 @@
     width: 100%;
     margin-top: 18px;
     padding: 10px 12px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     text-align: left;
     color: var(--text-3);
     background: var(--bg-elevated);
@@ -727,10 +722,10 @@
     place-items: center;
     width: 34px;
     height: 34px;
-    border-radius: 10px;
+    border-radius: var(--r);
     flex-shrink: 0;
-    color: var(--accent-text);
-    background: var(--accent-soft);
+    color: var(--text-2);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .src-txt {
     flex: 1;
@@ -740,10 +735,8 @@
     line-height: 1.35;
   }
   .src-txt small {
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
   }
   .src-txt b {
     font-weight: 600;

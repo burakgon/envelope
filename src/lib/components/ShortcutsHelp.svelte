@@ -177,7 +177,7 @@
     width: min(980px, 94vw);
     max-height: 86vh;
     overflow: auto;
-    border-radius: 18px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     padding: 22px 26px 26px;
@@ -192,7 +192,7 @@
   h2 {
     margin: 0;
     font-size: var(--text-xl);
-    font-weight: 680;
+    font-weight: 600;
   }
   .grid {
     display: grid;
@@ -201,10 +201,8 @@
   }
   h3 {
     margin: 0 0 8px;
-    font-size: 11px;
-    font-weight: 650;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: var(--text-xs);
+    font-weight: 600;
     color: var(--text-3);
   }
   /* A longer translation wraps onto a second line instead of running into the keys. */
@@ -226,6 +224,6 @@
   }
   .or {
     color: var(--text-3);
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 </style>

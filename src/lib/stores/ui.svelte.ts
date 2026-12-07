@@ -128,7 +128,7 @@ export interface Settings {
 export const defaultSettings: Settings = {
   language: 'system',
   theme: 'system',
-  accentHue: 280,
+  accentHue: 250,
   density: 'comfortable',
   zoom: 1,
   splitInbox: true,

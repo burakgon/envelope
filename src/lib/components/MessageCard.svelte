@@ -392,19 +392,16 @@
     align-items: center;
     gap: 12px;
     width: 100%;
-    height: 50px;
-    padding: 0 16px;
-    border-radius: 12px;
+    height: 46px;
+    padding: 0 6px;
     text-align: left;
-    background: var(--bg-elevated);
-    box-shadow: 0 0 0 1px var(--border);
     transition: background var(--dur-fast);
   }
   .collapsed:hover {
     background: var(--bg-hover);
   }
   .c-name {
-    font-weight: 550;
+    font-weight: 500;
     flex-shrink: 0;
     max-width: 180px;
     overflow: hidden;
@@ -412,7 +409,7 @@
     white-space: nowrap;
   }
   .c-name.unread {
-    font-weight: 700;
+    font-weight: 600;
   }
   .c-snippet {
     flex: 1;
@@ -425,10 +422,7 @@
     flex-shrink: 0;
   }
   .card {
-    border-radius: 14px;
-    background: var(--bg-elevated);
-    box-shadow: 0 0 0 1px var(--border), var(--shadow-xs);
-    padding: 16px 18px 18px;
+    padding: 18px 6px 22px;
     animation: fade-in var(--dur) var(--ease);
   }
   header {
@@ -450,22 +444,18 @@
     min-width: 0;
   }
   .name {
-    font-weight: 650;
+    font-weight: 600;
     font-size: var(--text-md);
   }
   .importance {
     flex-shrink: 0;
     align-self: center;
-    padding: 1px 7px;
-    border-radius: 999px;
-    font-size: 10.5px;
-    font-weight: 650;
+    font-size: var(--text-sm);
+    font-weight: 500;
     color: var(--red);
-    background: var(--red-soft);
   }
   .importance.low {
     color: var(--text-3);
-    background: var(--bg-active);
   }
   .vip {
     flex-shrink: 0;
@@ -492,7 +482,7 @@
   .recips {
     margin-top: 8px;
     padding: 10px 12px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--bg-sunken);
     font-size: var(--text-sm);
     color: var(--text-2);
@@ -519,13 +509,13 @@
     white-space: nowrap;
   }
   .unsub {
-    font-size: 11.5px;
+    font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-2);
     height: 24px;
     padding: 0 9px;
     margin-right: 6px;
-    border-radius: 7px;
+    border-radius: var(--r);
     box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .unsub:hover {
@@ -542,7 +532,7 @@
     gap: 8px;
     margin: 14px 0 0;
     padding: 8px 12px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--bg-sunken);
     color: var(--text-2);
     font-size: var(--text-sm);
@@ -591,26 +581,19 @@
     height: 24px;
     padding: 0 8px;
     margin-left: -8px;
-    border-radius: 7px;
+    border-radius: var(--r);
   }
   .save-all:hover {
-    background: var(--accent-softer);
+    background: var(--bg-hover);
   }
   .save-all:disabled {
     opacity: 0.55;
   }
   .draft-chip {
     flex-shrink: 0;
-    font-size: 11px;
-    font-weight: 650;
-    letter-spacing: 0.01em;
+    font-size: var(--text-sm);
+    font-weight: 500;
     color: var(--red);
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: var(--red-soft);
-  }
-  .card.draft {
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--red) 28%, var(--border)), var(--shadow-xs);
   }
   .edit {
     margin-right: 2px;
@@ -620,9 +603,9 @@
     align-items: center;
     gap: 6px;
     margin: 12px 0 0 48px;
-    font-size: 11.5px;
+    font-size: var(--text-sm);
     color: var(--green);
-    font-weight: 550;
+    font-weight: 500;
   }
   .source-backdrop {
     position: fixed;
@@ -638,7 +621,7 @@
     height: min(700px, 85vh);
     display: flex;
     flex-direction: column;
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     overflow: hidden;
@@ -657,7 +640,7 @@
     padding: 14px;
     overflow: auto;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
     white-space: pre-wrap;
   }
   @container (max-width: 640px) {

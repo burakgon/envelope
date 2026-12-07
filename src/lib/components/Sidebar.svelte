@@ -233,25 +233,6 @@
     }
   }
 
-  // Mail and Calendar keep their names while they fit beside the icon-only tabs; else every tab is an icon.
-  let modes: HTMLDivElement | undefined = $state();
-  let iconModes = $state(false);
-  $effect(() => {
-    const el = modes;
-    if (!el) return;
-    const fit = () => {
-      const s = getComputedStyle(el);
-      const room = el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
-      const labels = [...el.querySelectorAll<HTMLElement>('.mode-label')].reduce((n, l) => n + l.scrollWidth, 0);
-      // Beside the labels: two icons with their gaps and a little air, two 32px tabs, three 2px gaps.
-      iconModes = labels + 2 * (15 + 6 + 4) + 2 * 32 + 3 * 2 > room;
-    };
-    const ro = new ResizeObserver(fit);
-    ro.observe(el);
-    el.querySelectorAll('.mode-label').forEach((l) => ro.observe(l));
-    return () => ro.disconnect();
-  });
-
   function accountAlert(a: Account) {
     ui.open('settings', 'accounts');
     if (a.sync.state === 'authError') toasts.show(t('sidebar.signInAgain', { email: a.email }));
@@ -385,31 +366,27 @@
 
   <div class="top">
     {#if ui.view === 'tasks'}
-      <button class="compose" title={t('tasks.sidebar.newTask')} onclick={() => tasks.newTask()}>
+      <button class="compose" title="{t('tasks.sidebar.newTask')} (C)" onclick={() => tasks.newTask()}>
         <Plus size={16} strokeWidth={2.4} />
         <span>{t('tasks.sidebar.newTask')}</span>
-        <span class="kbd-hint">C</span>
       </button>
     {:else if ui.view === 'contacts'}
-      <button class="compose" title={t('sidebar.newContact')} onclick={() => people.newContact()}>
+      <button class="compose" title="{t('sidebar.newContact')} (C)" onclick={() => people.newContact()}>
         <UserPlus size={16} strokeWidth={2.2} />
         <span>{t('sidebar.newContact')}</span>
-        <span class="kbd-hint">C</span>
       </button>
     {:else if ui.view === 'calendar'}
-      <button class="compose" title={t('sidebar.newEvent')} onclick={() => cal.newEvent()}>
+      <button class="compose" title="{t('sidebar.newEvent')} (C)" onclick={() => cal.newEvent()}>
         <Plus size={16} strokeWidth={2.4} />
         <span>{t('sidebar.newEvent')}</span>
-        <span class="kbd-hint">C</span>
       </button>
     {:else}
-      <button class="compose" title={t('sidebar.newMessage')} onclick={() => compose.new()}>
+      <button class="compose" title="{t('sidebar.newMessage')} (C)" onclick={() => compose.new()}>
         <Compose size={16} strokeWidth={2.2} />
         <span>{t('sidebar.newMessage')}</span>
-        <span class="kbd-hint">C</span>
       </button>
     {/if}
-    <div class="modes" class:icons={iconModes} role="tablist" bind:this={modes}>
+    <div class="modes" role="tablist">
       <button role="tab" aria-selected={ui.view === 'mail'} class:on={ui.view === 'mail'} title={t('sidebar.modeMail')} aria-label={t('sidebar.modeMail')} onclick={(e) => { ui.view = 'mail'; e.currentTarget.blur(); }}>
         <Mail size={15} /><span class="mode-label" aria-hidden="true">{t('sidebar.modeMail')}</span>
       </button>
@@ -660,9 +637,8 @@
   <UpdateBanner />
   {#if api.isDemo}<DemoBanner />{/if}
   <footer>
-    <button class="item" onclick={() => ui.open('settings')}>
+    <button class="item" title="{t('sidebar.settings')} (Ctrl+,)" onclick={() => ui.open('settings')}>
       <Settings size={16} /><span class="name">{t('sidebar.settings')}</span>
-      <span class="kbd">,</span>
     </button>
   </footer>
 
@@ -713,13 +689,12 @@
   .rail-compose {
     display: grid;
     place-items: center;
-    width: 38px;
-    height: 38px;
+    width: 36px;
+    height: 34px;
     flex-shrink: 0;
-    border-radius: 11px;
+    border-radius: var(--r);
     background: var(--accent-solid);
     color: var(--accent-fg);
-    box-shadow: 0 1px 2px oklch(0.35 0.2 var(--accent-h) / 0.35), 0 4px 14px oklch(0.55 0.22 var(--accent-h) / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.18);
     transition: background var(--dur-fast);
   }
   .rail-compose:hover {
@@ -740,9 +715,9 @@
     display: grid;
     place-items: center;
     flex-shrink: 0;
-    width: 38px;
+    width: 36px;
     height: 32px;
-    border-radius: 9px;
+    border-radius: var(--r);
     color: var(--text-2);
     transition: background var(--dur-fast), color var(--dur-fast);
   }
@@ -774,9 +749,9 @@
     min-width: 16px;
     height: 16px;
     padding: 0 4px;
-    border-radius: 8px;
+    border-radius: var(--r);
     font-size: 10px;
-    font-weight: 700;
+    font-weight: 600;
     line-height: 16px;
     text-align: center;
     background: var(--accent-solid);
@@ -838,37 +813,32 @@
     gap: 9px;
   }
   .wordmark {
-    font-size: 15px;
-    font-weight: 650;
-    letter-spacing: -0.01em;
+    font-size: var(--text-md);
+    font-weight: 600;
   }
   .top {
-    padding: 2px 12px 10px;
+    padding: 2px 10px 10px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
   }
   .compose {
     display: flex;
     align-items: center;
-    gap: 9px;
-    height: 38px;
-    padding: 0 12px 0 14px;
-    border-radius: 11px;
+    gap: 8px;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: var(--r);
     background: var(--accent-solid);
     color: var(--accent-fg);
-    font-weight: 600;
+    font-weight: 500;
     font-size: var(--text-md);
-    box-shadow: 0 1px 2px oklch(0.35 0.2 var(--accent-h) / 0.35), 0 4px 14px oklch(0.55 0.22 var(--accent-h) / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.18);
-    transition: transform var(--dur-fast) var(--ease), background var(--dur-fast);
+    transition: background var(--dur-fast);
   }
   .compose:hover {
     background: var(--accent-solid-hover);
   }
-  .compose:active {
-    transform: scale(0.98);
-  }
-  .compose span:first-of-type {
+  .compose span {
     flex: 1;
     min-width: 0;
     text-align: left;
@@ -879,58 +849,37 @@
   .compose :global(svg) {
     flex-shrink: 0;
   }
-  .kbd-hint {
-    flex-shrink: 0;
-    font-size: 11px;
-    font-weight: 600;
-    padding: 1px 6px;
-    border-radius: 5px;
-    background: rgb(255 255 255 / 0.18);
-  }
+  /* Mail, Calendar, Contacts and Tasks: four icons alike, named in their tooltips. */
   .modes {
-    position: relative;
     display: grid;
-    /* Equal halves when the labels fit; a longer label ("Calendrier", "カレンダー") takes what it needs. */
-    grid-template-columns: minmax(min-content, 1fr) minmax(min-content, 1fr) 32px 32px;
-    padding: 3px;
-    gap: 2px;
-    border-radius: 10px;
-    background: var(--bg-active);
-  }
-  .modes.icons {
     grid-template-columns: repeat(4, 1fr);
-  }
-  /* Still measured while out of sight, to bring the names back when there is room. */
-  .modes.icons .mode-label {
-    position: absolute;
-    visibility: hidden;
-    pointer-events: none;
+    gap: 2px;
   }
   .modes button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
+    display: grid;
+    place-items: center;
     min-width: 0;
-    height: 28px;
-    border-radius: 8px;
-    font-weight: 500;
-    color: var(--text-2);
-    transition: background var(--dur), color var(--dur), box-shadow var(--dur);
+    height: 30px;
+    border-radius: var(--r);
+    color: var(--text-3);
+    transition: background var(--dur-fast), color var(--dur-fast);
   }
-  .modes button :global(svg) {
-    flex-shrink: 0;
-  }
-  .mode-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .modes button:hover {
+    background: var(--bg-hover);
+    color: var(--text);
   }
   .modes button.on {
-    background: var(--bg-elevated);
+    background: var(--bg-active);
     color: var(--text);
-    box-shadow: var(--shadow-sm);
+  }
+  /* Read by screen readers and searched by the tests; not shown. */
+  .mode-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
   .scroll {
     flex: 1;
@@ -948,11 +897,11 @@
     align-items: center;
     gap: 10px;
     width: 100%;
-    height: 31px;
+    height: 30px;
     padding: 0 10px;
-    border-radius: 8px;
+    border-radius: var(--r);
     color: var(--text-2);
-    font-weight: 500;
+    font-weight: 400;
     text-align: left;
     transition: background var(--dur-fast), color var(--dur-fast);
   }
@@ -962,10 +911,14 @@
   }
   .item.active {
     background: var(--bg-selected);
+    color: var(--text);
+    font-weight: 500;
+  }
+  .item.active > :global(svg) {
     color: var(--accent-text);
   }
   .item.active .count {
-    color: var(--accent-text);
+    color: var(--text);
   }
   .item.alert,
   .item.alert .count {
@@ -977,7 +930,7 @@
     box-shadow: inset 0 0 0 1.5px var(--accent);
   }
   .account-head.drop {
-    border-radius: 8px;
+    border-radius: var(--r);
   }
   .item.dragging {
     opacity: 0.5;
@@ -1001,13 +954,13 @@
   }
   .count.unread {
     color: var(--text);
-    font-weight: 650;
+    font-weight: 600;
   }
   .label-dot {
     width: 9px;
     height: 9px;
     margin: 0 3.5px;
-    border-radius: 3px;
+    border-radius: var(--r-xs);
     flex-shrink: 0;
   }
   .account {
@@ -1027,8 +980,6 @@
     font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-3);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
   .account-title {
     flex: 1;
@@ -1038,23 +989,18 @@
     gap: 8px;
     height: 28px;
     padding: 0 10px;
-    border-radius: 8px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-3);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
   .account-title:hover {
     color: var(--text-2);
   }
+  /* The global .label is a field's caption, with a margin below that would lift the name off its dot. */
   .account-title .label {
     max-width: 100%;
-  }
-  .account-title .label.email {
-    text-transform: none;
-    letter-spacing: 0;
-    font-size: var(--text-sm);
+    margin: 0;
   }
   .dot {
     width: 8px;
@@ -1085,7 +1031,7 @@
     place-items: center;
     width: 22px;
     height: 22px;
-    border-radius: 6px;
+    border-radius: var(--r);
     color: var(--text-3);
     opacity: 0;
     transition: opacity var(--dur-fast), background var(--dur-fast);
@@ -1113,7 +1059,7 @@
     place-items: center;
     width: 22px;
     height: 22px;
-    border-radius: 6px;
+    border-radius: var(--r);
     color: var(--text-3);
     opacity: 0;
     transition: opacity var(--dur-fast), background var(--dur-fast);
@@ -1149,13 +1095,6 @@
   footer {
     padding: 8px;
     border-top: 1px solid var(--border);
-  }
-  footer .kbd {
-    font-size: 11px;
-    padding: 0 6px;
-    border-radius: 5px;
-    color: var(--text-3);
-    background: var(--bg-active);
   }
   .resizer {
     position: absolute;
