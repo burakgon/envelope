@@ -45,7 +45,9 @@ build() {
 check() {
   cd envelope
   export RUSTUP_TOOLCHAIN=stable
-  cargo test --frozen --release --workspace --exclude envelope
+  # The test profile rather than release, where linking each test program with
+  # cross-crate optimization takes longer than building the libraries again.
+  cargo test --frozen --workspace --exclude envelope
 }
 
 package() {

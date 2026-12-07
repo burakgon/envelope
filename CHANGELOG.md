@@ -17,6 +17,7 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - Accounts, calendars, task lists and subscribed calendars take a calmer set of colors, blue first. Those that still have a color Envelope chose by itself move to the calmer color of the same hue, once, when this version first starts: the violet of earlier versions becomes blue, and sky blue becomes teal so that two accounts stay easy to tell apart. Colors you picked yourself, and colors from a calendar or task server, stay as they are.
 - Adding an account lists the providers by name instead of as tiles with home-made letter logos. The page in the browser after signing in with Google or Microsoft follows the browser's light or dark theme.
 - The logo in the app is drawn in one ink, the color of the text around it, and the app icon is a flat blue tile with a white envelope instead of a violet gradient with a sparkle.
+- Each part of the app and of the libraries it uses is compiled as one piece, which lets the compiler share and leave out more code: the program is a fifth smaller in the deb, rpm and AppImage (59 MiB instead of 74 MiB) and an eighth smaller in the Arch package (50 MiB instead of 57 MiB).
 - Envelope is built and tested with Bun instead of Node.js and npm: building from source needs Bun 1.4 or newer (`bun` on Arch) and no Node.js, and installing the interface's packages takes under a second.
 
 ### Removed
