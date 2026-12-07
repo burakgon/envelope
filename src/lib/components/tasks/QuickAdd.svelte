@@ -269,7 +269,7 @@
     font-variant-numeric: tabular-nums;
   }
   .important {
-    color: color-mix(in oklab, var(--star) 70%, var(--text));
+    color: var(--amber-text);
   }
   .list {
     padding: 0 8px;
