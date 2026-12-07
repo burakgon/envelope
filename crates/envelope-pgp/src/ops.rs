@@ -364,6 +364,24 @@ pub struct Decrypted {
     pub signatures: Vec<SigResult>,
 }
 
+/// The signatures of a signed message whose content has been read, checked.
+fn signatures_of(msg: &Message<'_>, lookup: Lookup<'_>) -> Result<Vec<SigResult>> {
+    let mut out = Vec::new();
+    if let Message::Signed { reader, .. } = msg {
+        let unreadable =
+            |e: std::io::Error| Error::Pgp(format!("reading the signatures failed: {e}"));
+        for i in 0..reader.num_signatures().map_err(unreadable)? {
+            let Some(sig) = reader.signature(i).map_err(unreadable)? else {
+                continue;
+            };
+            out.push(check_signature(sig, lookup, &|key| {
+                msg.verify_nested_explicit(i, key.as_dyn()).is_ok()
+            }));
+        }
+    }
+    Ok(out)
+}
+
 /// Decrypts a message (armored or binary) with the given secret keys and
 /// checks the signatures inside it. Each key comes with its passphrase when
 /// it needs one; a protected key without one makes this fail with
@@ -425,17 +443,7 @@ pub fn decrypt(
         msg = msg.decompress()?;
     }
     let data = read_limited(&mut msg)?;
-    let mut signatures = Vec::new();
-    if let Message::Signed { reader, .. } = &msg {
-        for i in 0..reader.num_signatures() {
-            let Some(sig) = reader.signature(i) else {
-                continue;
-            };
-            signatures.push(check_signature(sig, lookup, &|key| {
-                msg.verify_nested_explicit(i, key.as_dyn()).is_ok()
-            }));
-        }
-    }
+    let signatures = signatures_of(&msg, lookup)?;
     Ok(Decrypted { data, signatures })
 }
 
@@ -449,17 +457,7 @@ pub fn verify_message(data: &[u8], lookup: Lookup<'_>) -> Result<Decrypted> {
         return Err(Error::Invalid("The message is encrypted".into()));
     }
     let content = read_limited(&mut msg)?;
-    let mut signatures = Vec::new();
-    if let Message::Signed { reader, .. } = &msg {
-        for i in 0..reader.num_signatures() {
-            let Some(sig) = reader.signature(i) else {
-                continue;
-            };
-            signatures.push(check_signature(sig, lookup, &|key| {
-                msg.verify_nested_explicit(i, key.as_dyn()).is_ok()
-            }));
-        }
-    }
+    let signatures = signatures_of(&msg, lookup)?;
     Ok(Decrypted {
         data: content,
         signatures,

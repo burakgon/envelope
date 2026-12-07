@@ -11,7 +11,7 @@ authors.workspace = true
 base64 = { workspace = true }
 chrono = { workspace = true }
 mail-parser = "1.0.0"
-pgp = "0.21.0"
+pgp = "0.22.0"
 rand = "0.8"
 sha1 = "0.10"
 smallvec = "1.10"
