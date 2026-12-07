@@ -901,7 +901,6 @@ export function createMockApi(): Api {
       const names = messages.flatMap((m) => m.attachments).filter((a) => ids.includes(a.id)).map((a) => a.filename);
       return delay(names.map((n) => `${dir}/${n}`), 400);
     },
-    attachmentReveal: async () => {},
     revealPath: async () => {},
     attachmentUrl: () => '',
     inlineUrl: () => '',

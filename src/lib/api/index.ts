@@ -135,7 +135,6 @@ export interface Api {
   attachmentSave(id: number, target: string): Promise<void>;
   /** Saves attachments into a folder (names taken are numbered); returns the files written. */
   attachmentsSaveAll(ids: number[], dir: string): Promise<string[]>;
-  attachmentReveal(id: number): Promise<void>;
   /** Shows a file in the file manager. */
   revealPath(path: string): Promise<void>;
   attachmentUrl(id: number): string;

@@ -133,7 +133,6 @@ export function createTauriApi(): Api {
     attachmentOpen: (id) => invoke('attachment_open', { id }),
     attachmentSave: (id, target) => invoke('attachment_save', { id, target }),
     attachmentsSaveAll: (ids, dir) => invoke('attachments_save_all', { ids, dir }),
-    attachmentReveal: (id) => invoke('attachment_reveal', { id }),
     revealPath: (path) => invoke('reveal_path', { path }),
     attachmentUrl: (id) => `att://localhost/file/${id}`,
     inlineUrl: (messageId, cid) => `att://localhost/inline/${messageId}/${encodeURIComponent(cid)}`,

@@ -311,7 +311,6 @@ pub fn run() {
             commands::stash_file,
             commands::attachment_open,
             commands::attachment_save,
-            commands::attachment_reveal,
             commands::attachments_save_all,
             commands::reveal_path,
             commands::open_url,

@@ -36,7 +36,7 @@
     if (!target) return;
     try {
       await api.attachmentSave(id, target);
-      toasts.show(t('attachment.saved', { file: current.filename }), { kind: 'success', action: { label: t('attachment.showInFolder'), run: () => api.attachmentReveal(id) } });
+      toasts.show(t('attachment.saved', { file: current.filename }), { kind: 'success', action: { label: t('attachment.showInFolder'), run: () => api.revealPath(target).catch((e) => toasts.error(errorMessage(e))) } });
     } catch (e) {
       toasts.error(errorMessage(e));
     }

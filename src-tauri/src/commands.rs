@@ -840,14 +840,6 @@ pub async fn open_url(app: AppHandle, url: String) -> R<()> {
     crate::desktop::open_link(&app, &url).map_err(CmdError::from)
 }
 
-#[tauri::command]
-pub async fn attachment_reveal(app: AppHandle, state: State<'_, AppState>, id: i64) -> R<()> {
-    let path = state.engine.attachment_file(id).await?;
-    crate::desktop::reveal(&app, &path)
-        .await
-        .map_err(CmdError::from)
-}
-
 // ----- free/busy -------------------------------------------------------------------
 
 #[tauri::command]

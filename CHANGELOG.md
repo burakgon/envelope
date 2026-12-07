@@ -9,6 +9,9 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - Links (in a message, an event, a release note), attachments and folders open through the desktop's own launcher, as GTK apps do, with that activation token too. Only web, mail and phone links leave Envelope, checked in the program itself wherever the link comes from. Apps that the AppImage opens no longer inherit the folders it points to its own libraries, modules and data.
 - 24 fewer libraries are built in: a second D-Bus library, and the async runtime that came with it, that only two helpers for the above needed.
 
+### Fixed
+- After an attachment is saved, Show opens the folder it was saved to, with the file selected, instead of Envelope's own attachment cache.
+
 ## [0.6.0] — 2026-12-07
 
 ### Added

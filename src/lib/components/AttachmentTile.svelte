@@ -35,7 +35,7 @@
     busy = true;
     try {
       await api.attachmentSave(att.id, target);
-      toasts.show(t('attachment.saved', { file: att.filename }), { kind: 'success', action: { label: t('attachment.showInFolder'), run: () => api.attachmentReveal(att.id) } });
+      toasts.show(t('attachment.saved', { file: att.filename }), { kind: 'success', action: { label: t('attachment.showInFolder'), run: () => api.revealPath(target).catch((e) => toasts.error(errorMessage(e))) } });
     } catch (e) {
       toasts.error(errorMessage(e));
     } finally {
