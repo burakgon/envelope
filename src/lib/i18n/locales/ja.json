@@ -1764,6 +1764,7 @@
   "fileViewer.addContacts": "{count, plural, other {# 件の連絡先を追加}}",
   "fileViewer.addedContacts": "{count, plural, other {# 件の連絡先を追加しました}}",
   "fileViewer.addedContactsSomeSkipped": "{count, plural, other {# 件の連絡先を追加しました}}（{skipped, plural, other {# 件は登録済み}}）",
+  "fileViewer.showInContacts": "連絡先で表示",
 
   "autoReply.bannerTooltip": "自動応答を変更またはオフにする",
   "autoReply.statusOn": "自動応答はオンです",

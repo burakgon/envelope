@@ -139,6 +139,16 @@ class People {
     this.timer = setTimeout(() => this.load(), 80);
   }
 
+  /** An address book's people, or those `query` finds there; just one found is opened. */
+  async reveal(bookId: number, query = '') {
+    this.groupId = null;
+    this.bookId = bookId;
+    this.query = query;
+    if (this.timer) clearTimeout(this.timer);
+    await this.load();
+    if (query && this.items.length === 1) await this.select(this.items[0].id);
+  }
+
   setBook(id: number | null) {
     this.groupId = null;
     this.bookId = id;

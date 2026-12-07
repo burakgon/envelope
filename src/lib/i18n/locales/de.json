@@ -1764,6 +1764,7 @@
   "fileViewer.addContacts": "{count, plural, one {# Kontakt hinzufügen} other {# Kontakte hinzufügen}}",
   "fileViewer.addedContacts": "{count, plural, one {# Kontakt hinzugefügt} other {# Kontakte hinzugefügt}}",
   "fileViewer.addedContactsSomeSkipped": "{count, plural, one {# Kontakt hinzugefügt} other {# Kontakte hinzugefügt}}; {skipped, plural, one {# war bereits in Ihren Kontakten} other {# waren bereits in Ihren Kontakten}}",
+  "fileViewer.showInContacts": "In Kontakten zeigen",
 
   "autoReply.bannerTooltip": "Automatische Antworten ändern oder deaktivieren",
   "autoReply.statusOn": "Automatische Antworten aktiviert",

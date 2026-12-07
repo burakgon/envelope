@@ -1764,6 +1764,7 @@
   "fileViewer.addContacts": "{count, plural, one {# kişi ekle} other {# kişi ekle}}",
   "fileViewer.addedContacts": "{count, plural, one {# kişi eklendi} other {# kişi eklendi}}",
   "fileViewer.addedContactsSomeSkipped": "{count, plural, one {# kişi eklendi} other {# kişi eklendi}}; {skipped, plural, one {# kişi zaten kişilerinizdeydi} other {# kişi zaten kişilerinizdeydi}}",
+  "fileViewer.showInContacts": "Kişilerde göster",
 
   "autoReply.bannerTooltip": "Otomatik yanıtları değiştir veya kapat",
   "autoReply.statusOn": "Otomatik yanıtlar açık",

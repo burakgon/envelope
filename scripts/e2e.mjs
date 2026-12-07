@@ -1171,7 +1171,7 @@ await step('accounts set up in another mail program are offered and fill in the 
   }
 });
 
-await step('contacts are imported from a CSV export, leaving out people already there', async () => {
+await step('contacts are imported from a CSV export, leaving out people already there; the toast shows who came', async () => {
   const p = await open();
   try {
     await p.goto(url);
@@ -1185,9 +1185,19 @@ await step('contacts are imported from a CSV export, leaving out people already 
     // Maya Chen is in the address book already: listed, but not added again.
     const maya = preview.locator('li', { hasText: 'Maya Chen' });
     if (!(await maya.locator('input').isDisabled())) throw new Error('someone already there can be added again');
-    await preview.locator('button.primary', { hasText: 'Add 2 contacts' }).click();
-    await p.locator('.toast', { hasText: 'Added 2 contacts' }).first().waitFor({ timeout: 5000 });
+    // One of the two left out: the toast's Show in contacts finds the one added, from the mail too.
+    await preview.locator('li', { hasText: 'Amara Nwosu' }).locator('input').uncheck();
+    await preview.locator('button.primary', { hasText: 'Add 1 contact' }).click();
+    const added = p.locator('.toast', { hasText: 'Added 1 contact' }).first();
+    await added.waitFor({ timeout: 5000 });
     await p.locator('.contacts .row', { hasText: 'Jonas Lindqvist' }).waitFor({ timeout: 5000 });
+    if (await p.locator('.contacts .row', { hasText: 'Amara Nwosu' }).count()) throw new Error('Amara was added too');
+    await p.locator('.modes button[aria-label="Mail"]').click();
+    await p.locator('.row').first().waitFor({ timeout: 5000 });
+    await added.locator('.action', { hasText: 'Show in contacts' }).click();
+    await p.locator('.contacts .detail h2', { hasText: 'Jonas Lindqvist' }).waitFor({ timeout: 5000 });
+    await p.locator('.toast', { hasText: 'Added 1 contact' }).waitFor({ state: 'detached', timeout: 5000 });
+    if ((await p.locator('.contacts .search input, .contacts header input').first().inputValue()) !== 'jonas@fjord.example') throw new Error('the list is not narrowed to Jonas');
   } finally {
     await p.close();
   }

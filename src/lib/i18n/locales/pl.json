@@ -1764,6 +1764,7 @@
   "fileViewer.addContacts": "{count, plural, one {Dodaj # kontakt} few {Dodaj # kontakty} many {Dodaj # kontaktów} other {Dodaj # kontaktu}}",
   "fileViewer.addedContacts": "{count, plural, one {Dodano # kontakt} few {Dodano # kontakty} many {Dodano # kontaktów} other {Dodano # kontaktu}}",
   "fileViewer.addedContactsSomeSkipped": "{count, plural, one {Dodano # kontakt} few {Dodano # kontakty} many {Dodano # kontaktów} other {Dodano # kontaktu}}; {skipped, plural, one {# jest już w Twoich kontaktach} few {# są już w Twoich kontaktach} many {# jest już w Twoich kontaktach} other {# jest już w Twoich kontaktach}}",
+  "fileViewer.showInContacts": "Pokaż w kontaktach",
 
   "autoReply.bannerTooltip": "Zmień lub wyłącz automatyczne odpowiedzi",
   "autoReply.statusOn": "Automatyczne odpowiedzi są włączone",

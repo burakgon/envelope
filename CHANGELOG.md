@@ -9,8 +9,10 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - Export messages… in a folder's menu writes its messages to an mbox file, oldest first, which Thunderbird, Apple Mail, mutt and Import messages… read; from an IMAP server all of them, mail older than what was downloaded too. The toast counts how far it got, and Cancel stops it without leaving a file behind.
 - Save as… in a message's menu writes the message as it came to a file of its own (`.eml`), which mail apps open.
 - A link in a message has a menu of its own on right-click: Open link (Write to, Call) and Copy link address (Copy address).
+- Events added from a calendar file (`.ics`) and people from a contacts file (`.vcf`, `.csv`) can be gone to from the toast that says so: Show in calendar, on the day of the first of them, and Show in contacts, with one person opened.
 
 ### Fixed
+- A toast stayed up after its button was used (Show in folder, Open); it goes with it now, unless it has more to say (Reset in the zoom toast says 100%) or the work it reports goes on until Cancel has stopped it.
 - A `mailto:` link from another app (or New message in the tray) while a dialog such as Settings was open put the new message behind it, out of sight. It opens in a window of its own then, and so does one followed in a message opened from a file.
 - `mailto:` links lost part of what they asked for: a + in an address after `cc=` or `bcc=` became a space (alex news@example.com, and 1+1 in a subject 1 1), and `Subject=`, `Cc=` or `Body=` with capitals, as mailing list archives write them, were left out. `to=` is taken as well now, and a name written with the address.
 - With one account, its Inbox, Drafts and Sent at the top of the sidebar had no menu, so Mark all as read, New subfolder and Import messages were out of reach for them, and the Inbox took no conversations dragged onto it. They act as those folders now; with more accounts, All Inboxes takes dragged conversations, each into its own account's inbox.

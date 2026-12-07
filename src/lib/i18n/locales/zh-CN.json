@@ -1764,6 +1764,7 @@
   "fileViewer.addContacts": "{count, plural, other {添加 # 位联系人}}",
   "fileViewer.addedContacts": "{count, plural, other {已添加 # 位联系人}}",
   "fileViewer.addedContactsSomeSkipped": "{count, plural, other {已添加 # 位联系人}}，{skipped, plural, other {另有 # 位已在你的联系人中}}",
+  "fileViewer.showInContacts": "在联系人中查看",
 
   "autoReply.bannerTooltip": "更改或关闭自动回复",
   "autoReply.statusOn": "自动回复已开启",

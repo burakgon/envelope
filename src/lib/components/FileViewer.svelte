@@ -8,6 +8,7 @@
   import { people, bookName } from '../stores/contacts.svelte';
   import { compose } from '../stores/compose.svelte';
   import { errorMessage, toasts } from '../stores/toasts.svelte';
+  import { ui } from '../stores/ui.svelte';
   import { dateFormat, displayName, fileSize, longDate, timeOf } from '../utils/format';
   import MailFrame from './MailFrame.svelte';
   import { modal } from '../actions/modal';
@@ -131,11 +132,26 @@
     adding = true;
     try {
       const result = await api.files.importEvents(path, calendarId, chosen);
+      // The first of them in the calendar, on its day.
+      const events = file?.kind === 'calendar' ? file.events.filter((e) => chosen.includes(e.uid)) : [];
+      const first = events.length ? Math.min(...events.map((e) => e.start)) : null;
       toasts.show(
         result.skipped
           ? t('fileViewer.addedEventsSomeSkipped', { count: result.added, skipped: result.skipped })
           : t('fileViewer.addedEvents', { count: result.added }),
-        { kind: 'success' },
+        {
+          kind: 'success',
+          action:
+            first != null && result.added
+              ? {
+                  label: t('invite.showInCalendar'),
+                  run: () => {
+                    ui.view = 'calendar';
+                    cal.goto(first);
+                  },
+                }
+              : undefined,
+        },
       );
       cal.load();
       onclose();
@@ -150,12 +166,27 @@
     if (bookId == null || !picked.length || adding) return;
     adding = true;
     try {
-      const result = await api.files.importContacts(path, bookId, picked);
+      const book = bookId;
+      const result = await api.files.importContacts(path, book, picked);
+      // One person added: found by their address and opened; more: their address book.
+      const added = file?.kind === 'contacts' ? file.contacts.filter((c) => picked.includes(c.index)) : [];
+      const only = added.length === 1 ? (added[0].email ?? added[0].name) : '';
       toasts.show(
         result.skipped
           ? t('fileViewer.addedContactsSomeSkipped', { count: result.added, skipped: result.skipped })
           : t('fileViewer.addedContacts', { count: result.added }),
-        { kind: 'success' },
+        {
+          kind: 'success',
+          action: result.added
+            ? {
+                label: t('fileViewer.showInContacts'),
+                run: () => {
+                  ui.view = 'contacts';
+                  people.reveal(book, only);
+                },
+              }
+            : undefined,
+        },
       );
       people.load();
       onclose();
