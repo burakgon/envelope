@@ -997,8 +997,10 @@
   .account-title:hover {
     color: var(--text-2);
   }
+  /* The global .label is a field's caption, with a margin below that would lift the name off its dot. */
   .account-title .label {
     max-width: 100%;
+    margin: 0;
   }
   .dot {
     width: 8px;

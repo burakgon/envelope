@@ -19,7 +19,7 @@ const REFRESH: i64 = 6 * 3600 * 1000;
 const MAX_FEED: usize = 20 * 1024 * 1024;
 
 const COLORS: &[&str] = &[
-    "#0ea5e9", "#14b8a6", "#f59e0b", "#ec4899", "#8b5cf6", "#22c55e",
+    "#1a9b8c", "#d48a1c", "#cc4f8e", "#8a5bd6", "#3e9a4a", "#d0453b",
 ];
 
 /// `webcal://` is `https://` for every server that still offers it.

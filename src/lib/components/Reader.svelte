@@ -235,7 +235,7 @@
               <span class="chip"><span class="dot" style:background={account.color}></span>{account.label ?? account.email}</span>
             {/if}
             {#each labels as l (l!.id)}
-              <span class="chip label" style:--c={l!.color ?? 'var(--text-3)'}>{l!.name}</span>
+              <span class="chip tag" style:--c={l!.color ?? 'var(--text-3)'}>{l!.name}</span>
             {/each}
             {#if messages.length > 1}<span class="chip">{t('reader.messageCount', { count: messages.length })}</span>{/if}
           </div>
@@ -427,7 +427,8 @@
     height: 7px;
     border-radius: 50%;
   }
-  .chip.label::before {
+  /* Not .label: that is the global class of a form field's caption, with a margin below. */
+  .chip.tag::before {
     content: '';
     width: 7px;
     height: 7px;

@@ -84,6 +84,7 @@
   }
   .label {
     flex: 1;
+    margin: 0;
     font-weight: 600;
     font-size: var(--text-sm);
   }
