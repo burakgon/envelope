@@ -235,7 +235,7 @@
     gap: 4px;
     height: 24px;
     padding: 0 4px 0 9px;
-    border-radius: 7px;
+    border-radius: var(--r);
     font-weight: 500;
     font-size: var(--text-sm);
     background: var(--accent-soft);
@@ -254,7 +254,7 @@
     place-items: center;
     width: 16px;
     height: 16px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     opacity: 0.7;
   }
   .chip-addr button:hover {
@@ -274,7 +274,7 @@
     gap: 10px;
     width: 100%;
     padding: 6px 8px;
-    border-radius: 8px;
+    border-radius: var(--r);
     text-align: left;
   }
   .opt.hi {
@@ -286,7 +286,7 @@
     min-width: 0;
   }
   .n {
-    font-weight: 550;
+    font-weight: 500;
   }
   .e {
     font-size: var(--text-sm);

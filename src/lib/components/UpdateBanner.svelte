@@ -35,7 +35,7 @@
     gap: 4px;
     margin: 0 10px 8px;
     padding: 2px 4px 2px 0;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: color-mix(in oklab, var(--accent) 12%, transparent);
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 28%, transparent);
   }
@@ -46,7 +46,7 @@
     align-items: center;
     gap: 10px;
     padding: 8px 4px 8px 12px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     text-align: left;
     font-size: var(--text-sm);
     color: var(--text-2);

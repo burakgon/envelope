@@ -301,14 +301,14 @@
     align-self: center;
     width: 11px;
     height: 11px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     flex-shrink: 0;
   }
   h1 {
     margin: 0;
     min-width: 0;
     font-size: var(--text-xl);
-    font-weight: 650;
+    font-weight: 600;
     letter-spacing: -0.01em;
     white-space: nowrap;
     overflow: hidden;
@@ -366,7 +366,7 @@
     left: 12px;
     right: 12px;
     height: 2px;
-    border-radius: 1px;
+    border-radius: var(--r-xs);
     background: var(--accent);
     z-index: 1;
   }
@@ -387,12 +387,12 @@
     align-self: center;
     width: 8px;
     height: 8px;
-    border-radius: 3px;
+    border-radius: var(--r-xs);
     flex-shrink: 0;
   }
   .gtitle {
     font-size: var(--text-md);
-    font-weight: 650;
+    font-weight: 600;
     letter-spacing: -0.005em;
     white-space: nowrap;
   }
@@ -429,7 +429,7 @@
     gap: 6px;
     height: 28px;
     padding: 0 10px 0 6px;
-    border-radius: 8px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-3);
@@ -444,7 +444,7 @@
     gap: 5px;
     height: 28px;
     padding: 0 9px;
-    border-radius: 8px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
     color: var(--text-3);
     animation: fade-in var(--dur);
@@ -482,7 +482,7 @@
   .empty h2 {
     margin: 0 0 6px;
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
     letter-spacing: -0.01em;
   }
   .empty p {

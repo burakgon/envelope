@@ -280,13 +280,9 @@
     </div>
     <LinkStatus />
   {:else if mail.detailLoading}
-    <div class="scroll"><div class="inner"><div class="skeleton" style="width:60%;height:24px;margin:20px 0"></div><div class="skeleton" style="height:180px;border-radius:14px"></div></div></div>
+    <div class="scroll"><div class="inner"><div class="skeleton" style="width:60%;height:24px;margin:20px 0"></div><div class="skeleton" style="height:180px"></div></div></div>
   {:else}
     <div class="placeholder" data-tauri-drag-region>
-      <svg viewBox="0 0 160 120" aria-hidden="true">
-        <rect x="28" y="24" width="104" height="72" rx="14" fill="var(--bg-sunken)" stroke="var(--border-strong)" stroke-width="2" />
-        <path d="M40 38 L80 66 L120 38" fill="none" stroke="var(--text-4)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
       <p class="hint">{t('reader.emptyHint')}</p>
       <div class="keys">
         <span><kbd class="kbd">J</kbd><kbd class="kbd">K</kbd> {t('reader.keyHintNavigate')}</span>
@@ -349,7 +345,7 @@
     align-items: center;
     gap: 4px;
     color: var(--accent-text);
-    font-weight: 550;
+    font-weight: 500;
   }
   .of-conversation .link:hover {
     text-decoration: underline;
@@ -363,13 +359,6 @@
     flex-shrink: 0;
     height: 28px;
     margin-right: 2px;
-    color: var(--accent-text);
-    background: var(--accent-soft);
-    box-shadow: none;
-    font-weight: 600;
-  }
-  .pill:hover {
-    background: color-mix(in oklab, var(--accent) 18%, transparent);
   }
   .sep {
     flex-shrink: 0;
@@ -395,6 +384,9 @@
   .msg {
     scroll-margin-top: 8px;
   }
+  .more {
+    border-bottom: 1px solid var(--border);
+  }
   .inner {
     max-width: 920px;
     margin: 0 auto;
@@ -406,38 +398,56 @@
   h2 {
     margin: 0;
     font-size: var(--text-xl);
-    font-weight: 680;
-    letter-spacing: -0.02em;
+    font-weight: 600;
+    letter-spacing: -0.01em;
     line-height: 1.3;
   }
+  /* The account, labels and number of messages: one quiet line under the subject. */
   .chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 10px;
+    column-gap: 14px;
+    row-gap: 4px;
+    margin-top: 6px;
   }
   .chips:empty {
     display: none;
+  }
+  .chips .chip {
+    height: auto;
+    padding: 0;
+    gap: 6px;
+    background: none;
+    font-size: var(--text-sm);
+    font-weight: 400;
+    color: var(--text-3);
   }
   .chip .dot {
     width: 7px;
     height: 7px;
     border-radius: 50%;
   }
-  .chip.label {
-    color: color-mix(in oklab, var(--c) 55%, var(--text));
-    background: color-mix(in oklab, var(--c) 14%, transparent);
+  .chip.label::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--c);
   }
+  /* The messages, one under another, parted by hairlines. */
   .messages {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .msg {
+    border-bottom: 1px solid var(--border);
   }
   .more {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 2px 0;
+    height: 36px;
   }
   .more .line {
     flex: 1;
@@ -446,12 +456,12 @@
   }
   .more .pill {
     font-size: var(--text-sm);
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-2);
-    padding: 4px 12px;
-    border-radius: 999px;
+    padding: 3px 10px;
+    border-radius: var(--r);
     box-shadow: inset 0 0 0 1px var(--border-strong);
-    background: var(--bg-elevated);
+    background: var(--bg);
   }
   .more:hover .pill {
     color: var(--text);
@@ -463,20 +473,20 @@
   .quick {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 16px;
+    gap: 6px;
+    margin-top: 18px;
   }
   .qr {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    height: 36px;
-    padding: 0 16px;
-    border-radius: 10px;
-    font-weight: 550;
+    gap: 7px;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: var(--r);
+    font-weight: 500;
     color: var(--text-2);
-    background: var(--bg-elevated);
-    box-shadow: 0 0 0 1px var(--border), var(--shadow-xs);
+    background: var(--bg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
     transition: background var(--dur-fast), color var(--dur-fast);
   }
   .qr:hover {
@@ -489,25 +499,20 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 10px;
+    gap: 8px;
     color: var(--text-3);
     padding-bottom: 60px;
-  }
-  .placeholder svg {
-    width: 130px;
-    opacity: 0.9;
   }
   .hint {
     margin: 0;
     font-size: var(--text-md);
-    font-weight: 500;
   }
   .keys {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 16px;
-    margin-top: 10px;
+    margin-top: 6px;
     font-size: var(--text-sm);
   }
   .keys span {

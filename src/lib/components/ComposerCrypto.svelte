@@ -352,12 +352,12 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     padding: 2px;
-    border-radius: 9px;
+    border-radius: var(--r-lg);
     background: var(--bg-active);
   }
   .standard button {
     height: 26px;
-    border-radius: 7px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-2);

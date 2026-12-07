@@ -76,7 +76,7 @@
     gap: 10px;
     align-items: flex-start;
     padding: 8px 8px 8px 10px;
-    border-radius: 9px;
+    border-radius: var(--r-lg);
   }
   .item:hover {
     background: var(--bg-hover);

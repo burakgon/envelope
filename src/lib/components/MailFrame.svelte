@@ -321,7 +321,7 @@
   }
   .frame.designed {
     color-scheme: light;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: #fff;
     box-shadow: 0 0 0 1px var(--border);
   }

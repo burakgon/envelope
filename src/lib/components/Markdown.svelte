@@ -51,7 +51,7 @@
     margin: 0.15em 0;
   }
   .md :global(strong) {
-    font-weight: 650;
+    font-weight: 600;
   }
   .md :global(a) {
     color: var(--accent-text);
@@ -60,7 +60,7 @@
     font-family: var(--font-mono);
     font-size: 12.5px;
     padding: 1px 5px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     background: var(--bg-active);
   }
   .md :global(.cite) {
@@ -70,9 +70,9 @@
     height: 17px;
     padding: 0 4px;
     margin: 0 1px;
-    border-radius: 6px;
-    font-size: 10.5px;
-    font-weight: 700;
+    border-radius: var(--r);
+    font-size: var(--text-xs);
+    font-weight: 600;
     vertical-align: 1px;
     color: var(--accent-text);
     background: var(--accent-soft);
@@ -89,7 +89,7 @@
     height: 14px;
     margin-left: 2px;
     vertical-align: -2px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: var(--accent);
     animation: blink 1s steps(2) infinite;
   }

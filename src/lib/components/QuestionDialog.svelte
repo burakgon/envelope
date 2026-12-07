@@ -89,7 +89,7 @@
     gap: 12px;
     width: min(400px, calc(100vw - 32px));
     padding: 20px;
-    border-radius: 16px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     animation: pop-in var(--dur) var(--ease-out);
@@ -107,7 +107,7 @@
     place-items: center;
     width: 36px;
     height: 36px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--accent-soft);
     color: var(--accent-text);
     flex-shrink: 0;
@@ -119,7 +119,7 @@
   h3 {
     margin: 0;
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
     line-height: 1.3;
     overflow-wrap: anywhere;
   }
@@ -131,9 +131,9 @@
   }
   .detail {
     padding: 8px 10px;
-    border-radius: 8px;
+    border-radius: var(--r);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
     color: var(--text-2);
     background: var(--bg-sunken);
     word-spacing: 0.2em;

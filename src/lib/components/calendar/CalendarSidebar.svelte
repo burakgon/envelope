@@ -165,8 +165,8 @@
     gap: 6px;
     height: 26px;
     padding: 0 10px;
-    font-size: 11.5px;
-    font-weight: 650;
+    font-size: var(--text-xs);
+    font-weight: 600;
     color: var(--text-3);
     text-align: left;
   }
@@ -184,7 +184,7 @@
   .cal-row {
     display: flex;
     align-items: center;
-    border-radius: 8px;
+    border-radius: var(--r);
   }
   .cal-row:hover {
     background: var(--bg-hover);
@@ -207,7 +207,7 @@
   .box {
     width: 16px;
     height: 16px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     display: grid;
     place-items: center;
     flex-shrink: 0;
@@ -264,7 +264,7 @@
     gap: 6px;
     margin: 8px 6px 0;
     padding: 6px 8px;
-    border-radius: 8px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
     color: var(--text-3);
   }

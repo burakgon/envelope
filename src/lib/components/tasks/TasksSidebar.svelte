@@ -124,7 +124,7 @@
     width: 100%;
     height: 31px;
     padding: 0 10px;
-    border-radius: 8px;
+    border-radius: var(--r);
     color: var(--text-2);
     font-weight: 500;
     text-align: left;
@@ -162,7 +162,7 @@
   }
   .count.strong {
     color: var(--text);
-    font-weight: 650;
+    font-weight: 600;
   }
   .item.active .count {
     color: var(--accent-text);
@@ -171,7 +171,7 @@
     width: 9px;
     height: 9px;
     margin: 0 3.5px;
-    border-radius: 3px;
+    border-radius: var(--r-xs);
     flex-shrink: 0;
   }
   .account {
@@ -195,7 +195,7 @@
     gap: 8px;
     height: 28px;
     padding: 0 10px;
-    border-radius: 8px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-3);

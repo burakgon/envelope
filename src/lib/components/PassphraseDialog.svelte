@@ -75,7 +75,7 @@
   .dialog {
     width: 380px;
     padding: 20px;
-    border-radius: 16px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     animation: pop-in var(--dur) var(--ease-out);
@@ -94,7 +94,7 @@
     place-items: center;
     width: 36px;
     height: 36px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--accent-soft);
     color: var(--accent-text);
     flex-shrink: 0;
@@ -102,7 +102,7 @@
   h3 {
     margin: 0;
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
   }
   .who {
     margin: 2px 0 0;
@@ -112,7 +112,7 @@
   }
   .fp {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
     color: var(--text-3);
   }
   .error {

@@ -184,7 +184,7 @@
     gap: 12px;
     height: 42px;
     padding: 0 10px 0 12px;
-    border-radius: 11px;
+    border-radius: var(--r-lg);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border);
     color: var(--text-3);
@@ -245,7 +245,7 @@
     padding: 0 4px 0 8px;
     border-radius: var(--r-full);
     font-size: var(--text-sm);
-    font-weight: 550;
+    font-weight: 500;
     white-space: nowrap;
     animation: pop-in var(--dur) var(--ease-out);
   }
@@ -284,7 +284,7 @@
   .pick-dot {
     width: 8px;
     height: 8px;
-    border-radius: 3px;
+    border-radius: var(--r-xs);
     background: var(--c);
     flex-shrink: 0;
   }

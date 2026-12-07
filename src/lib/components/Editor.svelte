@@ -319,7 +319,7 @@
     gap: 1px;
     padding: 4px;
     margin-bottom: 6px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--bg-sunken);
   }
   .sep {
@@ -337,7 +337,7 @@
     right: 7px;
     bottom: 3px;
     height: 3px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     box-shadow: inset 0 0 0 1px var(--border);
   }
   .picker {
@@ -423,12 +423,12 @@
     font-family: var(--font-mono);
     font-size: 12.5px;
     padding: 1px 5px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     background: var(--bg-active);
   }
   .editor :global(.prose img) {
     max-width: 100%;
-    border-radius: 8px;
+    border-radius: var(--r);
   }
   .editor :global(.prose img.ProseMirror-selectednode) {
     outline: 2px solid var(--accent);

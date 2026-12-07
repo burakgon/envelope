@@ -50,7 +50,7 @@
     align-items: center;
     gap: 10px;
     padding: 12px 14px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     background: var(--bg-sunken);
     color: var(--text-2);
     font-size: var(--text-sm);
@@ -68,6 +68,6 @@
     min-width: 0;
   }
   .txt b {
-    font-weight: 650;
+    font-weight: 600;
   }
 </style>

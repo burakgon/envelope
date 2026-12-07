@@ -537,7 +537,7 @@
     width: min(560px, 92vw);
     margin: 70px 0 40px;
     padding: 34px 38px 34px;
-    border-radius: 22px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     animation: pop-in var(--dur-slow) var(--ease-out);
@@ -551,18 +551,18 @@
   .logo-wrap {
     filter: drop-shadow(0 14px 30px oklch(0.5 0.22 var(--accent-h) / 0.35));
     margin-bottom: 18px;
-    animation: pop-in 600ms var(--spring);
+    animation: pop-in 600ms var(--ease-out);
   }
   h1 {
     margin: 0 0 8px;
     font-size: var(--text-2xl);
-    font-weight: 720;
+    font-weight: 600;
     letter-spacing: -0.025em;
   }
   h2 {
     margin: 0 0 6px;
     font-size: var(--text-xl);
-    font-weight: 680;
+    font-weight: 600;
     letter-spacing: -0.02em;
   }
   .lead {
@@ -589,7 +589,7 @@
     gap: 12px;
     align-items: flex-start;
     padding: 12px 14px;
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     background: var(--bg-sunken);
     color: var(--accent-text);
   }
@@ -600,7 +600,7 @@
   .features b {
     display: block;
     color: var(--text);
-    font-weight: 650;
+    font-weight: 600;
   }
   .detect {
     display: flex;
@@ -614,7 +614,7 @@
   .detect .btn {
     height: 40px;
     padding: 0 18px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
   }
   .found {
     display: flex;
@@ -632,7 +632,7 @@
     align-items: center;
     gap: 12px;
     padding: 10px 14px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border);
     text-align: left;
@@ -677,7 +677,7 @@
     align-items: center;
     gap: 6px;
     padding: 18px 8px 14px;
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border);
     transition: transform var(--dur) var(--ease-out), box-shadow var(--dur-fast), background var(--dur-fast);
@@ -697,20 +697,20 @@
   .mark {
     width: 42px;
     height: 42px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     display: grid;
     place-items: center;
     color: #fff;
-    font-weight: 800;
+    font-weight: 600;
     font-size: 18px;
     margin-bottom: 4px;
     box-shadow: 0 4px 12px rgb(0 0 0 / 0.15), inset 0 1px 0 rgb(255 255 255 / 0.25);
   }
   .pname {
-    font-weight: 650;
+    font-weight: 600;
   }
   .psub {
-    font-size: 11.5px;
+    font-size: var(--text-sm);
     color: var(--text-3);
   }
   .back {
@@ -730,7 +730,7 @@
     align-items: flex-start;
     padding: 12px 14px;
     margin: 12px 0 16px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     background: var(--accent-softer);
     color: var(--text-2);
     line-height: 1.5;
@@ -755,7 +755,7 @@
     align-items: center;
     gap: 6px;
     color: var(--text-2);
-    font-weight: 550;
+    font-weight: 500;
     justify-self: start;
   }
   .chev {
@@ -770,7 +770,7 @@
     display: grid;
     gap: 14px;
     padding: 14px;
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     background: var(--bg-sunken);
     animation: fade-in var(--dur);
   }
@@ -797,7 +797,7 @@
   .field-hint {
     display: block;
     margin-top: 6px;
-    font-size: 11.5px;
+    font-size: var(--text-sm);
     color: var(--text-3);
     line-height: 1.45;
   }
@@ -814,7 +814,7 @@
   .error {
     margin: 12px 0 0;
     padding: 10px 12px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--red-soft);
     color: var(--red);
     line-height: 1.45;
@@ -834,13 +834,13 @@
     color: #fff;
     background: linear-gradient(135deg, var(--green), oklch(0.7 0.15 170));
     box-shadow: 0 12px 30px rgb(47 158 107 / 0.35);
-    animation: pop-in 500ms var(--spring);
+    animation: pop-in 500ms var(--ease-out);
   }
   .themes {
     display: flex;
     gap: 6px;
     padding: 4px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     background: var(--bg-sunken);
   }
   .themes button {
@@ -849,8 +849,8 @@
     gap: 6px;
     height: 32px;
     padding: 0 14px;
-    border-radius: 9px;
-    font-weight: 550;
+    border-radius: var(--r-lg);
+    font-weight: 500;
     color: var(--text-2);
   }
   .themes button.on {

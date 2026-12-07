@@ -77,8 +77,8 @@
   .month {
     height: 21px;
     padding: 0 6px 0 5px;
-    border-radius: 6px;
-    font-size: 11.5px;
+    border-radius: var(--r);
+    font-size: var(--text-xs);
   }
   .month:hover,
   .agenda:hover {
@@ -87,9 +87,9 @@
   .lane {
     height: 23px;
     padding: 0 8px 0 6px;
-    border-radius: 6px;
-    font-size: 12px;
-    font-weight: 550;
+    border-radius: var(--r);
+    font-size: var(--text-sm);
+    font-weight: 500;
     background: var(--bg-elevated);
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c) 40%, var(--border));
   }
@@ -101,7 +101,7 @@
     gap: 12px;
     min-height: 38px;
     padding: 0 10px 0 3px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
   }
   .agenda :global(.check) {
     margin-right: -7px;
@@ -125,7 +125,7 @@
   .dot {
     width: 7px;
     height: 7px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: var(--c);
   }
 </style>

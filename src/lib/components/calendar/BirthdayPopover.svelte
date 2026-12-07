@@ -48,7 +48,7 @@
     place-items: center;
     width: 34px;
     height: 34px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     color: var(--c);
     background: color-mix(in oklab, var(--c) 14%, transparent);
   }
@@ -59,7 +59,7 @@
     gap: 1px;
   }
   .text b {
-    font-weight: 650;
+    font-weight: 600;
   }
   .text span {
     color: var(--text-3);

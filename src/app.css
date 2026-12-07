@@ -1,7 +1,7 @@
 /* Envelope design tokens and base styles. */
 
 :root {
-  --accent-h: 280;
+  --accent-h: 250;
   --font-sans: 'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Cantarell', sans-serif;
   --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, 'SF Mono', Menlo, monospace;
 
@@ -13,19 +13,20 @@
   --text-xl: 20px;
   --text-2xl: 26px;
 
-  --r-xs: 4px;
-  --r-sm: 6px;
-  --r: 8px;
-  --r-lg: 12px;
-  --r-xl: 16px;
+  /* Corners stay small: panes and lists are square, controls barely rounded. */
+  --r-xs: 3px;
+  --r-sm: 4px;
+  --r: 6px;
+  --r-lg: 8px;
+  --r-xl: 10px;
   --r-full: 999px;
 
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --dur-fast: 120ms;
-  --dur: 180ms;
-  --dur-slow: 280ms;
+  --spring: var(--ease-out);
+  --dur-fast: 100ms;
+  --dur: 150ms;
+  --dur-slow: 220ms;
 
   --header-h: 52px;
   --row-h: 76px;
@@ -36,108 +37,109 @@
   --header-h: 46px;
 }
 
+/* Neutral greys without a tint; the accent is kept for what is chosen, focused, or acts. */
 :root,
 :root[data-theme='light'] {
   color-scheme: light;
-  --accent: oklch(0.57 0.23 var(--accent-h));
-  --accent-hover: oklch(0.52 0.23 var(--accent-h));
+  --accent: oklch(0.53 0.15 var(--accent-h));
+  --accent-hover: oklch(0.48 0.15 var(--accent-h));
   --accent-fg: #fff;
-  --accent-soft: oklch(0.57 0.23 var(--accent-h) / 0.1);
-  --accent-softer: oklch(0.57 0.23 var(--accent-h) / 0.06);
-  --accent-text: oklch(0.5 0.22 var(--accent-h));
-  /* Under white text (buttons, badges): at least 4.5:1 with it. */
+  --accent-soft: oklch(0.53 0.15 var(--accent-h) / 0.1);
+  --accent-softer: oklch(0.53 0.15 var(--accent-h) / 0.06);
+  --accent-text: oklch(0.47 0.15 var(--accent-h));
+  /* Under white text (buttons, badges): at least 4.5:1 with it, for every accent hue. */
   --accent-solid: var(--accent);
   --accent-solid-hover: var(--accent-hover);
 
   --bg: #ffffff;
-  --bg-app: #f4f4f6;
-  --bg-sidebar: #f2f2f5;
+  --bg-app: #f4f4f4;
+  --bg-sidebar: #f4f4f4;
   --bg-elevated: #ffffff;
-  --bg-sunken: #f6f6f8;
-  --bg-hover: rgb(20 20 40 / 0.045);
-  --bg-active: rgb(20 20 40 / 0.075);
-  --bg-selected: oklch(0.57 0.23 var(--accent-h) / 0.1);
+  --bg-sunken: #f6f6f6;
+  --bg-hover: rgb(0 0 0 / 0.04);
+  --bg-active: rgb(0 0 0 / 0.07);
+  --bg-selected: oklch(0.53 0.15 var(--accent-h) / 0.09);
   --bg-input: #ffffff;
-  --overlay: rgb(16 16 24 / 0.32);
+  --overlay: rgb(0 0 0 / 0.3);
 
-  --text: #17181c;
-  --text-2: #565a66;
-  --text-3: #686c78;
-  --text-4: #b4b7c0;
+  --text: #1b1b1b;
+  --text-2: #505050;
+  --text-3: #636363;
+  --text-4: #b4b4b4;
   --text-inverse: #ffffff;
 
-  --border: rgb(20 20 40 / 0.08);
-  --border-strong: rgb(20 20 40 / 0.14);
-  --border-focus: oklch(0.57 0.23 var(--accent-h) / 0.55);
+  --border: rgb(0 0 0 / 0.09);
+  --border-strong: rgb(0 0 0 / 0.16);
+  --border-focus: oklch(0.53 0.15 var(--accent-h) / 0.5);
 
   --shadow-xs: 0 1px 1px rgb(0 0 0 / 0.04);
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06), 0 0 0 1px rgb(20 20 40 / 0.04);
-  --shadow-md: 0 6px 20px rgb(15 15 30 / 0.08), 0 1px 3px rgb(15 15 30 / 0.06), 0 0 0 1px rgb(20 20 40 / 0.04);
-  --shadow-lg: 0 24px 64px rgb(15 15 30 / 0.18), 0 6px 16px rgb(15 15 30 / 0.08), 0 0 0 1px rgb(20 20 40 / 0.05);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.05), 0 0 0 1px rgb(0 0 0 / 0.07);
+  --shadow-md: 0 4px 14px rgb(0 0 0 / 0.08), 0 0 0 1px rgb(0 0 0 / 0.08);
+  --shadow-lg: 0 16px 40px rgb(0 0 0 / 0.14), 0 2px 6px rgb(0 0 0 / 0.06), 0 0 0 1px rgb(0 0 0 / 0.09);
 
-  --red: #cd2b31;
-  --red-soft: rgb(229 72 77 / 0.1);
-  --green: #1f7a50;
-  --green-soft: rgb(47 158 107 / 0.12);
-  --amber: #e08a00;
-  --amber-soft: rgb(224 138 0 / 0.12);
+  --red: #c42b2b;
+  --red-soft: rgb(196 43 43 / 0.09);
+  --green: #1d7348;
+  --green-soft: rgb(29 115 72 / 0.1);
+  --amber: #d98a00;
+  --amber-soft: rgb(217 138 0 / 0.12);
   /* Amber that reads as text on light backgrounds. */
-  --amber-text: #9c5d00;
-  --blue: #2a6fd6;
-  --star: #f5a524;
+  --amber-text: #8f5600;
+  --blue: #2563c4;
+  --star: #e8a317;
 
-  --scrollbar: rgb(20 20 40 / 0.16);
+  --scrollbar: rgb(0 0 0 / 0.18);
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --accent: oklch(0.66 0.19 var(--accent-h));
-  --accent-hover: oklch(0.71 0.18 var(--accent-h));
+  --accent: oklch(0.7 0.12 var(--accent-h));
+  --accent-hover: oklch(0.75 0.11 var(--accent-h));
   --accent-fg: #fff;
-  --accent-soft: oklch(0.66 0.19 var(--accent-h) / 0.16);
-  --accent-softer: oklch(0.66 0.19 var(--accent-h) / 0.09);
-  --accent-text: oklch(0.76 0.15 var(--accent-h));
+  --accent-soft: oklch(0.7 0.12 var(--accent-h) / 0.15);
+  --accent-softer: oklch(0.7 0.12 var(--accent-h) / 0.08);
+  --accent-text: oklch(0.78 0.1 var(--accent-h));
   /* Darker than the accent, so white text on it stays readable with every accent hue. */
-  --accent-solid: oklch(0.52 0.16 var(--accent-h));
-  --accent-solid-hover: oklch(0.56 0.16 var(--accent-h));
+  --accent-solid: oklch(0.5 0.13 var(--accent-h));
+  --accent-solid-hover: oklch(0.54 0.13 var(--accent-h));
 
-  --bg: #16171b;
-  --bg-app: #0f1013;
-  --bg-sidebar: #111215;
-  --bg-elevated: #1d1e23;
-  --bg-sunken: #121316;
-  --bg-hover: rgb(255 255 255 / 0.045);
-  --bg-active: rgb(255 255 255 / 0.075);
-  --bg-selected: oklch(0.66 0.19 var(--accent-h) / 0.16);
-  --bg-input: #1b1c21;
+  --bg: #1b1b1b;
+  --bg-app: #151515;
+  --bg-sidebar: #151515;
+  --bg-elevated: #242424;
+  --bg-sunken: #171717;
+  --bg-hover: rgb(255 255 255 / 0.05);
+  --bg-active: rgb(255 255 255 / 0.08);
+  --bg-selected: oklch(0.7 0.12 var(--accent-h) / 0.12);
+  --bg-input: #1f1f1f;
   --overlay: rgb(0 0 0 / 0.5);
 
-  --text: #ececf0;
-  --text-2: #a3a6b1;
-  --text-3: #868996;
-  --text-4: #4c4f59;
-  --text-inverse: #16171b;
+  --text: #ededed;
+  --text-2: #ababab;
+  --text-3: #979797;
+  --text-4: #4f4f4f;
+  --text-inverse: #1b1b1b;
 
-  --border: rgb(255 255 255 / 0.07);
-  --border-strong: rgb(255 255 255 / 0.12);
-  --border-focus: oklch(0.66 0.19 var(--accent-h) / 0.6);
+  --border: rgb(255 255 255 / 0.08);
+  --border-strong: rgb(255 255 255 / 0.14);
+  --border-focus: oklch(0.7 0.12 var(--accent-h) / 0.55);
 
   --shadow-xs: 0 1px 1px rgb(0 0 0 / 0.3);
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4), 0 0 0 1px rgb(255 255 255 / 0.05);
-  --shadow-md: 0 8px 24px rgb(0 0 0 / 0.4), 0 0 0 1px rgb(255 255 255 / 0.06);
-  --shadow-lg: 0 28px 70px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(255 255 255 / 0.08);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 1px rgb(255 255 255 / 0.06);
+  --shadow-md: 0 6px 18px rgb(0 0 0 / 0.4), 0 0 0 1px rgb(255 255 255 / 0.07);
+  --shadow-lg: 0 20px 50px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.09);
 
-  --red: #f2555a;
-  --red-soft: rgb(242 85 90 / 0.14);
-  --green: #3dd68c;
-  --green-soft: rgb(61 214 140 / 0.12);
-  --amber: #ffb224;
-  --amber-soft: rgb(255 178 36 / 0.14);
-  --amber-text: #ffb224;
-  --blue: #52a9ff;
-  --star: #ffb224;
+  --red: #f0605f;
+  --red-soft: rgb(240 96 95 / 0.13);
+  --green: #4cc38a;
+  --green-soft: rgb(76 195 138 / 0.12);
+  --amber: #f2b13c;
+  --amber-soft: rgb(242 177 60 / 0.13);
+  --amber-text: #f2b13c;
+  --blue: #6aa8f0;
+  --star: #f2b13c;
 
-  --scrollbar: rgb(255 255 255 / 0.14);
+  --scrollbar: rgb(255 255 255 / 0.16);
 }
 
 *,
@@ -217,7 +219,7 @@ select:focus-visible,
 }
 
 ::selection {
-  background: oklch(0.57 0.23 var(--accent-h) / 0.25);
+  background: oklch(0.6 0.13 var(--accent-h) / 0.28);
 }
 
 /* Scrollbars: thin, unobtrusive. */
@@ -262,7 +264,7 @@ select:focus-visible,
   clip: rect(0 0 0 0);
 }
 
-/* Buttons */
+/* Buttons: flat, a hairline edge, no glow; pressing does not shrink them. */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -275,15 +277,15 @@ select:focus-visible,
   font-weight: 500;
   color: var(--text);
   background: var(--bg-elevated);
-  box-shadow: var(--shadow-sm);
-  transition: background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  transition: background var(--dur-fast) var(--ease), box-shadow var(--dur-fast), color var(--dur-fast);
   white-space: nowrap;
 }
 .btn:hover {
   background: var(--bg-hover);
 }
 .btn:active {
-  transform: scale(0.98);
+  background: var(--bg-active);
 }
 .btn:disabled {
   opacity: 0.5;
@@ -292,7 +294,7 @@ select:focus-visible,
 .btn.primary {
   background: var(--accent-solid);
   color: var(--accent-fg);
-  box-shadow: 0 1px 2px oklch(0.4 0.2 var(--accent-h) / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.16);
+  box-shadow: none;
 }
 .btn.primary:hover {
   background: var(--accent-solid-hover);
@@ -312,15 +314,16 @@ select:focus-visible,
   color: var(--text);
 }
 .btn.lg {
-  height: 38px;
-  padding: 0 18px;
+  height: 36px;
+  padding: 0 16px;
   font-size: var(--text-md);
-  border-radius: var(--r-lg);
+  border-radius: var(--r);
 }
 .btn.sm {
   height: 26px;
   padding: 0 9px;
   font-size: var(--text-sm);
+  border-radius: var(--r-sm);
 }
 
 .icon-btn {
@@ -330,7 +333,7 @@ select:focus-visible,
   height: 30px;
   border-radius: var(--r);
   color: var(--text-2);
-  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur-fast);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
   flex-shrink: 0;
 }
 .icon-btn:hover {
@@ -338,7 +341,7 @@ select:focus-visible,
   color: var(--text);
 }
 .icon-btn:active {
-  transform: scale(0.94);
+  background: var(--bg-active);
 }
 .icon-btn.active {
   color: var(--accent-text);
@@ -352,9 +355,9 @@ select:focus-visible,
 
 /* Inputs */
 .input {
-  height: 34px;
+  height: 32px;
   width: 100%;
-  padding: 0 11px;
+  padding: 0 10px;
   border-radius: var(--r);
   border: 1px solid var(--border-strong);
   background: var(--bg-input);
@@ -362,7 +365,7 @@ select:focus-visible,
 }
 .input:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 /* WebKitGTK draws GTK spin buttons in number fields; they clash with the design. */
 input[type='number']::-webkit-inner-spin-button,
@@ -377,10 +380,10 @@ input[type='number'] {
 select.input {
   appearance: none;
   -webkit-appearance: none;
-  padding-right: 32px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b8f9c' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  padding-right: 30px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888888' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 10px center;
+  background-position: right 9px center;
   background-size: 14px;
   text-overflow: ellipsis;
 }
@@ -397,20 +400,21 @@ textarea::placeholder {
   margin-bottom: 6px;
 }
 
+/* Keys, as menus and the shortcut list name them: plain small text in a hairline box. */
 .kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 18px;
   height: 18px;
-  padding: 0 5px;
-  border-radius: 5px;
-  font-size: 11px;
+  padding: 0 4px;
+  border-radius: var(--r-xs);
+  font-size: var(--text-xs);
   font-family: var(--font-sans);
   font-weight: 500;
-  color: var(--text-2);
-  background: var(--bg-sunken);
-  box-shadow: inset 0 -1px 0 var(--border-strong), 0 0 0 1px var(--border);
+  color: var(--text-3);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
 .chip {
@@ -418,9 +422,9 @@ textarea::placeholder {
   align-items: center;
   gap: 4px;
   height: 20px;
-  padding: 0 7px;
-  border-radius: var(--r-full);
-  font-size: 11px;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  font-size: var(--text-xs);
   font-weight: 500;
   background: var(--bg-active);
   color: var(--text-2);
@@ -430,7 +434,7 @@ textarea::placeholder {
 .divider {
   height: 1px;
   background: var(--border);
-  margin: 6px 0;
+  margin: 4px 0;
 }
 
 /* Popovers and menus */
@@ -438,7 +442,7 @@ textarea::placeholder {
   background: var(--bg-elevated);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-lg);
-  padding: 5px;
+  padding: 4px;
   min-width: 200px;
   animation: pop-in var(--dur) var(--ease-out);
   transform-origin: var(--origin, top left);
@@ -447,11 +451,11 @@ textarea::placeholder {
 .menu-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   width: 100%;
-  /* Grows when a long translation wraps; one line stays 32px. */
-  min-height: 32px;
-  padding: 5px 10px;
+  /* Grows when a long translation wraps; one line stays 30px. */
+  min-height: 30px;
+  padding: 4px 9px;
   border-radius: var(--r-sm);
   color: var(--text);
   text-align: left;
@@ -459,6 +463,7 @@ textarea::placeholder {
 }
 .menu-item > svg {
   flex-shrink: 0;
+  color: var(--text-2);
 }
 .menu-item:hover,
 .menu-item.highlighted {
@@ -476,22 +481,21 @@ textarea::placeholder {
   color: var(--text-3);
   font-size: var(--text-sm);
 }
-.menu-item.danger {
+.menu-item.danger,
+.menu-item.danger > svg {
   color: var(--red);
 }
 .menu-label {
-  padding: 8px 10px 4px;
-  font-size: 11px;
+  padding: 8px 9px 3px;
+  font-size: var(--text-sm);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--text-3);
 }
 
 @keyframes pop-in {
   from {
     opacity: 0;
-    transform: scale(0.96) translateY(-4px);
+    transform: translateY(-3px);
   }
 }
 @keyframes fade-in {
@@ -502,7 +506,7 @@ textarea::placeholder {
 @keyframes slide-up {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
 }
 @keyframes spin {

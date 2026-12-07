@@ -163,7 +163,7 @@
     max-height: calc(100vh - 48px);
     overflow: auto;
     padding: 20px;
-    border-radius: 16px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     animation: pop-in var(--dur) var(--ease-out);
@@ -179,14 +179,14 @@
     place-items: center;
     width: 36px;
     height: 36px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     color: var(--accent);
     background: color-mix(in oklab, var(--accent) 14%, transparent);
   }
   h3 {
     margin: 0;
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
   }
   .sub {
     color: var(--text-3);
@@ -198,7 +198,7 @@
     justify-content: space-between;
     gap: 16px;
     padding: 12px 14px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     box-shadow: inset 0 0 0 1px var(--border);
   }
   .txt {
@@ -260,7 +260,7 @@
   .failure {
     margin: 0;
     padding: 12px 14px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     color: var(--text-2);
     background: var(--bg-hover);
     line-height: 1.5;

@@ -34,7 +34,7 @@
     gap: 6px 10px;
     margin: 0 12px 8px;
     padding: 10px 6px 10px 12px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     background: var(--amber-soft);
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--amber) 28%, transparent);
     animation: slide-up var(--dur) var(--ease-out);
@@ -55,7 +55,7 @@
   .text {
     min-width: 0;
     padding-top: 1px;
-    font-weight: 550;
+    font-weight: 500;
     line-height: 1.4;
     overflow-wrap: anywhere;
   }

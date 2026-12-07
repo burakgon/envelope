@@ -384,7 +384,7 @@
     flex-direction: column;
     width: min(560px, calc(100vw - 32px));
     max-height: calc(100vh - 48px);
-    border-radius: 16px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     overflow: hidden;
@@ -441,7 +441,7 @@
     grid-column: 1 / -1;
     margin: 0;
     font-size: var(--text-xl);
-    font-weight: 650;
+    font-weight: 600;
     line-height: 1.3;
   }
   .locked {
@@ -450,7 +450,7 @@
     gap: 4px;
     margin-left: 8px;
     padding: 2px 8px;
-    border-radius: 999px;
+    border-radius: var(--r-xl);
     vertical-align: middle;
     font-size: var(--text-xs);
     font-weight: 600;
@@ -474,7 +474,7 @@
   .remote {
     margin: 0 20px 8px;
     padding: 8px 12px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     font-size: var(--text-sm);
     color: var(--text-2);
     background: var(--bg-hover);
@@ -501,7 +501,7 @@
     align-items: center;
     gap: 2px;
     padding-right: 4px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     box-shadow: inset 0 0 0 1px var(--border);
   }
   .open {
@@ -547,7 +547,7 @@
     display: flex;
     gap: 12px;
     padding: 10px 12px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     box-shadow: inset 0 0 0 1px var(--border);
     cursor: pointer;
   }

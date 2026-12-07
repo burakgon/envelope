@@ -169,7 +169,7 @@
     gap: 4px;
     margin-top: 8px;
     padding: 10px 12px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     box-shadow: inset 0 0 0 1px var(--border);
   }
   .scale,
@@ -194,7 +194,7 @@
   }
   .lane {
     height: 22px;
-    border-radius: 6px;
+    border-radius: var(--r);
     background: var(--bg-hover);
     overflow: hidden;
   }
@@ -217,7 +217,7 @@
     position: absolute;
     top: 3px;
     bottom: 3px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     background: color-mix(in oklab, var(--text-3) 55%, transparent);
   }
   .busy.tentative {
@@ -231,7 +231,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    border-radius: 6px;
+    border-radius: var(--r);
     background: color-mix(in oklab, var(--accent) 22%, transparent);
     box-shadow: inset 0 0 0 1.5px var(--accent);
     pointer-events: none;

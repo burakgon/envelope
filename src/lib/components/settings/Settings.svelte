@@ -666,7 +666,7 @@
     display: flex;
     width: min(980px, 94vw);
     height: min(720px, 90vh);
-    border-radius: 18px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     overflow: hidden;
@@ -684,7 +684,7 @@
   }
   .nav-title {
     font-size: var(--text-lg);
-    font-weight: 700;
+    font-weight: 600;
     padding: 0 10px 12px;
   }
   .tab {
@@ -693,7 +693,7 @@
     gap: 10px;
     height: 34px;
     padding: 0 10px;
-    border-radius: 9px;
+    border-radius: var(--r-lg);
     color: var(--text-2);
     font-weight: 500;
   }
@@ -719,7 +719,7 @@
   h2 {
     margin: 0 0 16px;
     font-size: var(--text-xl);
-    font-weight: 680;
+    font-weight: 600;
     letter-spacing: -0.02em;
   }
   h3 {
@@ -732,7 +732,7 @@
     margin: 0 0 14px;
   }
   .group {
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border);
     margin-bottom: 18px;
@@ -769,7 +769,7 @@
     display: flex;
     gap: 2px;
     padding: 3px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--bg-active);
   }
   .seg button {
@@ -778,7 +778,7 @@
     gap: 6px;
     height: 28px;
     padding: 0 12px;
-    border-radius: 8px;
+    border-radius: var(--r);
     color: var(--text-2);
     font-weight: 500;
     white-space: nowrap;
@@ -797,7 +797,7 @@
     height: 22px;
     border-radius: 50%;
     box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
-    transition: transform var(--dur) var(--spring);
+    transition: transform var(--dur) var(--ease-out);
   }
   .sw:hover {
     transform: scale(1.12);
@@ -816,7 +816,7 @@
     align-items: center;
     gap: 12px;
     padding: 12px 14px;
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border);
   }
@@ -845,7 +845,7 @@
   .name-input {
     border: none;
     background: none;
-    font-weight: 650;
+    font-weight: 600;
     padding: 0;
     height: 22px;
   }
@@ -894,7 +894,7 @@
     gap: 12px;
     padding: 16px;
     margin-top: 14px;
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border);
   }
@@ -922,7 +922,7 @@
     align-items: center;
     gap: 6px;
     padding: 4px 10px;
-    border-radius: 999px;
+    border-radius: var(--r-xl);
     background: var(--green-soft);
     color: var(--green);
     font-weight: 600;
@@ -937,9 +937,9 @@
   }
   code {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
     padding: 2px 6px;
-    border-radius: 6px;
+    border-radius: var(--r);
     background: var(--bg-active);
   }
   .about {

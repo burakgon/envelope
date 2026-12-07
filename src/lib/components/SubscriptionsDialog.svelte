@@ -233,7 +233,7 @@
     display: flex;
     flex-direction: column;
     padding: 20px;
-    border-radius: 16px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     animation: pop-in var(--dur) var(--ease-out);
@@ -250,14 +250,14 @@
     place-items: center;
     width: 36px;
     height: 36px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     color: var(--accent);
     background: color-mix(in oklab, var(--accent) 14%, transparent);
   }
   h3 {
     margin: 0 0 2px;
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
   }
   .sub {
     color: var(--text-3);
@@ -271,7 +271,7 @@
     margin-bottom: 10px;
     padding: 0 10px;
     height: 34px;
-    border-radius: 9px;
+    border-radius: var(--r-lg);
     color: var(--text-3);
     background: var(--bg-sunken);
   }
@@ -294,7 +294,7 @@
     align-items: center;
     gap: 10px;
     padding: 7px 8px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
   }
   .row:hover {
     background: var(--bg-hover);

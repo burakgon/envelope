@@ -136,7 +136,7 @@
   }
   .wd div {
     min-width: 0;
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
@@ -153,7 +153,7 @@
     grid-template-rows: repeat(6, 1fr);
     border-top: 1px solid var(--border);
     border-left: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     overflow: hidden;
     min-height: 0;
   }
@@ -182,7 +182,7 @@
     position: absolute;
     top: 8px;
     right: 8px;
-    font-size: 10.5px;
+    font-size: var(--text-xs);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     color: var(--text-3);
@@ -192,7 +192,7 @@
     min-width: 24px;
     height: 24px;
     padding: 0 6px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     font-size: 12.5px;
     font-weight: 600;
     color: var(--text-2);
@@ -216,8 +216,8 @@
     gap: 5px;
     height: 21px;
     padding: 0 6px;
-    border-radius: 6px;
-    font-size: 11.5px;
+    border-radius: var(--r);
+    font-size: var(--text-xs);
     text-align: left;
     color: var(--text);
     min-width: 0;
@@ -253,7 +253,7 @@
   }
   .more {
     min-width: 0;
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--text-3);
     text-align: left;

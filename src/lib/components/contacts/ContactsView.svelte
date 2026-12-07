@@ -286,7 +286,7 @@
   h1 {
     margin: 0;
     font-size: var(--text-xl);
-    font-weight: 650;
+    font-weight: 600;
     letter-spacing: -0.01em;
   }
   .count {
@@ -306,7 +306,7 @@
     height: 36px;
     margin: 0 12px 8px;
     padding: 0 12px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     color: var(--text-3);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border);
@@ -331,8 +331,8 @@
     top: 0;
     z-index: 1;
     padding: 8px 10px 4px;
-    font-size: 11.5px;
-    font-weight: 700;
+    font-size: var(--text-sm);
+    font-weight: 600;
     color: var(--text-3);
     background: var(--bg-list, var(--bg));
   }
@@ -343,7 +343,7 @@
     width: 100%;
     height: 50px;
     padding: 0 10px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     text-align: left;
   }
   .row:hover {

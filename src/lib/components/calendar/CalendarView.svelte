@@ -136,7 +136,7 @@
   .week-no {
     flex-shrink: 0;
     padding: 2px 8px;
-    border-radius: 999px;
+    border-radius: var(--r-xl);
     font-size: var(--text-xs);
     font-weight: 600;
     color: var(--text-2);
@@ -146,7 +146,7 @@
     min-width: 0;
     margin: 0 0 0 4px;
     font-size: var(--text-xl);
-    font-weight: 650;
+    font-weight: 600;
     letter-spacing: -0.01em;
     white-space: nowrap;
     overflow: hidden;
@@ -165,13 +165,13 @@
     flex-shrink: 0;
     padding: 3px;
     gap: 2px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--bg-active);
   }
   .seg button {
     height: 26px;
     padding: 0 12px;
-    border-radius: 7px;
+    border-radius: var(--r);
     white-space: nowrap;
     font-weight: 500;
     font-size: var(--text-sm);

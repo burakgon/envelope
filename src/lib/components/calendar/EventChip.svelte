@@ -45,8 +45,8 @@
     height: 100%;
     overflow: hidden;
     padding: 3px 7px 3px 8px;
-    border-radius: 7px;
-    font-size: 12px;
+    border-radius: var(--r);
+    font-size: var(--text-sm);
     line-height: 1.3;
     color: color-mix(in oklab, var(--c) 55%, var(--text));
     background: color-mix(in oklab, var(--c) 17%, var(--bg));
@@ -82,13 +82,13 @@
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c) 40%, transparent);
   }
   .title {
-    font-weight: 650;
+    font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .compact .title {
-    font-size: 11.5px;
+    font-size: var(--text-xs);
   }
   .t {
     font-weight: 500;
@@ -96,7 +96,7 @@
     margin-left: 4px;
   }
   .meta {
-    font-size: 11px;
+    font-size: var(--text-xs);
     opacity: 0.85;
     font-variant-numeric: tabular-nums;
     overflow: hidden;
@@ -108,7 +108,7 @@
     margin-left: 3px;
   }
   .loc {
-    font-size: 11px;
+    font-size: var(--text-xs);
     opacity: 0.75;
     overflow: hidden;
     text-overflow: ellipsis;

@@ -236,7 +236,7 @@
     max-height: calc(100vh - 48px);
     overflow: auto;
     padding: 20px;
-    border-radius: 16px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     animation: pop-in var(--dur) var(--ease-out);
@@ -252,19 +252,19 @@
     place-items: center;
     width: 36px;
     height: 36px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     color: var(--accent);
     background: color-mix(in oklab, var(--accent) 14%, transparent);
   }
   h3 {
     margin: 0;
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
   }
   h4 {
     margin: 20px 0 4px;
     font-size: var(--text-md);
-    font-weight: 650;
+    font-weight: 600;
   }
   .sub,
   .hint {
@@ -310,7 +310,7 @@
   .passed {
     margin: 16px 0 0;
     padding: 10px 12px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     line-height: 1.5;
   }
   .failure {

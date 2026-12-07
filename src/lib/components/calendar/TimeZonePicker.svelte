@@ -136,7 +136,7 @@
     height: 28px;
     padding: 0 8px;
     margin-left: -8px;
-    border-radius: 8px;
+    border-radius: var(--r);
     color: var(--text-2);
     font-weight: 500;
   }
@@ -192,7 +192,7 @@
     gap: 8px;
     width: 100%;
     padding: 6px 8px;
-    border-radius: 8px;
+    border-radius: var(--r);
     text-align: left;
   }
   .zone.active {
@@ -216,7 +216,7 @@
   }
   .here {
     margin-left: 8px;
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--accent-text);
   }

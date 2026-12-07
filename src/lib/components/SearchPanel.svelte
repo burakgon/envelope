@@ -178,7 +178,7 @@
     max-height: min(480px, calc(100vh - 160px));
     overflow-y: auto;
     padding: 6px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-md);
     animation: pop-in var(--dur-fast) var(--ease-out);
@@ -202,7 +202,7 @@
     align-items: baseline;
     gap: 8px;
     padding: 7px 8px;
-    border-radius: 8px;
+    border-radius: var(--r);
     text-align: left;
     color: var(--text);
   }

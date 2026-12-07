@@ -92,7 +92,7 @@
     place-items: center;
     width: 26px;
     height: 26px;
-    border-radius: 8px;
+    border-radius: var(--r);
     color: #fff;
     box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08);
     transition: transform var(--dur-fast) var(--ease);

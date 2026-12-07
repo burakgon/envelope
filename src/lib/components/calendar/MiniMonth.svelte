@@ -84,7 +84,7 @@
   }
   .label {
     flex: 1;
-    font-weight: 650;
+    font-weight: 600;
     font-size: var(--text-sm);
   }
   .grid {
@@ -105,7 +105,7 @@
   }
   .wd {
     text-align: center;
-    font-size: 10.5px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--text-3);
     padding-bottom: 3px;
@@ -114,8 +114,8 @@
     position: relative;
     height: 27px;
     min-width: 27px;
-    border-radius: 8px;
-    font-size: 12px;
+    border-radius: var(--r);
+    font-size: var(--text-sm);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
     color: var(--text-2);
@@ -132,15 +132,15 @@
     border-radius: 0;
   }
   .d.sel.single {
-    border-radius: 8px;
+    border-radius: var(--r);
     background: var(--accent-soft);
   }
   .d.today,
   .d.sel.today {
     background: var(--accent-solid);
     color: var(--accent-fg);
-    font-weight: 700;
-    border-radius: 8px;
+    font-weight: 600;
+    border-radius: var(--r);
   }
   .d.busy::after {
     content: '';

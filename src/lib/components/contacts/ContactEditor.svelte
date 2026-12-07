@@ -261,7 +261,7 @@
     gap: 6px;
     height: 28px;
     padding: 0 8px;
-    border-radius: 7px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
     font-weight: 600;
     color: var(--accent-text);

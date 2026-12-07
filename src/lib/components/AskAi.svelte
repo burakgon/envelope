@@ -123,7 +123,7 @@
     max-height: 78vh;
     display: flex;
     flex-direction: column;
-    border-radius: 18px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     overflow: hidden;
@@ -142,7 +142,7 @@
     place-items: center;
     width: 32px;
     height: 32px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     color: #fff;
     background: linear-gradient(135deg, oklch(0.62 0.22 var(--accent-h)), oklch(0.62 0.22 calc(var(--accent-h) + 50)));
   }
@@ -158,7 +158,7 @@
     place-items: center;
     width: 32px;
     height: 32px;
-    border-radius: 9px;
+    border-radius: var(--r-lg);
     background: var(--accent-solid);
     color: var(--accent-fg);
   }
@@ -182,7 +182,7 @@
   .examples button {
     min-height: 32px;
     padding: 6px 14px;
-    border-radius: 999px;
+    border-radius: var(--r-xl);
     color: var(--text-2);
     font-weight: 500;
     background: var(--bg-sunken);
@@ -194,7 +194,7 @@
   }
   .asked {
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
     margin-bottom: 12px;
     letter-spacing: -0.01em;
   }
@@ -233,8 +233,8 @@
     gap: 4px;
   }
   .label {
-    font-size: 11px;
-    font-weight: 650;
+    font-size: var(--text-xs);
+    font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--text-3);
@@ -246,7 +246,7 @@
     gap: 10px;
     height: 36px;
     padding: 0 10px;
-    border-radius: 9px;
+    border-radius: var(--r-lg);
     color: var(--text-2);
     background: var(--bg-sunken);
     text-align: left;
@@ -260,16 +260,16 @@
     place-items: center;
     min-width: 18px;
     height: 18px;
-    border-radius: 6px;
-    font-size: 11px;
-    font-weight: 700;
+    border-radius: var(--r);
+    font-size: var(--text-xs);
+    font-weight: 600;
     color: var(--accent-text);
     background: var(--accent-soft);
   }
   .subj {
     flex: 1;
     min-width: 0;
-    font-weight: 550;
+    font-weight: 500;
     color: var(--text);
   }
   .from {

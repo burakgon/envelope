@@ -364,7 +364,7 @@
   }
   .zone-label {
     min-width: 0;
-    font-size: 10.5px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--text-3);
     text-align: right;
@@ -400,7 +400,7 @@
   }
   .dow {
     max-width: 100%;
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
@@ -437,7 +437,7 @@
     flex-shrink: 0;
   }
   .lane-label {
-    font-size: 10.5px;
+    font-size: var(--text-xs);
     line-height: 1.2;
     color: var(--text-3);
     text-align: right;
@@ -454,9 +454,9 @@
     position: absolute;
     height: 23px;
     padding: 0 8px;
-    border-radius: 6px;
+    border-radius: var(--r);
     text-align: left;
-    font-size: 12px;
+    font-size: var(--text-sm);
     font-weight: 600;
     overflow: hidden;
     white-space: nowrap;
@@ -475,9 +475,9 @@
     position: absolute;
     height: 23px;
     padding: 0 8px;
-    border-radius: 6px;
+    border-radius: var(--r);
     text-align: left;
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--text-3);
     overflow: hidden;
@@ -504,7 +504,7 @@
     position: absolute;
     right: 10px;
     transform: translateY(-7px);
-    font-size: 11px;
+    font-size: var(--text-xs);
     color: var(--text-3);
     font-variant-numeric: tabular-nums;
   }
@@ -580,13 +580,13 @@
   .selection {
     position: absolute;
     width: calc(100% / var(--n) - 6px);
-    border-radius: 8px;
+    border-radius: var(--r);
     background: var(--accent-soft);
     box-shadow: inset 0 0 0 1.5px var(--accent);
     z-index: 3;
     pointer-events: none;
     padding: 4px 8px;
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--accent-text);
   }

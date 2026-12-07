@@ -184,7 +184,7 @@
   h2 {
     margin: 0;
     font-size: 24px;
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: -0.015em;
   }
   .who p {
@@ -213,7 +213,7 @@
   }
   .card {
     padding: 6px 4px;
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: inset 0 0 0 1px var(--border);
   }
@@ -260,8 +260,8 @@
   }
   .head {
     padding: 10px 16px 6px;
-    font-size: 11.5px;
-    font-weight: 650;
+    font-size: var(--text-sm);
+    font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--text-3);
@@ -278,9 +278,9 @@
     gap: 6px;
     height: 28px;
     padding: 0 11px;
-    border-radius: 999px;
+    border-radius: var(--r-xl);
     font-size: var(--text-sm);
-    font-weight: 550;
+    font-weight: 500;
     color: var(--accent-text);
     background: var(--accent-soft);
   }
@@ -295,14 +295,14 @@
     width: 100%;
     height: 38px;
     padding: 0 16px;
-    border-radius: 9px;
+    border-radius: var(--r-lg);
     text-align: left;
   }
   .thread:hover {
     background: var(--bg-hover);
   }
   .subject.unread {
-    font-weight: 650;
+    font-weight: 600;
   }
   .snippet {
     color: var(--text-3);

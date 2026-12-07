@@ -71,7 +71,7 @@
     gap: 10px;
     min-height: 40px;
     padding: 0 8px 0 14px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     background: #1d1e24;
     color: #f2f2f5;
     box-shadow: 0 12px 32px rgb(0 0 0 / 0.28), 0 0 0 1px rgb(255 255 255 / 0.06) inset;
@@ -97,7 +97,7 @@
     gap: 6px;
     height: 26px;
     padding: 0 10px;
-    border-radius: 7px;
+    border-radius: var(--r);
     color: #c9c1ff;
     font-weight: 600;
     white-space: nowrap;
@@ -108,7 +108,7 @@
   .key {
     font-size: 10px;
     padding: 1px 5px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     background: rgb(255 255 255 / 0.1);
     color: rgb(255 255 255 / 0.6);
   }
@@ -117,7 +117,7 @@
     place-items: center;
     width: 24px;
     height: 24px;
-    border-radius: 6px;
+    border-radius: var(--r);
     color: rgb(255 255 255 / 0.5);
   }
   .close:hover {

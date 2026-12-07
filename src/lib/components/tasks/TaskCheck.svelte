@@ -60,7 +60,7 @@
     flex-shrink: 0;
     color: #fff;
     box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--c) 75%, var(--text-3));
-    transition: background var(--dur) var(--ease), box-shadow var(--dur) var(--ease), transform var(--dur-slow) var(--spring);
+    transition: background var(--dur) var(--ease), box-shadow var(--dur) var(--ease), transform var(--dur-slow) var(--ease-out);
   }
   /* A wider target than the circle. */
   .check::before {
@@ -77,7 +77,7 @@
     box-shadow: inset 0 0 0 1.5px var(--c);
   }
   .check.pop {
-    animation: pop var(--dur-slow) var(--spring);
+    animation: pop var(--dur-slow) var(--ease-out);
   }
   svg {
     width: 72%;

@@ -628,12 +628,12 @@
     gap: 2px;
     padding: 3px;
     margin: 4px 0 6px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--bg-active);
   }
   .standards button {
     padding: 5px 14px;
-    border-radius: 7px;
+    border-radius: var(--r);
     font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-2);
@@ -646,7 +646,7 @@
   h2 {
     margin: 0 0 8px;
     font-size: var(--text-xl);
-    font-weight: 680;
+    font-weight: 600;
   }
   h3 {
     margin: 22px 0 10px;
@@ -672,7 +672,7 @@
     margin: 0 0 16px;
   }
   .group {
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border);
   }
@@ -708,7 +708,7 @@
     display: grid;
     gap: 8px;
     padding: 12px 14px;
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border);
   }
@@ -730,7 +730,7 @@
     flex-direction: column;
   }
   .who b {
-    font-weight: 650;
+    font-weight: 600;
   }
   .who span {
     color: var(--text-3);
@@ -743,8 +743,8 @@
     flex-shrink: 0;
     height: 20px;
     padding: 0 8px;
-    border-radius: 999px;
-    font-size: 11px;
+    border-radius: var(--r-xl);
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--text-2);
     background: var(--bg-active);
@@ -762,12 +762,12 @@
   }
   .fp {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
     color: var(--text-2);
     word-break: break-word;
   }
   .fp.big {
-    font-size: 14px;
+    font-size: var(--text-md);
     letter-spacing: 0.02em;
     color: var(--text);
   }
@@ -808,7 +808,7 @@
   }
   .mono {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
     height: auto;
     padding: 8px 10px;
     resize: vertical;
@@ -831,7 +831,7 @@
     gap: 8px;
     height: 32px;
     padding: 0 10px;
-    border-radius: 9px;
+    border-radius: var(--r-lg);
     background: var(--bg-input);
     box-shadow: inset 0 0 0 1px var(--border-strong);
     color: var(--text-3);

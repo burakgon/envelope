@@ -179,7 +179,7 @@
 <style>
   .invite {
     margin-top: 14px;
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     background: var(--accent-softer);
     box-shadow: inset 0 0 0 1px var(--accent-soft);
     overflow: hidden;
@@ -201,7 +201,7 @@
     flex-direction: column;
     align-items: center;
     padding: 6px 0 7px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-sm);
     transition: transform var(--dur-fast) var(--ease);
@@ -210,8 +210,8 @@
     transform: translateY(-1px);
   }
   .date .m {
-    font-size: 10.5px;
-    font-weight: 700;
+    font-size: var(--text-xs);
+    font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--accent-text);
@@ -221,11 +221,11 @@
   }
   .date .d {
     font-size: 22px;
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1.1;
   }
   .date .w {
-    font-size: 10.5px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--text-3);
   }
@@ -237,8 +237,8 @@
     gap: 3px;
   }
   .kind {
-    font-size: 11px;
-    font-weight: 650;
+    font-size: var(--text-xs);
+    font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--accent-text);
@@ -255,7 +255,7 @@
   }
   .title {
     font-size: var(--text-lg);
-    font-weight: 650;
+    font-weight: 600;
     line-height: 1.3;
   }
   .cancelled .title {
@@ -312,7 +312,7 @@
     gap: 6px;
     height: 30px;
     padding: 0 14px;
-    border-radius: 9px;
+    border-radius: var(--r-lg);
     font-weight: 600;
     font-size: var(--text-sm);
     background: var(--bg-elevated);
@@ -361,7 +361,7 @@
   .icon {
     width: 36px;
     height: 36px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     display: grid;
     place-items: center;
     color: var(--accent-fg);

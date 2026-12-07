@@ -465,7 +465,7 @@
   .dot {
     width: 10px;
     height: 10px;
-    border-radius: 3px;
+    border-radius: var(--r-xs);
   }
   .ring {
     width: 13px;
@@ -478,7 +478,7 @@
   }
   .open-contact {
     padding: 2px 8px;
-    border-radius: 6px;
+    border-radius: var(--r);
   }
   .open-contact:hover {
     background: var(--bg-active);
@@ -499,7 +499,7 @@
     max-height: 66vh;
     display: flex;
     flex-direction: column;
-    border-radius: 16px;
+    border-radius: var(--r-xl);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
     overflow: hidden;
@@ -528,8 +528,8 @@
   }
   .group {
     padding: 10px 10px 4px;
-    font-size: 11px;
-    font-weight: 650;
+    font-size: var(--text-xs);
+    font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--text-3);
@@ -541,7 +541,7 @@
     width: 100%;
     height: 40px;
     padding: 0 10px;
-    border-radius: 9px;
+    border-radius: var(--r-lg);
     text-align: left;
   }
   .row.hi {
@@ -552,7 +552,7 @@
     place-items: center;
     width: 28px;
     height: 28px;
-    border-radius: 8px;
+    border-radius: var(--r);
     background: var(--bg-active);
     color: var(--text-2);
     flex-shrink: 0;
@@ -570,7 +570,7 @@
     font-weight: 500;
   }
   .label b {
-    font-weight: 650;
+    font-weight: 600;
   }
   .hint {
     font-size: var(--text-sm);

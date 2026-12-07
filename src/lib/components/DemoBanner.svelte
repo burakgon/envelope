@@ -26,7 +26,7 @@
     position: relative;
     margin: 0 10px 10px;
     padding: 12px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     font-size: var(--text-sm);
     color: var(--text-2);
     background: var(--bg-elevated);
@@ -60,7 +60,7 @@
     justify-content: center;
     gap: 6px;
     height: 30px;
-    border-radius: 9px;
+    border-radius: var(--r-lg);
     font-weight: 600;
     text-decoration: none;
   }
@@ -86,7 +86,7 @@
     place-items: center;
     width: 22px;
     height: 22px;
-    border-radius: 7px;
+    border-radius: var(--r);
     color: var(--text-3);
   }
   .close:hover {
