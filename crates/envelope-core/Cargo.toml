@@ -33,7 +33,7 @@ lettre = { version = "0.11.24", default-features = false, features = ["tokio1", 
 mail-builder = "2.0.0"
 mail-parser = "1.0.0"
 mime_guess = "2.0.5"
-oo7 = { version = "0.6.0", default-features = false, features = ["tokio", "native_crypto"] }
+oo7 = { version = "0.7.3", default-features = false, features = ["tokio", "native_crypto"] }
 parking_lot = "0.13.0"
 percent-encoding = "2.3.2"
 quick-xml = "0.42.0"
