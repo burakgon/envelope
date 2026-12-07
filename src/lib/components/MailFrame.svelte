@@ -34,6 +34,7 @@
   import { ui } from '../stores/ui.svelte';
   import { linkStatus } from '../stores/linkStatus.svelte';
   import { prepareHtml, textToHtml } from '../utils/html';
+  import { releaseDocument } from '../utils/frames';
   import { linkTarget } from '../utils/links';
   import { nativeMenu } from '../utils/contextmenu';
   import { errorMessage, toasts } from '../stores/toasts.svelte';
@@ -58,6 +59,8 @@
   } = $props();
 
   let frame: HTMLIFrameElement | undefined = $state();
+  /** The message's document once it has loaded, to let go of when it is gone. */
+  let loaded: Document | null = null;
   let observer: ResizeObserver | null = null;
   /** Watches the frame's own width (the window, the panes beside it, the zoom). */
   let frameObserver: ResizeObserver | null = null;
@@ -153,6 +156,9 @@
   function onLoad() {
     const doc = frame?.contentDocument;
     if (!doc) return;
+    // A new document in the same frame (other remote content or colors): the one before is gone.
+    if (loaded !== doc) releaseDocument(loaded);
+    loaded = doc;
     measure();
     observer?.disconnect();
     observer = new ResizeObserver(measure);
@@ -279,6 +285,9 @@
     observer?.disconnect();
     frameObserver?.disconnect();
     linkStatus.hide(me);
+    // The frame has left the page by now; its document is still there to empty.
+    releaseDocument(loaded);
+    loaded = null;
   });
 </script>
 

@@ -11,6 +11,7 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ### Fixed
 - After an attachment is saved, Show opens the folder it was saved to, with the file selected, instead of Envelope's own attachment cache.
+- Reading HTML mail no longer keeps every message's pictures in memory until the web view happens to collect its garbage. After 240 newsletters with pictures, Envelope settled at about 220 MiB instead of 305.
 
 ## [0.6.0] — 2026-12-07
 

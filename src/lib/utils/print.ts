@@ -1,6 +1,7 @@
 import { api } from '../api';
 import type { Address, MessageView } from '../api';
 import { intlLocale, t } from '../i18n';
+import { releaseDocument } from './frames';
 import { prepareHtml, textToHtml } from './html';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -45,7 +46,10 @@ export function printMessage(message: MessageView, allowRemote: boolean) {
     setTimeout(() => {
       frame.contentWindow?.focus();
       frame.contentWindow?.print();
-      setTimeout(() => frame.remove(), 1000);
+      setTimeout(() => {
+        releaseDocument(frame.contentDocument);
+        frame.remove();
+      }, 1000);
     }, 250);
   };
   document.body.appendChild(frame);
