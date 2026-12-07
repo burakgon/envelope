@@ -160,7 +160,7 @@ const seeds: ThreadSeed[] = [
     { from: P.maya, to: [P.meWork], at: now - 9 * HOUR, seen: false, invite: 'COUNTER', event: 'Onboarding walkthrough', text: 'Maya Chen has proposed a new time for Onboarding walkthrough.\n“Could we start at 16:30? I’m with a client until four.”' },
   ]),
   T(1, ['inbox', 'Releases'], '[lumen/envelope] Release v0.1 checklist (#151)', [
-    { from: P.forge, to: [P.meWork], at: now - 3 * HOUR, seen: false, text: "Sofia Martínez requested your review on this pull request.\n\n✓ Packaging for deb, rpm and AppImage\n✓ Flatpak manifest\n○ Release notes\n\n— View it on Gitforge" },
+    { from: P.forge, to: [P.meWork], at: now - 3 * HOUR, seen: false, text: "Sofia Martínez requested your review on this pull request.\n\n✓ Packaging for deb, rpm and AppImage\n✓ Arch package\n○ Release notes\n\n— View it on Gitforge" },
   ], 'notifications'),
   T(1, ['inbox', 'Hiring'], 'Interview loop for Senior Rust Engineer', [
     { from: P.daniel, to: [P.meWork, P.olivia], at: now - 5 * HOUR, text: "Hi Alex, Olivia —\n\nWe have three strong candidates for the Rust role. Could you each take one system design interview next week? I've put the scorecards in the hiring folder.\n\nThanks!\nDaniel", attachments: [{ filename: 'Scorecard.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', size: 38_220 }] },

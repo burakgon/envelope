@@ -238,7 +238,6 @@
   "updates.check": "Yeni sürümleri denetle",
   "updates.checkDesc": "Envelope günde bir kez GitHub’a daha yeni bir sürüm olup olmadığını sorar. Sizinle ya da postalarınızla ilgili hiçbir bilgi gönderilmez.",
   "updates.checkNow": "Şimdi denetle",
-  "updates.flatpak": "Güncellemeler Envelope’un yüklendiği yerden (Flathub) gelir.",
 
   "importance.high": "Yüksek önem derecesi",
   "importance.low": "Düşük önem derecesi",

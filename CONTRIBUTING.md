@@ -73,7 +73,7 @@ For how the pieces fit together, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.m
 - `crates/` — the Rust libraries (protocol clients and the sync engine). Each crate is usable on its own and has its own docs.
 - `src-tauri/` — the desktop shell: Tauri commands, events and the `att://` protocol.
 - `src/` — the Svelte 5 + TypeScript interface. `src/lib/api` is the typed boundary to the backend (`tauri.ts`) and the demo (`mock.ts`); `src/lib/stores` hold app state; `src/lib/components` the UI.
-- `packaging/` — icons, desktop entry, AppStream metadata, Flatpak and Arch packaging.
+- `packaging/` — icons, desktop entry, AppStream metadata and Arch packaging.
 - `scripts/` — the development server, screenshots for the README.
 
 ## Guidelines

@@ -162,7 +162,6 @@ Server settings are detected automatically from your address (provider presets, 
 
 - **Debian / Ubuntu, Fedora / openSUSE, AppImage:** download the `.deb`, `.rpm` or `.AppImage` from the [latest release](https://github.com/burakgon/envelope/releases/latest).
 - **Arch Linux:** build from the [PKGBUILD](packaging/aur/PKGBUILD) (`makepkg -si`), or from [the development one](packaging/aur/envelope-mail-git/PKGBUILD) for the newest commit on `main`; an AUR package is planned.
-- **Flatpak:** build it from the manifest in [`packaging/flatpak`](packaging/flatpak).
 
 ## Build from source
 

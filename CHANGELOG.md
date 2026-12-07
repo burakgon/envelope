@@ -18,6 +18,9 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - Adding an account lists the providers by name instead of as tiles with home-made letter logos. The page in the browser after signing in with Google or Microsoft follows the browser's light or dark theme.
 - The logo in the app is drawn in one ink, the color of the text around it, and the app icon is a flat blue tile with a white envelope instead of a violet gradient with a sparkle.
 
+### Removed
+- The Flatpak manifest, and what Envelope did differently inside Flatpak: starting at login through the Background portal, and leaving updates to Flathub. A Flatpak brings its own runtime and libraries, which costs disk, memory and start-up time a mail client does not need; Envelope comes as .deb, .rpm, AppImage and for Arch.
+
 ### Fixed
 - An account's name in the mail and task sidebars, the month above the small calendar and every command in the command palette sat a few pixels above the dot, arrows, icon or shortcut beside them, and in the reading pane an account's name sat lower than the labels beside it.
 - In a language other than English, a message encrypted to an OpenPGP key not on this computer was explained in English, and so was a wrong passphrase, when unlocking a key or importing one. Both are said in the interface's language now, and such a message offers Import key…, as S/MIME mail offers Import certificate….

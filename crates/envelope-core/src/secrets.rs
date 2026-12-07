@@ -1,6 +1,5 @@
-//! Secret storage: the desktop keyring (Secret Service / KWallet via D-Bus, or
-//! the portal-backed file keyring inside Flatpak), with an owner-only file as a
-//! last resort on systems without any keyring.
+//! Secret storage: the desktop keyring (Secret Service / KWallet via D-Bus),
+//! with an owner-only file as a last resort on systems without any keyring.
 
 use std::collections::HashMap;
 use std::path::PathBuf;

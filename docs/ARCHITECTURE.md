@@ -57,7 +57,7 @@ Mail is hostile input. The interface sanitizes message HTML with DOMPurify (`src
 
 ## Secrets
 
-Passwords, OAuth tokens, AI API keys, OpenPGP secret keys and S/MIME private keys go to the system keyring through [oo7](https://github.com/bilelmoussaoui/oo7): the Secret Service on the desktop, the Secret portal inside Flatpak. Only when no keyring is available do they fall back to a file readable by the user alone. Decrypted OpenPGP and S/MIME messages stay in memory unless the user asks for them to be kept for search (see [ENCRYPTION.md](ENCRYPTION.md)).
+Passwords, OAuth tokens, AI API keys, OpenPGP secret keys and S/MIME private keys go to the system keyring through [oo7](https://github.com/bilelmoussaoui/oo7): the Secret Service of the desktop. Only when no keyring is available do they fall back to a file readable by the user alone. Decrypted OpenPGP and S/MIME messages stay in memory unless the user asks for them to be kept for search (see [ENCRYPTION.md](ENCRYPTION.md)).
 
 ## The interface
 

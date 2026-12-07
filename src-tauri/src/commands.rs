@@ -97,7 +97,7 @@ pub fn autostart_get() -> bool {
 
 #[tauri::command]
 pub async fn autostart_set(enabled: bool) -> R<()> {
-    crate::autostart::set(enabled).await.map_err(CmdError::from)
+    crate::autostart::set(enabled).map_err(CmdError::from)
 }
 
 /// Translations for notifications and the tray menu, in the interface language.
@@ -112,21 +112,15 @@ pub fn app_info(state: State<'_, AppState>) -> serde_json::Value {
     serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
         "trayAvailable": crate::tray::available(),
-        // Installed from Flathub (or another Flatpak remote), which brings its updates.
-        "flatpak": std::env::var_os("FLATPAK_ID").is_some(),
         "dataDir": state.engine.paths.data,
         "googleConfigured": !state.engine.oauth_client(Provider::Google).map(|c| c.client_id).unwrap_or_default().is_empty(),
         "microsoftConfigured": !state.engine.oauth_client(Provider::Microsoft).map(|c| c.client_id).unwrap_or_default().is_empty(),
     })
 }
 
-/// The latest release when it is newer than this build. None in a Flatpak,
-/// whose updates come from where it was installed.
+/// The latest release when it is newer than this build.
 #[tauri::command]
 pub async fn newer_release() -> R<Option<envelope_core::updates::Release>> {
-    if std::env::var_os("FLATPAK_ID").is_some() {
-        return Ok(None);
-    }
     Ok(envelope_core::updates::newer_release(env!("CARGO_PKG_VERSION")).await?)
 }
 
