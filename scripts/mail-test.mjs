@@ -191,6 +191,19 @@ check('nor is a word that only ends like one', addressAtEnd('photo:x'), null);
 check('completing an address', completeAddress('budget from:ma', 'maya@northwind.design'), 'budget from:maya@northwind.design ');
 check('completing keeps the key as typed', completeAddress('TO:s', 'sam@envelope.test'), 'TO:sam@envelope.test ');
 
+// ----- files ---------------------------------------------------------------------------
+
+const { fileName, fileSize } = await import(new URL('utils/format.ts', src).href);
+
+check('a subject as a file name', fileName('Re: Q4 plan / draft?'), 'Re Q4 plan draft');
+check('no hidden files', fileName('.config notes'), 'config notes');
+check('nothing left of it', fileName('???'), '');
+check('a long subject is cut short', fileName('x'.repeat(120)).length, 80);
+check('bytes are written out', fileSize(672), '672 bytes');
+check('one byte', fileSize(1), '1 byte');
+check('kilobytes', fileSize(48 * 1024), '48 kB');
+check('megabytes', fileSize(1.5 * 1024 * 1024), '1.5 MB');
+
 if (failed) {
   console.log(`\n${failed} of ${checks} check(s) failed`);
   process.exit(1);

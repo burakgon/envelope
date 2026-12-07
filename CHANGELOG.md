@@ -13,6 +13,7 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 ### Fixed
 - With one account, its Inbox, Drafts and Sent at the top of the sidebar had no menu, so Mark all as read, New subfolder and Import messages were out of reach for them, and the Inbox took no conversations dragged onto it. They act as those folders now; with more accounts, All Inboxes takes dragged conversations, each into its own account's inbox.
 - Right-clicking where the interface has no menu of its own opened the web view's, with Back, Forward and Reload, which started the interface over. That menu now shows only in fields being typed in (spelling, cut, copy and paste) and on selected text (copy), in messages too.
+- Files under a kilobyte were "672 byte" in English (and "672 o" in French): bytes are written out now, "672 bytes".
 - Mail laid out for a fixed width, as many newsletters are, was cut off at the right in a reading pane narrower than it — on a laptop, a screen scaled up or beside a widened conversation list. It is shrunk to fit now, as phones do, down to half its size.
 
 ## [0.5.0] — 2026-10-30

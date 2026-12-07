@@ -88,7 +88,10 @@ export function relative(ms: number, now = Date.now()): string {
 
 const sizeFormats = new Map<string, Intl.NumberFormat>();
 
-/** "512 B", "48 KB", "1.5 MB" with the units and separators of the interface language. */
+/**
+ * "512 bytes", "48 kB", "1.5 MB" with the units and separators of the interface language. Bytes
+ * are written out: their short form is "byte" in English, whatever the number.
+ */
 export function fileSize(bytes: number): string {
   const step = bytes < 1024 ? 0 : bytes < 1024 ** 2 ? 1 : bytes < 1024 ** 3 ? 2 : 3;
   const unit = ['byte', 'kilobyte', 'megabyte', 'gigabyte'][step];
@@ -97,7 +100,7 @@ export function fileSize(bytes: number): string {
   const key = `${locale} ${unit}`;
   let f = sizeFormats.get(key);
   if (!f) {
-    f = new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'short', minimumFractionDigits: digits, maximumFractionDigits: digits });
+    f = new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: step === 0 ? 'long' : 'short', minimumFractionDigits: digits, maximumFractionDigits: digits });
     sizeFormats.set(key, f);
   }
   return f.format(step === 1 ? Math.round(bytes / 1024) : bytes / 1024 ** step);
