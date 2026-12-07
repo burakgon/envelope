@@ -1361,6 +1361,39 @@ await step('messages from an mbox file are imported into a folder', async () => 
   }
 });
 
+await step('a folder is exported to an mbox file, counting, and Cancel stops it; a message is saved as a file', async () => {
+  const p = await fresh({ 'envelope.demo.bulk': '40' });
+  try {
+    const exportReceipts = async () => {
+      await p.locator('.sidebar .item', { hasText: 'Receipts' }).first().click({ button: 'right' });
+      await p.locator('.menu-item', { hasText: 'Export messages' }).click();
+    };
+    // Cancelled on the way: it says so, and nothing was exported.
+    await exportReceipts();
+    const progress = p.locator('.toast', { hasText: 'Exporting Receipts' }).first();
+    await progress.waitFor({ timeout: 5000 });
+    await progress.locator('.action', { hasText: 'Cancel' }).click();
+    await p.locator('.toast', { hasText: 'Export of Receipts cancelled' }).first().waitFor({ timeout: 5000 });
+    if (await p.locator('.toast', { hasText: 'exported from Receipts' }).count()) throw new Error('a cancelled export said it was done');
+    // To the end: it counts, then says how many, with the file to show.
+    await exportReceipts();
+    await p.locator('.toast', { hasText: /Exporting Receipts: \d+ of 40 messages/ }).first().waitFor({ timeout: 5000 });
+    const done = p.locator('.toast', { hasText: '40 messages exported from Receipts' }).first();
+    await done.waitFor({ timeout: 8000 });
+    if ((await done.locator('.action').innerText()).trim() !== 'Show in folder') throw new Error('no way to show the exported file');
+    await eventually(p, async () => !(await p.locator('.toast', { hasText: 'Exporting Receipts' }).count()), 'the progress toast stayed');
+    // A message, as it came, in a file of its own.
+    await p.locator('.row').first().click();
+    await p.locator('.reader .card .icon-btn[aria-label="More"]').first().click();
+    await p.locator('.popover .menu-item', { hasText: 'Save as' }).click();
+    const saved = p.locator('.toast', { hasText: /Saved .+\.eml/ }).first();
+    await saved.waitFor({ timeout: 5000 });
+    if ((await saved.locator('.action').innerText()).trim() !== 'Show in folder') throw new Error('no way to show the saved message');
+  } finally {
+    await p.close();
+  }
+});
+
 // Repeats and time zones, in a window on Istanbul time on Tuesday 10 November 2026 at 08:00,
 // the month's second Tuesday.
 const z = await open(Date.UTC(2026, 10, 10, 5, 0), { timezoneId: 'Europe/Istanbul' });

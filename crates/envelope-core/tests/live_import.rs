@@ -1,6 +1,6 @@
 //! Importing an mbox file into a folder of the development server
-//! (scripts/devserver/run.sh), and importing it again. Uses sam@envelope.test
-//! and a folder with a unique name, removed at the end.
+//! (scripts/devserver/run.sh), importing it again, and exporting the folder.
+//! Uses sam@envelope.test and folders with unique names, removed at the end.
 //! Run: ENVELOPE_TEST_IMAP=1 cargo test -p envelope-core --test live_import -- --nocapture
 
 use std::time::{Duration, Instant};
@@ -141,8 +141,55 @@ async fn imports_an_mbox_file_once() {
         .expect("import again");
     assert_eq!((again.added, again.skipped), (0, 3));
 
+    // Exported, the folder is an mbox file of the three, oldest first, each
+    // under a line with its sender and arrival, and the line that started
+    // with "From " quoted again; imported, it brings nothing new.
+    let exported = dir.join("export.mbox");
+    let out = engine
+        .export_messages(folder.id, &exported)
+        .await
+        .expect("export");
+    assert_eq!((out.written, out.skipped, out.cancelled), (3, 0, false));
+    let text = std::fs::read_to_string(&exported).expect("exported file");
+    assert!(
+        text.starts_with("From ada@example.com Thu Oct 29 10:00:00 2026\n"),
+        "{text}"
+    );
+    assert_eq!(
+        text.matches("\n\nFrom ada@example.com ").count(),
+        2,
+        "{text}"
+    );
+    let subjects: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("Subject: "))
+        .collect();
+    assert_eq!(subjects, ["One", "Two", "Three"]);
+    assert!(text.contains("\n>From the archive.\n"), "{text}");
+    assert!(!dir.join(".export.mbox.part").exists());
+    let back = engine
+        .import_messages(folder.id, std::slice::from_ref(&exported))
+        .await
+        .expect("import the export");
+    assert_eq!((back.added, back.skipped), (0, 3));
+
+    // An empty folder makes an empty file.
+    let empty_name = format!("{name}Empty");
+    let empty = engine
+        .create_folder(id, None, &empty_name, false, None)
+        .await
+        .expect("create");
+    let nothing = dir.join("empty.mbox");
+    let out = engine
+        .export_messages(empty.id, &nothing)
+        .await
+        .expect("export");
+    assert_eq!((out.written, out.skipped), (0, 0));
+    assert_eq!(std::fs::read(&nothing).expect("empty file").len(), 0);
+
     let _ = sam.unselect().await;
     sam.delete(&name).await.expect("clean up");
+    sam.delete(&empty_name).await.expect("clean up");
     engine.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -682,6 +682,7 @@ export type EngineEvent =
   | { type: 'newMail'; accountId: number; threads: ThreadSummary[] }
   /** Messages are being imported into a folder: how many so far. */
   | { type: 'importProgress'; folderId: number; done: number }
+  | { type: 'exportProgress'; folderId: number; done: number; total: number }
   | { type: 'calendarChanged'; calendarIds: number[] }
   | { type: 'contactsChanged'; bookIds: number[] }
   /** Tasks or lists changed; an empty `listIds` means the lists themselves changed. */
@@ -968,6 +969,14 @@ export interface MessagesImported {
   skipped: number;
   /** Refused by the server. */
   refused: number;
+}
+
+export interface MessagesExported {
+  written: number;
+  /** The server could not give them: deleted meanwhile, not uploaded yet, or unreadable. */
+  skipped: number;
+  /** Stopped before the end: no file was written. */
+  cancelled: boolean;
 }
 
 export interface ImportResult {

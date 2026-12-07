@@ -6,6 +6,8 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ### Added
 - Zoom: Ctrl + and Ctrl − make everything larger or smaller, in every window, and Ctrl 0 goes back to 100%; a toast says how far, with Reset. Settings → Appearance → Zoom and the command palette (Zoom in, Zoom out, Actual size) do the same, and the level is kept for the next start.
+- Export messages… in a folder's menu writes its messages to an mbox file, oldest first, which Thunderbird, Apple Mail, mutt and Import messages… read; from an IMAP server all of them, mail older than what was downloaded too. The toast counts how far it got, and Cancel stops it without leaving a file behind.
+- Save as… in a message's menu writes the message as it came to a file of its own (`.eml`), which mail apps open.
 
 ### Fixed
 - Mail laid out for a fixed width, as many newsletters are, was cut off at the right in a reading pane narrower than it — on a laptop, a screen scaled up or beside a widened conversation list. It is shrunk to fit now, as phones do, down to half its size.

@@ -79,6 +79,8 @@ pub struct Inner {
     pub(crate) tasks_wake: Notify,
     /// OpenPGP session state: unlocked passphrases, decrypted messages.
     pub(crate) crypto: crate::crypto::Session,
+    /// Folders being exported to files: cancelling one stops its export.
+    pub(crate) exports: Mutex<HashMap<i64, CancellationToken>>,
     pub(crate) shutdown: CancellationToken,
     /// Tests: Microsoft Graph at this address (a mock server), with a fixed token.
     #[cfg(test)]
@@ -127,6 +129,7 @@ impl Engine {
                 photos_wake: Notify::new(),
                 tasks_wake: Notify::new(),
                 crypto: crate::crypto::Session::default(),
+                exports: Mutex::new(HashMap::new()),
                 shutdown: CancellationToken::new(),
                 #[cfg(test)]
                 graph_base: Mutex::new(None),

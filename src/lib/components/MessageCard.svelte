@@ -6,7 +6,7 @@
   import { ui } from '../stores/ui.svelte';
   import { errorMessage, toasts } from '../stores/toasts.svelte';
   import { t } from '../i18n';
-  import { dateFormat, displayName, longDate, messageDate, previewText, timeOf } from '../utils/format';
+  import { dateFormat, displayName, fileName, longDate, messageDate, previewText, timeOf } from '../utils/format';
   import Avatar from './Avatar.svelte';
   import MailFrame from './MailFrame.svelte';
   import AttachmentTile from './AttachmentTile.svelte';
@@ -22,7 +22,7 @@
   import { cal } from '../stores/calendar.svelte';
   import type { ExtractedEvent } from '../api';
   import { fileIconKind } from '../utils/format';
-  import { CalendarPlus, Code, Eye, FileArrow, Filter, FolderDown, Forward, Image, Mail, More, Pen, Printer, Reply, ReplyAll, ShieldCheck, Star, Copy, Ban, Crown } from '../icons';
+  import { CalendarPlus, Code, Download, Eye, FileArrow, Filter, FolderDown, Forward, Image, Mail, More, Pen, Printer, Reply, ReplyAll, ShieldCheck, Star, Copy, Ban, Crown } from '../icons';
   import { vips } from '../stores/vips.svelte';
   import { blockSender, isBlocked, unblock } from '../stores/rules.svelte';
   import { modal } from '../actions/modal';
@@ -142,6 +142,22 @@
     menu = null;
     try {
       source = await api.messageSource(message.id);
+    } catch (e) {
+      toasts.error(errorMessage(e));
+    }
+  }
+
+  /** Saves the message as it came, to a file of its own (.eml) that mail apps open. */
+  async function saveAs() {
+    menu = null;
+    const path = await api.pickSavePath(`${fileName(message.subject) || fileName(t('common.noSubject'))}.eml`);
+    if (!path) return;
+    try {
+      await api.messageSave(message.id, path);
+      toasts.show(t('attachment.saved', { file: path.split(/[\\/]/).pop() ?? path }), {
+        kind: 'success',
+        action: { label: t('message.showInFolder'), run: () => api.revealPath(path).catch((e) => toasts.error(errorMessage(e))) },
+      });
     } catch (e) {
       toasts.error(errorMessage(e));
     }
@@ -329,6 +345,7 @@
       {/if}
     {/if}
     <button class="menu-item" onclick={() => { menu = null; printMessage(shown ?? message, remote); }}><Printer size={15} />{t('message.print')}</button>
+    <button class="menu-item" onclick={saveAs}><Download size={15} />{t('message.saveAs')}</button>
     <button class="menu-item" onclick={viewSource}><Code size={15} />{t('message.viewSource')}</button>
   </Popover>
 {/if}

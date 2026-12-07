@@ -152,6 +152,32 @@ pub async fn folder_import(
 }
 
 #[tauri::command]
+pub async fn folder_export(
+    state: State<'_, AppState>,
+    id: i64,
+    path: String,
+) -> R<envelope_core::export::MessagesExported> {
+    Ok(state
+        .engine
+        .export_messages(id, std::path::Path::new(&path))
+        .await?)
+}
+
+#[tauri::command]
+pub async fn folder_export_cancel(state: State<'_, AppState>, id: i64) -> R<()> {
+    state.engine.cancel_export(id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn message_save(state: State<'_, AppState>, id: i64, path: String) -> R<()> {
+    Ok(state
+        .engine
+        .save_message(id, std::path::Path::new(&path))
+        .await?)
+}
+
+#[tauri::command]
 pub async fn contacts_duplicates(
     state: State<'_, AppState>,
 ) -> R<Vec<Vec<envelope_core::contacts::ContactSummary>>> {

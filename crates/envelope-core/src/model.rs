@@ -743,6 +743,12 @@ pub enum EngineEvent {
         folder_id: i64,
         done: usize,
     },
+    /// The messages of a folder are being exported: how many of how many so far.
+    ExportProgress {
+        folder_id: i64,
+        done: usize,
+        total: usize,
+    },
     /// New unread mail arrived in an inbox (for notifications).
     NewMail {
         account_id: i64,

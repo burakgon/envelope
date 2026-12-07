@@ -27,8 +27,13 @@ class Toasts {
       duration: opts.duration ?? (opts.action ? 6000 : 3500),
       createdAt: Date.now(),
     };
-    // Keep the stack short: newest wins.
-    this.items = [...this.items.slice(-2), toast];
+    // Keep the stack short: newest wins, but work under way keeps its toast (and its Cancel).
+    const items = [...this.items, toast];
+    while (items.length > 3) {
+      const old = items.findIndex((x) => x.kind !== 'progress');
+      items.splice(old === -1 || old === items.length - 1 ? 0 : old, 1);
+    }
+    this.items = items;
     if (toast.duration > 0) setTimeout(() => this.dismiss(toast.id), toast.duration);
     if (opts.action?.undo) this.lastUndo = opts.action.run;
     return toast.id;

@@ -35,6 +35,8 @@ export function createMockApi(): Api {
   let aiSettings: T.AiSettings = { enabled: true, provider: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openrouter/auto', customInstructions: '', language: null };
 
   const delay = <V>(v: V, ms = 0): Promise<V> => new Promise((r) => setTimeout(() => r(structuredClone(v)), ms));
+  /** Folders whose export was cancelled (it stops at its next step). */
+  const exportsCancelled = new Set<number>();
 
   // Sync trouble to show (screenshots, tests): `sessionStorage['envelope.demo.sync']` maps account ids to states.
   try {
@@ -572,6 +574,23 @@ export function createMockApi(): Api {
         }
         return delay({ added: 62, skipped: 3, refused: 0 }, 250);
       },
+      // The demo writes no file: it counts the folder's messages out, slowly enough to be seen (and cancelled).
+      export: async (id) => {
+        const total = messages.filter((m) => m.folderIds.includes(id)).length;
+        exportsCancelled.delete(id);
+        let done = 0;
+        emit({ type: 'exportProgress', folderId: id, done, total });
+        while (done < total) {
+          await delay(null, 400);
+          if (exportsCancelled.delete(id)) return { written: done, skipped: 0, cancelled: true };
+          done = Math.min(total, done + Math.ceil(total / 4));
+          emit({ type: 'exportProgress', folderId: id, done, total });
+        }
+        return delay({ written: total, skipped: 0, cancelled: false }, 150);
+      },
+      cancelExport: async (id) => {
+        exportsCancelled.add(id);
+      },
       create: async (accountId, parentId, name, label, color) => {
         const account = data.accounts.find((a) => a.id === accountId);
         if (!account) throw invalid('No such account');
@@ -717,6 +736,7 @@ export function createMockApi(): Api {
       const m = messages.find((x) => x.id === id)!;
       return `From: ${m.from?.name} <${m.from?.email}>\nTo: ${m.to.map((a) => a.email).join(', ')}\nSubject: ${m.subject}\nDate: ${new Date(m.date).toUTCString()}\nMessage-ID: <${m.messageId}>\nMIME-Version: 1.0\nContent-Type: text/plain; charset=utf-8\n\n${m.body?.text ?? m.snippet}`;
     },
+    messageSave: async () => delay(undefined, 200),
     unsubscribe: async () => true,
     subscriptions: async () => {
       const mine = new Set(identities.map((i) => i.email.toLowerCase()));
@@ -846,7 +866,8 @@ export function createMockApi(): Api {
     stashFile: async (filename, bytes) => ({ path: `/tmp/${filename}`, filename, mimeType: 'image/png', size: bytes.length }),
     // Asked for anything but attachments: the demo's Downloads hold an archive to import.
     pickFiles: async (title) => (title ? delay(['/home/alex/Downloads/Archive.mbox'], 150) : []),
-    pickSavePath: async () => null,
+    // The demo has no file system: a place is "picked" in Downloads, and nothing is written there.
+    pickSavePath: async (filename) => delay(`/home/alex/Downloads/${filename}`, 150),
     // The demo has no file system: a folder is "picked" and the files "saved" there.
     pickFolder: async () => delay('/home/alex/Downloads', 150),
     // The demo's Downloads hold an address book exported from Gmail.

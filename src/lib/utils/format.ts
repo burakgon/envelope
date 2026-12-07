@@ -172,6 +172,20 @@ export function composing(e: KeyboardEvent): boolean {
   return e.isComposing || e.keyCode === 229;
 }
 
+/**
+ * A name a file can have: without the characters file systems refuse (or read as folders), not
+ * hidden by a leading dot, and not too long.
+ */
+export function fileName(name: string): string {
+  return name
+    .replace(/[\\/:*?"<>|\n\r\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+\s*/, '')
+    .slice(0, 80)
+    .trim();
+}
+
 /** The preview the engine stores for encrypted mail it keeps no decrypted copy of (crypto/mod.rs). */
 const ENCRYPTED_SNIPPET = 'Encrypted message';
 

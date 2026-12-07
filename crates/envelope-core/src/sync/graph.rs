@@ -1733,7 +1733,7 @@ async fn download_bodies(
 }
 
 /// The MIME source of a message, from the cache or the server.
-async fn source(
+pub(crate) async fn source(
     engine: &Engine,
     graph: &GraphMail,
     account_id: i64,

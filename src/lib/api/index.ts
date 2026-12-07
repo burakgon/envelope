@@ -76,6 +76,9 @@ export interface Api {
     empty(id: number): Promise<number>;
     /** Uploads the messages of mbox files and saved messages (.eml) into the folder, as read mail. */
     import(id: number, paths: string[]): Promise<T.MessagesImported>;
+    /** Writes the messages of the folder to an mbox file, oldest first; `cancelExport` stops it, and no file is written. */
+    export(id: number, path: string): Promise<T.MessagesExported>;
+    cancelExport(id: number): Promise<void>;
   };
 
   /** Mail rules run on mail that is already here. */
@@ -87,6 +90,8 @@ export interface Api {
     fromSender(email: string, limit: number): Promise<T.RuleMatches>;
   };
   messageSource(id: number): Promise<string>;
+  /** Writes a message as it came to a file of its own (.eml), which mail apps open. */
+  messageSave(id: number, path: string): Promise<void>;
   unsubscribe(messageId: number): Promise<boolean>;
   /** Senders of newsletters and other list mail, the busiest first. */
   subscriptions(): Promise<T.Subscription[]>;

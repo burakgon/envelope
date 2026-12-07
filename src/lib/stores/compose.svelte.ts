@@ -7,7 +7,7 @@ import { errorMessage, toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { rawMessages, t } from '../i18n';
 import en from '../i18n/locales/en.json';
-import { dateFormat, displayName } from '../utils/format';
+import { dateFormat, displayName, fileName } from '../utils/format';
 import { EMAIL, mentionedAttachment, sendable, wordList } from '../utils/compose';
 import { isContained, isEncrypted, pgp } from './pgp.svelte';
 
@@ -230,7 +230,7 @@ class Compose {
   /** Forwards a message as an attachment (`message/rfc822`), in a new message. */
   forwardAsAttachment(m: MessageView) {
     const subject = m.subject.trim();
-    const name = (subject || t('common.noSubject')).replace(/[\\/:*?"<>|\n\r]+/g, ' ').trim().slice(0, 80);
+    const name = fileName(subject) || fileName(t('common.noSubject'));
     const signature = this.signatureOf({ accountId: m.accountId });
     this.new({
       accountId: m.accountId,

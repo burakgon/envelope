@@ -1102,6 +1102,59 @@ async fn missing_messages_do_not_block_body_downloads() {
 }
 
 #[tokio::test]
+async fn exports_a_folder_as_mbox_leaving_out_messages_gone_from_the_server() {
+    let f = fixture().await;
+    let _session = f.first_sync().await;
+    // m1 comes from the server; m2 was deleted there meanwhile.
+    f.mount(
+        Mock::given(method("GET"))
+            .and(path("/v1.0/me/messages/m1/$value"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw(SOURCE.as_bytes(), "message/rfc822"),
+            )
+            .expect(1),
+    )
+    .await;
+    f.mount(
+        Mock::given(method("GET"))
+            .and(path("/v1.0/me/messages/m2/$value"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+                "error": { "code": "ErrorItemNotFound", "message": "Not found." }
+            })))
+            .expect(1),
+    )
+    .await;
+    let inbox = f.folder("f-inbox");
+    let mut out = Vec::new();
+    let done = f
+        .engine
+        .export_by_id(
+            &crate::export::ById::Graph(f.graph.clone()),
+            &inbox,
+            &mut out,
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("export");
+    assert_eq!((done.written, done.skipped, done.cancelled), (1, 1, false));
+    let text = String::from_utf8(out).expect("text");
+    assert!(text.starts_with("From danas@contoso.com "), "{text}");
+    assert!(text.contains("\nSubject: Quarterly plan\n"), "{text}");
+    assert!(!text.contains('\r'), "Unix line ends");
+    // The interface hears how far it got, at the end all of them.
+    let last = f.events.0.lock().iter().rev().find_map(|e| match e {
+        EngineEvent::ExportProgress {
+            folder_id,
+            done,
+            total,
+        } if *folder_id == inbox.id => Some((*done, *total)),
+        _ => None,
+    });
+    assert_eq!(last, Some((2, 2)));
+    f.server.verify().await;
+}
+
+#[tokio::test]
 async fn sends_mime_with_bcc_recipients() {
     let f = fixture().await;
     f.mount(

@@ -15,6 +15,7 @@ pub mod crypto;
 pub mod db;
 pub mod engine;
 pub mod error;
+pub mod export;
 pub mod files;
 pub mod folders;
 pub mod free_busy;

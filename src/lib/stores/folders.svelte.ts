@@ -8,7 +8,8 @@ import type { Account, Folder, MoveTarget } from '../api';
 import { dialogs } from './dialogs.svelte';
 import { mail, roleLabel } from './mail.svelte';
 import { errorMessage, toasts } from './toasts.svelte';
-import { t } from '../i18n';
+import { intlLocale, t } from '../i18n';
+import { fileName } from '../utils/format';
 
 /** Label colors: Outlook's category colors, so a category shows in Outlook as it was picked. */
 export const labelColors = [
@@ -201,7 +202,6 @@ export async function setFolderColor(f: Folder, color: string | null) {
   }
 }
 
-/** Empties Trash or Spam for good after asking, with how many conversations go. */
 /** Uploads the messages of mbox files (Thunderbird's local folders, archives) and saved messages into a folder. */
 export async function importInto(f: Folder) {
   const folder = folderName(f);
@@ -225,6 +225,47 @@ export async function importInto(f: Folder) {
   }
 }
 
+/**
+ * Writes the messages of a folder to an mbox file, which Thunderbird, Apple Mail and Import
+ * messages… read. It can take a while: the toast counts, and Cancel stops it without a file.
+ */
+export async function exportFolder(f: Folder) {
+  const folder = folderName(f);
+  const path = await api.pickSavePath(`${fileName(folder) || 'mail'}.mbox`);
+  if (!path) return;
+  const progress = toasts.show(t('folders.exporting', { folder }), {
+    kind: 'progress',
+    duration: 0,
+    action: { label: t('common.cancel'), run: () => api.folder.cancelExport(f.id).catch(() => {}) },
+  });
+  const count = new Intl.NumberFormat(intlLocale());
+  const off = api.onEvent((e) => {
+    if (e.type === 'exportProgress' && e.folderId === f.id && e.total > 0) {
+      toasts.update(progress, { message: t('folders.exportingCount', { done: count.format(e.done), total: e.total, folder }) });
+    }
+  });
+  try {
+    const done = await api.folder.export(f.id, path);
+    if (done.cancelled) {
+      toasts.show(t('folders.exportCancelled', { folder }));
+      return;
+    }
+    const parts = [t('folders.exported', { count: done.written, folder })];
+    if (done.skipped) parts.push(t('folders.notExported', { count: done.skipped }));
+    toasts.show(parts.join(' · '), {
+      kind: 'success',
+      duration: 7000,
+      action: { label: t('message.showInFolder'), run: () => api.revealPath(path).catch((e) => toasts.error(errorMessage(e))) },
+    });
+  } catch (e) {
+    toasts.error(errorMessage(e));
+  } finally {
+    off();
+    toasts.dismiss(progress);
+  }
+}
+
+/** Empties Trash or Spam for good after asking, with how many conversations go. */
 export async function emptyFolder(f: Folder) {
   // Counted afresh: the list may have just changed.
   await mail.loadFolders();
