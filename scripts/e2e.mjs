@@ -2522,6 +2522,48 @@ await step('Ctrl +, Ctrl − and Ctrl 0 zoom and say how far; Settings and the p
   }
 });
 
+await step('a right-click gets the web view’s menu only in fields and on selected text; a link in a message has a menu of its own', async () => {
+  const p = await fresh();
+  try {
+    await p.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url });
+    /** Whether a right-click on the element would open the web view's menu (Back, Forward, Reload…). */
+    const native = (el) =>
+      el.evaluate((node) => {
+        const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+        node.dispatchEvent(e);
+        return !e.defaultPrevented;
+      });
+    if (await native(p.locator('.sidebar'))) throw new Error('the sidebar offers the web view’s menu, Reload and all');
+    if (await native(p.locator('body'))) throw new Error('the window offers the web view’s menu');
+    if (!(await native(p.locator('.search input')))) throw new Error('the search field lost its menu (paste, spelling)');
+    await p.locator('.search input').fill('Your trip to Berlin');
+    await p.locator('.row', { hasText: 'Your trip to Berlin' }).first().click();
+    const subject = p.locator('.reader .subject-block h2');
+    await subject.waitFor({ timeout: 5000 });
+    if (await native(subject)) throw new Error('a subject offers the web view’s menu with nothing selected');
+    await subject.evaluate((el) => getSelection()?.selectAllChildren(el));
+    if (!(await native(subject))) throw new Error('selected text lost the menu that copies it');
+    await subject.evaluate(() => getSelection()?.removeAllRanges());
+    // A link in the message: the app's menu, where it was clicked, which copies where it goes.
+    const link = p.frameLocator('.reader iframe').first().locator('a', { hasText: 'Manage booking' });
+    await link.waitFor({ timeout: 5000 });
+    await link.click({ button: 'right' });
+    const menu = p.locator('.popover', { has: p.locator('.menu-item', { hasText: 'Copy link address' }) });
+    await menu.locator('.menu-item', { hasText: 'Open link' }).waitFor({ timeout: 5000 });
+    const at = await link.boundingBox();
+    const box = await menu.boundingBox();
+    if (!at || !box || box.x < at.x || box.x > at.x + at.width || box.y < at.y || box.y > at.y + at.height + 4) {
+      throw new Error(`the link menu opened at ${JSON.stringify(box)}, the link is at ${JSON.stringify(at)}`);
+    }
+    await menu.locator('.menu-item', { hasText: 'Copy link address' }).click();
+    await p.locator('.toast', { hasText: 'Link copied' }).first().waitFor({ timeout: 5000 });
+    const copied = await p.evaluate(() => navigator.clipboard.readText());
+    if (copied !== 'https://skyway-air.test/manage/SKY7Q2') throw new Error(`copied “${copied}”`);
+  } finally {
+    await p.close();
+  }
+});
+
 await step('no page errors', async () => {
   if (problems.length) throw new Error(problems.join('; '));
 });

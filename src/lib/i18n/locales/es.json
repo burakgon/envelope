@@ -517,6 +517,10 @@
   "mailFrame.linkWriteTo": "Escribir a {address}",
   "mailFrame.linkCall": "Llamar al {number}",
   "mailFrame.linkCalendar": "Suscribirse al calendario {url}",
+  "mailFrame.openLink": "Abrir enlace",
+  "mailFrame.copyLink": "Copiar dirección del enlace",
+  "mailFrame.copyAddress": "Copiar dirección",
+  "mailFrame.linkCopied": "Enlace copiado",
 
   "attachment.saveAs": "Guardar como…",
   "attachment.saved": "Guardado: {file}",

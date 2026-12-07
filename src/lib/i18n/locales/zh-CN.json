@@ -517,6 +517,10 @@
   "mailFrame.linkWriteTo": "给 {address} 写邮件",
   "mailFrame.linkCall": "拨打 {number}",
   "mailFrame.linkCalendar": "订阅日历 {url}",
+  "mailFrame.openLink": "打开链接",
+  "mailFrame.copyLink": "复制链接地址",
+  "mailFrame.copyAddress": "复制地址",
+  "mailFrame.linkCopied": "已复制链接",
 
   "attachment.saveAs": "另存为…",
   "attachment.saved": "已保存 {file}",

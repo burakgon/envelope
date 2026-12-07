@@ -35,7 +35,11 @@
   import { linkStatus } from '../stores/linkStatus.svelte';
   import { prepareHtml, textToHtml } from '../utils/html';
   import { linkTarget } from '../utils/links';
+  import { nativeMenu } from '../utils/contextmenu';
+  import { errorMessage, toasts } from '../stores/toasts.svelte';
   import { t } from '../i18n';
+  import Popover from './Popover.svelte';
+  import { Copy, ExternalLink } from '../icons';
 
   let {
     message,
@@ -196,9 +200,21 @@
         doc.getElementById(href.slice(1))?.scrollIntoView();
         return;
       }
-      if (/^mailto:/i.test(href)) compose.fromMailto(href);
-      else if (/^webcals?:/i.test(href)) cal.subscribing = href;
-      else if (/^(https?:|tel:)/i.test(href)) api.openUrl(href);
+      follow(href);
+    });
+
+    // Links get a menu of their own (the web view's would open them in the frame); elsewhere the
+    // web view's shows only on selected text.
+    doc.addEventListener('contextmenu', (e) => {
+      const href = (e.target as Element | null)?.closest?.('a[href]')?.getAttribute('href')?.trim() ?? '';
+      if (frame && followable(href)) {
+        e.preventDefault();
+        linkStatus.hide(me);
+        const r = frame.getBoundingClientRect();
+        linkMenu = { x: r.left + e.clientX, y: r.top + e.clientY, href };
+      } else if (!nativeMenu(e)) {
+        e.preventDefault();
+      }
     });
 
     // Where a link goes, while it is pointed at or has the focus (the web view has no status bar).
@@ -228,6 +244,37 @@
     });
   }
 
+  /** Links that go somewhere: the web, an address to write to, a phone number, a calendar. */
+  const followable = (href: string) => /^(https?:|mailto:|tel:|webcals?:)/i.test(href);
+
+  /** Where a link in the message goes: a new message, a calendar subscription, or out of the app. */
+  function follow(href: string) {
+    if (/^mailto:/i.test(href)) compose.fromMailto(href);
+    else if (/^webcals?:/i.test(href)) cal.subscribing = href;
+    else if (/^(https?:|tel:)/i.test(href)) api.openUrl(href).catch((e) => toasts.error(errorMessage(e)));
+  }
+
+  /** The menu of a link right-clicked in the message. */
+  let linkMenu = $state<{ x: number; y: number; href: string } | null>(null);
+  const linkMenuTarget = $derived(linkMenu ? linkTarget(linkMenu.href, '') : null);
+
+  /** Closes the link menu, then does what was picked with its link. */
+  function onLink(run: (href: string) => void) {
+    const menu = linkMenu;
+    linkMenu = null;
+    if (menu) run(menu.href);
+  }
+
+  /** Copies where a link goes: the address alone of one to write to. */
+  function copyLink(href: string) {
+    const target = linkTarget(href, '');
+    const mail = target?.kind === 'mail';
+    navigator.clipboard.writeText(mail ? target.href : href).then(
+      () => toasts.show(t(mail ? 'message.addressCopied' : 'mailFrame.linkCopied')),
+      (e) => toasts.error(errorMessage(e)),
+    );
+  }
+
   onDestroy(() => {
     observer?.disconnect();
     frameObserver?.disconnect();
@@ -251,6 +298,19 @@
   style:height="{height}px"
   onload={onLoad}
 ></iframe>
+
+{#if linkMenu && linkMenuTarget}
+  {@const target = linkMenuTarget}
+  <Popover x={linkMenu.x} y={linkMenu.y} width={240} onclose={() => (linkMenu = null)}>
+    <button class="menu-item" onclick={() => onLink(follow)}>
+      <ExternalLink size={15} />
+      {#if target.kind === 'mail'}{t('mailFrame.linkWriteTo', { address: target.href })}{:else if target.kind === 'phone'}{t('mailFrame.linkCall', { number: target.href })}{:else}{t('mailFrame.openLink')}{/if}
+    </button>
+    <button class="menu-item" onclick={() => onLink(copyLink)}>
+      <Copy size={15} />{t(target.kind === 'mail' ? 'mailFrame.copyAddress' : 'mailFrame.copyLink')}
+    </button>
+  </Popover>
+{/if}
 
 <style>
   .frame {

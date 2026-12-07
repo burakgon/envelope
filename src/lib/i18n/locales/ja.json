@@ -517,6 +517,10 @@
   "mailFrame.linkWriteTo": "{address} 宛てにメールを作成",
   "mailFrame.linkCall": "{number} に電話",
   "mailFrame.linkCalendar": "カレンダー {url} を購読",
+  "mailFrame.openLink": "リンクを開く",
+  "mailFrame.copyLink": "リンクのアドレスをコピー",
+  "mailFrame.copyAddress": "アドレスをコピー",
+  "mailFrame.linkCopied": "リンクをコピーしました",
 
   "attachment.saveAs": "名前を付けて保存…",
   "attachment.saved": "「{file}」を保存しました",

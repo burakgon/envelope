@@ -517,6 +517,10 @@
   "mailFrame.linkWriteTo": "{address} adresine yaz",
   "mailFrame.linkCall": "{number} numarasını ara",
   "mailFrame.linkCalendar": "{url} takvimine abone ol",
+  "mailFrame.openLink": "Bağlantıyı aç",
+  "mailFrame.copyLink": "Bağlantı adresini kopyala",
+  "mailFrame.copyAddress": "Adresi kopyala",
+  "mailFrame.linkCopied": "Bağlantı kopyalandı",
 
   "attachment.saveAs": "Farklı kaydet…",
   "attachment.saved": "Kaydedildi: {file}",
