@@ -44,7 +44,6 @@ body:
         - .deb
         - .rpm
         - AppImage
-        - Flatpak
         - Arch (PKGBUILD / AUR)
         - Built from source
   - type: textarea

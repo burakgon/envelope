@@ -162,11 +162,10 @@ Server settings are detected automatically from your address (provider presets, 
 
 - **Debian / Ubuntu, Fedora / openSUSE, AppImage:** download the `.deb`, `.rpm` or `.AppImage` from the [latest release](https://github.com/burakgon/envelope/releases/latest).
 - **Arch Linux:** build from the [PKGBUILD](packaging/aur/PKGBUILD) (`makepkg -si`), or from [the development one](packaging/aur/envelope-mail-git/PKGBUILD) for the newest commit on `main`; an AUR package is planned.
-- **Flatpak:** build it from the manifest in [`packaging/flatpak`](packaging/flatpak).
 
 ## Build from source
 
-You need a recent stable Rust toolchain, Node.js 20+ and the WebKitGTK 4.1 development files.
+You need a recent stable Rust toolchain, [Bun](https://bun.sh) 1.4 or newer and the WebKitGTK 4.1 development files.
 
 ```sh
 # Debian / Ubuntu
@@ -175,12 +174,12 @@ sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
 # Fedora
 sudo dnf install webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel openssl-devel
 # Arch
-sudo pacman -S --needed webkit2gtk-4.1 gtk3 libappindicator-gtk3 librsvg base-devel
+sudo pacman -S --needed webkit2gtk-4.1 gtk3 libappindicator-gtk3 librsvg base-devel bun
 
 git clone https://github.com/burakgon/envelope && cd envelope
-npm ci
-npm run tauri build      # bundles land in target/release/bundle/
-npm run tauri dev        # or run in development mode with hot reload
+bun install
+bun run tauri build      # bundles land in target/release/bundle/
+bun run tauri dev        # or run in development mode with hot reload
 ```
 
 Google and Microsoft sign-in need OAuth client ids, supplied at build time or run time — see [docs/OAUTH.md](docs/OAUTH.md). Password-based accounts (iCloud, Yahoo, Fastmail, any IMAP server) work without them.
@@ -224,7 +223,7 @@ Envelope is a [Tauri 2](https://tauri.app) application: a Rust core and a Svelte
 ## Development
 
 ```sh
-npm run demo                  # the full UI in a browser with realistic demo data, no backend needed
+bun run demo                  # the full UI in a browser with realistic demo data, no backend needed
 scripts/devserver/run.sh      # local Dovecot IMAP + SMTP sink + Radicale CalDAV with seeded mail and events
 cargo test --workspace        # unit and integration tests
 ENVELOPE_TEST_IMAP=1 cargo test -p envelope-core --test live_imap --test live_calendar --test live_pgp   # against the dev server

@@ -238,7 +238,6 @@
   "updates.check": "检查新版本",
   "updates.checkDesc": "Envelope 每天会询问 GitHub 一次是否有更新的版本，不会发送任何关于你或你的邮件的信息。",
   "updates.checkNow": "立即检查",
-  "updates.flatpak": "更新来自安装 Envelope 的来源（Flathub）。",
 
   "importance.high": "重要性 - 高",
   "importance.low": "重要性 - 低",

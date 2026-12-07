@@ -4,6 +4,8 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-07
+
 ### Added
 - Zoom: Ctrl + and Ctrl − make everything larger or smaller, in every window, and Ctrl 0 goes back to 100%; a toast says how far, with Reset. Settings → Appearance → Zoom and the command palette (Zoom in, Zoom out, Actual size) do the same, and the level is kept for the next start.
 - Export messages… in a folder's menu writes its messages to an mbox file, oldest first, which Thunderbird, Apple Mail, mutt and Import messages… read; from an IMAP server all of them, mail older than what was downloaded too. The toast counts how far it got, and Cancel stops it without leaving a file behind.
@@ -17,8 +19,14 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - Accounts, calendars, task lists and subscribed calendars take a calmer set of colors, blue first. Those that still have a color Envelope chose by itself move to the calmer color of the same hue, once, when this version first starts: the violet of earlier versions becomes blue, and sky blue becomes teal so that two accounts stay easy to tell apart. Colors you picked yourself, and colors from a calendar or task server, stay as they are.
 - Adding an account lists the providers by name instead of as tiles with home-made letter logos. The page in the browser after signing in with Google or Microsoft follows the browser's light or dark theme.
 - The logo in the app is drawn in one ink, the color of the text around it, and the app icon is a flat blue tile with a white envelope instead of a violet gradient with a sparkle.
+- Each part of the app and of the libraries it uses is compiled as one piece, which lets the compiler share and leave out more code: the program is a fifth smaller in the deb, rpm and AppImage (59 MiB instead of 74 MiB) and an eighth smaller in the Arch package (50 MiB instead of 57 MiB).
+- Envelope is built and tested with Bun instead of Node.js and npm: building from source needs Bun 1.4 or newer (`bun` on Arch) and no Node.js, and installing the interface's packages takes under a second.
+
+### Removed
+- The Flatpak manifest, and what Envelope did differently inside Flatpak: starting at login through the Background portal, and leaving updates to Flathub. A Flatpak brings its own runtime and libraries, which costs disk, memory and start-up time a mail client does not need; Envelope comes as .deb, .rpm, AppImage and for Arch.
 
 ### Fixed
+- An event planned in your own time zone, under another name for it (Asia/Kolkata and the older Asia/Calcutta, Europe/Kyiv and Europe/Kiev), showed its time a second time as if it were somewhere else. The web view keeps a zone's name as it is given, so the two names were taken for two zones; they are one now.
 - An account's name in the mail and task sidebars, the month above the small calendar and every command in the command palette sat a few pixels above the dot, arrows, icon or shortcut beside them, and in the reading pane an account's name sat lower than the labels beside it.
 - In a language other than English, a message encrypted to an OpenPGP key not on this computer was explained in English, and so was a wrong passphrase, when unlocking a key or importing one. Both are said in the interface's language now, and such a message offers Import key…, as S/MIME mail offers Import certificate….
 - Import certificate… on S/MIME mail that could not be decrypted opened the OpenPGP part of Settings → Encryption; it opens the S/MIME part now.
@@ -32,6 +40,7 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - Mail laid out for a fixed width, as many newsletters are, was cut off at the right in a reading pane narrower than it — on a laptop, a screen scaled up or beside a widened conversation list. It is shrunk to fit now, as phones do, down to half its size.
 
 ### Security
+- OpenPGP is handled by rpgp 0.22. Before it, a message with several signatures could have one of them checked against the hash meant for another, armored and clear-signed text took far longer to read than its length called for, and encrypting to a malformed X25519 key that gives an all-zero shared secret went ahead; it is refused now.
 - Sending mail uses lettre 0.11.25. With 0.11.23 a man in the middle could forge the server's replies around STARTTLS, a lone line break in a message could smuggle in SMTP commands, mail for an address with a quoted local part (`"john doe"@example.com`) went to another address, and a hostile server could exhaust memory or stop the sending with a crash.
 - DOMPurify, which cleans mail's HTML, is at 3.5.1, past an advisory for a setting Envelope does not use (`SAFE_FOR_TEMPLATES`); cookie, url and serde_json are updated past their advisories too.
 
@@ -204,7 +213,8 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/burakgon/envelope/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/burakgon/envelope/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/burakgon/envelope/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/burakgon/envelope/compare/v0.2.0...v0.3.0

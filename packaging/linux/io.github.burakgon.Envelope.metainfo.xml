@@ -94,6 +94,20 @@
     <color type="primary" scheme_preference="dark">#16304d</color>
   </branding>
   <releases>
+    <release version="0.6.0" date="2026-12-07">
+      <description>
+        <p>A quieter look, zoom, and mail that leaves Envelope as files, with security updates for OpenPGP and for sending mail.</p>
+        <ul>
+          <li>A quieter look: neutral greys, one blue accent, flat surfaces parted by hairlines, and a flat app icon</li>
+          <li>Zoom in and out with Ctrl + and Ctrl −, in every window, and back to 100% with Ctrl 0</li>
+          <li>Export a folder's messages to an mbox file, and save a message as an .eml file</li>
+          <li>Open or copy a link in a message from its own menu</li>
+          <li>Accounts, calendars and task lists move to calmer colors of the same hue</li>
+          <li>Fixes for mailto: links, the Outbox without a connection, time zones known by two names and wide newsletters in a narrow reading pane</li>
+          <li>A smaller program, each part of it compiled as one piece</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-10-30">
       <description>
         <p>Finding, sorting and trusting your mail: search that writes its own queries, the people and lists that matter one click away, S/MIME, and the layout you like in as many windows as you like.</p>

@@ -619,17 +619,13 @@
             <button class="btn" onclick={() => api.openUrl('https://github.com/burakgon/envelope/issues/new')}><Mail size={14} />{t('settings.about.reportProblem')}</button>
           </div>
         </div>
-        {#if info?.flatpak}
-          <p class="desc center">{t('updates.flatpak')}</p>
-        {:else}
-          <div class="group">
-            <div class="row">
-              <div class="txt"><b>{t('updates.check')}</b><span>{t('updates.checkDesc')}</span></div>
-              <button class="btn sm" disabled={updates.checking} onclick={() => updates.check(true)}>{t('updates.checkNow')}</button>
-              <Toggle label={t('updates.check')} checked={ui.settings.checkUpdates} onchange={(v) => ui.set('checkUpdates', v)} />
-            </div>
+        <div class="group">
+          <div class="row">
+            <div class="txt"><b>{t('updates.check')}</b><span>{t('updates.checkDesc')}</span></div>
+            <button class="btn sm" disabled={updates.checking} onclick={() => updates.check(true)}>{t('updates.checkNow')}</button>
+            <Toggle label={t('updates.check')} checked={ui.settings.checkUpdates} onchange={(v) => ui.set('checkUpdates', v)} />
           </div>
-        {/if}
+        </div>
       {/if}
     </section>
   </div>
@@ -916,10 +912,6 @@
   .btns {
     display: flex;
     gap: 8px;
-  }
-  .desc.center {
-    text-align: center;
-    margin-top: 24px;
   }
   .btns.center {
     justify-content: center;

@@ -1,39 +1,26 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Tests the event editor's repeat rules and time zones: rules in words in the interface
 // languages, what the custom repeat editor builds and reads back, end dates in a zone, rules
 // following a moved start, what Exchange cannot store, and wall-clock times across clock
-// changes. Runs the interface's own modules in Node, which strips their types; the i18n module
-// (Svelte state) is replaced by a stand-in that formats the real catalogs.
+// changes. Runs the interface's own modules in Bun, which reads TypeScript as it is; the i18n
+// module (Svelte state) is replaced by a stand-in that formats the real catalogs.
 //
-//   npm run test:rrule
+//   bun run test:rrule
 
-import { registerHooks } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { i18nStandIn } from './stand-in.mjs';
 
 const src = new URL('../src/lib/', import.meta.url);
-const message = new URL('i18n/message.ts', src).href;
-const i18n = `data:text/javascript,${encodeURIComponent(
-  `import { format } from '${message}';
+const message = fileURLToPath(new URL('i18n/message.ts', src));
+i18nStandIn(
+  `import { format } from ${JSON.stringify(message)};
   export const intlLocale = () => globalThis.locale ?? 'en';
   export const t = (key, params = {}) => {
     const lang = globalThis.lang ?? 'en';
     return format(globalThis.catalog(lang)[key] ?? globalThis.catalog('en')[key] ?? key, params, lang, intlLocale());
   };`,
-)}`;
-registerHooks({
-  resolve(specifier, context, next) {
-    if (specifier === '../i18n') return { url: i18n, shortCircuit: true };
-    // The interface imports its modules without the `.ts`.
-    if (specifier.startsWith('.') && !/\.[cm]?[jt]s$/.test(specifier)) {
-      try {
-        return next(`${specifier}.ts`, context);
-      } catch {
-        /* not a TypeScript module */
-      }
-    }
-    return next(specifier, context);
-  },
-});
+);
 
 const catalogs = new Map();
 globalThis.catalog = (lang) => {
@@ -183,7 +170,7 @@ check('the list has places and UTC, no fixed offsets', tz.zoneChoices().filter((
 
 const { isoWeek, weekOfRow } = await import(new URL('utils/weeks.ts', src).href);
 const { birthdayOccurrences, ageIn } = await import(new URL('utils/birthdays.ts', src).href);
-const { t: tx } = await import(i18n);
+const { t: tx } = await import(new URL('i18n/index.ts', src).href);
 
 const at = (y, m, d) => new Date(y, m - 1, d);
 check('a week in the middle of the year', isoWeek(at(2026, 10, 30)), 44);

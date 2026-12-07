@@ -1,28 +1,15 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Tests the parts of reading and writing mail that need no window, such as plain-text mail as
 // HTML and the line before a quote folded away with it. Runs the interface's own modules in
-// Node, which strips their types; the i18n module (Svelte state) is replaced by a stand-in.
+// Bun, which reads TypeScript as it is; the i18n module (Svelte state) is replaced by a
+// stand-in.
 //
-//   npm run test:mail
+//   bun run test:mail
 
-import { registerHooks } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { i18nStandIn } from './stand-in.mjs';
 
-const i18n = `data:text/javascript,${encodeURIComponent('export const t = (key) => key; export const intlLocale = () => "en";')}`;
-registerHooks({
-  resolve(specifier, context, next) {
-    if (specifier === '../i18n') return { url: i18n, shortCircuit: true };
-    // The interface imports its modules without the `.ts`.
-    if (specifier.startsWith('.') && !/\.[cm]?[jt]s$/.test(specifier)) {
-      try {
-        return next(`${specifier}.ts`, context);
-      } catch {
-        /* not a TypeScript module */
-      }
-    }
-    return next(specifier, context);
-  },
-});
+i18nStandIn('export const t = (key) => key; export const intlLocale = () => "en";');
 
 const src = new URL('../src/lib/', import.meta.url);
 

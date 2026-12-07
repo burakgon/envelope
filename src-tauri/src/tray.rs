@@ -41,7 +41,7 @@ pub fn available() -> bool {
         #[cfg(target_os = "linux")]
         {
             ["libayatana-appindicator3.so.1", "libappindicator3.so.1"]
-                .iter()
+                .into_iter()
                 // SAFETY: only probes whether the library can be loaded; it is
                 // unloaded again right away and no symbols are used.
                 .any(|lib| unsafe { libloading::Library::new(lib) }.is_ok())
@@ -81,21 +81,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     ]);
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&open, &compose, &sync, &separator, &quit])?;
-    let mut tray = TrayIconBuilder::with_id(TRAY_ID);
-    // The icon is handed to the panel as a file; inside Flatpak only this
-    // runtime directory is visible to the host as well.
-    if let (Some(runtime), Some(id)) = (
-        std::env::var_os("XDG_RUNTIME_DIR"),
-        std::env::var_os("FLATPAK_ID"),
-    ) {
-        tray = tray.temp_dir_path(
-            std::path::Path::new(&runtime)
-                .join("app")
-                .join(id)
-                .join("tray-icon"),
-        );
-    }
-    tray.icon(Image::from_bytes(include_bytes!("../icons/64x64.png"))?)
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(Image::from_bytes(include_bytes!("../icons/64x64.png"))?)
         .tooltip("Envelope")
         .menu(&menu)
         .show_menu_on_left_click(false)

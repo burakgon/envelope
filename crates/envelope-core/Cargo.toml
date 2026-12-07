@@ -33,14 +33,14 @@ lettre = { version = "0.11.24", default-features = false, features = ["tokio1", 
 mail-builder = "2.0.0"
 mail-parser = "1.0.0"
 mime_guess = "2.0.5"
-oo7 = { version = "0.6.0", default-features = false, features = ["tokio", "native_crypto"] }
+oo7 = { version = "0.7.3", default-features = false, features = ["tokio", "native_crypto"] }
 parking_lot = "0.13.0"
 percent-encoding = "2.3.2"
 quick-xml = "0.42.0"
 rand = "0.10.3"
 regex = "1.13.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "stream", "gzip", "brotli", "charset", "http2", "system-proxy", "form", "query"] }
-rusqlite = { version = "0.41.0", features = ["bundled", "serde_json", "functions"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "serde_json", "functions"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 rustls-pki-types = "1.15.1"
 rustls-native-certs = "0.8.5"

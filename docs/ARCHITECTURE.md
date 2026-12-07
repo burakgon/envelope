@@ -14,7 +14,7 @@ Envelope is a single [Tauri 2](https://tauri.app) process. The Rust half owns ev
 
 - **Commands** are thin: they unpack arguments, call the engine and turn its errors into messages people can read (`CmdError`).
 - **Events** flow the other way. When sync stores mail, the engine emits `MailChanged`, `NewMail`, `CalendarChanged`, `ContactsChanged` and friends; the interface reloads only what changed.
-- `src/lib/api` is the typed boundary. `tauri.ts` talks to the backend; `mock.ts` is a complete stand-in with demo data, which is how [the live demo](https://burakgon.github.io/envelope/) and `npm run demo` run without a backend.
+- `src/lib/api` is the typed boundary. `tauri.ts` talks to the backend; `mock.ts` is a complete stand-in with demo data, which is how [the live demo](https://burakgon.github.io/envelope/) and `bun run demo` run without a backend.
 
 ## Storage
 
@@ -57,7 +57,7 @@ Mail is hostile input. The interface sanitizes message HTML with DOMPurify (`src
 
 ## Secrets
 
-Passwords, OAuth tokens, AI API keys, OpenPGP secret keys and S/MIME private keys go to the system keyring through [oo7](https://github.com/bilelmoussaoui/oo7): the Secret Service on the desktop, the Secret portal inside Flatpak. Only when no keyring is available do they fall back to a file readable by the user alone. Decrypted OpenPGP and S/MIME messages stay in memory unless the user asks for them to be kept for search (see [ENCRYPTION.md](ENCRYPTION.md)).
+Passwords, OAuth tokens, AI API keys, OpenPGP secret keys and S/MIME private keys go to the system keyring through [oo7](https://github.com/bilelmoussaoui/oo7): the Secret Service of the desktop. Only when no keyring is available do they fall back to a file readable by the user alone. Decrypted OpenPGP and S/MIME messages stay in memory unless the user asks for them to be kept for search (see [ENCRYPTION.md](ENCRYPTION.md)).
 
 ## The interface
 
@@ -67,4 +67,4 @@ Svelte 5 with runes. State lives in stores under `src/lib/stores` (`mail`, `ui`,
 
 - `cargo test --workspace` runs unit tests and integration tests against mock servers (wiremock) and temporary databases.
 - `scripts/devserver/run.sh` starts a local Dovecot (IMAP, ManageSieve), an SMTP sink and Radicale (CalDAV/CardDAV) with seeded data; the `live_*` tests in `crates/envelope-core/tests` run against it with `ENVELOPE_TEST_IMAP=1`.
-- `npm run check` type-checks the interface.
+- `bun run check` type-checks the interface.

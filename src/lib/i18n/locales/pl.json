@@ -238,7 +238,6 @@
   "updates.check": "Sprawdzaj nowe wersje",
   "updates.checkDesc": "Raz dziennie Envelope pyta GitHub, czy jest nowsza wersja. Nic o tobie ani o twojej poczcie nie jest wysyłane.",
   "updates.checkNow": "Sprawdź teraz",
-  "updates.flatpak": "Aktualizacje przychodzą stamtąd, skąd zainstalowano Envelope (Flathub).",
 
   "importance.high": "Wysoka ważność",
   "importance.low": "Niska ważność",

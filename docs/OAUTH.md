@@ -15,13 +15,13 @@ Client ids are read from environment variables, either **at build time** (baked 
 
 ```sh
 # bake them into a build
-ENVELOPE_GOOGLE_CLIENT_ID=… ENVELOPE_GOOGLE_CLIENT_SECRET=… ENVELOPE_MICROSOFT_CLIENT_ID=… npm run tauri build
+ENVELOPE_GOOGLE_CLIENT_ID=… ENVELOPE_GOOGLE_CLIENT_SECRET=… ENVELOPE_MICROSOFT_CLIENT_ID=… bun run tauri build
 
 # or provide them when starting the app
 ENVELOPE_MICROSOFT_CLIENT_ID=… envelope
 ```
 
-Envelope receives the sign-in result on a temporary loopback address (`http://127.0.0.1:<random port>` for Google, `http://localhost:<random port>` for Microsoft), so no web server or redirect domain is involved, and tokens are stored in the system keyring (Secret Service or KWallet; the portal keyring inside Flatpak). Only if no keyring is available do they fall back to a file readable by your user alone.
+Envelope receives the sign-in result on a temporary loopback address (`http://127.0.0.1:<random port>` for Google, `http://localhost:<random port>` for Microsoft), so no web server or redirect domain is involved, and tokens are stored in the system keyring (Secret Service or KWallet). Only if no keyring is available do they fall back to a file readable by your user alone.
 
 ## Google
 

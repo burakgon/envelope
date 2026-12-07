@@ -15,7 +15,7 @@ The cryptography comes from [rPGP](https://github.com/rpgp/rpgp) (the pure Rust 
 
 | What | Where |
 | --- | --- |
-| Your secret keys | The system keyring (Secret Service / KWallet, the portal keyring inside Flatpak), one item per key named `pgp:secret:<fingerprint>`, ASCII armored and exactly as generated or imported (protected by its passphrase if it has one). Like account passwords, they fall back to an owner-only file in the data folder only on systems without any keyring. Secret keys are never written to the database. |
+| Your secret keys | The system keyring (Secret Service / KWallet), one item per key named `pgp:secret:<fingerprint>`, ASCII armored and exactly as generated or imported (protected by its passphrase if it has one). Like account passwords, they fall back to an owner-only file in the data folder only on systems without any keyring. Secret keys are never written to the database. |
 | Public keys | The `pgp_keys` table: the certificate, its user ids and addresses, key ids, algorithm, creation and expiry, revocation, where it came from (`own`, `autocrypt`, `gossip`, `wkd`, `keyserver`, `manual`) and whether you verified it. |
 | Which key each of your addresses uses | `pgp_own` (address → fingerprint). Keys belong to addresses, not accounts, so removing an account keeps them. |
 | Autocrypt state of your correspondents | `pgp_peers`: last seen, the date and key of their newest `Autocrypt` header, `prefer-encrypt`, gossip. |

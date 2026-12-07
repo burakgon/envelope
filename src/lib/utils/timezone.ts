@@ -49,9 +49,29 @@ export function canonicalZone(tz: string): string {
   }
 }
 
+/**
+ * Whether two names are one zone ("Asia/Kolkata" and its old name "Asia/Calcutta"). Engines differ
+ * in what `resolvedOptions()` says: V8 answers with one name for both, JavaScriptCore (the engine of
+ * the web view, and of Bun) keeps the name it was given. Temporal compares zones by their primary
+ * name, and is quick about it; an engine without it compares the resolved names.
+ */
 export function sameZone(a: string, b: string): boolean {
-  return a === b || canonicalZone(a) === canonicalZone(b);
+  if (a === b) return true;
+  const Temporal = (globalThis as { Temporal?: TemporalZones }).Temporal;
+  if (Temporal) {
+    try {
+      return new Temporal.ZonedDateTime(0n, a).equals(new Temporal.ZonedDateTime(0n, b));
+    } catch {
+      // A name this engine does not know: compared below as given.
+    }
+  }
+  return canonicalZone(a) === canonicalZone(b);
 }
+
+/** The part of Temporal that `sameZone` uses, for engines whose types do not include it yet. */
+type TemporalZones = {
+  ZonedDateTime: new (epochNanoseconds: bigint, timeZone: string) => { equals(other: unknown): boolean };
+};
 
 /** Year, month (1–12), day, hour, minute and second of `ms` on the clocks of `tz`. */
 function fields(ms: number, tz: string): number[] {

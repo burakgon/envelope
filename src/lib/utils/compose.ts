@@ -1,5 +1,5 @@
 // Checks before sending: addresses, and attachments the text talks about; `mailto:` links.
-// No DOM here, so that `npm run test:mail` can run it in Node.
+// No DOM here, so that `bun run test:mail` can run it outside a web view.
 
 import type { Address } from '../api';
 

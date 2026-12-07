@@ -1,5 +1,6 @@
 // Captures README screenshots from the in-browser demo.
-// Usage: npm run demo (in another terminal), then: node scripts/screenshots.mjs [outDir]
+// Usage: bun run demo (in another terminal), then: bun scripts/screenshots.mjs [outDir]
+// (CHROMIUM=/path/to/chromium to use a system browser instead of Playwright's)
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 
@@ -8,7 +9,7 @@ const url = process.env.DEMO_URL ?? 'http://127.0.0.1:1420/';
 mkdirSync(out, { recursive: true });
 
 const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium',
+  executablePath: process.env.CHROMIUM || undefined,
   args: ['--font-render-hinting=none'],
 });
 

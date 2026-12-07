@@ -364,8 +364,9 @@ fn key_revoked(cert: &SignedPublicKey) -> bool {
 }
 
 fn expiry(created: i64, sig: Option<&Signature>) -> Option<i64> {
-    let secs = sig?.key_expiration_time()?.as_secs();
-    (secs > 0).then(|| created + i64::from(secs))
+    // No seconds: the key does not expire.
+    let secs = sig?.key_expiration_time()?.as_secs()?;
+    Some(created + i64::from(secs))
 }
 
 fn primary_expiry(cert: &SignedPublicKey) -> Option<i64> {
