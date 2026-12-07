@@ -1,9 +1,11 @@
 //! The Envelope desktop shell: wires the engine to the web UI.
 
 mod autostart;
+mod badge;
 mod commands;
 mod crypto;
 mod desktop;
+mod main_window;
 mod notify;
 mod protocol;
 mod single_instance;
@@ -17,8 +19,6 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub struct AppState {
     pub engine: Engine,
-    /// Started with `--minimized` (at login): stay in the tray until asked.
-    pub start_hidden: std::sync::atomic::AtomicBool,
     pub ai_runs: parking_lot::Mutex<std::collections::HashMap<String, tokio::task::AbortHandle>>,
 }
 
@@ -44,6 +44,22 @@ impl EventSink for TauriSink {
         {
             notify::reminder(&self.app, *event_id, title, *start, location.as_deref());
         }
+        if let EngineEvent::SendFailed {
+            error,
+            retrying: false,
+            ..
+        } = &event
+        {
+            notify::send_failed(&self.app, error);
+        }
+        if matches!(
+            event,
+            EngineEvent::FoldersChanged { .. }
+                | EngineEvent::MailChanged { .. }
+                | EngineEvent::AccountsChanged
+        ) {
+            badge::refresh(&self.app);
+        }
         if let EngineEvent::FollowUpDue { thread_id, subject } = &event
             && !subject.is_empty()
         {
@@ -66,13 +82,13 @@ impl EventSink for TauriSink {
 fn handle_args(app: &AppHandle, args: &[String], cwd: &std::path::Path) {
     for arg in args.iter().skip(1) {
         if arg.starts_with("mailto:") {
-            let _ = app.emit_to("main", "mailto", arg.clone());
+            main_window::deliver(app, "mailto", arg);
         } else if arg.starts_with("webcal:") || arg.starts_with("webcals:") {
-            let _ = app.emit_to("main", "webcal", arg.clone());
+            main_window::deliver(app, "webcal", arg);
         } else if arg == "--compose" {
-            let _ = app.emit_to("main", "mailto", "mailto:");
+            main_window::deliver(app, "mailto", "mailto:");
         } else if let Some(path) = file_arg(arg, cwd) {
-            let _ = app.emit_to("main", "open-file", path.to_string_lossy());
+            main_window::deliver(app, "open-file", path.to_string_lossy());
         }
     }
 }
@@ -93,25 +109,6 @@ fn file_arg(arg: &str, cwd: &std::path::Path) -> Option<std::path::PathBuf> {
         cwd.join(path)
     };
     path.is_file().then_some(path)
-}
-
-pub(crate) fn show_main(app: &AppHandle) {
-    show_main_activated(app, None);
-}
-
-/// Shows the main window for a launch that brought an activation token: with
-/// it the compositor lets the window take the focus.
-fn show_main_activated(app: &AppHandle, token: Option<&str>) {
-    if let Some(w) = app.get_webview_window("main") {
-        #[cfg(target_os = "linux")]
-        if let (Some(token), Ok(window)) = (token, w.gtk_window()) {
-            use gtk::prelude::GtkWindowExt;
-            window.set_startup_id(token);
-        }
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
 }
 
 pub fn run() {
@@ -142,15 +139,16 @@ pub fn run() {
     };
 
     let result = tauri::Builder::default()
-        // Size and position are restored; showing the window is left to
-        // `app_ready`, so that it appears once the interface has loaded and
-        // stays in the tray when started at login. Windows of their own keep
-        // one size per kind instead (windows.rs).
+        // Size and position of the main window are restored each time it is
+        // made (main_window.rs), which shows it once its interface has loaded;
+        // its title bar follows the setting. Windows of their own keep one
+        // size per kind instead (windows.rs).
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
-                        - tauri_plugin_window_state::StateFlags::VISIBLE,
+                        - tauri_plugin_window_state::StateFlags::VISIBLE
+                        - tauri_plugin_window_state::StateFlags::DECORATIONS,
                 )
                 .with_filter(|label| label == "main")
                 .build(),
@@ -167,37 +165,19 @@ pub fn run() {
                     },
                 )
             })?;
-            let minimized = std::env::args().any(|a| a == "--minimized") && tray::available();
+            let in_tray = std::env::args().any(|a| a == "--minimized") && tray::available();
             app.manage(AppState {
                 engine,
-                start_hidden: std::sync::atomic::AtomicBool::new(minimized),
                 ai_runs: Default::default(),
             });
-            // Respect the user's title bar preference before the window shows.
-            if let Some(w) = app.get_webview_window("main") {
-                let native = app
-                    .state::<AppState>()
-                    .engine
-                    .get_setting("nativeTitlebar")
-                    .ok()
-                    .flatten()
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                let _ = w.set_decorations(native);
-            }
-            #[cfg(target_os = "linux")]
-            if let Some(w) = app.get_webview_window("main") {
-                enable_spell_checking(&w);
-            }
+            // The texts of the tray menu and notifications, from the last time.
+            strings::load();
+            main_window::start(app.handle(), in_tray)?;
             let args: Vec<String> = std::env::args().collect();
             let cwd = std::env::current_dir().unwrap_or_default();
-            let pending = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                // Give the UI a moment to subscribe before delivering links and files.
-                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-                handle_args(&pending, &args, &cwd);
-            });
+            handle_args(app.handle(), &args, &cwd);
             if let single_instance::Instance::First { bus, mut launches } = instance {
+                badge::set_bus(bus.clone());
                 let app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     // Holds the name while Envelope runs.
@@ -205,7 +185,7 @@ pub fn run() {
                     while let Some(launch) = launches.recv().await {
                         let handle = app.clone();
                         let _ = app.run_on_main_thread(move || {
-                            show_main_activated(&handle, launch.token.as_deref());
+                            main_window::show(&handle, launch.token);
                             handle_args(&handle, &launch.args, &launch.cwd);
                         });
                     }
@@ -214,6 +194,7 @@ pub fn run() {
             if let Err(e) = tray::create(app.handle()) {
                 tracing::warn!("could not create the tray icon: {e}");
             }
+            badge::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -223,19 +204,21 @@ pub fn run() {
             {
                 api.prevent_close();
                 let _ = window.hide();
+                main_window::hidden(window.app_handle());
             }
             tauri::WindowEvent::Resized(size) => windows::resized(window, *size),
             tauri::WindowEvent::Destroyed => {
                 windows::closed(window);
-                // Envelope closes with its main window, and so do the others.
                 if window.label() == "main" {
-                    windows::close_all(window.app_handle());
+                    main_window::destroyed(window.app_handle());
                 }
             }
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_ready,
+            commands::main_restored,
+            commands::main_release,
             commands::app_info,
             commands::newer_release,
             commands::accounts,
@@ -325,7 +308,6 @@ pub fn run() {
             commands::settings_get,
             commands::settings_set,
             commands::set_decorations,
-            commands::set_unread_badge,
             commands::ai_config,
             commands::ai_set_config,
             commands::ai_presets,
@@ -411,12 +393,20 @@ pub fn run() {
         ])
         .build(tauri::generate_context!());
     match result {
-        Ok(app) => app.run(|app, event| {
-            if let tauri::RunEvent::Exit = event
-                && let Some(state) = app.try_state::<AppState>()
+        Ok(app) => app.run(|app, event| match event {
+            // In the tray without a main window, Envelope runs on as the last
+            // window of its own closes.
+            tauri::RunEvent::ExitRequested { code, api, .. }
+                if main_window::keeps_running(code) =>
             {
-                state.engine.shutdown();
+                api.prevent_exit();
             }
+            tauri::RunEvent::Exit => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.engine.shutdown();
+                }
+            }
+            _ => {}
         }),
         Err(e) => {
             eprintln!("Envelope failed to start: {e}");

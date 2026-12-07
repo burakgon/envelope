@@ -15,6 +15,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Envelope",
         "width": 1400,
         "height": 880,

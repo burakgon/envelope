@@ -1823,6 +1823,7 @@
   "native.notify.markRead": "Okundu olarak işaretle",
   "native.notify.noReply": "Henüz yanıt yok",
   "native.notify.followUp": "Bu konuşmanın takibini yapmak ister misiniz?",
+  "native.notify.notSent": "İleti gönderilemedi",
   "native.reminder.now": "Şimdi başlıyor",
   "native.reminder.inOneMinute": "1 dakika sonra",
   "native.reminder.inMinutes": "{minutes} dakika sonra",

@@ -1,9 +1,23 @@
 //! Texts shown outside the web view (notifications, the tray menu) in the
 //! interface language. The interface sends its translations once it has
-//! loaded; until then, and for anything missing, English is used.
+//! loaded, and they are kept for the next start, when Envelope may run in the
+//! tray with no interface loaded; for anything missing, English is used.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{OnceLock, RwLock};
+
+/// The translations as kept between starts, with the version that kept them:
+/// a newer one may have texts the older did not.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Kept {
+    version: String,
+    strings: HashMap<String, String>,
+}
+
+/// The translations are this version's, and kept.
+static CURRENT: AtomicBool = AtomicBool::new(false);
 
 fn table() -> &'static RwLock<HashMap<String, String>> {
     static TABLE: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
@@ -14,6 +28,57 @@ fn table() -> &'static RwLock<HashMap<String, String>> {
 pub fn set(strings: HashMap<String, String>) {
     if let Ok(mut t) = table().write() {
         *t = strings;
+    }
+}
+
+/// Whether the translations are this version's: given by the interface, or
+/// kept by this version before. Kept by an older one, they are used until the
+/// interface gives them again.
+pub fn known() -> bool {
+    CURRENT.load(Ordering::Relaxed)
+}
+
+/// Where the translations are kept between starts.
+fn file() -> PathBuf {
+    envelope_core::Paths::standard()
+        .cache
+        .join("native-strings.json")
+}
+
+/// Takes the translations kept from before, if any.
+pub fn load() {
+    let kept = std::fs::read(file())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Kept>(&bytes).ok());
+    if let Some(kept) = kept {
+        CURRENT.store(kept.version == env!("CARGO_PKG_VERSION"), Ordering::Relaxed);
+        set(kept.strings);
+    }
+}
+
+/// Replaces the translations with the interface's, and keeps them when they
+/// are not kept yet.
+pub fn remember(strings: HashMap<String, String>) {
+    if known() && table().read().is_ok_and(|t| *t == strings) {
+        return;
+    }
+    let kept = Kept {
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        strings,
+    };
+    let json = serde_json::to_vec(&kept);
+    set(kept.strings);
+    let path = file();
+    let saved = json.map_err(std::io::Error::other).and_then(|json| {
+        let partial = path.with_extension("json.partial");
+        std::fs::write(&partial, json)?;
+        std::fs::rename(&partial, &path)
+    });
+    match saved {
+        Ok(()) => CURRENT.store(true, Ordering::Relaxed),
+        Err(e) => {
+            tracing::warn!("could not keep the texts of notifications and the tray menu: {e}")
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { api } from './lib/api';
+  import type { Pending } from './lib/api';
   import { rawMessages, t } from './lib/i18n';
   import { compose } from './lib/stores/compose.svelte';
   import { mail } from './lib/stores/mail.svelte';
@@ -38,6 +39,7 @@
   import QuestionDialog from './lib/components/QuestionDialog.svelte';
   import { dialogs } from './lib/stores/dialogs.svelte';
   import { windows } from './lib/stores/windows.svelte';
+  import { answer, showAgain } from './lib/stores/release.svelte';
   import { zoomKey } from './lib/utils/zoom';
 
   let booted = $state(false);
@@ -64,11 +66,6 @@
     api.window.setZoom(ui.settings.zoom).catch(() => {});
   });
 
-  // The badge, notifications and the tray belong to the main window.
-  $effect(() => {
-    if (ui.window === 'main') api.setBadge(mail.inboxUnread);
-  });
-
   // Notifications and the tray menu are drawn by the desktop shell: hand it their
   // texts in the interface language, again whenever the language changes.
   $effect(() => {
@@ -92,14 +89,40 @@
     if (subject != null) api.window.setTitle(subject || t('common.noSubject')).catch(() => {});
   });
 
+  /** A conversation from a notification (or, without one, the mail). */
+  function openThread(id: number | null) {
+    ui.view = 'mail';
+    if (id != null) {
+      mail.setMailbox({ kind: 'unified', role: 'inbox' });
+      mail.showConversation(id);
+    }
+  }
+
+  /** What was asked of the main window while it was being made, as if it had heard it. */
+  function take(pending: Pending[]) {
+    for (const { event, payload } of pending) {
+      if (event === 'mailto') compose.fromMailto(payload as string);
+      else if (event === 'webcal') cal.subscribing = payload as string;
+      else if (event === 'open-file') openedFiles = [...openedFiles, payload as string];
+      else if (event === 'open-thread') openThread(payload as number | null);
+      else if (event === 'open-task') tasks.reveal(payload as number);
+      else if (event === 'open-event') cal.reveal(payload as { id: number; start: number });
+    }
+  }
+
   onMount(() => {
     if (ui.window !== 'main') return openWindow();
     // Toasts of windows of their own that closed, and settings changed in them.
     const offHandOver = api.windows.onHandOver((toast) => windows.show(toast));
     const offSetting = api.windows.onSetting((key, value) => ui.changedElsewhere(key, value));
+    // Hidden for a while, the window is let go of when nothing would be lost.
+    const offRelease = api.main.onRelease(answer);
     (async () => {
+      // Made anew after one was let go of: where that one was.
+      const reopen = showAgain(await api.main.restored().catch(() => null));
       await ui.load();
       await mail.init();
+      reopen?.();
       vips.load();
       updates.start();
       await ai.load();
@@ -112,32 +135,29 @@
       // Not an animation frame: the window is still hidden, and hidden views
       // get none, so the window would never be shown.
       await tick();
-      api.ready();
+      take(await api.ready());
     })().catch((e) => {
       booted = true;
       toasts.error(String(e?.message ?? e));
-      api.ready();
+      api.ready().then(take, () => {});
     });
     const offMailto = api.onMailto((url) => compose.fromMailto(url));
     const offFile = api.onOpenFile((path) => (openedFiles = [...openedFiles, path]));
     const offWebcal = api.onWebcal((url) => (cal.subscribing = url));
-    const offOpen = api.onOpenThread((id) => {
-      ui.view = 'mail';
-      if (id != null) {
-        mail.setMailbox({ kind: 'unified', role: 'inbox' });
-        mail.showConversation(id);
-      }
-    });
+    const offOpen = api.onOpenThread(openThread);
     const offTask = api.onOpenTask((id) => tasks.reveal(id));
+    const offEvent = api.onOpenEvent((event) => cal.reveal(event));
     const offResize = api.window.onResized(async () => (ui.maximized = await api.window.isMaximized()));
     return () => {
       offHandOver();
       offSetting();
+      offRelease();
       offMailto();
       offFile();
       offWebcal();
       offOpen();
       offTask();
+      offEvent();
       offResize();
     };
   });

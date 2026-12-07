@@ -139,6 +139,7 @@
       <Search size={15} />
       <input
         bind:this={searchEl}
+        data-kept
         placeholder={t('contacts.searchPlaceholder')}
         value={people.query}
         oninput={(e) => people.search((e.currentTarget as HTMLInputElement).value)}

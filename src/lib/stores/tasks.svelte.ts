@@ -181,8 +181,9 @@ class Tasks {
       ]);
       if (seq !== this.seq) return;
       this.lists = lists;
+      // The list was removed (elsewhere, or while no window showed it): Today, where Tasks is.
       if (typeof view === 'object' && !lists.some((l) => l.id === view.list)) {
-        this.setView('today');
+        this.setView('today', false);
         return;
       }
       this.items = items;
@@ -205,7 +206,8 @@ class Tasks {
     }
   }
 
-  setView(view: TaskView): Promise<void> {
+  /** Goes to `view`, and to Tasks unless `show` is false. */
+  setView(view: TaskView, show = true): Promise<void> {
     if (!sameView(view, this.view)) {
       this.view = view;
       this.items = [];
@@ -214,7 +216,7 @@ class Tasks {
     }
     this.selectedId = null;
     this.closeDetail();
-    ui.view = 'tasks';
+    if (show) ui.view = 'tasks';
     return this.refresh();
   }
 

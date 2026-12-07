@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use crate::AppState;
 use crate::strings;
@@ -23,13 +23,17 @@ const LABELS: &[(&str, &str, &str)] = &[
 /// The menu entries, relabeled when the interface language is known.
 static ITEMS: OnceLock<Vec<MenuItem<tauri::Wry>>> = OnceLock::new();
 
-/// Puts the current translations on the tray menu.
-pub fn relabel() {
+/// Puts the current translations on the tray menu and its tooltip.
+pub fn relabel(app: &AppHandle) {
     for item in ITEMS.get().into_iter().flatten() {
         if let Some((_, key, english)) = LABELS.iter().find(|(id, _, _)| *id == item.id().as_ref())
         {
             let _ = item.set_text(strings::get(key, english));
         }
+    }
+    // The tooltip says the unread count in words.
+    if let Some(count) = crate::badge::shown() {
+        set_unread(app, count);
     }
 }
 
@@ -87,11 +91,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => crate::show_main(app),
-            "compose" => {
-                crate::show_main(app);
-                let _ = app.emit_to("main", "mailto", "mailto:");
-            }
+            "open" => crate::main_window::show(app, None),
+            "compose" => crate::main_window::deliver(app, "mailto", "mailto:"),
             "sync" => {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.engine.sync_now(None);
@@ -107,7 +108,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                crate::show_main(tray.app_handle());
+                crate::main_window::show(tray.app_handle(), None);
             }
         })
         .build(app)?;

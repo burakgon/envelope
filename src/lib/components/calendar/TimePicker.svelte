@@ -126,6 +126,7 @@
 
 <input
   bind:this={input}
+  data-kept
   class="field"
   class:open={!!open}
   bind:value={text}

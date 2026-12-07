@@ -103,6 +103,11 @@ class People {
   async loadBooks() {
     try {
       this.books = await api.contacts.books();
+      // An address book removed elsewhere (or since the window was last shown): all of them.
+      if (this.bookId != null && !this.books.some((b) => b.id === this.bookId)) {
+        this.bookId = null;
+        this.load();
+      }
     } catch (e) {
       toasts.error(errorMessage(e));
     }

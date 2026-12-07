@@ -371,6 +371,7 @@
     <Search size={15} />
     <input
       bind:this={searchInput}
+      data-kept
       bind:value={query}
       oninput={onSearchInput}
       onkeydown={onSearchKey}

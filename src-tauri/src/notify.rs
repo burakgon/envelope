@@ -1,7 +1,9 @@
 //! Desktop notifications (freedesktop.org) with click-to-open.
 
 use envelope_core::model::{FlagChange, ThreadSummary};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+
+use crate::main_window;
 
 use crate::AppState;
 use crate::strings;
@@ -73,11 +75,7 @@ fn show_with(
         if let Ok(handle) = n.show() {
             handle.wait_for_action(|action| {
                 if action == "default" {
-                    if let Some(w) = app.get_webview_window("main") {
-                        let _ = w.unminimize();
-                        let _ = w.show();
-                        let _ = w.set_focus();
-                    }
+                    main_window::show(&app, None);
                     on_action(&app, action);
                 } else if buttons.iter().any(|(id, _)| *id == action) {
                     on_action(&app, action);
@@ -149,7 +147,7 @@ pub fn new_mail(app: &AppHandle, account_id: i64, threads: &[ThreadSummary]) {
                 },
             ),
             _ => {
-                let _ = app.emit_to("main", "open-thread", thread);
+                main_window::deliver(app, "open-thread", thread);
                 Ok(())
             }
         };
@@ -172,9 +170,7 @@ pub fn follow_up(app: &AppHandle, thread_id: i64, subject: &str) {
             strings::get("native.notify.followUp", "Follow up on this conversation?")
         ),
         None,
-        move |app| {
-            let _ = app.emit_to("main", "open-thread", Some(thread_id));
-        },
+        move |app| main_window::deliver(app, "open-thread", Some(thread_id)),
     );
 }
 
@@ -206,7 +202,7 @@ pub fn task_due(app: &AppHandle, task_id: i64, title: &str, due_at: i64) {
         sound(app, "alarm-clock-elapsed"),
         move |app, action| {
             if action != "complete" {
-                let _ = app.emit_to("main", "open-task", task_id);
+                main_window::deliver(app, "open-task", task_id);
                 return;
             }
             let Some(state) = app.try_state::<AppState>() else {
@@ -233,8 +229,27 @@ pub fn reminder(app: &AppHandle, event_id: i64, title: &str, start: i64, locatio
     };
     let sound = sound(app, "alarm-clock-elapsed");
     show(app, title.to_string(), body, sound, move |app| {
-        let _ = app.emit_to("main", "open-event", event_id);
+        main_window::deliver(
+            app,
+            "open-event",
+            serde_json::json!({ "id": event_id, "start": start }),
+        );
     });
+}
+
+/// A message could not be sent, for good. The interface says so where it is
+/// on screen; otherwise nobody would know.
+pub fn send_failed(app: &AppHandle, error: &str) {
+    if crate::windows::main_shown(app) || !enabled(app, "notifications") {
+        return;
+    }
+    show(
+        app,
+        strings::get("native.notify.notSent", "Message not sent"),
+        error.to_string(),
+        None,
+        |_| {},
+    );
 }
 
 fn now_ms() -> i64 {

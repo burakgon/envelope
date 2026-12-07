@@ -1823,6 +1823,7 @@
   "native.notify.markRead": "既読にする",
   "native.notify.noReply": "まだ返信がありません",
   "native.notify.followUp": "このスレッドについてフォローアップしますか？",
+  "native.notify.notSent": "メッセージを送信できませんでした",
   "native.reminder.now": "まもなく開始",
   "native.reminder.inOneMinute": "1 分後に開始",
   "native.reminder.inMinutes": "{minutes} 分後に開始",

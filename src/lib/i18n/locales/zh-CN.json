@@ -1823,6 +1823,7 @@
   "native.notify.markRead": "标为已读",
   "native.notify.noReply": "尚未收到回复",
   "native.notify.followUp": "要跟进此会话吗？",
+  "native.notify.notSent": "邮件未发送",
   "native.reminder.now": "现在开始",
   "native.reminder.inOneMinute": "1 分钟后",
   "native.reminder.inMinutes": "{minutes} 分钟后",

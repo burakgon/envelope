@@ -368,7 +368,27 @@ export function createMockApi(): Api {
 
   const api: Api = {
     isDemo: true,
-    ready: async () => {},
+    ready: async () => [],
+    busy: () => 0,
+    // Tests: the shell asking whether the hidden window can go is an `envelope:release` event on
+    // the window (the ask its detail); what it was answered, and what a new window is to show
+    // again, are kept in sessionStorage.
+    main: {
+      restored: async () => {
+        const kept = sessionStorage.getItem('envelope.demo.restore');
+        sessionStorage.removeItem('envelope.demo.restore');
+        return kept ? JSON.parse(kept) : null;
+      },
+      onRelease: (cb) => {
+        const heard = (e: Event) => cb((e as CustomEvent<number>).detail);
+        window.addEventListener('envelope:release', heard);
+        return () => window.removeEventListener('envelope:release', heard);
+      },
+      release: async (ask, view) => {
+        sessionStorage.setItem('envelope.demo.released', JSON.stringify({ ask, view }));
+        return true;
+      },
+    },
     info: async () => ({ version: '0.6.0', dataDir: '(demo)', googleConfigured: true, microsoftConfigured: true, trayAvailable: true }),
     // Up to date, unless a test asks for a newer release.
     newerRelease: async () => (sessionStorage.getItem('envelope.demo.release') ? { version: '0.9.0', url: 'https://github.com/burakgon/envelope/releases' } : null),
@@ -913,7 +933,6 @@ export function createMockApi(): Api {
       localStorage.setItem(settingsKey, JSON.stringify(s));
     },
     setDecorations: async () => {},
-    setBadge: async () => {},
     setNativeStrings: async () => {},
     openUrl: async (url) => { window.open(url, '_blank', 'noopener'); },
 
@@ -931,6 +950,7 @@ export function createMockApi(): Api {
     onOpenFile: () => () => {},
     onOpenThread: () => () => {},
     onOpenTask: () => () => {},
+    onOpenEvent: () => () => {},
 
     autoReply: {
       get: async (accountId) => ({

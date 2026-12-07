@@ -161,6 +161,7 @@
         <TaskCheck checked={done} color={list?.color ?? 'var(--text-3)'} size={22} focusable label={t(done ? 'tasks.row.reopen' : 'tasks.row.complete', { title: task.title })} onclick={() => tasks.complete(task)} />
         <textarea
           bind:this={titleEl}
+          data-kept
           class="title"
           class:done
           rows="1"
@@ -279,6 +280,7 @@
           <span class="ico"><AlignLeft size={16} /></span>
           <textarea
             bind:this={notesEl}
+            data-kept
             class="input area"
             rows="3"
             placeholder={t('tasks.detail.notesPlaceholder')}
@@ -318,12 +320,13 @@
               />
               <input
                 class="sub-title"
+                data-kept
                 maxlength={max?.title}
                 value={s.title}
                 title={s.title}
                 aria-label={t('tasks.detail.subtaskTitle')}
                 readonly={readOnly}
-                onchange={(e) => {
+                onblur={(e) => {
                   const v = (e.currentTarget as HTMLInputElement).value.trim();
                   if (v && v !== s.title) tasks.save(s, { title: v });
                 }}

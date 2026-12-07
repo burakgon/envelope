@@ -2706,6 +2706,87 @@ await step('with one account, Inbox, Drafts and Sent at the top have their folde
   }
 });
 
+await step('a hidden main window goes only when nothing would be lost, and the next one shows where it was', async () => {
+  const p = await fresh();
+  try {
+    /** Asks the window whether it can go (as the shell does while it is hidden); what it answered. */
+    const ask = async (n) => {
+      await p.evaluate(() => sessionStorage.removeItem('envelope.demo.released'));
+      await p.evaluate((n) => window.dispatchEvent(new CustomEvent('envelope:release', { detail: n })), n);
+      await p.waitForTimeout(200);
+      return p.evaluate(() => JSON.parse(sessionStorage.getItem('envelope.demo.released') ?? 'null'));
+    };
+    // Something being written, a dialog or a toast with Undo keeps it.
+    await p.locator('body').press('c');
+    await p.locator('.dock .composer').waitFor({ timeout: 5000 });
+    if (await ask(1)) throw new Error('let go of with a message being written');
+    await p.locator('.dock .composer .icon-btn[aria-label="Discard draft"]').click();
+    await p.locator('.dock .composer').waitFor({ state: 'detached', timeout: 5000 });
+    await p.locator('.toast', { hasText: 'Draft discarded' }).first().waitFor({ timeout: 5000 });
+    if (await ask(2)) throw new Error('let go of with an Undo on screen');
+    await p.locator('.toast', { hasText: 'Draft discarded' }).first().waitFor({ state: 'detached', timeout: 10000 });
+    await p.keyboard.press('Control+,');
+    await p.locator('.window[role="dialog"]').waitFor({ timeout: 5000 });
+    if (await ask(3)) throw new Error('let go of with Settings open');
+    await p.keyboard.press('Escape');
+    await p.locator('.window[role="dialog"]').waitFor({ state: 'detached', timeout: 5000 });
+    // Typed in quick add and not added: kept; a task open beside the list is saved already.
+    await p.locator('body').press('g');
+    await p.locator('body').press('k');
+    await p.locator('.tasks .quick input').fill('Water the plants');
+    if (await ask(4)) throw new Error('let go of with a task typed and not added');
+    await p.locator('.tasks .quick input').fill('');
+    await p.locator('.tasks .task').first().click();
+    await p.locator('.tasks textarea.title').waitFor({ timeout: 5000 });
+    if (!(await ask(5))) throw new Error('kept with a saved task open');
+    // Nothing in the calendar or the contacts keeps it for good.
+    await p.locator('body').press('g');
+    await p.locator('body').press('c');
+    await p.locator('.calendar').first().waitFor({ timeout: 5000 });
+    if (!(await ask(7))) throw new Error('kept in the calendar');
+    await p.locator('body').press('g');
+    await p.locator('body').press('p');
+    await p.locator('.contacts').first().waitFor({ timeout: 5000 });
+    await p.locator('.contacts .row, .contacts .person').first().click();
+    if (!(await ask(8))) throw new Error('kept in the contacts');
+    // Quiet: it goes, saying where it was, and a new window shows that again.
+    await p.locator('body').press('g');
+    await p.locator('body').press('i');
+    await p.locator('.tabs button', { hasText: 'Newsletters' }).click();
+    const row = p.locator('.row').first();
+    const subject = (await row.locator('.subject').first().innerText()).trim();
+    await row.click();
+    await p.locator('.reader .subject-block h2', { hasText: subject }).waitFor({ timeout: 5000 });
+    const answer = await ask(6);
+    if (answer?.ask !== 6) throw new Error(`answered ${JSON.stringify(answer)}`);
+    const { view } = answer;
+    if (view.view !== 'mail' || view.mail.category !== 'newsletters' || view.mail.open == null) throw new Error(`kept ${JSON.stringify(view)}`);
+    const q = await fresh({ 'envelope.demo.restore': JSON.stringify(view) });
+    try {
+      await q.locator('.tabs button.on', { hasText: 'Newsletters' }).waitFor({ timeout: 5000 });
+      await q.locator('.reader .subject-block h2', { hasText: subject }).waitFor({ timeout: 5000 });
+    } finally {
+      await q.close();
+    }
+    // The folder it showed was removed meanwhile: the inbox instead; a task list removed does not
+    // take it to Tasks.
+    const gone = {
+      ...view,
+      mail: { ...view.mail, mailbox: { kind: 'folder', id: 999999 }, open: null },
+      tasks: { ...view.tasks, view: { list: 999999 }, selected: null, open: null },
+    };
+    const r = await fresh({ 'envelope.demo.restore': JSON.stringify(gone) });
+    try {
+      await r.locator('.sidebar nav .group').first().locator('.item.active').first().waitFor({ timeout: 5000 });
+      await r.locator('.row').first().waitFor({ timeout: 5000 });
+    } finally {
+      await r.close();
+    }
+  } finally {
+    await p.close();
+  }
+});
+
 await step('no page errors', async () => {
   if (problems.length) throw new Error(problems.join('; '));
 });

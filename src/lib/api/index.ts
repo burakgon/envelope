@@ -3,13 +3,37 @@ import type { MailRule } from '../stores/ui.svelte';
 
 export * from './types';
 
+/** What the main window was asked to do while it was being made: what it would have heard as `event`. */
+export interface Pending {
+  event: string;
+  payload: unknown;
+}
+
 /** Everything the UI can ask of the backend. */
 export interface Api {
   readonly isDemo: boolean;
-  ready(): Promise<void>;
+  /** The window's interface has loaded: it shows. The main window gets what was asked of it meanwhile. */
+  ready(): Promise<Pending[]>;
   info(): Promise<T.AppInfo>;
-  /** The latest release when it is newer than this one (asks GitHub). */
-  newerRelease(): Promise<T.Release | null>;
+  /**
+   * The latest release when it is newer than this one, from GitHub: asked `now`, or what was found
+   * within the last half day (`kept`, the default), or only what was found, without asking (`known`).
+   */
+  newerRelease(look?: 'now' | 'kept' | 'known'): Promise<T.Release | null>;
+  /** Calls to the backend not answered yet. */
+  busy(): number;
+  /**
+   * The main window is let go of while it stays hidden, and made anew when it is wanted
+   * (src-tauri/src/main_window.rs).
+   */
+  main: {
+    /** What the main window let go of last showed, for this one to show again (once; else null). */
+    restored(): Promise<unknown>;
+    /** The hidden window is asked whether it can go now; it answers with `release` and the same `ask`. */
+    onRelease(cb: (ask: number) => void): () => void;
+    /** Lets go of this hidden window, keeping what it shows (`view`) for the next one; false when it stays. */
+    release(ask: number, view: unknown): Promise<boolean>;
+  };
   /** Start Envelope (in the tray) when the user logs in. */
   autostart: {
     get(): Promise<boolean>;
@@ -143,7 +167,6 @@ export interface Api {
   settings(): Promise<Record<string, unknown>>;
   setSetting(key: string, value: unknown): Promise<void>;
   setDecorations(native: boolean): Promise<void>;
-  setBadge(count: number): Promise<void>;
   /** Translations for texts shown outside the window (notifications, tray menu), keyed `native.*`. */
   setNativeStrings(strings: Record<string, string>): Promise<void>;
   openUrl(url: string): Promise<void>;
@@ -157,6 +180,8 @@ export interface Api {
   onOpenThread(cb: (threadId: number | null) => void): () => void;
   /** A task's notification was clicked. */
   onOpenTask(cb: (taskId: number) => void): () => void;
+  /** An event reminder was clicked. */
+  onOpenEvent(cb: (event: { id: number; start: number }) => void): () => void;
 
   calendar: {
     list(): Promise<T.CalendarInfo[]>;

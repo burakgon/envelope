@@ -1,4 +1,4 @@
-import { Channel, invoke } from '@tauri-apps/api/core';
+import { Channel, invoke as call } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -6,6 +6,14 @@ import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialo
 import type { Api } from './index';
 import type * as T from './types';
 import { t } from '../i18n';
+
+/** Calls not answered yet: the main window is not let go of while one is under way. */
+let calls = 0;
+
+function invoke<T>(...args: Parameters<typeof call>): Promise<T> {
+  calls++;
+  return call<T>(...args).finally(() => calls--);
+}
 
 function subscribe<P>(event: string, cb: (payload: P) => void): () => void {
   let unlisten: (() => void) | null = null;
@@ -26,7 +34,13 @@ export function createTauriApi(): Api {
     isDemo: false,
     ready: () => invoke('app_ready'),
     info: () => invoke('app_info'),
-    newerRelease: () => invoke('newer_release'),
+    newerRelease: (look = 'kept') => invoke('newer_release', { look }),
+    busy: () => calls,
+    main: {
+      restored: () => invoke('main_restored'),
+      onRelease: (cb) => subscribe<number>('release', cb),
+      release: (ask, view) => invoke('main_release', { ask, view }),
+    },
     autostart: {
       get: () => invoke('autostart_get'),
       set: (enabled) => invoke('autostart_set', { enabled }),
@@ -140,7 +154,6 @@ export function createTauriApi(): Api {
     settings: () => invoke('settings_get'),
     setSetting: (key, value) => invoke('settings_set', { key, value }),
     setDecorations: (native) => invoke('set_decorations', { native }),
-    setBadge: (count) => invoke('set_unread_badge', { count }),
     setNativeStrings: (strings) => invoke('set_native_strings', { strings }),
     openUrl: (url) => invoke('open_url', { url }),
 
@@ -150,6 +163,7 @@ export function createTauriApi(): Api {
     onOpenFile: (cb) => subscribe<string>('open-file', cb),
     onOpenThread: (cb) => subscribe<number | null>('open-thread', cb),
     onOpenTask: (cb) => subscribe<number>('open-task', cb),
+    onOpenEvent: (cb) => subscribe<{ id: number; start: number }>('open-event', cb),
 
     autoReply: {
       get: (accountId) => invoke('auto_reply_get', { accountId }),

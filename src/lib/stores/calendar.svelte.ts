@@ -204,6 +204,12 @@ class Cal {
     this.load();
   }
 
+  /** Shows the day of an event (its reminder was clicked). */
+  reveal(event: { id: number; start: number }) {
+    ui.view = 'calendar';
+    this.goto(event.start);
+  }
+
   today() {
     this.goto(Date.now());
   }

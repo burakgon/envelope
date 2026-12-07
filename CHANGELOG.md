@@ -5,11 +5,15 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 ## [Unreleased]
 
 ### Changed
+- Keeping on in the tray (Settings → General → Keep running in the background), Envelope lets go of its window once it has been hidden for five minutes and nothing in it would be lost: nothing being written, edited or asked, no Undo on screen, nothing typed and not yet added. Opened again from the tray, a notification or another launch, the window is made anew, as it was: the same view, mailbox, inbox tab and search, and the conversation that was open (new mail in it still unread). Started at login, Envelope makes no window until it is wanted. Measured in the tray: about 165 MiB once the window is let go of, instead of 290 MiB with it hidden, and 80 MiB started at login and not opened yet.
 - Starting Envelope while it runs (from the menu, a `mailto:` link or a file) hands over to the running Envelope before GTK starts, and passes on the launcher's activation token, with which the desktop can bring its window to the front on Wayland. An Envelope from before this version, still running after an update, is reached the same way.
 - Links (in a message, an event, a release note), attachments and folders open through the desktop's own launcher, as GTK apps do, with that activation token too. Only web, mail and phone links leave Envelope, checked in the program itself wherever the link comes from. Apps that the AppImage opens no longer inherit the folders it points to its own libraries, modules and data.
 - 24 fewer libraries are built in: a second D-Bus library, and the async runtime that came with it, that only two helpers for the above needed.
 
 ### Fixed
+- The number of unread messages shows on Envelope's icon in KDE Plasma's task manager, Dash to Dock and other docks that read it, and stays right while Envelope runs in the tray. It reached a dock only on the Unity desktop before.
+- Clicking an event's reminder shows the event's day in the calendar, rather than only bringing the window up.
+- A message that could not be sent says so in a desktop notification when Envelope's window is not on screen, where the toast saying so went unseen.
 - After an attachment is saved, Show opens the folder it was saved to, with the file selected, instead of Envelope's own attachment cache.
 - Reading HTML mail no longer keeps every message's pictures in memory until the web view happens to collect its garbage. After 240 newsletters with pictures, Envelope settled at about 220 MiB instead of 305.
 

@@ -67,26 +67,31 @@ impl From<String> for CmdError {
 
 type R<T> = Result<T, CmdError>;
 
+/// The interface of a window has loaded. A window of its own (a conversation, a message being
+/// written) shows; the main window shows when it was asked to, and its interface gets what was
+/// asked of it meanwhile (see main_window.rs).
 #[tauri::command]
-pub fn app_ready(app: AppHandle, window: tauri::WebviewWindow, state: State<'_, AppState>) {
+pub fn app_ready(app: AppHandle, window: tauri::WebviewWindow) -> Vec<crate::main_window::Pending> {
     tracing::debug!("interface ready");
-    // A window of its own (a conversation, a message being written) shows as soon as it can.
     if window.label() != "main" {
         let _ = window.show();
         let _ = window.set_focus();
-        return;
+        return Vec::new();
     }
-    // Launched at login: stay in the tray.
-    if state
-        .start_hidden
-        .swap(false, std::sync::atomic::Ordering::SeqCst)
-    {
-        return;
-    }
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+    crate::main_window::ready(&app)
+}
+
+/// What the main window showed when the last one was let go of, for a new one to show again.
+#[tauri::command]
+pub fn main_restored() -> Option<serde_json::Value> {
+    crate::main_window::restored()
+}
+
+/// The interface of the hidden main window answers `release`: it can go, and this is what it
+/// showed. False when the window stays (shown again meanwhile).
+#[tauri::command]
+pub fn main_release(app: AppHandle, ask: u64, view: serde_json::Value) -> bool {
+    crate::main_window::release(&app, ask, view)
 }
 
 #[tauri::command]
@@ -101,9 +106,9 @@ pub async fn autostart_set(enabled: bool) -> R<()> {
 
 /// Translations for notifications and the tray menu, in the interface language.
 #[tauri::command]
-pub fn set_native_strings(strings: std::collections::HashMap<String, String>) {
-    crate::strings::set(strings);
-    crate::tray::relabel();
+pub fn set_native_strings(app: AppHandle, strings: std::collections::HashMap<String, String>) {
+    crate::strings::remember(strings);
+    crate::tray::relabel(&app);
 }
 
 #[tauri::command]
@@ -117,10 +122,34 @@ pub fn app_info(state: State<'_, AppState>) -> serde_json::Value {
     })
 }
 
+/// How to answer for the latest release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Look {
+    /// Ask GitHub now (the person asked).
+    Now,
+    /// What was found within the last half day, else ask: a main window made anew looks as it
+    /// starts, which needs no new answer.
+    Kept,
+    /// Only what was found, without asking.
+    Known,
+}
+
 /// The latest release when it is newer than this build.
 #[tauri::command]
-pub async fn newer_release() -> R<Option<envelope_core::updates::Release>> {
-    Ok(envelope_core::updates::newer_release(env!("CARGO_PKG_VERSION")).await?)
+pub async fn newer_release(look: Look) -> R<Option<envelope_core::updates::Release>> {
+    type Found = Option<(std::time::Instant, Option<envelope_core::updates::Release>)>;
+    static FOUND: parking_lot::Mutex<Found> = parking_lot::Mutex::new(None);
+    const KEPT: std::time::Duration = std::time::Duration::from_secs(12 * 60 * 60);
+    match (&*FOUND.lock(), look) {
+        (Some((_, release)), Look::Known) => return Ok(release.clone()),
+        (None, Look::Known) => return Ok(None),
+        (Some((at, release)), Look::Kept) if at.elapsed() < KEPT => return Ok(release.clone()),
+        _ => {}
+    }
+    let release = envelope_core::updates::newer_release(env!("CARGO_PKG_VERSION")).await?;
+    *FOUND.lock() = Some((std::time::Instant::now(), release.clone()));
+    Ok(release)
 }
 
 // ----- accounts ---------------------------------------------------------------
@@ -994,14 +1023,6 @@ pub fn window_focus(app: AppHandle, kind: crate::windows::Kind, id: i64) -> bool
 #[tauri::command]
 pub fn window_hand_over(app: AppHandle, toast: serde_json::Value) -> bool {
     crate::windows::main_shown(&app) && app.emit_to("main", "hand-over", toast).is_ok()
-}
-
-#[tauri::command]
-pub fn set_unread_badge(app: AppHandle, count: i64) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.set_badge_count(if count > 0 { Some(count) } else { None });
-    }
-    crate::tray::set_unread(&app, count);
 }
 
 // ----- AI -------------------------------------------------------------------------

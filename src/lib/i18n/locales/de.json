@@ -1823,6 +1823,7 @@
   "native.notify.markRead": "Als gelesen markieren",
   "native.notify.noReply": "Noch keine Antwort",
   "native.notify.followUp": "Bei dieser Konversation nachfassen?",
+  "native.notify.notSent": "Nachricht nicht gesendet",
   "native.reminder.now": "Beginnt jetzt",
   "native.reminder.inOneMinute": "In 1 Minute",
   "native.reminder.inMinutes": "In {minutes} Minuten",

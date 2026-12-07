@@ -250,7 +250,6 @@ class Mail {
 
   async loadFolders() {
     this.folders = await api.folders();
-    if (ui.window === 'main') api.setBadge(this.inboxUnread);
   }
 
   async loadOutbox() {
@@ -448,7 +447,8 @@ class Mail {
     this.total = page.total + local;
   }
 
-  setMailbox(mb: Mailbox) {
+  /** Goes to the mailbox `mb`, and to Mail unless `show` is false. */
+  setMailbox(mb: Mailbox, show = true) {
     const selections = this.selections;
     // One pane at a time: the new list shows.
     if (ui.single) this.closeThread();
@@ -459,7 +459,7 @@ class Mail {
     this.category = 'people';
     this.items = [];
     this.loading = true;
-    ui.view = 'mail';
+    if (show) ui.view = 'mail';
     this.refresh().then(() => this.closeUnlisted(selections));
   }
 
@@ -598,7 +598,19 @@ class Mail {
     }
   }
 
-  async openThread(id: number) {
+  /**
+   * Opens again the conversation that the main window let go of had open (its row `id`), as it was:
+   * not marked read (new mail in it stays unread), and not at all when it is gone.
+   */
+  reopen(id: number) {
+    if (id < 0) return;
+    this.selections++;
+    this.selectedId = id;
+    this.anchorId = id;
+    this.openThread(id, true);
+  }
+
+  async openThread(id: number, reopened = false) {
     if (this.markReadTimer) clearTimeout(this.markReadTimer);
     const opening = ++this.opening;
     this.detailLoading = this.detail?.thread.id !== id;
@@ -610,7 +622,7 @@ class Mail {
       const missing = d.messages.filter((m) => !m.body).map((m) => m.id);
       if (missing.length) this.fetchBodies(id, missing);
       const delay = ui.settings.markReadDelayMs;
-      if (d.thread.unreadCount > 0 && delay >= 0) {
+      if (!reopened && d.thread.unreadCount > 0 && delay >= 0) {
         this.markReadTimer = setTimeout(() => {
           if (this.selectedId === id) this.setRead([id], true, true);
         }, delay);
@@ -618,7 +630,9 @@ class Mail {
     } catch (e) {
       if (this.opening !== opening) return;
       this.detailLoading = false;
-      if (this.selectedId === id) toasts.error(errorMessage(e));
+      if (this.selectedId !== id) return;
+      if (reopened) this.select(null);
+      else toasts.error(errorMessage(e));
     }
   }
 
