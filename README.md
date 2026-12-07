@@ -160,7 +160,7 @@ Server settings are detected automatically from your address (provider presets, 
 > Envelope is young — expect rough edges, and please [report them](https://github.com/burakgon/envelope/issues).
 
 - **Debian / Ubuntu, Fedora / openSUSE, AppImage:** download the `.deb`, `.rpm` or `.AppImage` from the [latest release](https://github.com/burakgon/envelope/releases/latest).
-- **Arch Linux:** build from the [PKGBUILD](packaging/aur/PKGBUILD) (`makepkg -si`); an AUR package is planned.
+- **Arch Linux:** build from the [PKGBUILD](packaging/aur/PKGBUILD) (`makepkg -si`), or from [the development one](packaging/aur/envelope-mail-git/PKGBUILD) for the newest commit on `main`; an AUR package is planned.
 - **Flatpak:** build it from the manifest in [`packaging/flatpak`](packaging/flatpak).
 
 ## Build from source
@@ -233,7 +233,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the details.
 
 ## Roadmap
 
-- S/MIME
 - An AUR package
 
 ## License
