@@ -23,6 +23,10 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - Files under a kilobyte were "672 byte" in English (and "672 o" in French): bytes are written out now, "672 bytes".
 - Mail laid out for a fixed width, as many newsletters are, was cut off at the right in a reading pane narrower than it — on a laptop, a screen scaled up or beside a widened conversation list. It is shrunk to fit now, as phones do, down to half its size.
 
+### Security
+- Sending mail uses lettre 0.11.25. With 0.11.23 a man in the middle could forge the server's replies around STARTTLS, a lone line break in a message could smuggle in SMTP commands, mail for an address with a quoted local part (`"john doe"@example.com`) went to another address, and a hostile server could exhaust memory or stop the sending with a crash.
+- DOMPurify, which cleans mail's HTML, is at 3.5.1, past an advisory for a setting Envelope does not use (`SAFE_FOR_TEMPLATES`); cookie, url and serde_json are updated past their advisories too.
+
 ## [0.5.0] — 2026-10-30
 
 ### Added

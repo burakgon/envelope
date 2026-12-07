@@ -7,4 +7,11 @@
 # timing of many decryptions on the user's machine; Envelope decrypts mail
 # locally and never offers decryption as a service. Revisit when rPGP and
 # the next RustCrypto releases (rsa 0.10, the 0.14 curves) move on.
-ignore = ["RUSTSEC-2023-0071", "RUSTSEC-2026-0387"]
+#
+# RUSTSEC-2026-0620 also arrives with rPGP (curve25519-dalek 4.1, through
+# ed25519-dalek and x25519-dalek): only the AVX-512 backend miscomputes, and
+# 4.1 builds that backend only with a nightly compiler. Envelope is built
+# with stable Rust (CI, the release workflow); a nightly build would want
+# `--cfg curve25519_dalek_backend="serial"`. Revisit when rPGP moves to
+# curve25519-dalek 5.1.
+ignore = ["RUSTSEC-2023-0071", "RUSTSEC-2026-0387", "RUSTSEC-2026-0620"]
