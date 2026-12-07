@@ -1,5 +1,5 @@
 // Captures README screenshots from the in-browser demo.
-// Usage: npm run demo (in another terminal), then: node scripts/screenshots.mjs [outDir]
+// Usage: bun run demo (in another terminal), then: bun scripts/screenshots.mjs [outDir]
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 

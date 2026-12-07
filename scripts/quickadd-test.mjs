@@ -1,34 +1,20 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Tests how quick add reads dates, times and `!` in the interface languages, and due days around
-// changes of the clocks. Runs the interface's own modules in Node, which strips their types; the
-// i18n module (Svelte state) is replaced by a stand-in that only knows the formatting locale.
+// changes of the clocks. Runs the interface's own modules in Bun, which reads TypeScript as it is;
+// the i18n module (Svelte state) is replaced by a stand-in that only knows the formatting locale.
 //
-//   npm run test:quickadd
+//   bun run test:quickadd
 
-import { registerHooks } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { i18nStandIn } from './stand-in.mjs';
 
 // Berlin changes its clocks on 29 March and 25 October 2026.
 process.env.TZ = 'Europe/Berlin';
 if (new Date(2026, 0, 1).getTimezoneOffset() !== -60) throw new Error('could not switch to Berlin time');
 
-const i18n = `data:text/javascript,${encodeURIComponent(
+i18nStandIn(
   "export const intlLocale = () => globalThis.locale ?? 'en'; export const t = (key, p = {}) => (key === 'time.dateAt' ? `${p.date}, ${p.time}` : key);",
-)}`;
-registerHooks({
-  resolve(specifier, context, next) {
-    if (specifier === '../i18n') return { url: i18n, shortCircuit: true };
-    // The interface imports its modules without the `.ts`.
-    if (specifier.startsWith('.') && !/\.[cm]?[jt]s$/.test(specifier)) {
-      try {
-        return next(`${specifier}.ts`, context);
-      } catch {
-        /* not a TypeScript module */
-      }
-    }
-    return next(specifier, context);
-  },
-});
+);
 
 const src = new URL('../src/lib/', import.meta.url);
 const { parseQuickAdd } = await import(new URL('utils/quickadd.ts', src).href);

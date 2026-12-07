@@ -5,6 +5,7 @@
   "description": "A fast, beautiful mail and calendar client for Linux",
   "license": "GPL-3.0-or-later",
   "type": "module",
+  "packageManager": "bun@1.4.5",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -12,13 +13,13 @@
     "build:demo": "vite build --mode demo --outDir dist-demo --base ./",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "i18n:check": "node scripts/i18n-check.mjs",
+    "i18n:check": "bun scripts/i18n-check.mjs",
     "tauri": "tauri",
-    "screenshots": "node scripts/screenshots.mjs",
-    "e2e": "node scripts/e2e.mjs",
-    "test:quickadd": "node scripts/quickadd-test.mjs",
-    "test:mail": "node scripts/mail-test.mjs",
-    "test:rrule": "node scripts/rrule-test.mjs"
+    "screenshots": "bun scripts/screenshots.mjs",
+    "e2e": "bun scripts/e2e.mjs",
+    "test:quickadd": "bun scripts/quickadd-test.mjs",
+    "test:mail": "bun scripts/mail-test.mjs",
+    "test:rrule": "bun scripts/rrule-test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",

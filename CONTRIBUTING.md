@@ -4,22 +4,22 @@ Thanks for helping! Bug reports, design feedback, translations and code are all 
 
 ## Getting set up
 
-Requirements: a recent stable Rust toolchain, Node.js 20+, and the WebKitGTK 4.1 / GTK 3 development packages (see the README for distribution-specific commands).
+Requirements: a recent stable Rust toolchain, [Bun](https://bun.sh) 1.4 or newer, and the WebKitGTK 4.1 / GTK 3 development packages (see the README for distribution-specific commands).
 
 ```sh
-npm ci
-npm run tauri dev
+bun install
+bun run tauri dev
 ```
 
-`npm run tauri dev` starts Vite with hot reload for the interface and builds the Rust side in debug mode (dependencies are optimized even in debug builds, so syncing large mailboxes stays fast).
+`bun run tauri dev` starts Vite with hot reload for the interface and builds the Rust side in debug mode (dependencies are optimized even in debug builds, so syncing large mailboxes stays fast).
 
 ### Working on the interface without a backend
 
 ```sh
-npm run demo        # http://localhost:1420 — realistic demo data, mocked API
+bun run demo        # http://localhost:1420 — realistic demo data, mocked API
 ```
 
-The demo implements the whole API in TypeScript (`src/lib/api/mock*.ts`), including AI streaming and the calendar, so most UI work never needs a mail server. `npm run build:demo` produces the static build used for the live demo.
+The demo implements the whole API in TypeScript (`src/lib/api/mock*.ts`), including AI streaming and the calendar, so most UI work never needs a mail server. `bun run build:demo` produces the static build used for the live demo.
 
 ### A local mail and calendar server
 
@@ -29,7 +29,7 @@ The demo implements the whole API in TypeScript (`src/lib/api/mock*.ts`), includ
 scripts/devserver/run.sh &
 cargo run -p envelope-core --example dev_account -- /tmp/envelope-dev   # adds the dev account to a data directory
 ENVELOPE_DATA_DIR=/tmp/envelope-dev/data ENVELOPE_CACHE_DIR=/tmp/envelope-dev/cache \
-  ENVELOPE_SECRETS=file ENVELOPE_LOG=info npm run tauri dev
+  ENVELOPE_SECRETS=file ENVELOPE_LOG=info bun run tauri dev
 ```
 
 Useful environment variables:
@@ -47,9 +47,9 @@ Useful environment variables:
 cargo fmt --all
 cargo clippy --workspace --all-targets
 cargo test --workspace
-npm run check                       # svelte-check / TypeScript
-npm run i18n:check                  # translation catalogs
-npm run build:demo && npm run e2e   # walks through the main screens of the demo in Chromium
+bun run check                       # svelte-check / TypeScript
+bun run i18n:check                  # translation catalogs
+bun run build:demo && bun run e2e   # walks through the main screens of the demo in Chromium
 
 # end-to-end tests against the local server (resets .devserver state)
 ENVELOPE_TEST_IMAP=1 cargo test -p envelope-core --test live_imap --test live_calendar --test live_pgp
@@ -62,7 +62,7 @@ Please make sure all of these pass before opening a pull request. New protocol c
 Interface text lives in `src/lib/i18n/locales/`: `en.json` is the source, and every other language has one catalog with the same keys (`tr.json`, `de.json`, …), loaded on demand. Missing messages fall back to English.
 
 - In code, show text with `t('area.key', { name })` from `src/lib/i18n` — never hard-code it. Messages take `{name}` placeholders and plurals such as `{count, plural, one {# message} other {# messages}}`. For dates and numbers pass `intlLocale()` to `Intl` and `toLocale…String`, or use the helpers in `src/lib/utils/format.ts`.
-- When you add or change a message in `en.json`, update the other catalogs too. `npm run i18n:check` lists missing and extra keys, placeholders that don't match English and plural forms a language needs.
+- When you add or change a message in `en.json`, update the other catalogs too. `bun run i18n:check` lists missing and extra keys, placeholders that don't match English and plural forms a language needs.
 - Texts the desktop shell draws itself (notifications, the tray menu) are the `native.*` messages: the interface hands them to `src-tauri` whenever the language changes, and Rust only fills in `{name}` placeholders, so they take no plural forms. A new one needs its English text both in `en.json` and at the `strings::get` call.
 - To add a language, copy `en.json` to `<code>.json` (a BCP 47 tag such as `nl` or `pt-BR`), translate it and add the language, named in its own language, to `languages` in `src/lib/i18n/state.svelte.ts`.
 

@@ -1,0 +1,6 @@
+# The interface is built and tested with Bun; nothing in this project runs on Node.js.
+
+[run]
+# Package scripts, and the tools they start whose first line asks for node (Vite, svelte-check,
+# the Tauri command line, Playwright), run on Bun.
+bun = true

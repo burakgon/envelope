@@ -19,24 +19,23 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: lts/*
-          cache: npm
-      - run: npm ci
-      - run: npm run check
-      - run: npm run i18n:check
-      - run: npm run build
-      - run: npm run build:demo
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run i18n:check
+      - run: bun run build
+      - run: bun run build:demo
       # How quick add reads dates and times in the interface languages.
-      - run: npm run test:quickadd
+      - run: bun run test:quickadd
       # Plain-text mail, the attachment reminder's words and where links go.
-      - run: npm run test:mail
+      - run: bun run test:mail
       # Repeat rules in words, the custom repeat editor and times in other zones.
-      - run: npm run test:rrule
+      - run: bun run test:rrule
       # Walks through the main screens of the demo build.
-      - run: npx playwright install --with-deps chromium
-      - run: npm run e2e
+      - run: bunx --bun playwright install --with-deps chromium
+      - run: bun run e2e
 
   rust:
     name: Rust
@@ -52,12 +51,11 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v7
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: lts/*
-          cache: npm
+          bun-version-file: package.json
       # The desktop shell embeds the built interface at compile time.
-      - run: npm ci && npm run build
+      - run: bun install --frozen-lockfile && bun run build
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace

@@ -3,7 +3,7 @@ name: Live demo
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'public/**', 'index.html', 'package*.json', 'vite.config.ts', '.github/workflows/pages.yml']
+    paths: ['src/**', 'public/**', 'index.html', 'package.json', 'bun.lock', 'bunfig.toml', 'vite.config.ts', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -20,12 +20,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: lts/*
-          cache: npm
-      - run: npm ci
-      - run: npm run build:demo
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run build:demo
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist-demo

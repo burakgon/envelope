@@ -1,5 +1,5 @@
 // Interface translations. See `state.svelte.ts` for the API and `locales/en.json`
-// for the source messages; `npm run i18n:check` keeps the other catalogs in step.
+// for the source messages; `bun run i18n:check` keeps the other catalogs in step.
 
 export {
   i18n,

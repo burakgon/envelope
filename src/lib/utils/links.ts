@@ -1,6 +1,6 @@
 // Where links in messages go: the address shown while a link is pointed at,
 // and whether the link's text names another site than the one it opens.
-// No DOM here, so that `npm run test:mail` can run it in Node.
+// No DOM here, so that `bun run test:mail` can run it outside a web view.
 
 /** File names that look like domains ("report.pdf") but aren't. */
 const FILE_ENDINGS = new Set([

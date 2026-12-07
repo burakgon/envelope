@@ -1,6 +1,6 @@
-// Smoke test of the interface: serves the demo build (npm run build:demo)
+// Smoke test of the interface: serves the demo build (bun run build:demo)
 // and walks through the main screens in Chromium, failing on any page error.
-// Usage: npm run build:demo && npm run e2e   (CHROMIUM=/path/to/chromium to use a system browser)
+// Usage: bun run build:demo && bun run e2e   (CHROMIUM=/path/to/chromium to use a system browser)
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';

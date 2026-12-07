@@ -1,8 +1,8 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Checks the interface translations against the English source catalog.
 //
-//   npm run i18n:check            errors fail the run (exit code 1)
-//   npm run i18n:check -- -v      also lists messages that are identical to English
+//   bun run i18n:check            errors fail the run (exit code 1)
+//   bun run i18n:check -- -v      also lists messages that are identical to English
 //
 // Errors: invalid JSON or non-string values, missing or extra keys, placeholders that
 // differ from English, a select turned into plain text, unparsable messages, plural

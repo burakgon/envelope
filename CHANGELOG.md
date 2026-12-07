@@ -17,11 +17,13 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - Accounts, calendars, task lists and subscribed calendars take a calmer set of colors, blue first. Those that still have a color Envelope chose by itself move to the calmer color of the same hue, once, when this version first starts: the violet of earlier versions becomes blue, and sky blue becomes teal so that two accounts stay easy to tell apart. Colors you picked yourself, and colors from a calendar or task server, stay as they are.
 - Adding an account lists the providers by name instead of as tiles with home-made letter logos. The page in the browser after signing in with Google or Microsoft follows the browser's light or dark theme.
 - The logo in the app is drawn in one ink, the color of the text around it, and the app icon is a flat blue tile with a white envelope instead of a violet gradient with a sparkle.
+- Envelope is built and tested with Bun instead of Node.js and npm: building from source needs Bun 1.4 or newer (`bun` on Arch) and no Node.js, and installing the interface's packages takes under a second.
 
 ### Removed
 - The Flatpak manifest, and what Envelope did differently inside Flatpak: starting at login through the Background portal, and leaving updates to Flathub. A Flatpak brings its own runtime and libraries, which costs disk, memory and start-up time a mail client does not need; Envelope comes as .deb, .rpm, AppImage and for Arch.
 
 ### Fixed
+- An event planned in your own time zone, under another name for it (Asia/Kolkata and the older Asia/Calcutta, Europe/Kyiv and Europe/Kiev), showed its time a second time as if it were somewhere else. The web view keeps a zone's name as it is given, so the two names were taken for two zones; they are one now.
 - An account's name in the mail and task sidebars, the month above the small calendar and every command in the command palette sat a few pixels above the dot, arrows, icon or shortcut beside them, and in the reading pane an account's name sat lower than the labels beside it.
 - In a language other than English, a message encrypted to an OpenPGP key not on this computer was explained in English, and so was a wrong passphrase, when unlocking a key or importing one. Both are said in the interface's language now, and such a message offers Import key…, as S/MIME mail offers Import certificate….
 - Import certificate… on S/MIME mail that could not be decrypted opened the OpenPGP part of Settings → Encryption; it opens the S/MIME part now.

@@ -8,7 +8,7 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/burakgon/envelope'
 license=('GPL-3.0-or-later')
 depends=('webkit2gtk-4.1' 'gtk3' 'hicolor-icon-theme')
-makedepends=('cargo' 'git' 'nodejs' 'npm')
+makedepends=('bun' 'cargo' 'git')
 optdepends=('gnome-keyring: store passwords and tokens in a keyring'
             'kwallet: store passwords and tokens in KWallet'
             'hunspell-en_us: spell checking (or another hunspell dictionary)'
@@ -30,14 +30,14 @@ prepare() {
   cd envelope
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
-  npm ci
+  bun install --frozen-lockfile
 }
 
 build() {
   cd envelope
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
-  npm run build
+  bun run build
   # tauri/custom-protocol serves the bundled interface instead of the development server.
   cargo build --frozen --release -p envelope --features tauri/custom-protocol
 }
