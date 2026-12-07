@@ -2564,6 +2564,51 @@ await step('a right-click gets the web view’s menu only in fields and on selec
   }
 });
 
+await step('with one account, Inbox, Drafts and Sent at the top have their folders’ menus; the Inbox at the top takes conversations dropped on it', async () => {
+  // Personal (iCloud) alone, as most people have one account.
+  const p = await fresh({ 'envelope.demo.single': '2' });
+  try {
+    const top = (name) => p.locator('.sidebar nav .group').first().locator('.item', { hasText: name }).first();
+    const menu = p.locator('.popover');
+    await top('Inbox').click({ button: 'right' });
+    for (const item of ['Mark all as read', 'Import messages', 'Export messages', 'New subfolder']) {
+      await menu.locator('.menu-item', { hasText: item }).waitFor({ timeout: 5000 });
+    }
+    await p.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached', timeout: 5000 });
+    await top('Sent').focus();
+    await p.keyboard.press('Shift+F10');
+    await menu.locator('.menu-item', { hasText: 'Export messages' }).waitFor({ timeout: 5000 });
+    await p.keyboard.press('Escape');
+    // From Archive back to the Inbox, dragged.
+    await top('Archive').click();
+    const row = p.locator('.row').first();
+    await row.waitFor({ timeout: 5000 });
+    const subject = (await row.locator('.subject').first().innerText()).trim();
+    await row.dragTo(top('Inbox'));
+    await toast(p, 'Moved to Inbox');
+    await eventually(p, async () => !(await p.locator('.row', { hasText: subject }).count()), `“${subject}” stayed in Archive`);
+    await top('Inbox').click();
+    await p.locator('.row', { hasText: subject }).first().waitFor({ timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+  // With more, All Inboxes takes them too: each goes to its own account's inbox.
+  const q = await fresh();
+  try {
+    await personal(q).locator('.item', { hasText: 'Archive' }).click();
+    const row = q.locator('.row').first();
+    await row.waitFor({ timeout: 5000 });
+    const subject = (await row.locator('.subject').first().innerText()).trim();
+    await row.dragTo(q.locator('.sidebar nav .group').first().locator('.item', { hasText: 'All Inboxes' }));
+    await toast(q, 'Moved to Inbox');
+    await personal(q).locator('.item', { hasText: 'Inbox' }).click();
+    await q.locator('.row', { hasText: subject }).first().waitFor({ timeout: 5000 });
+  } finally {
+    await q.close();
+  }
+});
+
 await step('no page errors', async () => {
   if (problems.length) throw new Error(problems.join('; '));
 });

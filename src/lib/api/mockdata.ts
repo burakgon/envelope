@@ -49,6 +49,14 @@ export const folders: Folder[] = [
   folder(2, 'Receipts', null),
 ];
 
+// Screenshots and tests: `sessionStorage['envelope.demo.single']` keeps one account (by id) alone,
+// as most people have.
+const single = Number(globalThis.sessionStorage?.getItem('envelope.demo.single') ?? 0);
+if (single) {
+  accounts.splice(0, accounts.length, ...accounts.filter((a) => a.id === single));
+  folders.splice(0, folders.length, ...folders.filter((f) => f.accountId === single));
+}
+
 export function folderOf(accountId: number, role: Folder['role'] | string): Folder {
   return folders.find((f) => f.accountId === accountId && (f.role === role || f.name === role))!;
 }
@@ -285,6 +293,7 @@ let tid = 1;
 let mid = 1;
 let aid = 1;
 for (const s of seeds) {
+  if (single && s.account !== single) continue;
   const id = tid++;
   const folderIds = s.folders
     .map((f) => (f === 'inbox' || f === 'Sent' || f === 'Archive' ? folderOf(s.account, f === 'inbox' ? 'inbox' : f === 'Sent' ? 'sent' : (s.account === 1 ? 'all' : 'archive')) : folderOf(s.account, f)))
