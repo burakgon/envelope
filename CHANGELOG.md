@@ -4,6 +4,11 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+- Starting Envelope while it runs (from the menu, a `mailto:` link or a file) hands over to the running Envelope before GTK starts, and passes on the launcher's activation token, with which the desktop can bring its window to the front on Wayland. An Envelope from before this version, still running after an update, is reached the same way.
+- Links (in a message, an event, a release note), attachments and folders open through the desktop's own launcher, as GTK apps do, with that activation token too. Only web, mail and phone links leave Envelope, checked in the program itself wherever the link comes from. Apps that the AppImage opens no longer inherit the folders it points to its own libraries, modules and data.
+- 24 fewer libraries are built in: a second D-Bus library, and the async runtime that came with it, that only two helpers for the above needed.
+
 ## [0.6.0] — 2026-12-07
 
 ### Added

@@ -11,7 +11,6 @@ use envelope_core::vip::Vip;
 use envelope_core::{AccountPatch, UndoToken};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_opener::OpenerExt;
 
 use crate::AppState;
 
@@ -258,10 +257,7 @@ pub async fn account_add_oauth(
     let account = state
         .engine
         .add_oauth_account(provider, login_hint, move |url| {
-            opener
-                .opener()
-                .open_url(url, None::<&str>)
-                .map_err(|e| envelope_core::Error::Other(e.to_string()))
+            crate::desktop::open_link(&opener, &url).map_err(envelope_core::Error::Other)
         })
         .await?;
     // Bring Envelope back to the front after the browser round trip.
@@ -530,9 +526,7 @@ pub async fn message_source(state: State<'_, AppState>, id: i64) -> R<String> {
 pub async fn unsubscribe(app: AppHandle, state: State<'_, AppState>, message_id: i64) -> R<bool> {
     match state.engine.unsubscribe(message_id).await? {
         Some(url) => {
-            app.opener()
-                .open_url(url, None::<&str>)
-                .map_err(|e| CmdError::from(e.to_string()))?;
+            crate::desktop::open_link(&app, &url).map_err(CmdError::from)?;
             Ok(false)
         }
         None => Ok(true),
@@ -773,9 +767,7 @@ fn uuid_like() -> String {
 #[tauri::command]
 pub async fn attachment_open(app: AppHandle, state: State<'_, AppState>, id: i64) -> R<()> {
     let path = state.engine.attachment_file(id).await?;
-    app.opener()
-        .open_path(path.to_string_lossy(), None::<&str>)
-        .map_err(|e| CmdError::from(e.to_string()))
+    crate::desktop::open_path(&app, &path).map_err(CmdError::from)
 }
 
 #[tauri::command]
@@ -835,18 +827,25 @@ fn free_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
 
 /// Shows a file in the file manager.
 #[tauri::command]
-pub fn reveal_path(app: AppHandle, path: String) -> R<()> {
-    app.opener()
-        .reveal_item_in_dir(path)
-        .map_err(|e| CmdError::from(e.to_string()))
+pub async fn reveal_path(app: AppHandle, path: String) -> R<()> {
+    crate::desktop::reveal(&app, std::path::Path::new(&path))
+        .await
+        .map_err(CmdError::from)
+}
+
+/// Opens a link from the interface (one in a message, an event, a release
+/// note) with the desktop's app for it: only web, mail and phone links.
+#[tauri::command]
+pub async fn open_url(app: AppHandle, url: String) -> R<()> {
+    crate::desktop::open_link(&app, &url).map_err(CmdError::from)
 }
 
 #[tauri::command]
 pub async fn attachment_reveal(app: AppHandle, state: State<'_, AppState>, id: i64) -> R<()> {
     let path = state.engine.attachment_file(id).await?;
-    app.opener()
-        .reveal_item_in_dir(path)
-        .map_err(|e| CmdError::from(e.to_string()))
+    crate::desktop::reveal(&app, &path)
+        .await
+        .map_err(CmdError::from)
 }
 
 // ----- free/busy -------------------------------------------------------------------
@@ -931,9 +930,7 @@ pub async fn file_part_open(
         .engine
         .file_part(std::path::Path::new(&path), &part_id)
         .await?;
-    app.opener()
-        .open_path(file.to_string_lossy(), None::<&str>)
-        .map_err(|e| CmdError::from(e.to_string()))
+    crate::desktop::open_path(&app, &file).map_err(CmdError::from)
 }
 
 #[tauri::command]

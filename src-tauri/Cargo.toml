@@ -24,14 +24,16 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"
-tauri-plugin-opener = "2"
-tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
 tokio = { workspace = true, features = ["full"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url.workspace = true
+# The session bus: one Envelope per session, the file manager. Version 6, which
+# oo7 and ashpd already bring.
+zbus = { version = "6.6.0", default-features = false, features = ["tokio", "service"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19.0"
 libloading = "0.9"
 webkit2gtk = "3.1"

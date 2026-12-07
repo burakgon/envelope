@@ -3,8 +3,10 @@
 mod autostart;
 mod commands;
 mod crypto;
+mod desktop;
 mod notify;
 mod protocol;
+mod single_instance;
 mod strings;
 mod tray;
 mod windows;
@@ -94,7 +96,18 @@ fn file_arg(arg: &str, cwd: &std::path::Path) -> Option<std::path::PathBuf> {
 }
 
 pub(crate) fn show_main(app: &AppHandle) {
+    show_main_activated(app, None);
+}
+
+/// Shows the main window for a launch that brought an activation token: with
+/// it the compositor lets the window take the focus.
+fn show_main_activated(app: &AppHandle, token: Option<&str>) {
     if let Some(w) = app.get_webview_window("main") {
+        #[cfg(target_os = "linux")]
+        if let (Some(token), Ok(window)) = (token, w.gtk_window()) {
+            use gtk::prelude::GtkWindowExt;
+            window.set_startup_id(token);
+        }
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
@@ -117,11 +130,18 @@ pub fn run() {
         unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
 
+    // A second launch hands its arguments to the running Envelope and ends
+    // here, before GTK starts.
+    let instance = match tauri::async_runtime::block_on(single_instance::claim()) {
+        Ok(single_instance::Instance::HandedOver) => return,
+        Ok(instance) => instance,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+
     let result = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
-            show_main(app);
-            handle_args(app, &argv, std::path::Path::new(&cwd));
-        }))
         // Size and position are restored; showing the window is left to
         // `app_ready`, so that it appears once the interface has loaded and
         // stays in the tray when started at login. Windows of their own keep
@@ -136,9 +156,8 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
         .register_asynchronous_uri_scheme_protocol("att", protocol::handle)
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             let engine = tauri::async_runtime::block_on(async {
                 Engine::start(
@@ -178,6 +197,20 @@ pub fn run() {
                 tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                 handle_args(&pending, &args, &cwd);
             });
+            if let single_instance::Instance::First { bus, mut launches } = instance {
+                let app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    // Holds the name while Envelope runs.
+                    let _bus = bus;
+                    while let Some(launch) = launches.recv().await {
+                        let handle = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            show_main_activated(&handle, launch.token.as_deref());
+                            handle_args(&handle, &launch.args, &launch.cwd);
+                        });
+                    }
+                });
+            }
             if let Err(e) = tray::create(app.handle()) {
                 tracing::warn!("could not create the tray icon: {e}");
             }
@@ -281,6 +314,7 @@ pub fn run() {
             commands::attachment_reveal,
             commands::attachments_save_all,
             commands::reveal_path,
+            commands::open_url,
             commands::free_busy,
             commands::auto_reply_get,
             commands::auto_reply_set,

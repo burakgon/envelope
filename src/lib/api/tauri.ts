@@ -3,7 +3,6 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import type { Api } from './index';
 import type * as T from './types';
 import { t } from '../i18n';
@@ -144,7 +143,7 @@ export function createTauriApi(): Api {
     setDecorations: (native) => invoke('set_decorations', { native }),
     setBadge: (count) => invoke('set_unread_badge', { count }),
     setNativeStrings: (strings) => invoke('set_native_strings', { strings }),
-    openUrl: (url) => openUrl(url),
+    openUrl: (url) => invoke('open_url', { url }),
 
     onEvent: (cb) => subscribe<T.EngineEvent>('engine', cb),
     onMailto: (cb) => subscribe<string>('mailto', cb),
