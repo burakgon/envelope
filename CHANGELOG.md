@@ -4,6 +4,8 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-07
+
 ### Added
 - Zoom: Ctrl + and Ctrl − make everything larger or smaller, in every window, and Ctrl 0 goes back to 100%; a toast says how far, with Reset. Settings → Appearance → Zoom and the command palette (Zoom in, Zoom out, Actual size) do the same, and the level is kept for the next start.
 - Export messages… in a folder's menu writes its messages to an mbox file, oldest first, which Thunderbird, Apple Mail, mutt and Import messages… read; from an IMAP server all of them, mail older than what was downloaded too. The toast counts how far it got, and Cancel stops it without leaving a file behind.
@@ -211,7 +213,8 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/burakgon/envelope/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/burakgon/envelope/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/burakgon/envelope/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/burakgon/envelope/compare/v0.2.0...v0.3.0
