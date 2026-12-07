@@ -252,6 +252,7 @@
   "outbox.notSentUnknown": "Not sent: unknown error",
   "outbox.sending": "Sending…",
   "outbox.scheduledFor": "Scheduled for {when}",
+  "outbox.waiting": "Couldn’t reach the server · trying again at {when}",
   "outbox.tryAgain": "Try again",
   "outbox.sendNow": "Send now",
   "outbox.editBackToDrafts": "Edit (moves it back to drafts)",
@@ -368,6 +369,7 @@
   "window.maximize": "Maximize",
 
   "mail.sendFailed": "Message not sent: {error}",
+  "mail.sendWaiting": "Couldn’t reach the server: the message waits in the Outbox and goes as soon as it can.",
   "mail.downloadFailed": "Could not download message: {error}",
   "mail.movedToInbox": "Moved to Inbox",
   "mail.movedToInboxCount": "Moved to Inbox · {count, plural, one {# conversation} other {# conversations}}",

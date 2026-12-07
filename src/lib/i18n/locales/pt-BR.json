@@ -252,6 +252,7 @@
   "outbox.notSentUnknown": "Não enviada: erro desconhecido",
   "outbox.sending": "Enviando…",
   "outbox.scheduledFor": "Envio programado para {when}",
+  "outbox.waiting": "Não foi possível acessar o servidor · nova tentativa às {when}",
   "outbox.tryAgain": "Tentar novamente",
   "outbox.sendNow": "Enviar agora",
   "outbox.editBackToDrafts": "Editar (volta para Rascunhos)",
@@ -368,6 +369,7 @@
   "window.maximize": "Maximizar",
 
   "mail.sendFailed": "Mensagem não enviada: {error}",
+  "mail.sendWaiting": "Não foi possível acessar o servidor: a mensagem aguarda na Caixa de saída e será enviada assim que possível.",
   "mail.downloadFailed": "Não foi possível baixar a mensagem: {error}",
   "mail.movedToInbox": "Movida para a Caixa de entrada",
   "mail.movedToInboxCount": "{count, plural, one {Movida para a Caixa de entrada · # conversa} other {Movidas para a Caixa de entrada · # conversas}}",

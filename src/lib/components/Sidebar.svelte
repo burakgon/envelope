@@ -519,8 +519,9 @@
             outboxAt = { x: r.right + 6, y: r.top };
           }}
         >
-          {#if pending.some((i) => i.state === 'failed')}<AlertCircle size={16} />{:else}<Clock size={16} />{/if}
-          <span class="name">{pending.every((i) => i.state === 'queued' && i.sendAt > Date.now() + 60_000) ? t('mailbox.scheduled') : t('mailbox.outbox')}</span>
+          <!-- A message waiting for the server again (it keeps the reason) is not one scheduled for later. -->
+          {#if pending.some((i) => i.state === 'failed')}<AlertCircle size={16} />{:else if pending.some((i) => i.state === 'queued' && i.error != null)}<WifiOff size={16} />{:else}<Clock size={16} />{/if}
+          <span class="name">{pending.every((i) => i.state === 'queued' && i.error == null && i.sendAt > Date.now() + 60_000) ? t('mailbox.scheduled') : t('mailbox.outbox')}</span>
           <span class="count">{pending.length}</span>
         </button>
       {/if}

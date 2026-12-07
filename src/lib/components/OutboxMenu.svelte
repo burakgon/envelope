@@ -6,12 +6,15 @@
   import { errorMessage, toasts } from '../stores/toasts.svelte';
   import { dateFormat, displayName, timeOf } from '../utils/format';
   import Popover from './Popover.svelte';
-  import { AlertCircle, Clock, Pen, Send, Spinner } from '../icons';
+  import { AlertCircle, Clock, Pen, Send, Spinner, WifiOff } from '../icons';
   import { t } from '../i18n';
 
   let { x, y, onclose }: { x: number; y: number; onclose: () => void } = $props();
 
   const items = $derived([...mail.outbox].filter((i) => i.state !== 'sent').sort((a, b) => a.sendAt - b.sendAt));
+
+  /** Queued again after it could not reach the server (the reason is kept for it). */
+  const waiting = (i: OutboxItem) => i.state === 'queued' && i.error != null;
 
   function when(i: OutboxItem): string {
     const d = new Date(i.sendAt);
@@ -46,13 +49,13 @@
     {@const recipients = i.to.map((a) => displayName(a)).join(', ')}
     <div class="item" class:failed={i.state === 'failed'}>
       <span class="ico">
-        {#if i.state === 'failed'}<AlertCircle size={16} />{:else if i.state === 'sending'}<span class="spin"><Spinner size={15} /></span>{:else}<Clock size={16} />{/if}
+        {#if i.state === 'failed'}<AlertCircle size={16} />{:else if i.state === 'sending'}<span class="spin"><Spinner size={15} /></span>{:else if waiting(i)}<WifiOff size={16} />{:else}<Clock size={16} />{/if}
       </span>
       <div class="txt">
         <b class="truncate">{i.subject || t('common.noSubject')}</b>
         <span class="truncate">{recipients ? t('outbox.toRecipients', { recipients }) : t('outbox.toNobody')}</span>
-        <span class="state truncate">
-          {#if i.state === 'failed'}{i.error != null ? t('outbox.notSent', { error: i.error }) : t('outbox.notSentUnknown')}{:else if i.state === 'sending'}{t('outbox.sending')}{:else}{t('outbox.scheduledFor', { when: when(i) })}{/if}
+        <span class="state truncate" title={waiting(i) ? (i.error ?? undefined) : undefined}>
+          {#if i.state === 'failed'}{i.error != null ? t('outbox.notSent', { error: i.error }) : t('outbox.notSentUnknown')}{:else if i.state === 'sending'}{t('outbox.sending')}{:else if waiting(i)}{t('outbox.waiting', { when: when(i) })}{:else}{t('outbox.scheduledFor', { when: when(i) })}{/if}
         </span>
       </div>
       {#if i.state !== 'sending'}

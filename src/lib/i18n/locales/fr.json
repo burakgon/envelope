@@ -252,6 +252,7 @@
   "outbox.notSentUnknown": "Non envoyé : erreur inconnue",
   "outbox.sending": "Envoi…",
   "outbox.scheduledFor": "Envoi programmé : {when}",
+  "outbox.waiting": "Serveur injoignable · nouvel essai à {when}",
   "outbox.tryAgain": "Réessayer",
   "outbox.sendNow": "Envoyer maintenant",
   "outbox.editBackToDrafts": "Modifier (repasse en brouillon)",
@@ -368,6 +369,7 @@
   "window.maximize": "Agrandir",
 
   "mail.sendFailed": "Message non envoyé : {error}",
+  "mail.sendWaiting": "Serveur injoignable : le message attend dans la boîte d’envoi et partira dès que possible.",
   "mail.downloadFailed": "Impossible de télécharger le message : {error}",
   "mail.movedToInbox": "Déplacé vers la boîte de réception",
   "mail.movedToInboxCount": "Déplacé vers la boîte de réception · {count, plural, one {# conversation} other {# conversations}}",

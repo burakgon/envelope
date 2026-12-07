@@ -252,6 +252,7 @@
   "outbox.notSentUnknown": "Nicht gesendet: unbekannter Fehler",
   "outbox.sending": "Wird gesendet…",
   "outbox.scheduledFor": "Geplant für {when}",
+  "outbox.waiting": "Server nicht erreichbar · neuer Versuch um {when}",
   "outbox.tryAgain": "Erneut versuchen",
   "outbox.sendNow": "Jetzt senden",
   "outbox.editBackToDrafts": "Bearbeiten (zurück zu den Entwürfen)",
@@ -368,6 +369,7 @@
   "window.maximize": "Maximieren",
 
   "mail.sendFailed": "Nachricht nicht gesendet: {error}",
+  "mail.sendWaiting": "Server nicht erreichbar: Die Nachricht wartet im Postausgang und wird gesendet, sobald es geht.",
   "mail.downloadFailed": "Nachricht konnte nicht heruntergeladen werden: {error}",
   "mail.movedToInbox": "In den Posteingang verschoben",
   "mail.movedToInboxCount": "In den Posteingang verschoben · {count, plural, one {# Konversation} other {# Konversationen}}",

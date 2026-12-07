@@ -252,6 +252,7 @@
   "outbox.notSentUnknown": "未发送：未知错误",
   "outbox.sending": "正在发送…",
   "outbox.scheduledFor": "将于 {when} 发送",
+  "outbox.waiting": "无法连接服务器 · 将于 {when} 重试",
   "outbox.tryAgain": "重试",
   "outbox.sendNow": "立即发送",
   "outbox.editBackToDrafts": "编辑（移回草稿箱）",
@@ -368,6 +369,7 @@
   "window.maximize": "最大化",
 
   "mail.sendFailed": "邮件未发送：{error}",
+  "mail.sendWaiting": "无法连接服务器：邮件已放入发件箱，将在可以发送时尽快发出。",
   "mail.downloadFailed": "无法下载邮件：{error}",
   "mail.movedToInbox": "已移至收件箱",
   "mail.movedToInboxCount": "已移至收件箱 · {count, plural, other {# 个会话}}",

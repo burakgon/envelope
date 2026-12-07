@@ -286,7 +286,9 @@ class Mail {
         if (this.isMailbox({ kind: 'followUp' })) this.refreshSoon();
         break;
       case 'sendFailed':
-        toasts.error(t('mail.sendFailed', { error: e.error }));
+        // Out of reach for now: no alarm, the outbox sends it when it can.
+        if (e.retrying) toasts.show(t('mail.sendWaiting'), { duration: 6000 });
+        else toasts.error(t('mail.sendFailed', { error: e.error }));
         break;
     }
   }

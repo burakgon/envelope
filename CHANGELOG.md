@@ -12,6 +12,7 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - Events added from a calendar file (`.ics`) and people from a contacts file (`.vcf`, `.csv`) can be gone to from the toast that says so: Show in calendar, on the day of the first of them, and Show in contacts, with one person opened.
 
 ### Fixed
+- A message sent without a connection to the server waited in the Outbox, but said "Message not sent" in red with the technical reason at each of its tries for an hour, the Outbox called it scheduled, and it went only at its next try, up to a quarter of an hour after the connection was back. Now it says once that it waits, the Outbox says why and when it tries again, and it goes as soon as its account reaches the server again.
 - A toast stayed up after its button was used (Show in folder, Open); it goes with it now, unless it has more to say (Reset in the zoom toast says 100%) or the work it reports goes on until Cancel has stopped it.
 - A `mailto:` link from another app (or New message in the tray) while a dialog such as Settings was open put the new message behind it, out of sight. It opens in a window of its own then, and so does one followed in a message opened from a file.
 - `mailto:` links lost part of what they asked for: a + in an address after `cc=` or `bcc=` became a space (alex news@example.com, and 1+1 in a subject 1 1), and `Subject=`, `Cc=` or `Body=` with capitals, as mailing list archives write them, were left out. `to=` is taken as well now, and a name written with the address.

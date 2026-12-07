@@ -252,6 +252,7 @@
   "outbox.notSentUnknown": "Nie wysłano: nieznany błąd",
   "outbox.sending": "Wysyłanie…",
   "outbox.scheduledFor": "Zaplanowano na: {when}",
+  "outbox.waiting": "Brak połączenia z serwerem · ponowna próba o {when}",
   "outbox.tryAgain": "Spróbuj ponownie",
   "outbox.sendNow": "Wyślij teraz",
   "outbox.editBackToDrafts": "Edytuj (wraca do wersji roboczych)",
@@ -368,6 +369,7 @@
   "window.maximize": "Maksymalizuj",
 
   "mail.sendFailed": "Nie wysłano wiadomości: {error}",
+  "mail.sendWaiting": "Nie można połączyć się z serwerem: wiadomość czeka w skrzynce nadawczej i zostanie wysłana, gdy tylko będzie to możliwe.",
   "mail.downloadFailed": "Nie udało się pobrać wiadomości: {error}",
   "mail.movedToInbox": "Przeniesiono do Odebranych",
   "mail.movedToInboxCount": "Przeniesiono do Odebranych · {count, plural, one {# wątek} few {# wątki} many {# wątków} other {# wątku}}",

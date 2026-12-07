@@ -252,6 +252,7 @@
   "outbox.notSentUnknown": "送信失敗：不明なエラー",
   "outbox.sending": "送信中…",
   "outbox.scheduledFor": "{when} に送信予定",
+  "outbox.waiting": "サーバーに接続できません · {when} に再試行",
   "outbox.tryAgain": "再試行",
   "outbox.sendNow": "今すぐ送信",
   "outbox.editBackToDrafts": "編集（下書きに戻します）",
@@ -368,6 +369,7 @@
   "window.maximize": "最大化",
 
   "mail.sendFailed": "メッセージを送信できませんでした：{error}",
+  "mail.sendWaiting": "サーバーに接続できません。メッセージは送信トレイで待機し、送信できるようになりしだい送られます。",
   "mail.downloadFailed": "メッセージをダウンロードできませんでした：{error}",
   "mail.movedToInbox": "受信トレイに移動しました",
   "mail.movedToInboxCount": "受信トレイに移動しました · {count, plural, other {# 件のスレッド}}",

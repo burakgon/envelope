@@ -691,7 +691,8 @@ export type EngineEvent =
   | { type: 'taskDue'; taskId: number; title: string; dueAt: number }
   | { type: 'followUpDue'; threadId: number; subject: string }
   | { type: 'outboxChanged' }
-  | { type: 'sendFailed'; outboxId: number; error: string }
+  /** Not sent: for good, or (`retrying`, said once) the server could not be reached and it waits in the outbox. */
+  | { type: 'sendFailed'; outboxId: number; error: string; retrying: boolean }
   | { type: 'reminder'; eventId: number; title: string; start: number; location: string | null };
 
 export interface ApiError {

@@ -1114,6 +1114,40 @@ await step('a rule runs on mail already here, with a count and Undo', async () =
   }
 });
 
+await step('a message that can’t reach the server waits in the Outbox, which says why, and says so once', async () => {
+  const p = await fresh({ 'envelope.demo.sync': JSON.stringify({ 1: { state: 'offline', message: 'connection refused (os error 111)', failures: 2 } }) });
+  try {
+    await p.locator('body').press('c');
+    const c = p.locator('.dock .composer');
+    await c.locator('.chips input').first().fill('maya@northwind.design');
+    await p.keyboard.press('Enter');
+    await c.locator('.subject input').fill('Lunch on Friday');
+    await c.locator('.ProseMirror').click();
+    await p.keyboard.type('Shall we try the new place?');
+    await c.locator('.send-main').click();
+    // After the undo window: a word, not an alarm.
+    const waiting = p.locator('.toast', { hasText: 'Couldn’t reach the server' });
+    await waiting.first().waitFor({ timeout: 12000 });
+    if (await p.locator('.toast.error').count()) throw new Error('an error toast came with it');
+    // The Outbox says why it waits and when it tries again, not that it is scheduled.
+    const outbox = p.locator('.sidebar .item', { hasText: 'Outbox' });
+    await outbox.click();
+    const item = p.locator('.popover .item', { hasText: 'Lunch on Friday' });
+    await item.locator('.state', { hasText: /^Couldn’t reach the server · trying again at / }).waitFor({ timeout: 5000 });
+    // Send now: still away, and nothing more is said about it.
+    await item.locator('.icon-btn[title="Send now"]').click();
+    await toast(p, 'Sending now');
+    await item.locator('.state', { hasText: /^Couldn’t reach the server · trying again at / }).waitFor({ timeout: 5000 });
+    await p.waitForTimeout(400);
+    if ((await waiting.count()) > 1) throw new Error('the wait was said again');
+    await p.keyboard.press('Escape');
+    await outbox.waitFor({ timeout: 5000 });
+    if (await p.locator('.sidebar .item', { hasText: 'Scheduled' }).count()) throw new Error('a message waiting for the server is called scheduled');
+  } finally {
+    await p.close();
+  }
+});
+
 await step('a banner asks to sign in again, and says when a server is out of reach', async () => {
   const trouble = {
     1: { state: 'offline', message: 'connection refused (os error 111)', failures: 4 },

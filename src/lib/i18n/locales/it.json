@@ -252,6 +252,7 @@
   "outbox.notSentUnknown": "Non inviato: errore sconosciuto",
   "outbox.sending": "Invio in corso…",
   "outbox.scheduledFor": "Invio programmato: {when}",
+  "outbox.waiting": "Server non raggiungibile · nuovo tentativo alle {when}",
   "outbox.tryAgain": "Riprova",
   "outbox.sendNow": "Invia ora",
   "outbox.editBackToDrafts": "Modifica (lo riporta nelle bozze)",
@@ -368,6 +369,7 @@
   "window.maximize": "Ingrandisci",
 
   "mail.sendFailed": "Messaggio non inviato: {error}",
+  "mail.sendWaiting": "Impossibile raggiungere il server: il messaggio attende nella posta in uscita e partirà appena possibile.",
   "mail.downloadFailed": "Impossibile scaricare il messaggio: {error}",
   "mail.movedToInbox": "Spostato in Posta in arrivo",
   "mail.movedToInboxCount": "{count, plural, one {# conversazione spostata in Posta in arrivo} other {# conversazioni spostate in Posta in arrivo}}",

@@ -252,6 +252,7 @@
   "outbox.notSentUnknown": "Gönderilemedi: bilinmeyen hata",
   "outbox.sending": "Gönderiliyor…",
   "outbox.scheduledFor": "{when} için planlandı",
+  "outbox.waiting": "Sunucuya ulaşılamadı · {when} saatinde yeniden denenecek",
   "outbox.tryAgain": "Tekrar dene",
   "outbox.sendNow": "Şimdi gönder",
   "outbox.editBackToDrafts": "Düzenle (Taslaklar’a geri taşınır)",
@@ -368,6 +369,7 @@
   "window.maximize": "Büyüt",
 
   "mail.sendFailed": "İleti gönderilemedi: {error}",
+  "mail.sendWaiting": "Sunucuya ulaşılamadı: ileti Giden Kutusu’nda bekliyor, mümkün olunca gönderilecek.",
   "mail.downloadFailed": "İleti indirilemedi: {error}",
   "mail.movedToInbox": "Gelen Kutusu’na taşındı",
   "mail.movedToInboxCount": "Gelen Kutusu’na taşındı · {count, plural, one {# konuşma} other {# konuşma}}",
