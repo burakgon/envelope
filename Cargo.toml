@@ -7,7 +7,6 @@ version = "0.5.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/burakgon/envelope"
-homepage = "https://github.com/burakgon/envelope"
 authors = ["Envelope contributors"]
 
 [profile.release]
