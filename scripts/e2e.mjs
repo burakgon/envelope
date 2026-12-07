@@ -2409,6 +2409,36 @@ await step('a new message pops out into a window of its own, and Escape puts it 
   }
 });
 
+await step('a newsletter laid out wider than the reading pane is shrunk to fit it, not cut off', async () => {
+  const p = await fresh();
+  try {
+    // 1240 pixels: a laptop, or a large screen scaled up; the pane is narrower than the newsletter's 640.
+    await p.setViewportSize({ width: 1240, height: 900 });
+    await p.locator('.tabs [role="tab"]', { hasText: 'Newsletters' }).click();
+    await p.locator('.row', { hasText: 'This week in Rust' }).first().click();
+    const frame = p.locator('.reader iframe').first();
+    await frame.waitFor({ timeout: 5000 });
+    const layout = () =>
+      frame.evaluate((f) => {
+        const doc = f.contentDocument;
+        const body = doc.body.getBoundingClientRect();
+        return { room: f.clientWidth, right: Math.round(body.right), bottom: Math.round(body.bottom), frame: Math.round(f.getBoundingClientRect().height), shrunk: doc.body.style.transform };
+      });
+    await eventually(p, async () => {
+      const l = await layout();
+      return l.shrunk !== '' && l.right <= l.room + 1 && l.right > l.room * 0.9;
+    }, async () => `the newsletter is laid out as ${JSON.stringify(await layout())}`);
+    // The frame is as tall as the shrunk newsletter, without room left below it.
+    const shrunk = await layout();
+    if (Math.abs(shrunk.frame - shrunk.bottom) > 4) throw new Error(`the frame is ${shrunk.frame} px tall for a newsletter ${shrunk.bottom} px tall`);
+    // With room for it, it is drawn at its own size again.
+    await p.setViewportSize({ width: 1600, height: 900 });
+    await eventually(p, async () => (await layout()).shrunk === '', async () => `the newsletter stays shrunk in a wide window: ${JSON.stringify(await layout())}`);
+  } finally {
+    await p.close();
+  }
+});
+
 await step('no page errors', async () => {
   if (problems.length) throw new Error(problems.join('; '));
 });

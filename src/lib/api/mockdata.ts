@@ -86,6 +86,13 @@ function card(inner: string, accent = '#6d5efc'): string {
 <div style="height:6px;background:${accent}"></div><div style="padding:30px 36px;font-size:15px;line-height:1.6">${inner}</div></div></div>`;
 }
 
+/** A newsletter laid out the way many are: tables of a fixed width (it is shrunk to fit a narrower reading pane). */
+function fixedCard(inner: string, accent = '#6d5efc'): string {
+  return `<table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1f2330"><tr><td align="center" style="padding:28px 0">
+<table width="640" cellpadding="0" cellspacing="0" style="width:640px;min-width:640px;background:#fff;border-radius:14px">
+<tr><td style="height:6px;background:${accent};border-radius:14px 14px 0 0"></td></tr><tr><td style="padding:30px 36px;font-size:15px;line-height:1.6">${inner}</td></tr></table></td></tr></table>`;
+}
+
 function gradientImage(c1: string, c2: string, label: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="560" height="300"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><rect width="560" height="300" rx="14" fill="url(#g)"/><rect x="36" y="40" width="200" height="220" rx="14" fill="#fff" opacity=".92"/><rect x="56" y="64" width="120" height="14" rx="7" fill="#c9c4ff"/><rect x="56" y="92" width="160" height="10" rx="5" fill="#e6e3ff"/><rect x="56" y="112" width="140" height="10" rx="5" fill="#e6e3ff"/><rect x="56" y="200" width="160" height="36" rx="10" fill="${c1}"/><text x="262" y="140" font-family="Inter,Arial" font-size="22" font-weight="700" fill="#fff">${label}</text><text x="262" y="170" font-family="Inter,Arial" font-size="14" fill="#fff" opacity=".8">Mail that keeps up with you</text></svg>`;
   return `data:image/svg+xml;base64,${btoa(svg)}`;
@@ -181,7 +188,7 @@ const seeds: ThreadSeed[] = [
     { from: P.security, to: [P.meWork], at: now - 11 * HOUR, seen: true, text: 'We noticed a new sign-in to your Lumen account from Firefox on Linux (Istanbul, TR). If this was you, you can ignore this email.' },
   ], 'notifications'),
   T(1, ['inbox'], 'This week in Rust #612', [
-    { from: P.rust, to: [P.meWork], at: now - 2 * DAY - 9 * HOUR, seen: true, unsubscribe: true, html: card(`<h2 style="margin:0 0 8px">This week in Rust #612</h2><p>Hello and welcome to another issue! This week: async closures everywhere, a faster linker, and why your SQLite queries might be faster than you think.</p><h3>Updates from the community</h3><ul><li>Writing a mail client in 2026</li><li>Zero-copy parsing with nom 8</li><li>GPU text rendering on Wayland</li></ul>`, '#f97316') },
+    { from: P.rust, to: [P.meWork], at: now - 2 * DAY - 9 * HOUR, seen: true, unsubscribe: true, html: fixedCard(`<h2 style="margin:0 0 8px">This week in Rust #612</h2><p>Hello and welcome to another issue! This week: async closures everywhere, a faster linker, and why your SQLite queries might be faster than you think.</p><h3>Updates from the community</h3><ul><li>Writing a mail client in 2026</li><li>Zero-copy parsing with nom 8</li><li>GPU text rendering on Wayland</li></ul>`, '#f97316') },
   ], 'newsletters'),
   T(1, ['Sent'], 'Notes from today', [
     { from: P.meWork, to: [P.daniel], at: now - 4 * DAY, text: 'Hi Daniel,\n\nSharing my notes from the planning session. Happy to walk through them tomorrow.\n\nAlex' },
