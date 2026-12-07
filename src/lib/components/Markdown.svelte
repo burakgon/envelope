@@ -72,15 +72,17 @@
     margin: 0 1px;
     border-radius: var(--r);
     font-size: var(--text-xs);
-    font-weight: 600;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
     vertical-align: 1px;
-    color: var(--accent-text);
-    background: var(--accent-soft);
+    color: var(--text-2);
+    background: var(--bg-active);
     cursor: pointer;
+    transition: color var(--dur-fast), box-shadow var(--dur-fast);
   }
   .md :global(.cite:hover) {
-    background: var(--accent-solid);
-    color: var(--accent-fg);
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .streaming :global(> :last-child)::after {
     content: '';

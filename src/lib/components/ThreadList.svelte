@@ -796,7 +796,7 @@
     margin: 0 10px 6px;
     padding: 4px 6px;
     border-radius: var(--r-lg);
-    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
     animation: slide-up var(--dur) var(--ease-out);
   }
   .sel-box {

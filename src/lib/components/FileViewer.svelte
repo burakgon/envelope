@@ -403,7 +403,7 @@
   }
   .kind {
     display: grid;
-    color: var(--accent);
+    color: var(--text-2);
   }
   .name {
     flex: 1;
@@ -449,13 +449,10 @@
     align-items: center;
     gap: 4px;
     margin-left: 8px;
-    padding: 2px 8px;
-    border-radius: var(--r-xl);
     vertical-align: middle;
-    font-size: var(--text-xs);
-    font-weight: 600;
+    font-size: var(--text-sm);
+    font-weight: 500;
     color: var(--green);
-    background: color-mix(in oklab, var(--green) 14%, transparent);
   }
   .meta {
     display: flex;
@@ -481,7 +478,7 @@
   }
   .link {
     color: var(--accent-text);
-    font-weight: 600;
+    font-weight: 500;
   }
   .body {
     flex: 1;

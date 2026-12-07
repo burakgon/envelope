@@ -45,7 +45,6 @@
     height: 8px;
     border-radius: 50%;
     background: var(--green);
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--green) 25%, transparent);
   }
   b {
     color: var(--text);

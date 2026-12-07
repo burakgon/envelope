@@ -263,11 +263,11 @@
     padding: 0 8px;
     border-radius: var(--r);
     font-size: var(--text-sm);
-    font-weight: 600;
+    font-weight: 500;
     color: var(--accent-text);
   }
   .add:hover {
-    background: var(--accent-softer);
+    background: var(--bg-hover);
   }
   footer {
     display: flex;

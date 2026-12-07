@@ -284,7 +284,6 @@
   @keyframes pulse {
     50% {
       opacity: 0.3;
-      transform: scale(0.7);
     }
   }
 </style>

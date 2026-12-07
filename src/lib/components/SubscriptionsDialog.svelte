@@ -248,11 +248,7 @@
     flex-shrink: 0;
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: var(--r-lg);
-    color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 14%, transparent);
+    color: var(--text-2);
   }
   h3 {
     margin: 0 0 2px;

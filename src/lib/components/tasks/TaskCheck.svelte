@@ -102,7 +102,7 @@
   }
   @keyframes pop {
     40% {
-      transform: scale(1.18);
+      transform: scale(1.08);
     }
   }
 </style>

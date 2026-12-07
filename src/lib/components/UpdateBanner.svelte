@@ -36,8 +36,8 @@
     margin: 0 10px 8px;
     padding: 2px 4px 2px 0;
     border-radius: var(--r-lg);
-    background: color-mix(in oklab, var(--accent) 12%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 28%, transparent);
+    background: var(--bg-sunken);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .open {
     flex: 1;
@@ -61,7 +61,7 @@
   b {
     display: block;
     color: var(--text);
-    font-weight: 600;
+    font-weight: 500;
   }
   .text span {
     display: block;

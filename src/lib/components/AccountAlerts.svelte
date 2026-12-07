@@ -40,8 +40,8 @@
     animation: slide-up var(--dur) var(--ease-out);
   }
   .alert.sign-in {
-    background: var(--accent-soft);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 26%, transparent);
+    background: var(--bg-sunken);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .icon {
     display: grid;

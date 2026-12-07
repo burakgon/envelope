@@ -366,10 +366,7 @@
     flex-direction: column;
   }
   .txt b {
-    font-weight: 600;
-  }
-  .row.on .txt b {
-    color: var(--accent-text);
+    font-weight: 500;
   }
   .txt span {
     font-size: var(--text-sm);

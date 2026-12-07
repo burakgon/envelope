@@ -600,12 +600,12 @@
     padding: 0 8px;
     border-radius: var(--r);
     font-size: var(--text-sm);
-    font-weight: 600;
+    font-weight: 500;
     color: var(--accent-text);
     white-space: nowrap;
   }
   .link:hover {
-    background: var(--accent-softer);
+    background: var(--bg-hover);
   }
   .link.quiet {
     color: var(--text-3);
@@ -722,10 +722,10 @@
     place-items: center;
     width: 34px;
     height: 34px;
-    border-radius: var(--r-lg);
+    border-radius: var(--r);
     flex-shrink: 0;
-    color: var(--accent-text);
-    background: var(--accent-soft);
+    color: var(--text-2);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .src-txt {
     flex: 1;

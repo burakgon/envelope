@@ -300,8 +300,8 @@
     height: 26px;
     flex-shrink: 0;
     border-radius: 50%;
-    color: var(--accent-text);
-    background: var(--accent-soft);
+    color: var(--text-2);
+    background: var(--bg-active);
   }
   .count {
     font-weight: 400;
