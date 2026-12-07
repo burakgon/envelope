@@ -389,7 +389,7 @@ export function createMockApi(): Api {
         return true;
       },
     },
-    info: async () => ({ version: '0.6.0', dataDir: '(demo)', googleConfigured: true, microsoftConfigured: true, trayAvailable: true }),
+    info: async () => ({ version: '0.6.1', dataDir: '(demo)', googleConfigured: true, microsoftConfigured: true, trayAvailable: true }),
     // Up to date, unless a test asks for a newer release.
     newerRelease: async () => (sessionStorage.getItem('envelope.demo.release') ? { version: '0.9.0', url: 'https://github.com/burakgon/envelope/releases' } : null),
     autostart: {

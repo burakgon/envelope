@@ -94,6 +94,19 @@
     <color type="primary" scheme_preference="dark">#16304d</color>
   </branding>
   <releases>
+    <release version="0.6.1" date="2026-12-08">
+      <description>
+        <p>Envelope takes far less memory while it waits in the tray, and its unread count reaches the docks of KDE Plasma and GNOME.</p>
+        <ul>
+          <li>Kept in the tray, Envelope lets go of its window after five minutes hidden, and makes it anew as it was when it is opened again</li>
+          <li>Started at login, Envelope makes no window until it is wanted</li>
+          <li>The unread count shows on Envelope's icon in KDE Plasma's task manager and in Dash to Dock</li>
+          <li>Reading many messages with pictures no longer keeps their pictures in memory</li>
+          <li>Clicking a reminder shows the event's day, and a message that could not be sent says so in a notification when the window is not on screen</li>
+          <li>Links, attachments and folders open through the desktop's own launcher, and starting Envelope again brings its window to the front on Wayland</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-07">
       <description>
         <p>A quieter look, zoom, and mail that leaves Envelope as files, with security updates for OpenPGP and for sending mail.</p>

@@ -4,6 +4,8 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-08
+
 ### Changed
 - Keeping on in the tray (Settings → General → Keep running in the background), Envelope lets go of its window once it has been hidden for five minutes and nothing in it would be lost: nothing being written, edited or asked, no Undo on screen, nothing typed and not yet added. Opened again from the tray, a notification or another launch, the window is made anew, as it was: the same view, mailbox, inbox tab and search, and the conversation that was open (new mail in it still unread). Started at login, Envelope makes no window until it is wanted. Measured in the tray: about 165 MiB once the window is let go of, instead of 290 MiB with it hidden, and 80 MiB started at login and not opened yet.
 - Starting Envelope while it runs (from the menu, a `mailto:` link or a file) hands over to the running Envelope before GTK starts, and passes on the launcher's activation token, with which the desktop can bring its window to the front on Wayland. An Envelope from before this version, still running after an update, is reached the same way.
@@ -226,7 +228,8 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/burakgon/envelope/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/burakgon/envelope/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/burakgon/envelope/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/burakgon/envelope/compare/v0.3.0...v0.4.0
