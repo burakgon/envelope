@@ -746,8 +746,8 @@
     display: grid;
     gap: 14px;
     padding: 14px;
-    border-radius: var(--r-xl);
-    background: var(--bg-sunken);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
     animation: fade-in var(--dur);
   }
   .srv {

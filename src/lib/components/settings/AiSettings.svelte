@@ -190,9 +190,8 @@
     margin: 0 0 16px;
   }
   .group {
-    border-radius: var(--r-xl);
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .row {
     display: flex;
@@ -226,14 +225,13 @@
     padding: 10px 12px;
     border-radius: var(--r-lg);
     text-align: left;
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
-  }
-  .prov:hover {
     box-shadow: inset 0 0 0 1px var(--border-strong);
   }
+  .prov:hover {
+    background: var(--bg-hover);
+  }
   .prov.on {
-    background: var(--accent-softer);
+    background: none;
     box-shadow: inset 0 0 0 1.5px var(--accent);
   }
   .pname {
@@ -265,8 +263,7 @@
     max-height: 220px;
     overflow-y: auto;
     border-radius: var(--r-lg);
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
     padding: 4px;
   }
   .model {

@@ -213,9 +213,8 @@
   }
   .card {
     padding: 6px 4px;
-    border-radius: var(--r-xl);
-    background: var(--bg-elevated);
-    box-shadow: inset 0 0 0 1px var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .field {
     display: flex;

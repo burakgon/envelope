@@ -238,9 +238,8 @@
     align-items: center;
     gap: 12px;
     padding: 12px 14px;
-    border-radius: var(--r-xl);
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .acct-info {
     flex: 1;
@@ -257,9 +256,8 @@
     gap: 14px;
     padding: 16px;
     margin-top: 14px;
-    border-radius: var(--r-xl);
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .two {
     display: grid;

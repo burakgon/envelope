@@ -229,12 +229,11 @@
     gap: 5px;
     min-height: 26px;
     padding: 3px 10px;
-    border-radius: var(--r-xl);
+    border-radius: var(--r);
     font-size: var(--text-sm);
     font-weight: 500;
     color: var(--text-2);
-    background: var(--bg-sunken);
-    box-shadow: inset 0 0 0 1px var(--border);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .chip-btn:hover {
     color: var(--text);

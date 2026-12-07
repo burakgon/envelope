@@ -352,20 +352,25 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     padding: 2px;
-    border-radius: var(--r-lg);
-    background: var(--bg-active);
+    gap: 2px;
+    border-radius: var(--r);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .standard button {
     height: 26px;
-    border-radius: var(--r);
+    border-radius: var(--r-sm);
     font-size: var(--text-sm);
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-2);
+    transition: background var(--dur-fast), color var(--dur-fast);
+  }
+  .standard button:hover {
+    color: var(--text);
+    background: var(--bg-hover);
   }
   .standard button.on {
     color: var(--text);
-    background: var(--bg-elevated);
-    box-shadow: var(--shadow-sm);
+    background: var(--bg-active);
   }
   .note {
     margin: 0;
