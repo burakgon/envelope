@@ -16,7 +16,7 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - The default accent is blue instead of violet; an accent chosen in Settings → Appearance is kept. Every accent offered keeps white text on it and text beside it readable (4.5:1) in both themes.
 - New accounts, calendars, task lists and subscribed calendars start from a calmer set of colors, blue first; the colors of existing ones stay as they are.
 - Adding an account lists the providers by name instead of as tiles with home-made letter logos. The page in the browser after signing in with Google or Microsoft follows the browser's light or dark theme.
-- The logo in the app is drawn in one ink, the color of the text around it.
+- The logo in the app is drawn in one ink, the color of the text around it, and the app icon is a flat blue tile with a white envelope instead of a violet gradient with a sparkle.
 
 ### Fixed
 - An account's name in the sidebar and the month above the small calendar sat a few pixels above their dot and arrows, and in the reading pane an account's name sat lower than the labels beside it.

@@ -90,8 +90,8 @@
     <control>pointing</control>
   </supports>
   <branding>
-    <color type="primary" scheme_preference="light">#b8b0ff</color>
-    <color type="primary" scheme_preference="dark">#2a1f8f</color>
+    <color type="primary" scheme_preference="light">#b3d1ee</color>
+    <color type="primary" scheme_preference="dark">#16304d</color>
   </branding>
   <releases>
     <release version="0.5.0" date="2026-10-30">
