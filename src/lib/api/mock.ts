@@ -899,7 +899,12 @@ export function createMockApi(): Api {
       listeners.add(cb);
       return () => listeners.delete(cb);
     },
-    onMailto: () => () => {},
+    // Tests: a link from another app is an `envelope:mailto` event on the window, the link its detail.
+    onMailto: (cb) => {
+      const heard = (e: Event) => cb((e as CustomEvent<string>).detail);
+      window.addEventListener('envelope:mailto', heard);
+      return () => window.removeEventListener('envelope:mailto', heard);
+    },
     onWebcal: () => () => {},
     onOpenFile: () => () => {},
     onOpenThread: () => () => {},

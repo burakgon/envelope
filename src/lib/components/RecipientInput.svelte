@@ -2,6 +2,7 @@
   import { api } from '../api';
   import type { Address, ContactSuggestion, GroupSuggestion } from '../api';
   import { displayName } from '../utils/format';
+  import { EMAIL, parseAddresses } from '../utils/compose';
   import { t } from '../i18n';
   import Avatar from './Avatar.svelte';
   import { UsersRound, X } from '../icons';
@@ -34,25 +35,9 @@
   let selectedChip = $state<number | null>(null);
   let timer: ReturnType<typeof setTimeout> | null = null;
 
-  const EMAIL = /^[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+$/;
-
   $effect(() => {
     if (autofocus) input?.focus();
   });
-
-  /** Parses "Name <a@b.c>, d@e.f" into addresses. */
-  function parse(raw: string): Address[] {
-    const out: Address[] = [];
-    const re = /\s*(?:"?([^"<,;]*?)"?\s*<([^>]+)>|([^\s,;<>]+@[^\s,;<>]+))\s*[,;]?/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(raw))) {
-      const email = (m[2] ?? m[3] ?? '').trim();
-      if (!email) continue;
-      const name = (m[1] ?? '').trim();
-      out.push({ email, name: name || null });
-    }
-    return out;
-  }
 
   function add(list: Address[]) {
     const existing = new Set(value.map((a) => a.email.toLowerCase()));
@@ -79,7 +64,7 @@
   }
 
   function commitText(): boolean {
-    const parsed = parse(text);
+    const parsed = parseAddresses(text);
     if (parsed.length) {
       add(parsed);
       return true;
@@ -151,7 +136,7 @@
 
   function onPaste(e: ClipboardEvent) {
     const pasted = e.clipboardData?.getData('text') ?? '';
-    const parsed = parse(pasted);
+    const parsed = parseAddresses(pasted);
     if (parsed.length > 1 || (parsed.length === 1 && pasted.includes('<'))) {
       e.preventDefault();
       add(parsed);

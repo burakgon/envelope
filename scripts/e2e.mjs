@@ -2442,6 +2442,34 @@ await step('a new message pops out into a window of its own, and Escape puts it 
   }
 });
 
+await step('a mailto: link from another app opens a new message, in a window of its own while a dialog is open', async () => {
+  const p = await fresh();
+  try {
+    const outside = (url) => p.evaluate((u) => window.dispatchEvent(new CustomEvent('envelope:mailto', { detail: u })), url);
+    await outside('mailto:maya@northwind.design?Subject=Lunch%20on%20Friday%3F&cc=sam+lists@envelope.test&body=Shall%20we%3F');
+    const c = p.locator('.dock .composer');
+    await c.locator('.subject input').waitFor({ timeout: 5000 });
+    if ((await c.locator('.subject input').inputValue()) !== 'Lunch on Friday?') throw new Error('Subject= was not taken');
+    await c.locator('.chip-addr[title="maya@northwind.design"]').waitFor({ timeout: 5000 });
+    await c.locator('.chip-addr[title="sam+lists@envelope.test"]').waitFor({ timeout: 5000 });
+    await c.locator('.ProseMirror', { hasText: 'Shall we?' }).waitFor({ timeout: 5000 });
+    await c.locator('.icon-btn[aria-label="Discard draft"]').click();
+    await c.waitFor({ state: 'detached', timeout: 5000 });
+    // Settings would hide the message: it gets a window, and Settings stay as they were.
+    await p.keyboard.press('Control+,');
+    await p.locator('.window[role="dialog"]').waitFor({ timeout: 5000 });
+    const win = await popup(p, () => outside('mailto:maya@northwind.design?subject=Second%20try'));
+    await win.locator('.composer.windowed .subject input').waitFor({ timeout: 5000 });
+    if ((await win.locator('.composer.windowed .subject input').inputValue()) !== 'Second try') throw new Error('the window has another subject');
+    await win.locator('.composer.windowed .chip-addr[title="maya@northwind.design"]').waitFor({ timeout: 5000 });
+    if (!(await p.locator('.window[role="dialog"]').count())) throw new Error('Settings closed');
+    if (await p.locator('.dock .composer').count()) throw new Error('a message opened behind Settings as well');
+    await win.close();
+  } finally {
+    await p.close();
+  }
+});
+
 await step('a newsletter laid out wider than the reading pane is shrunk to fit it, not cut off', async () => {
   const p = await fresh();
   try {

@@ -81,7 +81,7 @@
     const to = m.replyTo[0] ?? m.from;
     if (!to) return;
     const subject = /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`;
-    compose.fromMailto(`mailto:${encodeURIComponent(to.email)}?subject=${encodeURIComponent(subject)}`);
+    compose.new({ to: [{ name: to.name ?? null, email: to.email }], subject });
     onclose();
   }
 
