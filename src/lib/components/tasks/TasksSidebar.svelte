@@ -207,6 +207,10 @@
   .account-title:hover {
     color: var(--text-2);
   }
+  /* Not the global caption's margin: the name stays level with its dot. */
+  .account-title .label {
+    margin: 0;
+  }
   .account-title .label.email {
     text-transform: none;
     letter-spacing: 0;

@@ -556,9 +556,14 @@
   .row.hi .ico {
     color: var(--text);
   }
+  /* The global .label is a field's caption (small, grey, with a margin below); a command reads like a menu item. */
   .label {
     flex: 1;
     min-width: 0;
+    margin: 0;
+    font-size: var(--text-base);
+    font-weight: 400;
+    color: var(--text);
   }
   .label b {
     font-weight: 600;

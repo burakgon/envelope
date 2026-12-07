@@ -19,7 +19,7 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - The logo in the app is drawn in one ink, the color of the text around it, and the app icon is a flat blue tile with a white envelope instead of a violet gradient with a sparkle.
 
 ### Fixed
-- An account's name in the sidebar and the month above the small calendar sat a few pixels above their dot and arrows, and in the reading pane an account's name sat lower than the labels beside it.
+- An account's name in the mail and task sidebars, the month above the small calendar and every command in the command palette sat a few pixels above the dot, arrows, icon or shortcut beside them, and in the reading pane an account's name sat lower than the labels beside it.
 - In a language other than English, a message encrypted to an OpenPGP key not on this computer was explained in English, and so was a wrong passphrase, when unlocking a key or importing one. Both are said in the interface's language now, and such a message offers Import key…, as S/MIME mail offers Import certificate….
 - Import certificate… on S/MIME mail that could not be decrypted opened the OpenPGP part of Settings → Encryption; it opens the S/MIME part now.
 - A message sent without a connection to the server waited in the Outbox, but said "Message not sent" in red with the technical reason at each of its tries for an hour, the Outbox called it scheduled, and it went only at its next try, up to a quarter of an hour after the connection was back. Now it says once that it waits, the Outbox says why and when it tries again, and it goes as soon as its account reaches the server again.
