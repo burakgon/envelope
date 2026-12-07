@@ -682,6 +682,7 @@ export type EngineEvent =
   | { type: 'newMail'; accountId: number; threads: ThreadSummary[] }
   /** Messages are being imported into a folder: how many so far. */
   | { type: 'importProgress'; folderId: number; done: number }
+  | { type: 'exportProgress'; folderId: number; done: number; total: number }
   | { type: 'calendarChanged'; calendarIds: number[] }
   | { type: 'contactsChanged'; bookIds: number[] }
   /** Tasks or lists changed; an empty `listIds` means the lists themselves changed. */
@@ -690,13 +691,14 @@ export type EngineEvent =
   | { type: 'taskDue'; taskId: number; title: string; dueAt: number }
   | { type: 'followUpDue'; threadId: number; subject: string }
   | { type: 'outboxChanged' }
-  | { type: 'sendFailed'; outboxId: number; error: string }
+  /** Not sent: for good, or (`retrying`, said once) the server could not be reached and it waits in the outbox. */
+  | { type: 'sendFailed'; outboxId: number; error: string; retrying: boolean }
   | { type: 'reminder'; eventId: number; title: string; start: number; location: string | null };
 
 export interface ApiError {
   message: string;
-  /** `badPassword`: the password of a certificate file is wrong. */
-  kind: 'auth' | 'notFound' | 'invalid' | 'network' | 'badPassword' | 'error';
+  /** `badPassword`: the password of a certificate file is wrong; `badPassphrase`: the passphrase of an OpenPGP key. */
+  kind: 'auth' | 'notFound' | 'invalid' | 'network' | 'badPassword' | 'badPassphrase' | 'error';
 }
 
 // ----- AI --------------------------------------------------------------------
@@ -970,6 +972,14 @@ export interface MessagesImported {
   refused: number;
 }
 
+export interface MessagesExported {
+  written: number;
+  /** The server could not give them: deleted meanwhile, not uploaded yet, or unreadable. */
+  skipped: number;
+  /** Stopped before the end: no file was written. */
+  cancelled: boolean;
+}
+
 export interface ImportResult {
   added: number;
   /** Events that were already on a calendar. */
@@ -1175,6 +1185,7 @@ export interface OpenedMessage {
   kind: CryptoKind;
   encrypted: boolean;
   status: 'ok' | 'locked' | 'noKey' | 'error';
+  /** What went wrong; with `locked`, set only when the passphrase Envelope remembered no longer unlocks the key. */
   error: string | null;
   /** The key whose passphrase is needed. */
   lockedKey: KeyInfo | null;

@@ -1,13 +1,14 @@
 <script lang="ts">
   // The menu of a folder or label in the sidebar (right-click, Shift+F10 or the Menu key), or of an
-  // account's folder list (its heading): new folders, rename, delete, color, mark read, empty.
+  // account's folder list (its heading): new folders, rename, delete, color, mark read, import and
+  // export messages, empty.
   import type { Account, Folder } from '../api';
   import Popover from './Popover.svelte';
   import { mail } from '../stores/mail.svelte';
   import {
-    deleteFolder, emptyFolder, importInto, isCategory, isFixed, labelColors, newFolder, renameFolder, setFolderColor,
+    deleteFolder, emptyFolder, exportFolder, importInto, isCategory, isFixed, labelColors, newFolder, renameFolder, setFolderColor,
   } from '../stores/folders.svelte';
-  import { Check, CheckCircle, FolderPlus, Pen, Plus, Trash, Upload, X } from '../icons';
+  import { Check, CheckCircle, Download, FolderPlus, Pen, Plus, Trash, Upload, X } from '../icons';
   import { t } from '../i18n';
 
   let { x, y, account, folder, onclose }: { x: number; y: number; account: Account; folder: Folder | null; onclose: () => void } = $props();
@@ -42,6 +43,9 @@
       <!-- Microsoft 365 takes no messages from apps. -->
       {#if account.kind !== 'microsoft' && !isCategory(folder) && folder.selectable}
         <button class="menu-item" onclick={() => run(() => importInto(folder))}><Upload size={15} />{t('folders.importMessages')}</button>
+      {/if}
+      {#if folder.selectable}
+        <button class="menu-item" onclick={() => run(() => exportFolder(folder))}><Download size={15} />{t('folders.exportMessages')}</button>
       {/if}
       {#if empties}
         <button class="menu-item danger" onclick={() => run(() => emptyFolder(folder))}>

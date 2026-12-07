@@ -27,8 +27,13 @@ class Toasts {
       duration: opts.duration ?? (opts.action ? 6000 : 3500),
       createdAt: Date.now(),
     };
-    // Keep the stack short: newest wins.
-    this.items = [...this.items.slice(-2), toast];
+    // Keep the stack short: newest wins, but work under way keeps its toast (and its Cancel).
+    const items = [...this.items, toast];
+    while (items.length > 3) {
+      const old = items.findIndex((x) => x.kind !== 'progress');
+      items.splice(old === -1 || old === items.length - 1 ? 0 : old, 1);
+    }
+    this.items = items;
     if (toast.duration > 0) setTimeout(() => this.dismiss(toast.id), toast.duration);
     if (opts.action?.undo) this.lastUndo = opts.action.run;
     return toast.id;
@@ -71,6 +76,10 @@ export const toasts = new Toasts();
 
 export function errorMessage(e: unknown): string {
   if (typeof e === 'string') return e;
+  // Errors that mean one thing only are said in the interface language.
+  const kind = e && typeof e === 'object' && 'kind' in e ? (e as { kind: unknown }).kind : null;
+  if (kind === 'badPassphrase') return t('crypto.passphrase.wrong');
+  if (kind === 'badPassword') return t('settings.encryption.wrongPassword');
   if (e && typeof e === 'object' && 'message' in e) return String((e as { message: unknown }).message);
   return t('common.somethingWentWrong');
 }

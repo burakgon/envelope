@@ -11,9 +11,13 @@ import socket
 import sys
 import time
 import uuid
+import warnings
 
 from aiosmtpd.controller import Controller
 from aiosmtpd.smtp import AuthResult
+
+# aiosmtpd fills in its own deprecated Session.login_data after every AUTH and warns about it.
+warnings.filterwarnings("ignore", message="Session.login_data is deprecated")
 
 ROOT = sys.argv[1]
 PORT = int(sys.argv[2])

@@ -79,6 +79,8 @@ pub struct Inner {
     pub(crate) tasks_wake: Notify,
     /// OpenPGP session state: unlocked passphrases, decrypted messages.
     pub(crate) crypto: crate::crypto::Session,
+    /// Folders being exported to files: cancelling one stops its export.
+    pub(crate) exports: Mutex<HashMap<i64, CancellationToken>>,
     pub(crate) shutdown: CancellationToken,
     /// Tests: Microsoft Graph at this address (a mock server), with a fixed token.
     #[cfg(test)]
@@ -127,6 +129,7 @@ impl Engine {
                 photos_wake: Notify::new(),
                 tasks_wake: Notify::new(),
                 crypto: crate::crypto::Session::default(),
+                exports: Mutex::new(HashMap::new()),
                 shutdown: CancellationToken::new(),
                 #[cfg(test)]
                 graph_base: Mutex::new(None),
@@ -197,7 +200,10 @@ impl Engine {
                 *failures = *count;
             }
             SyncState::Idle | SyncState::Syncing { .. } => {
-                self.sync_failures.lock().remove(&account_id);
+                // Back after trouble: what could not be sent meanwhile goes now, not at its next try.
+                if self.sync_failures.lock().remove(&account_id).is_some() {
+                    self.retry_waiting(account_id);
+                }
             }
             SyncState::Connecting | SyncState::AuthError { .. } => {}
         }
@@ -211,6 +217,16 @@ impl Engine {
                 account_id,
                 sync: state,
             });
+        }
+    }
+
+    /// Messages of the account that wait in the outbox for the server go now.
+    fn retry_waiting(&self, account_id: i64) {
+        let due = self
+            .db
+            .write(|tx| crate::db::misc::outbox_retry_waiting(tx, account_id, crate::db::now_ms()));
+        if matches!(due, Ok(n) if n > 0) {
+            self.outbox_wake.notify_one();
         }
     }
 

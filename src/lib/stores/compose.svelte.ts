@@ -1,5 +1,5 @@
 import { api } from '../api';
-import type { Address, Draft, DraftInput, MessageView, QuoteText, ThreadSummary, ToastStep } from '../api';
+import type { Draft, DraftInput, MessageView, QuoteText, ThreadSummary, ToastStep } from '../api';
 import { mail } from './mail.svelte';
 import { windows } from './windows.svelte';
 import { dialogs } from './dialogs.svelte';
@@ -7,8 +7,8 @@ import { errorMessage, toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { rawMessages, t } from '../i18n';
 import en from '../i18n/locales/en.json';
-import { dateFormat, displayName } from '../utils/format';
-import { EMAIL, mentionedAttachment, sendable, wordList } from '../utils/compose';
+import { dateFormat, displayName, fileName } from '../utils/format';
+import { EMAIL, mentionedAttachment, parseMailto, sendable, wordList } from '../utils/compose';
 import { isContained, isEncrypted, pgp } from './pgp.svelte';
 
 export interface ComposerState {
@@ -45,28 +45,11 @@ function isEmpty(d: DraftInput): boolean {
   return !d.subject && d.to.length === 0 && !d.html.replace(/<[^>]*>|\s|&nbsp;/g, '') && d.attachments.length === 0;
 }
 
-function parseMailto(url: string): Partial<DraftInput> {
-  try {
-    const rest = url.replace(/^mailto:/i, '');
-    const [addrPart, query = ''] = rest.split('?');
-    const params = new URLSearchParams(query);
-    const list = (s: string | null): Address[] =>
-      (s ?? '')
-        .split(',')
-        .map((x) => decodeURIComponent(x.trim()))
-        .filter(Boolean)
-        .map((email) => ({ email }));
-    const body = params.get('body');
-    return {
-      to: list(addrPart),
-      cc: list(params.get('cc')),
-      bcc: list(params.get('bcc')),
-      subject: params.get('subject') ?? '',
-      html: body ? body.split('\n').map((l) => `<p>${l.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`).join('') : '',
-    };
-  } catch {
-    return {};
-  }
+/** What a `mailto:` link asks to write, as a draft: its text in paragraphs. */
+function mailtoDraft(url: string): Partial<DraftInput> {
+  const { to, cc, bcc, subject, body } = parseMailto(url);
+  const paragraph = (line: string) => `<p>${line.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`;
+  return { to, cc, bcc, subject, html: body ? body.split('\n').map(paragraph).join('') : '' };
 }
 
 /** The header above quoted mail in the interface language, with the original's date written in it. */
@@ -208,8 +191,27 @@ class Compose {
     this.open(data);
   }
 
-  fromMailto(url: string) {
-    this.new(parseMailto(url));
+  /**
+   * A `mailto:` link, followed in a message or from another app (or `--compose`, and New message
+   * in the tray). Where a dialog is open, which would hide it (Settings, a mail file being read),
+   * the message opens in a window of its own.
+   */
+  async fromMailto(url: string) {
+    const prefill = mailtoDraft(url);
+    if (mail.accounts.length === 0 || !document.querySelector('[aria-modal="true"]')) {
+      this.new(prefill);
+      return;
+    }
+    const data = this.withSignature({ ...emptyDraft(this.defaultAccount()), ...prefill });
+    try {
+      // Nothing asked for but a new message (--compose): the window starts one itself.
+      const blank = isEmpty({ ...data, html: prefill.html ?? '' });
+      const id = blank ? null : await api.saveDraft(null, data, false);
+      if (id != null) mail.draftsChanged();
+      await api.windows.open('compose', id, data.subject || t('composer.titleNewMessage'));
+    } catch (e) {
+      toasts.error(errorMessage(e));
+    }
   }
 
   /** `date`: the original's, for the header above the quote, when it is not in the open conversation. */
@@ -230,7 +232,7 @@ class Compose {
   /** Forwards a message as an attachment (`message/rfc822`), in a new message. */
   forwardAsAttachment(m: MessageView) {
     const subject = m.subject.trim();
-    const name = (subject || t('common.noSubject')).replace(/[\\/:*?"<>|\n\r]+/g, ' ').trim().slice(0, 80);
+    const name = fileName(subject) || fileName(t('common.noSubject'));
     const signature = this.signatureOf({ accountId: m.accountId });
     this.new({
       accountId: m.accountId,

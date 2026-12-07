@@ -49,6 +49,14 @@ export const folders: Folder[] = [
   folder(2, 'Receipts', null),
 ];
 
+// Screenshots and tests: `sessionStorage['envelope.demo.single']` keeps one account (by id) alone,
+// as most people have.
+const single = Number(globalThis.sessionStorage?.getItem('envelope.demo.single') ?? 0);
+if (single) {
+  accounts.splice(0, accounts.length, ...accounts.filter((a) => a.id === single));
+  folders.splice(0, folders.length, ...folders.filter((f) => f.accountId === single));
+}
+
 export function folderOf(accountId: number, role: Folder['role'] | string): Folder {
   return folders.find((f) => f.accountId === accountId && (f.role === role || f.name === role))!;
 }
@@ -84,6 +92,13 @@ function card(inner: string, accent = '#6d5efc'): string {
   return `<div style="background:#f4f4f7;padding:28px 0;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1f2330">
 <div style="max-width:560px;margin:0 auto;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.06)">
 <div style="height:6px;background:${accent}"></div><div style="padding:30px 36px;font-size:15px;line-height:1.6">${inner}</div></div></div>`;
+}
+
+/** A newsletter laid out the way many are: tables of a fixed width (it is shrunk to fit a narrower reading pane). */
+function fixedCard(inner: string, accent = '#6d5efc'): string {
+  return `<table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1f2330"><tr><td align="center" style="padding:28px 0">
+<table width="640" cellpadding="0" cellspacing="0" style="width:640px;min-width:640px;background:#fff;border-radius:14px">
+<tr><td style="height:6px;background:${accent};border-radius:14px 14px 0 0"></td></tr><tr><td style="padding:30px 36px;font-size:15px;line-height:1.6">${inner}</td></tr></table></td></tr></table>`;
 }
 
 function gradientImage(c1: string, c2: string, label: string): string {
@@ -181,7 +196,7 @@ const seeds: ThreadSeed[] = [
     { from: P.security, to: [P.meWork], at: now - 11 * HOUR, seen: true, text: 'We noticed a new sign-in to your Lumen account from Firefox on Linux (Istanbul, TR). If this was you, you can ignore this email.' },
   ], 'notifications'),
   T(1, ['inbox'], 'This week in Rust #612', [
-    { from: P.rust, to: [P.meWork], at: now - 2 * DAY - 9 * HOUR, seen: true, unsubscribe: true, html: card(`<h2 style="margin:0 0 8px">This week in Rust #612</h2><p>Hello and welcome to another issue! This week: async closures everywhere, a faster linker, and why your SQLite queries might be faster than you think.</p><h3>Updates from the community</h3><ul><li>Writing a mail client in 2026</li><li>Zero-copy parsing with nom 8</li><li>GPU text rendering on Wayland</li></ul>`, '#f97316') },
+    { from: P.rust, to: [P.meWork], at: now - 2 * DAY - 9 * HOUR, seen: true, unsubscribe: true, html: fixedCard(`<h2 style="margin:0 0 8px">This week in Rust #612</h2><p>Hello and welcome to another issue! This week: async closures everywhere, a faster linker, and why your SQLite queries might be faster than you think.</p><h3>Updates from the community</h3><ul><li>Writing a mail client in 2026</li><li>Zero-copy parsing with nom 8</li><li>GPU text rendering on Wayland</li></ul>`, '#f97316') },
   ], 'newsletters'),
   T(1, ['Sent'], 'Notes from today', [
     { from: P.meWork, to: [P.daniel], at: now - 4 * DAY, text: 'Hi Daniel,\n\nSharing my notes from the planning session. Happy to walk through them tomorrow.\n\nAlex' },
@@ -278,6 +293,7 @@ let tid = 1;
 let mid = 1;
 let aid = 1;
 for (const s of seeds) {
+  if (single && s.account !== single) continue;
   const id = tid++;
   const folderIds = s.folders
     .map((f) => (f === 'inbox' || f === 'Sent' || f === 'Archive' ? folderOf(s.account, f === 'inbox' ? 'inbox' : f === 'Sent' ? 'sent' : (s.account === 1 ? 'all' : 'archive')) : folderOf(s.account, f)))

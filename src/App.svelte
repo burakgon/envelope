@@ -38,6 +38,7 @@
   import QuestionDialog from './lib/components/QuestionDialog.svelte';
   import { dialogs } from './lib/stores/dialogs.svelte';
   import { windows } from './lib/stores/windows.svelte';
+  import { zoomKey } from './lib/utils/zoom';
 
   let booted = $state(false);
   /** Message and calendar files handed to the app, shown one after another. */
@@ -56,6 +57,11 @@
     root.dataset.theme = ui.isDark ? 'dark' : 'light';
     root.dataset.density = ui.settings.density;
     root.style.setProperty('--accent-h', String(ui.settings.accentHue));
+  });
+
+  // Every window draws at the zoom chosen (and follows it when another window changes it).
+  $effect(() => {
+    api.window.setZoom(ui.settings.zoom).catch(() => {});
   });
 
   // The badge, notifications and the tray belong to the main window.
@@ -239,6 +245,13 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    // Ctrl +, Ctrl − and Ctrl 0 zoom whatever is on screen, in every window.
+    const zoom = zoomKey(e);
+    if (zoom !== null) {
+      e.preventDefault();
+      ui.zoom(zoom);
+      return;
+    }
     // A question on screen has the keyboard until it is answered.
     if (dialogs.current) return;
     const target = e.target as HTMLElement | null;

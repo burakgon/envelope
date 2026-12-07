@@ -12,6 +12,10 @@ use crate::smtp::{self, SmtpAuth};
 /// Providers whose SMTP servers file sent mail into the Sent folder themselves.
 const AUTO_SAVES_SENT: &[&str] = &["gmail", "outlook", "yahoo", "aol"];
 
+/// Tries of a message that cannot reach the server, half a minute apart at first and a quarter of
+/// an hour at most (an hour in all), before it is given up as not sent.
+const MAX_ATTEMPTS: i64 = 8;
+
 pub(crate) fn spawn_scheduler(engine: Engine) {
     tokio::spawn(async move {
         // Messages interrupted mid-send (crash, power loss) go back to the queue.
@@ -131,25 +135,27 @@ async fn send_one(engine: &Engine, row: OutboxRow) {
         }
         Err(e) => {
             tracing::warn!("sending failed: {e}");
-            let transient = e.is_transient();
+            let error = e.to_string();
+            // The server out of reach: the message waits for another try, sooner when its account
+            // reaches the server again (see `Engine::set_sync_state`).
+            let retrying = e.is_transient() && row.attempts < MAX_ATTEMPTS;
             let _ = engine.db.write(|tx| {
-                if transient && row.attempts < 8 {
+                if retrying {
                     let delay = 30_000 * (1 << row.attempts.min(5));
-                    misc::outbox_set_state(tx, id, "queued", Some(&e.to_string()))?;
-                    misc::outbox_reschedule(tx, id, now_ms() + delay)?;
-                    tx.execute(
-                        "UPDATE outbox SET attempts = attempts + 1 WHERE id = ?",
-                        [id],
-                    )?;
+                    misc::outbox_wait(tx, id, now_ms() + delay, &error)?;
                 } else {
-                    misc::outbox_set_state(tx, id, "failed", Some(&e.to_string()))?;
+                    misc::outbox_set_state(tx, id, "failed", Some(&error))?;
                 }
                 Ok(())
             });
-            engine.emit(EngineEvent::SendFailed {
-                outbox_id: id,
-                error: e.to_string(),
-            });
+            // A message that keeps waiting is not news again at every try.
+            if !retrying || row.attempts == 0 {
+                engine.emit(EngineEvent::SendFailed {
+                    outbox_id: id,
+                    error,
+                    retrying,
+                });
+            }
             engine.emit(EngineEvent::OutboxChanged);
         }
     }
@@ -224,3 +230,6 @@ fn after_sent(engine: &Engine, row: &OutboxRow) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

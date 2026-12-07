@@ -56,6 +56,8 @@ pub struct OpenedMessage {
     /// `ok`, `locked` (a passphrase is needed), `noKey` (not encrypted to any
     /// of the user's keys or certificates) or `error`.
     pub status: String,
+    /// What went wrong; with `locked`, set only when the passphrase Envelope
+    /// remembered no longer unlocks the key.
     pub error: Option<String>,
     /// The key whose passphrase is needed (`locked`).
     pub locked_key: Option<KeyInfo>,

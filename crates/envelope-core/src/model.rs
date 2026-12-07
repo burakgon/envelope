@@ -743,6 +743,12 @@ pub enum EngineEvent {
         folder_id: i64,
         done: usize,
     },
+    /// The messages of a folder are being exported: how many of how many so far.
+    ExportProgress {
+        folder_id: i64,
+        done: usize,
+        total: usize,
+    },
     /// New unread mail arrived in an inbox (for notifications).
     NewMail {
         account_id: i64,
@@ -761,10 +767,12 @@ pub enum EngineEvent {
         list_ids: Vec<i64>,
     },
     OutboxChanged,
-    /// A message failed to send.
+    /// A message failed to send: for good, or (`retrying`, said at the first try only) it could
+    /// not reach the server and waits in the outbox to be tried again.
     SendFailed {
         outbox_id: i64,
         error: String,
+        retrying: bool,
     },
     /// An event reminder is due.
     Reminder {

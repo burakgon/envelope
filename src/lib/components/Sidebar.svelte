@@ -84,6 +84,13 @@
   }
 
   const single = $derived(mail.accounts.length === 1 ? mail.accounts[0] : null);
+  /** With one account its Inbox, Drafts and Sent are the items at the top: they act as those folders (menu, drops). */
+  const singleFolder = $derived.by(() => {
+    const of = (role: FolderRole) => (single ? (mail.roleFolder(single.id, role) ?? null) : null);
+    return { inbox: of('inbox'), drafts: of('drafts'), sent: of('sent') };
+  });
+  /** `dragOver` while conversations are dragged over All Inboxes, which has no folder of its own. */
+  const ALL_INBOXES = -1;
   const singleRoles = $derived.by(() => {
     if (!single) return [];
     const roles: FolderRole[] = single.kind === 'gmail' ? ['all', 'junk', 'trash'] : ['archive', 'junk', 'trash'];
@@ -118,6 +125,29 @@
     const ids: number[] = JSON.parse(raw);
     if (f.kind === 'label') mail.toggleLabel(f.id, ids);
     else mail.moveTo(moveTargetOf(f), ids, f.role ? roleLabel(f.role) : f.name);
+  }
+
+  /** A unified mailbox at the top: one account's folder, or (All Inboxes) the inbox of each conversation's account. */
+  function onTopDragOver(e: DragEvent, f: Folder | null) {
+    if (f) return onDragOver(e, f);
+    if (!e.dataTransfer?.types.includes('application/x-envelope-threads')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    dragOver = ALL_INBOXES;
+  }
+
+  function onTopDrop(e: DragEvent, f: Folder | null) {
+    if (f) return onDrop(e, f);
+    dragOver = null;
+    const raw = e.dataTransfer?.getData('application/x-envelope-threads');
+    if (!raw) return;
+    e.preventDefault();
+    mail.moveTo({ kind: 'inbox' }, JSON.parse(raw), roleLabel('inbox'));
+  }
+
+  /** The menu of a unified mailbox: with one account, its folder's. */
+  function openTopMenu(e: MouseEvent | KeyboardEvent, f: Folder | null) {
+    if (single && f) openFolderMenu(e, single, f);
   }
 
   function startFolderDrag(e: DragEvent, f: Folder) {
@@ -429,7 +459,17 @@
   {:else}
   <nav class="scroll">
     <div class="group">
-      <button class="item" class:active={ui.view === 'mail' && mail.isMailbox({ kind: 'unified', role: 'inbox' })} onclick={() => go({ kind: 'unified', role: 'inbox' })}>
+      <button
+        class="item"
+        class:active={ui.view === 'mail' && mail.isMailbox({ kind: 'unified', role: 'inbox' })}
+        class:drop={dragOver === (singleFolder.inbox?.id ?? ALL_INBOXES)}
+        onclick={() => go({ kind: 'unified', role: 'inbox' })}
+        oncontextmenu={(e) => openTopMenu(e, singleFolder.inbox)}
+        onkeydown={(e) => openTopMenu(e, singleFolder.inbox)}
+        ondragover={(e) => onTopDragOver(e, singleFolder.inbox)}
+        ondragleave={() => (dragOver = null)}
+        ondrop={(e) => onTopDrop(e, singleFolder.inbox)}
+      >
         <Inbox size={16} />
         <span class="name">{mail.multiAccount ? t('mailbox.allInboxes') : t('mailbox.inbox')}</span>
         {#if unified.inbox > 0}<span class="count unread">{unified.inbox}</span>{/if}
@@ -451,11 +491,23 @@
           {#if mail.followUpCount > 0}<span class="count unread">{mail.followUpCount}</span>{/if}
         </button>
       {/if}
-      <button class="item" class:active={mail.isMailbox({ kind: 'unified', role: 'drafts' })} onclick={() => go({ kind: 'unified', role: 'drafts' })}>
+      <button
+        class="item"
+        class:active={mail.isMailbox({ kind: 'unified', role: 'drafts' })}
+        onclick={() => go({ kind: 'unified', role: 'drafts' })}
+        oncontextmenu={(e) => openTopMenu(e, singleFolder.drafts)}
+        onkeydown={(e) => openTopMenu(e, singleFolder.drafts)}
+      >
         <File size={16} /><span class="name">{t('mailbox.drafts')}</span>
         {#if unified.drafts > 0}<span class="count">{unified.drafts}</span>{/if}
       </button>
-      <button class="item" class:active={mail.isMailbox({ kind: 'unified', role: 'sent' })} onclick={() => go({ kind: 'unified', role: 'sent' })}>
+      <button
+        class="item"
+        class:active={mail.isMailbox({ kind: 'unified', role: 'sent' })}
+        onclick={() => go({ kind: 'unified', role: 'sent' })}
+        oncontextmenu={(e) => openTopMenu(e, singleFolder.sent)}
+        onkeydown={(e) => openTopMenu(e, singleFolder.sent)}
+      >
         <Send size={16} /><span class="name">{t('mailbox.sent')}</span>
       </button>
       {#if pending.length}
@@ -467,8 +519,9 @@
             outboxAt = { x: r.right + 6, y: r.top };
           }}
         >
-          {#if pending.some((i) => i.state === 'failed')}<AlertCircle size={16} />{:else}<Clock size={16} />{/if}
-          <span class="name">{pending.every((i) => i.state === 'queued' && i.sendAt > Date.now() + 60_000) ? t('mailbox.scheduled') : t('mailbox.outbox')}</span>
+          <!-- A message waiting for the server again (it keeps the reason) is not one scheduled for later. -->
+          {#if pending.some((i) => i.state === 'failed')}<AlertCircle size={16} />{:else if pending.some((i) => i.state === 'queued' && i.error != null)}<WifiOff size={16} />{:else}<Clock size={16} />{/if}
+          <span class="name">{pending.every((i) => i.state === 'queued' && i.error == null && i.sendAt > Date.now() + 60_000) ? t('mailbox.scheduled') : t('mailbox.outbox')}</span>
           <span class="count">{pending.length}</span>
         </button>
       {/if}

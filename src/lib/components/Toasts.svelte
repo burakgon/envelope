@@ -1,9 +1,21 @@
 <script lang="ts">
-  import { toasts } from '../stores/toasts.svelte';
+  import { toasts, type Toast } from '../stores/toasts.svelte';
   import { AlertCircle, CheckCircle, Spinner, X } from '../icons';
   import { fly } from 'svelte/transition';
   import { flip } from 'svelte/animate';
   import { t } from '../i18n';
+
+  /**
+   * An action is done once, and its toast goes with it (Show in folder, Open): unless the action gave
+   * it something new to say (Reset in the zoom toast: 100%), or it reports work that goes on until
+   * Cancel has stopped it.
+   */
+  function act(toast: Toast) {
+    const { id, message } = toast;
+    toast.action?.run();
+    const now = toasts.items.find((x) => x.id === id);
+    if (now && now.kind !== 'progress' && now.message === message) toasts.dismiss(id);
+  }
 </script>
 
 <div class="stack" aria-live="polite">
@@ -24,7 +36,7 @@
       {/if}
       <span class="msg">{toast.message}</span>
       {#if toast.action}
-        <button class="action" onclick={() => toast.action?.run()}>
+        <button class="action" onclick={() => act(toast)}>
           {toast.action.label}
           {#if toast.action.key}<span class="key">{toast.action.key}</span>{/if}
         </button>

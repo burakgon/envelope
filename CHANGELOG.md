@@ -4,6 +4,29 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+- Zoom: Ctrl + and Ctrl − make everything larger or smaller, in every window, and Ctrl 0 goes back to 100%; a toast says how far, with Reset. Settings → Appearance → Zoom and the command palette (Zoom in, Zoom out, Actual size) do the same, and the level is kept for the next start.
+- Export messages… in a folder's menu writes its messages to an mbox file, oldest first, which Thunderbird, Apple Mail, mutt and Import messages… read; from an IMAP server all of them, mail older than what was downloaded too. The toast counts how far it got, and Cancel stops it without leaving a file behind.
+- Save as… in a message's menu writes the message as it came to a file of its own (`.eml`), which mail apps open.
+- A link in a message has a menu of its own on right-click: Open link (Write to, Call) and Copy link address (Copy address).
+- Events added from a calendar file (`.ics`) and people from a contacts file (`.vcf`, `.csv`) can be gone to from the toast that says so: Show in calendar, on the day of the first of them, and Show in contacts, with one person opened.
+
+### Fixed
+- In a language other than English, a message encrypted to an OpenPGP key not on this computer was explained in English, and so was a wrong passphrase, when unlocking a key or importing one. Both are said in the interface's language now, and such a message offers Import key…, as S/MIME mail offers Import certificate….
+- Import certificate… on S/MIME mail that could not be decrypted opened the OpenPGP part of Settings → Encryption; it opens the S/MIME part now.
+- A message sent without a connection to the server waited in the Outbox, but said "Message not sent" in red with the technical reason at each of its tries for an hour, the Outbox called it scheduled, and it went only at its next try, up to a quarter of an hour after the connection was back. Now it says once that it waits, the Outbox says why and when it tries again, and it goes as soon as its account reaches the server again.
+- A toast stayed up after its button was used (Show in folder, Open); it goes with it now, unless it has more to say (Reset in the zoom toast says 100%) or the work it reports goes on until Cancel has stopped it.
+- A `mailto:` link from another app (or New message in the tray) while a dialog such as Settings was open put the new message behind it, out of sight. It opens in a window of its own then, and so does one followed in a message opened from a file.
+- `mailto:` links lost part of what they asked for: a + in an address after `cc=` or `bcc=` became a space (alex news@example.com, and 1+1 in a subject 1 1), and `Subject=`, `Cc=` or `Body=` with capitals, as mailing list archives write them, were left out. `to=` is taken as well now, and a name written with the address.
+- With one account, its Inbox, Drafts and Sent at the top of the sidebar had no menu, so Mark all as read, New subfolder and Import messages were out of reach for them, and the Inbox took no conversations dragged onto it. They act as those folders now; with more accounts, All Inboxes takes dragged conversations, each into its own account's inbox.
+- Right-clicking where the interface has no menu of its own opened the web view's, with Back, Forward and Reload, which started the interface over. That menu now shows only in fields being typed in (spelling, cut, copy and paste) and on selected text (copy), in messages too.
+- Files under a kilobyte were "672 byte" in English (and "672 o" in French): bytes are written out now, "672 bytes".
+- Mail laid out for a fixed width, as many newsletters are, was cut off at the right in a reading pane narrower than it — on a laptop, a screen scaled up or beside a widened conversation list. It is shrunk to fit now, as phones do, down to half its size.
+
+### Security
+- Sending mail uses lettre 0.11.25. With 0.11.23 a man in the middle could forge the server's replies around STARTTLS, a lone line break in a message could smuggle in SMTP commands, mail for an address with a quoted local part (`"john doe"@example.com`) went to another address, and a hostile server could exhaust memory or stop the sending with a crash.
+- DOMPurify, which cleans mail's HTML, is at 3.5.1, past an advisory for a setting Envelope does not use (`SAFE_FOR_TEMPLATES`); cookie, url and serde_json are updated past their advisories too.
+
 ## [0.5.0] — 2026-10-30
 
 ### Added

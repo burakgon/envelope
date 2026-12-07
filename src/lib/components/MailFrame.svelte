@@ -35,7 +35,11 @@
   import { linkStatus } from '../stores/linkStatus.svelte';
   import { prepareHtml, textToHtml } from '../utils/html';
   import { linkTarget } from '../utils/links';
+  import { nativeMenu } from '../utils/contextmenu';
+  import { errorMessage, toasts } from '../stores/toasts.svelte';
   import { t } from '../i18n';
+  import Popover from './Popover.svelte';
+  import { Copy, ExternalLink } from '../icons';
 
   let {
     message,
@@ -55,6 +59,11 @@
 
   let frame: HTMLIFrameElement | undefined = $state();
   let observer: ResizeObserver | null = null;
+  /** Watches the frame's own width (the window, the panes beside it, the zoom). */
+  let frameObserver: ResizeObserver | null = null;
+  let frameWidth = 0;
+  /** How far the message is shrunk to fit the frame's width (1: it fits as it is). */
+  let scale = 1;
   /** This frame, as the owner of the link pill it puts up. */
   const me = {};
 
@@ -77,12 +86,41 @@
     onstats?.({ blocked: prepared.blockedRemote, trackers: prepared.trackers, designed: prepared.designed });
   });
 
+  /**
+   * Mail laid out for a fixed width (newsletters are often 600 to 700 pixels wide) is shrunk to
+   * fit a narrower frame, as mail apps on phones do, instead of being cut off at the right: down
+   * to half its size, past which what is left scrolls sideways.
+   */
+  function fit(doc: Document) {
+    const root = doc.documentElement;
+    const body = doc.body;
+    for (const name of ['transform', 'transform-origin', 'width', 'box-sizing']) body.style.removeProperty(name);
+    root.style.removeProperty('overflow');
+    // The frame's width, not its document's: that is less by a scrollbar while the frame is still short.
+    const room = frame?.clientWidth || root.clientWidth;
+    const wide = root.scrollWidth;
+    scale = room > 0 && wide > room + 1 ? Math.max(0.5, room / wide) : 1;
+    if (scale === 1) return;
+    const style = doc.defaultView?.getComputedStyle(body);
+    const margins = (parseFloat(style?.marginLeft ?? '') || 0) + (parseFloat(style?.marginRight ?? '') || 0);
+    body.style.setProperty('box-sizing', 'border-box');
+    body.style.setProperty('width', `${wide - margins}px`);
+    body.style.setProperty('transform-origin', '0 0');
+    body.style.setProperty('transform', `scale(${scale})`);
+    // The layout keeps its full height below the shrunk message: the frame is as tall as what shows.
+    root.style.setProperty('overflow', wide * scale > room + 1 ? 'auto hidden' : 'hidden');
+  }
+
   function measure() {
     const doc = frame?.contentDocument;
     if (!doc?.documentElement || !doc.body) return;
+    fit(doc);
     // The content's own height, which can be less than the frame's (a quote folded away
-    // again): the document's scroll height never is.
-    const h = Math.ceil(Math.max(doc.documentElement.getBoundingClientRect().height, doc.body.scrollHeight));
+    // again): the document's scroll height never is. Shrunk, the message is as tall as it shows.
+    const h =
+      scale === 1
+        ? Math.ceil(Math.max(doc.documentElement.getBoundingClientRect().height, doc.body.scrollHeight))
+        : Math.ceil(doc.body.getBoundingClientRect().bottom + (parseFloat(doc.defaultView?.getComputedStyle(doc.body).marginBottom ?? '') || 0));
     if (h <= 0) return;
     measured = true;
     heights.set(key, h);
@@ -92,6 +130,15 @@
   onMount(() => {
     // The real width makes a better guess, before the frame is drawn.
     if (!heights.has(key) && frame?.clientWidth) height = estimate(message.body?.html ?? null, message.body?.text ?? message.snippet, frame.clientWidth);
+    // A wider or narrower frame fits the message again.
+    frameWidth = frame?.clientWidth ?? 0;
+    frameObserver = new ResizeObserver(() => {
+      const width = frame?.clientWidth ?? 0;
+      if (width === frameWidth) return;
+      frameWidth = width;
+      if (measured) measure();
+    });
+    if (frame) frameObserver.observe(frame);
     // Measure as soon as the frame has laid the message out, without waiting for `load`.
     let tries = 0;
     const early = () => {
@@ -153,9 +200,21 @@
         doc.getElementById(href.slice(1))?.scrollIntoView();
         return;
       }
-      if (/^mailto:/i.test(href)) compose.fromMailto(href);
-      else if (/^webcals?:/i.test(href)) cal.subscribing = href;
-      else if (/^(https?:|tel:)/i.test(href)) api.openUrl(href);
+      follow(href);
+    });
+
+    // Links get a menu of their own (the web view's would open them in the frame); elsewhere the
+    // web view's shows only on selected text.
+    doc.addEventListener('contextmenu', (e) => {
+      const href = (e.target as Element | null)?.closest?.('a[href]')?.getAttribute('href')?.trim() ?? '';
+      if (frame && followable(href)) {
+        e.preventDefault();
+        linkStatus.hide(me);
+        const r = frame.getBoundingClientRect();
+        linkMenu = { x: r.left + e.clientX, y: r.top + e.clientY, href };
+      } else if (!nativeMenu(e)) {
+        e.preventDefault();
+      }
     });
 
     // Where a link goes, while it is pointed at or has the focus (the web view has no status bar).
@@ -185,8 +244,40 @@
     });
   }
 
+  /** Links that go somewhere: the web, an address to write to, a phone number, a calendar. */
+  const followable = (href: string) => /^(https?:|mailto:|tel:|webcals?:)/i.test(href);
+
+  /** Where a link in the message goes: a new message, a calendar subscription, or out of the app. */
+  function follow(href: string) {
+    if (/^mailto:/i.test(href)) compose.fromMailto(href);
+    else if (/^webcals?:/i.test(href)) cal.subscribing = href;
+    else if (/^(https?:|tel:)/i.test(href)) api.openUrl(href).catch((e) => toasts.error(errorMessage(e)));
+  }
+
+  /** The menu of a link right-clicked in the message. */
+  let linkMenu = $state<{ x: number; y: number; href: string } | null>(null);
+  const linkMenuTarget = $derived(linkMenu ? linkTarget(linkMenu.href, '') : null);
+
+  /** Closes the link menu, then does what was picked with its link. */
+  function onLink(run: (href: string) => void) {
+    const menu = linkMenu;
+    linkMenu = null;
+    if (menu) run(menu.href);
+  }
+
+  /** Copies where a link goes: the address alone of one to write to. */
+  function copyLink(href: string) {
+    const target = linkTarget(href, '');
+    const mail = target?.kind === 'mail';
+    navigator.clipboard.writeText(mail ? target.href : href).then(
+      () => toasts.show(t(mail ? 'message.addressCopied' : 'mailFrame.linkCopied')),
+      (e) => toasts.error(errorMessage(e)),
+    );
+  }
+
   onDestroy(() => {
     observer?.disconnect();
+    frameObserver?.disconnect();
     linkStatus.hide(me);
   });
 </script>
@@ -207,6 +298,19 @@
   style:height="{height}px"
   onload={onLoad}
 ></iframe>
+
+{#if linkMenu && linkMenuTarget}
+  {@const target = linkMenuTarget}
+  <Popover x={linkMenu.x} y={linkMenu.y} width={240} onclose={() => (linkMenu = null)}>
+    <button class="menu-item" onclick={() => onLink(follow)}>
+      <ExternalLink size={15} />
+      {#if target.kind === 'mail'}{t('mailFrame.linkWriteTo', { address: target.href })}{:else if target.kind === 'phone'}{t('mailFrame.linkCall', { number: target.href })}{:else}{t('mailFrame.openLink')}{/if}
+    </button>
+    <button class="menu-item" onclick={() => onLink(copyLink)}>
+      <Copy size={15} />{t(target.kind === 'mail' ? 'mailFrame.copyAddress' : 'mailFrame.copyLink')}
+    </button>
+  </Popover>
+{/if}
 
 <style>
   .frame {

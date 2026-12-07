@@ -7,7 +7,7 @@ import json
 import os
 import sys
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 ROOT = os.path.join(sys.argv[1], "collection-root", "alex@envelope.test")
 TODAY = date.today()
@@ -35,7 +35,7 @@ def event(path, summary, start, end, *, all_day=False, rrule=None, location=None
           attendees=(), organizer=None, alarm=None):
     uid = f"{uuid.uuid4()}@envelope.test"
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Envelope//Dev Seed//EN", "BEGIN:VEVENT",
-             f"UID:{uid}", f"DTSTAMP:{datetime.utcnow().strftime('%Y%m%dT%H%M%SZ')}", f"SUMMARY:{summary}"]
+             f"UID:{uid}", f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}", f"SUMMARY:{summary}"]
     if all_day:
         lines += [f"DTSTART;VALUE=DATE:{start.strftime('%Y%m%d')}", f"DTEND;VALUE=DATE:{end.strftime('%Y%m%d')}"]
     else:

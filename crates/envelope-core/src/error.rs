@@ -21,6 +21,9 @@ pub enum Error {
     /// The password of a certificate file (PKCS #12) is wrong.
     #[error("Wrong password")]
     BadPassword,
+    /// The passphrase does not unlock an OpenPGP secret key.
+    #[error("Wrong passphrase")]
+    BadPassphrase,
     #[error("{0}")]
     Other(String),
     #[error("invalid data: {0}")]
@@ -54,7 +57,7 @@ impl From<envelope_pgp::Error> for Error {
         use envelope_pgp::Error as P;
         match e {
             P::Locked(fingerprint) => Error::Locked(fingerprint),
-            P::BadPassphrase => Error::Invalid("Wrong passphrase".into()),
+            P::BadPassphrase => Error::BadPassphrase,
             P::NoKey | P::Invalid(_) => Error::Invalid(e.to_string()),
             P::Pgp(m) => Error::Other(format!("OpenPGP: {m}")),
         }

@@ -550,6 +550,24 @@ pub fn outbox_set_state(
     Ok(())
 }
 
+/// A message that could not reach the server waits for its next try, keeping the reason.
+pub fn outbox_wait(tx: &Transaction<'_>, id: i64, send_at: i64, error: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE outbox SET state = 'queued', send_at = ?, error = ?, attempts = attempts + 1 WHERE id = ?",
+        params![send_at, error, id],
+    )?;
+    Ok(())
+}
+
+/// The messages of an account waiting for another try after failing to reach the server are due
+/// now; scheduled ones keep their time. How many there were.
+pub fn outbox_retry_waiting(tx: &Transaction<'_>, account_id: i64, now: i64) -> Result<usize> {
+    Ok(tx.execute(
+        "UPDATE outbox SET send_at = ? WHERE account_id = ? AND state = 'queued' AND attempts > 0 AND send_at > ?",
+        params![now, account_id, now],
+    )?)
+}
+
 pub fn outbox_reschedule(tx: &Transaction<'_>, id: i64, send_at: i64) -> Result<()> {
     tx.execute(
         "UPDATE outbox SET state = 'queued', send_at = ?, error = NULL WHERE id = ?",

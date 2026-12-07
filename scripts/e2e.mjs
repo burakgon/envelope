@@ -1114,6 +1114,40 @@ await step('a rule runs on mail already here, with a count and Undo', async () =
   }
 });
 
+await step('a message that can’t reach the server waits in the Outbox, which says why, and says so once', async () => {
+  const p = await fresh({ 'envelope.demo.sync': JSON.stringify({ 1: { state: 'offline', message: 'connection refused (os error 111)', failures: 2 } }) });
+  try {
+    await p.locator('body').press('c');
+    const c = p.locator('.dock .composer');
+    await c.locator('.chips input').first().fill('maya@northwind.design');
+    await p.keyboard.press('Enter');
+    await c.locator('.subject input').fill('Lunch on Friday');
+    await c.locator('.ProseMirror').click();
+    await p.keyboard.type('Shall we try the new place?');
+    await c.locator('.send-main').click();
+    // After the undo window: a word, not an alarm.
+    const waiting = p.locator('.toast', { hasText: 'Couldn’t reach the server' });
+    await waiting.first().waitFor({ timeout: 12000 });
+    if (await p.locator('.toast.error').count()) throw new Error('an error toast came with it');
+    // The Outbox says why it waits and when it tries again, not that it is scheduled.
+    const outbox = p.locator('.sidebar .item', { hasText: 'Outbox' });
+    await outbox.click();
+    const item = p.locator('.popover .item', { hasText: 'Lunch on Friday' });
+    await item.locator('.state', { hasText: /^Couldn’t reach the server · trying again at / }).waitFor({ timeout: 5000 });
+    // Send now: still away, and nothing more is said about it.
+    await item.locator('.icon-btn[title="Send now"]').click();
+    await toast(p, 'Sending now');
+    await item.locator('.state', { hasText: /^Couldn’t reach the server · trying again at / }).waitFor({ timeout: 5000 });
+    await p.waitForTimeout(400);
+    if ((await waiting.count()) > 1) throw new Error('the wait was said again');
+    await p.keyboard.press('Escape');
+    await outbox.waitFor({ timeout: 5000 });
+    if (await p.locator('.sidebar .item', { hasText: 'Scheduled' }).count()) throw new Error('a message waiting for the server is called scheduled');
+  } finally {
+    await p.close();
+  }
+});
+
 await step('a banner asks to sign in again, and says when a server is out of reach', async () => {
   const trouble = {
     1: { state: 'offline', message: 'connection refused (os error 111)', failures: 4 },
@@ -1171,7 +1205,7 @@ await step('accounts set up in another mail program are offered and fill in the 
   }
 });
 
-await step('contacts are imported from a CSV export, leaving out people already there', async () => {
+await step('contacts are imported from a CSV export, leaving out people already there; the toast shows who came', async () => {
   const p = await open();
   try {
     await p.goto(url);
@@ -1185,9 +1219,19 @@ await step('contacts are imported from a CSV export, leaving out people already 
     // Maya Chen is in the address book already: listed, but not added again.
     const maya = preview.locator('li', { hasText: 'Maya Chen' });
     if (!(await maya.locator('input').isDisabled())) throw new Error('someone already there can be added again');
-    await preview.locator('button.primary', { hasText: 'Add 2 contacts' }).click();
-    await p.locator('.toast', { hasText: 'Added 2 contacts' }).first().waitFor({ timeout: 5000 });
+    // One of the two left out: the toast's Show in contacts finds the one added, from the mail too.
+    await preview.locator('li', { hasText: 'Amara Nwosu' }).locator('input').uncheck();
+    await preview.locator('button.primary', { hasText: 'Add 1 contact' }).click();
+    const added = p.locator('.toast', { hasText: 'Added 1 contact' }).first();
+    await added.waitFor({ timeout: 5000 });
     await p.locator('.contacts .row', { hasText: 'Jonas Lindqvist' }).waitFor({ timeout: 5000 });
+    if (await p.locator('.contacts .row', { hasText: 'Amara Nwosu' }).count()) throw new Error('Amara was added too');
+    await p.locator('.modes button[aria-label="Mail"]').click();
+    await p.locator('.row').first().waitFor({ timeout: 5000 });
+    await added.locator('.action', { hasText: 'Show in contacts' }).click();
+    await p.locator('.contacts .detail h2', { hasText: 'Jonas Lindqvist' }).waitFor({ timeout: 5000 });
+    await p.locator('.toast', { hasText: 'Added 1 contact' }).waitFor({ state: 'detached', timeout: 5000 });
+    if ((await p.locator('.contacts .search input, .contacts header input').first().inputValue()) !== 'jonas@fjord.example') throw new Error('the list is not narrowed to Jonas');
   } finally {
     await p.close();
   }
@@ -1356,6 +1400,39 @@ await step('messages from an mbox file are imported into a folder', async () => 
     await p.locator('.menu-item', { hasText: 'Import messages' }).click();
     await p.locator('.toast', { hasText: 'Importing into Receipts' }).first().waitFor({ timeout: 5000 });
     await p.locator('.toast', { hasText: '62 messages imported into Receipts · 3 were already there' }).first().waitFor({ timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+});
+
+await step('a folder is exported to an mbox file, counting, and Cancel stops it; a message is saved as a file', async () => {
+  const p = await fresh({ 'envelope.demo.bulk': '40' });
+  try {
+    const exportReceipts = async () => {
+      await p.locator('.sidebar .item', { hasText: 'Receipts' }).first().click({ button: 'right' });
+      await p.locator('.menu-item', { hasText: 'Export messages' }).click();
+    };
+    // Cancelled on the way: it says so, and nothing was exported.
+    await exportReceipts();
+    const progress = p.locator('.toast', { hasText: 'Exporting Receipts' }).first();
+    await progress.waitFor({ timeout: 5000 });
+    await progress.locator('.action', { hasText: 'Cancel' }).click();
+    await p.locator('.toast', { hasText: 'Export of Receipts cancelled' }).first().waitFor({ timeout: 5000 });
+    if (await p.locator('.toast', { hasText: 'exported from Receipts' }).count()) throw new Error('a cancelled export said it was done');
+    // To the end: it counts, then says how many, with the file to show.
+    await exportReceipts();
+    await p.locator('.toast', { hasText: /Exporting Receipts: \d+ of 40 messages/ }).first().waitFor({ timeout: 5000 });
+    const done = p.locator('.toast', { hasText: '40 messages exported from Receipts' }).first();
+    await done.waitFor({ timeout: 8000 });
+    if ((await done.locator('.action').innerText()).trim() !== 'Show in folder') throw new Error('no way to show the exported file');
+    await eventually(p, async () => !(await p.locator('.toast', { hasText: 'Exporting Receipts' }).count()), 'the progress toast stayed');
+    // A message, as it came, in a file of its own.
+    await p.locator('.row').first().click();
+    await p.locator('.reader .card .icon-btn[aria-label="More"]').first().click();
+    await p.locator('.popover .menu-item', { hasText: 'Save as' }).click();
+    const saved = p.locator('.toast', { hasText: /Saved .+\.eml/ }).first();
+    await saved.waitFor({ timeout: 5000 });
+    if ((await saved.locator('.action').innerText()).trim() !== 'Show in folder') throw new Error('no way to show the saved message');
   } finally {
     await p.close();
   }
@@ -2230,6 +2307,31 @@ await step('S/MIME: certificates in Settings, a .p12 password asked in the app, 
   }
 });
 
+await step('mail encrypted to a key or certificate not here says so in the interface’s words, and leads to importing one', async () => {
+  const cases = [
+    // Demo flag, subject, what the interface says, the engine's sentence, the button, the part of Settings it opens.
+    ['New onboarding flow', 'New onboarding flow', 'encrypted to a key that isn’t on this computer', 'was not encrypted to any of your keys', 'Import key…', 'OpenPGP'],
+    ['smime:Your trip to Berlin', 'Your trip to Berlin', 'certificate whose private key isn’t on this computer', 'private key is not on this computer', 'Import certificate…', 'S/MIME'],
+  ];
+  for (const [flag, subject, said, engine, button, part] of cases) {
+    const p = await fresh({ 'envelope.demo.noKey': flag });
+    try {
+      await openIn(p, subject);
+      const notice = p.locator('.reader .notice', { hasText: said });
+      await notice.waitFor({ timeout: 5000 });
+      if ((await p.locator('.reader').innerText()).includes(engine)) throw new Error(`the engine’s sentence is shown for ${part}`);
+      await p.locator('.reader .status .pill', { hasText: 'Encrypted — can’t decrypt' }).click();
+      await p.locator('.popover .details', { hasText: said }).waitFor({ timeout: 5000 });
+      await p.keyboard.press('Escape');
+      await notice.locator('.btn', { hasText: button }).click();
+      const settings = p.getByRole('dialog', { name: 'Settings' });
+      await settings.getByRole('tab', { name: part, selected: true }).waitFor({ timeout: 5000 });
+    } finally {
+      await p.close();
+    }
+  }
+});
+
 /** Picks an entry of the list's View menu. */
 async function view(p, name) {
   await p.locator('.list header button[aria-label="View"]').click();
@@ -2406,6 +2508,201 @@ await step('a new message pops out into a window of its own, and Escape puts it 
     await win.close();
   } finally {
     await p.close();
+  }
+});
+
+await step('a mailto: link from another app opens a new message, in a window of its own while a dialog is open', async () => {
+  const p = await fresh();
+  try {
+    const outside = (url) => p.evaluate((u) => window.dispatchEvent(new CustomEvent('envelope:mailto', { detail: u })), url);
+    await outside('mailto:maya@northwind.design?Subject=Lunch%20on%20Friday%3F&cc=sam+lists@envelope.test&body=Shall%20we%3F');
+    const c = p.locator('.dock .composer');
+    await c.locator('.subject input').waitFor({ timeout: 5000 });
+    if ((await c.locator('.subject input').inputValue()) !== 'Lunch on Friday?') throw new Error('Subject= was not taken');
+    await c.locator('.chip-addr[title="maya@northwind.design"]').waitFor({ timeout: 5000 });
+    await c.locator('.chip-addr[title="sam+lists@envelope.test"]').waitFor({ timeout: 5000 });
+    await c.locator('.ProseMirror', { hasText: 'Shall we?' }).waitFor({ timeout: 5000 });
+    await c.locator('.icon-btn[aria-label="Discard draft"]').click();
+    await c.waitFor({ state: 'detached', timeout: 5000 });
+    // Settings would hide the message: it gets a window, and Settings stay as they were.
+    await p.keyboard.press('Control+,');
+    await p.locator('.window[role="dialog"]').waitFor({ timeout: 5000 });
+    const win = await popup(p, () => outside('mailto:maya@northwind.design?subject=Second%20try'));
+    await win.locator('.composer.windowed .subject input').waitFor({ timeout: 5000 });
+    if ((await win.locator('.composer.windowed .subject input').inputValue()) !== 'Second try') throw new Error('the window has another subject');
+    await win.locator('.composer.windowed .chip-addr[title="maya@northwind.design"]').waitFor({ timeout: 5000 });
+    if (!(await p.locator('.window[role="dialog"]').count())) throw new Error('Settings closed');
+    if (await p.locator('.dock .composer').count()) throw new Error('a message opened behind Settings as well');
+    await win.close();
+  } finally {
+    await p.close();
+  }
+});
+
+await step('a newsletter laid out wider than the reading pane is shrunk to fit it, not cut off', async () => {
+  const p = await fresh();
+  try {
+    // 1240 pixels: a laptop, or a large screen scaled up; the pane is narrower than the newsletter's 640.
+    await p.setViewportSize({ width: 1240, height: 900 });
+    await p.locator('.tabs [role="tab"]', { hasText: 'Newsletters' }).click();
+    await p.locator('.row', { hasText: 'This week in Rust' }).first().click();
+    const frame = p.locator('.reader iframe').first();
+    await frame.waitFor({ timeout: 5000 });
+    const layout = () =>
+      frame.evaluate((f) => {
+        const doc = f.contentDocument;
+        const body = doc.body.getBoundingClientRect();
+        return { room: f.clientWidth, right: Math.round(body.right), bottom: Math.round(body.bottom), frame: Math.round(f.getBoundingClientRect().height), shrunk: doc.body.style.transform };
+      });
+    await eventually(p, async () => {
+      const l = await layout();
+      return l.shrunk !== '' && l.right <= l.room + 1 && l.right > l.room * 0.9;
+    }, async () => `the newsletter is laid out as ${JSON.stringify(await layout())}`);
+    // The frame is as tall as the shrunk newsletter, without room left below it.
+    const shrunk = await layout();
+    if (Math.abs(shrunk.frame - shrunk.bottom) > 4) throw new Error(`the frame is ${shrunk.frame} px tall for a newsletter ${shrunk.bottom} px tall`);
+    // With room for it, it is drawn at its own size again.
+    await p.setViewportSize({ width: 1600, height: 900 });
+    await eventually(p, async () => (await layout()).shrunk === '', async () => `the newsletter stays shrunk in a wide window: ${JSON.stringify(await layout())}`);
+  } finally {
+    await p.close();
+  }
+});
+
+await step('Ctrl +, Ctrl − and Ctrl 0 zoom and say how far; Settings and the palette zoom too, and it is kept', async () => {
+  const p = await fresh();
+  try {
+    // The demo cannot zoom its page as the app's web view does: it keeps the level asked for.
+    const level = () => p.evaluate(() => document.documentElement.dataset.zoom);
+    const zoomed = (want, failure) => eventually(p, async () => (await level()) === want, async () => `${failure} (the level is ${await level()})`);
+    await zoomed('1', 'the window does not start at 100%');
+    await p.keyboard.press('Control+=');
+    await toast(p, 'Zoom 110%');
+    await zoomed('1.1', 'Ctrl + did not zoom in');
+    await p.keyboard.press('Control+=');
+    await toast(p, 'Zoom 125%');
+    await zoomed('1.25', 'a second Ctrl + did not zoom in further');
+    if ((await p.locator('.toast', { hasText: 'Zoom' }).count()) !== 1) throw new Error('each step showed a toast of its own');
+    await p.keyboard.press('Control+-');
+    await toast(p, 'Zoom 110%');
+    await zoomed('1.1', 'Ctrl − did not zoom out');
+    // The toast goes back to 100%.
+    await p.locator('.toast .action', { hasText: 'Reset' }).click();
+    await zoomed('1', 'Reset in the toast did not go back to 100%');
+    // Settings shows the level and sets it.
+    await p.keyboard.press('Control+-');
+    await zoomed('0.9', 'Ctrl − did not zoom out below 100%');
+    await p.keyboard.press('Control+,');
+    await p.locator('.window .tab', { hasText: 'Appearance' }).click();
+    const select = p.getByRole('combobox', { name: 'Zoom' });
+    const shown = await select.evaluate((s) => s.options[s.selectedIndex].text);
+    if (shown !== '90%') throw new Error(`Settings shows ${shown}, not 90%`);
+    await select.selectOption({ label: '150%' });
+    await zoomed('1.5', 'choosing 150% in Settings did not zoom');
+    await p.keyboard.press('Escape');
+    // The palette goes back to 100%, as Ctrl 0 does.
+    await p.keyboard.press('Control+k');
+    await p.keyboard.type('actual size');
+    await p.locator('.palette .row .label', { hasText: /^Actual size$/ }).click();
+    await zoomed('1', 'Actual size in the palette did not go back to 100%');
+    await p.keyboard.press('Control+-');
+    await p.keyboard.press('Control+0');
+    await zoomed('1', 'Ctrl 0 did not go back to 100%');
+    // The level is kept for the next start.
+    await p.keyboard.press('Control+=');
+    await zoomed('1.1', 'Ctrl + did not zoom in');
+    await p.reload();
+    await p.locator('.row').first().waitFor({ state: 'visible', timeout: 5000 });
+    await zoomed('1.1', 'the zoom was not kept');
+  } finally {
+    await p.close();
+  }
+});
+
+await step('a right-click gets the web view’s menu only in fields and on selected text; a link in a message has a menu of its own', async () => {
+  const p = await fresh();
+  try {
+    await p.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url });
+    /** Whether a right-click on the element would open the web view's menu (Back, Forward, Reload…). */
+    const native = (el) =>
+      el.evaluate((node) => {
+        const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+        node.dispatchEvent(e);
+        return !e.defaultPrevented;
+      });
+    if (await native(p.locator('.sidebar'))) throw new Error('the sidebar offers the web view’s menu, Reload and all');
+    if (await native(p.locator('body'))) throw new Error('the window offers the web view’s menu');
+    if (!(await native(p.locator('.search input')))) throw new Error('the search field lost its menu (paste, spelling)');
+    await p.locator('.search input').fill('Your trip to Berlin');
+    await p.locator('.row', { hasText: 'Your trip to Berlin' }).first().click();
+    const subject = p.locator('.reader .subject-block h2');
+    await subject.waitFor({ timeout: 5000 });
+    if (await native(subject)) throw new Error('a subject offers the web view’s menu with nothing selected');
+    await subject.evaluate((el) => getSelection()?.selectAllChildren(el));
+    if (!(await native(subject))) throw new Error('selected text lost the menu that copies it');
+    await subject.evaluate(() => getSelection()?.removeAllRanges());
+    // A link in the message: the app's menu, where it was clicked, which copies where it goes.
+    const link = p.frameLocator('.reader iframe').first().locator('a', { hasText: 'Manage booking' });
+    await link.waitFor({ timeout: 5000 });
+    await link.click({ button: 'right' });
+    const menu = p.locator('.popover', { has: p.locator('.menu-item', { hasText: 'Copy link address' }) });
+    await menu.locator('.menu-item', { hasText: 'Open link' }).waitFor({ timeout: 5000 });
+    const at = await link.boundingBox();
+    const box = await menu.boundingBox();
+    if (!at || !box || box.x < at.x || box.x > at.x + at.width || box.y < at.y || box.y > at.y + at.height + 4) {
+      throw new Error(`the link menu opened at ${JSON.stringify(box)}, the link is at ${JSON.stringify(at)}`);
+    }
+    await menu.locator('.menu-item', { hasText: 'Copy link address' }).click();
+    await p.locator('.toast', { hasText: 'Link copied' }).first().waitFor({ timeout: 5000 });
+    const copied = await p.evaluate(() => navigator.clipboard.readText());
+    if (copied !== 'https://skyway-air.test/manage/SKY7Q2') throw new Error(`copied “${copied}”`);
+  } finally {
+    await p.close();
+  }
+});
+
+await step('with one account, Inbox, Drafts and Sent at the top have their folders’ menus; the Inbox at the top takes conversations dropped on it', async () => {
+  // Personal (iCloud) alone, as most people have one account.
+  const p = await fresh({ 'envelope.demo.single': '2' });
+  try {
+    const top = (name) => p.locator('.sidebar nav .group').first().locator('.item', { hasText: name }).first();
+    const menu = p.locator('.popover');
+    await top('Inbox').click({ button: 'right' });
+    for (const item of ['Mark all as read', 'Import messages', 'Export messages', 'New subfolder']) {
+      await menu.locator('.menu-item', { hasText: item }).waitFor({ timeout: 5000 });
+    }
+    await p.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached', timeout: 5000 });
+    await top('Sent').focus();
+    await p.keyboard.press('Shift+F10');
+    await menu.locator('.menu-item', { hasText: 'Export messages' }).waitFor({ timeout: 5000 });
+    await p.keyboard.press('Escape');
+    // From Archive back to the Inbox, dragged.
+    await top('Archive').click();
+    const row = p.locator('.row').first();
+    await row.waitFor({ timeout: 5000 });
+    const subject = (await row.locator('.subject').first().innerText()).trim();
+    await row.dragTo(top('Inbox'));
+    await toast(p, 'Moved to Inbox');
+    await eventually(p, async () => !(await p.locator('.row', { hasText: subject }).count()), `“${subject}” stayed in Archive`);
+    await top('Inbox').click();
+    await p.locator('.row', { hasText: subject }).first().waitFor({ timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+  // With more, All Inboxes takes them too: each goes to its own account's inbox.
+  const q = await fresh();
+  try {
+    await personal(q).locator('.item', { hasText: 'Archive' }).click();
+    const row = q.locator('.row').first();
+    await row.waitFor({ timeout: 5000 });
+    const subject = (await row.locator('.subject').first().innerText()).trim();
+    await row.dragTo(q.locator('.sidebar nav .group').first().locator('.item', { hasText: 'All Inboxes' }));
+    await toast(q, 'Moved to Inbox');
+    await personal(q).locator('.item', { hasText: 'Inbox' }).click();
+    await q.locator('.row', { hasText: subject }).first().waitFor({ timeout: 5000 });
+  } finally {
+    await q.close();
   }
 });
 

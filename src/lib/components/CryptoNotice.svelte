@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { MessageView, OpenedMessage } from '../api';
-  import { pgp } from '../stores/pgp.svelte';
+  import { closedReason, lockedError, pgp } from '../stores/pgp.svelte';
   import { ui } from '../stores/ui.svelte';
   import { t } from '../i18n';
   import { KeyRound, Lock, ShieldAlert } from '../icons';
@@ -9,8 +9,13 @@
   let { message, opened }: { message: MessageView; opened: OpenedMessage | null } = $props();
 
   const failed = $derived(pgp.failed[message.id] ?? null);
-  /** S/MIME mail for a certificate whose private key is not here: it can be imported. */
-  const noCertificate = $derived(opened?.status === 'noKey' && opened.kind.startsWith('smime-'));
+  /** Mail for a key (or an S/MIME certificate) not here: it can be imported. */
+  const smime = $derived(!!opened?.kind.startsWith('smime-'));
+
+  function importKey() {
+    ui.encryptionPart = smime ? 'smime' : 'openpgp';
+    ui.open('settings', 'encryption');
+  }
 </script>
 
 <div class="notice" class:warn={!!failed || (!!opened && opened.status !== 'locked')}>
@@ -25,16 +30,16 @@
     <KeyRound size={16} />
     <span class="txt">
       {t('crypto.notice.lockedKey', { key: opened.lockedKey.userIds[0] ?? opened.lockedKey.fingerprint })}
-      {#if opened.error}<b>{opened.error}.</b>{/if}
+      {#if lockedError(opened)}<b>{lockedError(opened)}</b>{/if}
     </span>
-    <button class="btn sm primary" onclick={() => pgp.unlock(opened.lockedKey!, opened.error)}>{t('crypto.notice.unlock')}</button>
-  {:else if noCertificate}
+    <button class="btn sm primary" onclick={() => pgp.unlock(opened.lockedKey!, lockedError(opened))}>{t('crypto.notice.unlock')}</button>
+  {:else if opened.status === 'noKey'}
     <ShieldAlert size={16} />
-    <span class="txt">{t('crypto.notice.smimeNoKey')}</span>
-    <button class="btn sm" onclick={() => ui.open('settings', 'encryption')}>{t('crypto.notice.importCertificate')}</button>
+    <span class="txt">{closedReason(opened)}</span>
+    <button class="btn sm" onclick={importKey}>{smime ? t('crypto.notice.importCertificate') : t('crypto.notice.importKey')}</button>
   {:else}
     <ShieldAlert size={16} />
-    <span class="txt">{opened.error ?? t('crypto.messageNotDecrypted')}</span>
+    <span class="txt">{closedReason(opened)}</span>
     {#if opened.status === 'error'}<button class="btn sm" onclick={() => pgp.open(message.id, true)}>{t('crypto.notice.tryAgain')}</button>{/if}
   {/if}
 </div>

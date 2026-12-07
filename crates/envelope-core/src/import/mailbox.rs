@@ -27,7 +27,7 @@ pub struct MessagesImported {
 /// start at `From ` lines, at the top or after an empty line, and `>From `
 /// lines in them are unescaped) or a single saved message. Lines are bytes:
 /// old mail has 8-bit text in other character sets.
-struct Messages {
+pub(crate) struct Messages {
     reader: tokio::io::BufReader<tokio::fs::File>,
     mbox: bool,
     /// The first line of the next message, already read.
@@ -36,7 +36,7 @@ struct Messages {
 }
 
 impl Messages {
-    async fn open(path: &Path) -> Result<Messages> {
+    pub(crate) async fn open(path: &Path) -> Result<Messages> {
         let file = tokio::fs::File::open(path)
             .await
             .map_err(|_| Error::NotFound(format!("{} could not be opened.", path.display())))?;
@@ -67,7 +67,7 @@ impl Messages {
     }
 
     /// The next message, with CRLF line ends; `None` at the end of the file.
-    async fn next(&mut self) -> Result<Option<Vec<u8>>> {
+    pub(crate) async fn next(&mut self) -> Result<Option<Vec<u8>>> {
         loop {
             if self.done {
                 return Ok(None);

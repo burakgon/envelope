@@ -99,7 +99,7 @@ check('Gmail\'s wrapped introduction', attributionOnly(blockLines('On Mon, Oct 2
 
 // ----- attachment reminder --------------------------------------------------------------------
 
-const { mentionedAttachment, ownText, wordList, sendable, EMAIL } = await import(new URL('utils/compose.ts', src).href);
+const { mentionedAttachment, ownText, wordList, sendable, EMAIL, parseAddresses, parseMailto } = await import(new URL('utils/compose.ts', src).href);
 
 const catalogs = new Map();
 function words(lang) {
@@ -190,6 +190,63 @@ check('an address already typed is left alone', addressAtEnd('from:maya budget')
 check('nor is a word that only ends like one', addressAtEnd('photo:x'), null);
 check('completing an address', completeAddress('budget from:ma', 'maya@northwind.design'), 'budget from:maya@northwind.design ');
 check('completing keeps the key as typed', completeAddress('TO:s', 'sam@envelope.test'), 'TO:sam@envelope.test ');
+
+// ----- mailto: links ---------------------------------------------------------------------
+
+check('addresses with names, commas and semicolons', parseAddresses('Maya Chen <maya@northwind.design>, sam@envelope.test; "Priya" <priya@lumen.dev>'), [
+  { email: 'maya@northwind.design', name: 'Maya Chen' },
+  { email: 'sam@envelope.test', name: null },
+  { email: 'priya@lumen.dev', name: 'Priya' },
+]);
+check('a mailto: link', parseMailto('mailto:maya@northwind.design?subject=Lunch%20on%20Friday%3F&body=Shall%20we%3F%0D%0A%0D%0AAlex'), {
+  to: [{ email: 'maya@northwind.design', name: null }],
+  cc: [],
+  bcc: [],
+  subject: 'Lunch on Friday?',
+  body: 'Shall we?\n\nAlex',
+});
+// RFC 6068 §5: a + in a mailto: link is a plus, which addresses use for their tags.
+check('a + is not a space', parseMailto('mailto:alex+news@lumen.dev?cc=sam+lists@envelope.test&subject=1+1%3D2'), {
+  to: [{ email: 'alex+news@lumen.dev', name: null }],
+  cc: [{ email: 'sam+lists@envelope.test', name: null }],
+  bcc: [],
+  subject: '1+1=2',
+  body: '',
+});
+// Mailing list archives write the fields capitalized, with In-Reply-To (which is not kept).
+check('fields in any case, and several addresses', parseMailto('mailto:list@lists.test?In-Reply-To=%3C1%40x%3E&Cc=a%40x.test%2Cb%40y.test&CC=c@z.test&Subject=Re%3A%20%5BPATCH%5D%20fix'), {
+  to: [{ email: 'list@lists.test', name: null }],
+  cc: [
+    { email: 'a@x.test', name: null },
+    { email: 'b@y.test', name: null },
+    { email: 'c@z.test', name: null },
+  ],
+  bcc: [],
+  subject: 'Re: [PATCH] fix',
+  body: '',
+});
+check('to= in the query too, a name with the address, a ? in the text', parseMailto('mailto:?to=Maya%20Chen%20%3Cmaya@northwind.design%3E&bcc=me@lumen.dev&subject=Why?'), {
+  to: [{ email: 'maya@northwind.design', name: 'Maya Chen' }],
+  cc: [],
+  bcc: [{ email: 'me@lumen.dev', name: null }],
+  subject: 'Why?',
+  body: '',
+});
+check('an escape that is not UTF-8 is kept as written', parseMailto('mailto:x@y.test?subject=100%25%20sure%E2%82&body=caf%C3%A9').subject, '100% sure%E2%82');
+check('nothing asked for', parseMailto('mailto:'), { to: [], cc: [], bcc: [], subject: '', body: '' });
+
+// ----- files ---------------------------------------------------------------------------
+
+const { fileName, fileSize } = await import(new URL('utils/format.ts', src).href);
+
+check('a subject as a file name', fileName('Re: Q4 plan / draft?'), 'Re Q4 plan draft');
+check('no hidden files', fileName('.config notes'), 'config notes');
+check('nothing left of it', fileName('???'), '');
+check('a long subject is cut short', fileName('x'.repeat(120)).length, 80);
+check('bytes are written out', fileSize(672), '672 bytes');
+check('one byte', fileSize(1), '1 byte');
+check('kilobytes', fileSize(48 * 1024), '48 kB');
+check('megabytes', fileSize(1.5 * 1024 * 1024), '1.5 MB');
 
 if (failed) {
   console.log(`\n${failed} of ${checks} check(s) failed`);

@@ -23,7 +23,7 @@ export function createMockApi(): Api {
   const autoReplies = new Map<number, T.AutoReply>();
   let outboxSeq = 1;
   let sentSeq = 30_000;
-  const outbox = new Map<number, { item: T.OutboxItem; draftId: number | null; data: T.DraftInput; timer: number }>();
+  const outbox = new Map<number, { item: T.OutboxItem; draftId: number | null; data: T.DraftInput; attempts: number; timer: number }>();
   // The demo's VIP: Maya, whose mail has a mailbox of its own.
   const vips = new Map<string, T.Vip>([['maya@northwind.design', { email: 'maya@northwind.design', name: 'Maya Chen' }]]);
   const fromVip = (m: T.MessageView) => vips.has(m.from?.email.toLowerCase() ?? '');
@@ -35,6 +35,8 @@ export function createMockApi(): Api {
   let aiSettings: T.AiSettings = { enabled: true, provider: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openrouter/auto', customInstructions: '', language: null };
 
   const delay = <V>(v: V, ms = 0): Promise<V> => new Promise((r) => setTimeout(() => r(structuredClone(v)), ms));
+  /** Folders whose export was cancelled (it stops at its next step). */
+  const exportsCancelled = new Set<number>();
 
   // Sync trouble to show (screenshots, tests): `sessionStorage['envelope.demo.sync']` maps account ids to states.
   try {
@@ -313,6 +315,44 @@ export function createMockApi(): Api {
     return { thread: t, messages: messages.filter((m) => m.threadId === id).sort((a, b) => a.date - b.date) };
   }
 
+  /**
+   * Sends what is due in the outbox. An account out of reach (see `envelope.demo.sync`) keeps it
+   * waiting for another try with the reason, as the engine does, and says so the first time.
+   */
+  function deliver(id: number) {
+    const o = outbox.get(id);
+    if (!o) return;
+    const { item, draftId, data: d } = o;
+    if (data.accounts.find((a) => a.id === d.accountId)?.sync.state === 'offline') {
+      item.error = 'network error: Connection refused';
+      item.sendAt = Date.now() + 30_000 * 2 ** Math.min(o.attempts, 5);
+      if (o.attempts++ === 0) emit({ type: 'sendFailed', outboxId: id, error: item.error, retrying: true });
+      emit({ type: 'outboxChanged' });
+      return;
+    }
+    outbox.delete(id);
+    if (draftId != null) drafts.remove(draftId);
+    const sent = role(d.accountId, 'sent');
+    const ident = identities.find((i) => i.accountId === d.accountId)!;
+    const existing = d.replyToMessageId ? messages.find((m) => m.id === d.replyToMessageId) : null;
+    const threadId = existing && d.mode !== 'forward' ? existing.threadId : threads.length + 1000;
+    if (!threads.some((t) => t.id === threadId)) {
+      threads.push({ id: threadId, accountId: d.accountId, subject: d.subject, snippet: '', lastDate: Date.now(), messageCount: 0, unreadCount: 0, flagged: false, hasAttachments: false, draftCount: 0, participants: [{ name: ident.name, email: ident.email }], lastSender: { name: ident.name, email: ident.email }, folderIds: sent ? [sent.id] : [], category: 'people', isInvite: false, muted: false, snoozedUntil: null });
+    } else if (sent) {
+      const t = threads.find((x) => x.id === threadId)!;
+      if (!t.folderIds.includes(sent.id)) t.folderIds.push(sent.id);
+    }
+    const text = d.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    messages.push({
+      id: sentSeq++, threadId, accountId: d.accountId, folderIds: sent ? [sent.id] : [], messageId: null, inReplyTo: null, references: [],
+      subject: d.subject, from: { name: ident.name, email: ident.email }, to: d.to, cc: d.cc, bcc: d.bcc, replyTo: [], date: Date.now(),
+      flags: { seen: true, flagged: false, answered: false, draft: false, forwarded: false }, snippet: text.slice(0, 160), size: d.html.length,
+      hasAttachments: d.attachments.length > 0, attachments: [], body: { html: d.html, text: null }, unsubscribe: null, calendarMethod: null, isAuto: false,
+    });
+    changed([threadId]);
+    emit({ type: 'outboxChanged' });
+  }
+
   function role(accountId: number, r: T.FolderRole) {
     return data.folders.find((f) => f.accountId === accountId && f.role === r);
   }
@@ -572,6 +612,23 @@ export function createMockApi(): Api {
         }
         return delay({ added: 62, skipped: 3, refused: 0 }, 250);
       },
+      // The demo writes no file: it counts the folder's messages out, slowly enough to be seen (and cancelled).
+      export: async (id) => {
+        const total = messages.filter((m) => m.folderIds.includes(id)).length;
+        exportsCancelled.delete(id);
+        let done = 0;
+        emit({ type: 'exportProgress', folderId: id, done, total });
+        while (done < total) {
+          await delay(null, 400);
+          if (exportsCancelled.delete(id)) return { written: done, skipped: 0, cancelled: true };
+          done = Math.min(total, done + Math.ceil(total / 4));
+          emit({ type: 'exportProgress', folderId: id, done, total });
+        }
+        return delay({ written: total, skipped: 0, cancelled: false }, 150);
+      },
+      cancelExport: async (id) => {
+        exportsCancelled.add(id);
+      },
       create: async (accountId, parentId, name, label, color) => {
         const account = data.accounts.find((a) => a.id === accountId);
         if (!account) throw invalid('No such account');
@@ -717,6 +774,7 @@ export function createMockApi(): Api {
       const m = messages.find((x) => x.id === id)!;
       return `From: ${m.from?.name} <${m.from?.email}>\nTo: ${m.to.map((a) => a.email).join(', ')}\nSubject: ${m.subject}\nDate: ${new Date(m.date).toUTCString()}\nMessage-ID: <${m.messageId}>\nMIME-Version: 1.0\nContent-Type: text/plain; charset=utf-8\n\n${m.body?.text ?? m.snippet}`;
     },
+    messageSave: async () => delay(undefined, 200),
     unsubscribe: async () => true,
     subscriptions: async () => {
       const mine = new Set(identities.map((i) => i.email.toLowerCase()));
@@ -780,30 +838,7 @@ export function createMockApi(): Api {
     send: async (draftId, d, delayMs, sendAt) => {
       const id = outboxSeq++;
       const item: T.OutboxItem = { id, accountId: d.accountId, subject: d.subject, to: d.to, sendAt: sendAt ?? Date.now() + delayMs, state: 'queued', error: null };
-      const timer = window.setTimeout(() => {
-        outbox.delete(id);
-        if (draftId != null) drafts.remove(draftId);
-        const sent = role(d.accountId, 'sent');
-        const ident = identities.find((i) => i.accountId === d.accountId)!;
-        const existing = d.replyToMessageId ? messages.find((m) => m.id === d.replyToMessageId) : null;
-        const threadId = existing && d.mode !== 'forward' ? existing.threadId : threads.length + 1000;
-        if (!threads.some((t) => t.id === threadId)) {
-          threads.push({ id: threadId, accountId: d.accountId, subject: d.subject, snippet: '', lastDate: Date.now(), messageCount: 0, unreadCount: 0, flagged: false, hasAttachments: false, draftCount: 0, participants: [{ name: ident.name, email: ident.email }], lastSender: { name: ident.name, email: ident.email }, folderIds: sent ? [sent.id] : [], category: 'people', isInvite: false, muted: false, snoozedUntil: null });
-        } else if (sent) {
-          const t = threads.find((x) => x.id === threadId)!;
-          if (!t.folderIds.includes(sent.id)) t.folderIds.push(sent.id);
-        }
-        const text = d.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-        messages.push({
-          id: sentSeq++, threadId, accountId: d.accountId, folderIds: sent ? [sent.id] : [], messageId: null, inReplyTo: null, references: [],
-          subject: d.subject, from: { name: ident.name, email: ident.email }, to: d.to, cc: d.cc, bcc: d.bcc, replyTo: [], date: Date.now(),
-          flags: { seen: true, flagged: false, answered: false, draft: false, forwarded: false }, snippet: text.slice(0, 160), size: d.html.length,
-          hasAttachments: d.attachments.length > 0, attachments: [], body: { html: d.html, text: null }, unsubscribe: null, calendarMethod: null, isAuto: false,
-        });
-        changed([threadId]);
-        emit({ type: 'outboxChanged' });
-      }, Math.max(0, item.sendAt - Date.now()));
-      outbox.set(id, { item, draftId, data: d, timer });
+      outbox.set(id, { item, draftId, data: d, attempts: 0, timer: window.setTimeout(() => deliver(id), Math.max(0, item.sendAt - Date.now())) });
       emit({ type: 'outboxChanged' });
       return id;
     },
@@ -816,7 +851,15 @@ export function createMockApi(): Api {
       emit({ type: 'outboxChanged' });
       return nid;
     },
-    retrySend: async () => {},
+    retrySend: async (outboxId) => {
+      const o = outbox.get(outboxId);
+      if (!o) return;
+      clearTimeout(o.timer);
+      o.item.sendAt = Date.now();
+      o.item.error = null;
+      o.timer = window.setTimeout(() => deliver(outboxId), 0);
+      emit({ type: 'outboxChanged' });
+    },
     outbox: async () => [...outbox.values()].map((o) => o.item),
     suggestContacts: async (q) => {
       const s = q.toLowerCase();
@@ -846,7 +889,8 @@ export function createMockApi(): Api {
     stashFile: async (filename, bytes) => ({ path: `/tmp/${filename}`, filename, mimeType: 'image/png', size: bytes.length }),
     // Asked for anything but attachments: the demo's Downloads hold an archive to import.
     pickFiles: async (title) => (title ? delay(['/home/alex/Downloads/Archive.mbox'], 150) : []),
-    pickSavePath: async () => null,
+    // The demo has no file system: a place is "picked" in Downloads, and nothing is written there.
+    pickSavePath: async (filename) => delay(`/home/alex/Downloads/${filename}`, 150),
     // The demo has no file system: a folder is "picked" and the files "saved" there.
     pickFolder: async () => delay('/home/alex/Downloads', 150),
     // The demo's Downloads hold an address book exported from Gmail.
@@ -878,7 +922,12 @@ export function createMockApi(): Api {
       listeners.add(cb);
       return () => listeners.delete(cb);
     },
-    onMailto: () => () => {},
+    // Tests: a link from another app is an `envelope:mailto` event on the window, the link its detail.
+    onMailto: (cb) => {
+      const heard = (e: Event) => cb((e as CustomEvent<string>).detail);
+      window.addEventListener('envelope:mailto', heard);
+      return () => window.removeEventListener('envelope:mailto', heard);
+    },
     onWebcal: () => () => {},
     onOpenFile: () => () => {},
     onOpenThread: () => () => {},
@@ -1137,6 +1186,11 @@ export function createMockApi(): Api {
       onResized: () => () => {},
       setTitle: async (title) => {
         document.title = title;
+      },
+      // A page cannot zoom itself the way the app's web view does (the browser's own zoom does);
+      // the level asked for is kept on the page for the walkthrough to read.
+      setZoom: async (level) => {
+        document.documentElement.dataset.zoom = String(level);
       },
       onCloseRequested: (cb) => {
         const run = () => void cb();

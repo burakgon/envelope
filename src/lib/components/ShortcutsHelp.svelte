@@ -19,6 +19,7 @@
         ['Esc', t('shortcuts.closeClearSelection')],
         ['/', t('common.search')],
         ['Ctrl K', t('shortcuts.commandPalette')],
+        ['Ctrl + / − / 0', t('shortcuts.zoom')],
         ['G then I', t('shortcuts.goToInbox')],
         ['G then S', t('shortcuts.goToStarred')],
         ['G then D', t('shortcuts.goToDrafts')],

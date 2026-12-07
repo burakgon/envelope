@@ -32,6 +32,7 @@ impl From<envelope_core::Error> for CmdError {
             E::Invalid(_) => "invalid",
             E::Locked(_) => "locked",
             E::BadPassword => "badPassword",
+            E::BadPassphrase => "badPassphrase",
             E::Network(_) => "network",
             E::Imap(i) if i.is_auth() => "auth",
             E::Imap(i) if i.is_transient() => "network",
@@ -149,6 +150,32 @@ pub async fn folder_import(
 ) -> R<envelope_core::import::mailbox::MessagesImported> {
     let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
     Ok(state.engine.import_messages(id, &paths).await?)
+}
+
+#[tauri::command]
+pub async fn folder_export(
+    state: State<'_, AppState>,
+    id: i64,
+    path: String,
+) -> R<envelope_core::export::MessagesExported> {
+    Ok(state
+        .engine
+        .export_messages(id, std::path::Path::new(&path))
+        .await?)
+}
+
+#[tauri::command]
+pub async fn folder_export_cancel(state: State<'_, AppState>, id: i64) -> R<()> {
+    state.engine.cancel_export(id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn message_save(state: State<'_, AppState>, id: i64, path: String) -> R<()> {
+    Ok(state
+        .engine
+        .save_message(id, std::path::Path::new(&path))
+        .await?)
 }
 
 #[tauri::command]
