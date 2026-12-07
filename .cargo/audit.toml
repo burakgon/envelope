@@ -1,12 +1,13 @@
 # `cargo audit` settings (https://github.com/rustsec/rustsec).
 [advisories]
-# Both arrive with rPGP (pgp 0.21, its latest release) and with envelope-smime,
-# which uses the same RustCrypto releases (rsa 0.9, the 0.13 curves), and
-# have no fixed release to move to yet: RSA decryption timing (Marvin) and
-# timing variability in crypto-bigint 0.5. Exploiting them takes precise
-# timing of many decryptions on the user's machine; Envelope decrypts mail
-# locally and never offers decryption as a service. Revisit when rPGP and
-# the next RustCrypto releases (rsa 0.10, the 0.14 curves) move on.
+# Both arrive with rPGP (pgp 0.22, its latest release, which still builds on
+# rsa 0.9 and the 0.13 curves) and with envelope-smime, which stays on the
+# same RustCrypto releases because the newest cms (0.2.3; 0.3 is a release
+# candidate) is built on them, rather than carry two generations of them:
+# RSA decryption timing (Marvin) and timing variability in crypto-bigint 0.5.
+# Exploiting them takes precise timing of many decryptions on the user's
+# machine; Envelope decrypts mail locally and never offers decryption as a
+# service. Revisit when rPGP and cms move to rsa 0.10 and the 0.14 curves.
 #
 # RUSTSEC-2026-0620 also arrives with rPGP (curve25519-dalek 4.1, through
 # ed25519-dalek and x25519-dalek): only the AVX-512 backend miscomputes, and
