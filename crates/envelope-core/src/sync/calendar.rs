@@ -1367,8 +1367,7 @@ pub(crate) async fn write_respond(
     Ok(())
 }
 
-// Invitations and updates are both REQUESTs, but only new invitations
-// use the organizer's language for the subject.
+// Invitations and updates are both REQUESTs and use the organizer's language.
 enum ItipMail {
     Invitation,
     Update,
@@ -1400,11 +1399,10 @@ async fn send_itip(
         return Ok(());
     }
     let (subject_prefix, locale) = match mail {
-        ItipMail::Invitation => {
+        ItipMail::Invitation | ItipMail::Update => {
             let (prefix, locale) = invitation_locale::invitation_text(engine);
             (prefix, Some(locale))
         }
-        ItipMail::Update => (invitation_locale::ENGLISH, None),
         ItipMail::Cancellation => ("Cancelled", None),
     };
     let when = chrono::DateTime::from_timestamp_millis(to_ms(&event.start))

@@ -9,7 +9,7 @@ use chrono_tz::Tz;
 
 use crate::engine::Engine;
 
-pub(super) const ENGLISH: &str = "Invitation";
+const ENGLISH: &str = "Invitation";
 
 #[derive(serde::Deserialize)]
 struct InvitationText {
