@@ -1,6 +1,8 @@
 //! Calendar synchronization and writes for CalDAV, Google Calendar,
 //! Microsoft Graph and local calendars.
 
+mod invitation_locale;
+
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -631,7 +633,7 @@ pub(crate) async fn write_create(
                 .as_ref()
                 .is_none_or(|o| o.email.eq_ignore_ascii_case(&account.email));
             if !event.attendees.is_empty() && organizes {
-                send_itip(engine, &account, event, "REQUEST").await?;
+                send_itip(engine, &account, event, ItipMail::Invitation).await?;
             }
             engine.store_event(
                 cal.id,
@@ -960,7 +962,7 @@ async fn replace_master(
                     .as_ref()
                     .is_some_and(|o| o.email.eq_ignore_ascii_case(&account.email))
             {
-                send_itip(engine, &account, event, "REQUEST").await?;
+                send_itip(engine, &account, event, ItipMail::Update).await?;
             }
             store_ics(engine, cal.id, &href, etag.as_deref(), &ics)?;
         }
@@ -1185,7 +1187,7 @@ pub(crate) async fn write_delete(
                 .await
                 .map_err(dav_err)?;
             if organizer_is_me && !row.event.attendees.is_empty() {
-                send_itip(engine, &account, &row.event, "CANCEL").await?;
+                send_itip(engine, &account, &row.event, ItipMail::Cancellation).await?;
             }
             engine
                 .db
@@ -1365,18 +1367,28 @@ pub(crate) async fn write_respond(
     Ok(())
 }
 
-/// E-mails an iTIP message (invitation / cancellation) to the attendees.
+// Invitations and updates are both REQUESTs; cancellations are CANCELs.
+enum ItipMail {
+    Invitation,
+    Update,
+    Cancellation,
+}
+
+/// E-mails an iTIP invitation, update, or cancellation to the attendees.
 async fn send_itip(
     engine: &Engine,
     account: &AccountRow,
     event: &envelope_ical::Event,
-    method: &str,
+    mail: ItipMail,
 ) -> Result<()> {
-    let ics = match method {
-        "CANCEL" => envelope_ical::build_cancel(event, None),
-        _ => envelope_ical::build_request(std::slice::from_ref(event)),
-    }
-    .map_err(|e| Error::Other(e.to_string()))?;
+    let (method, ics) = match mail {
+        ItipMail::Cancellation => ("CANCEL", envelope_ical::build_cancel(event, None)),
+        ItipMail::Invitation | ItipMail::Update => (
+            "REQUEST",
+            envelope_ical::build_request(std::slice::from_ref(event)),
+        ),
+    };
+    let ics = ics.map_err(|e| Error::Other(e.to_string()))?;
     let recipients: Vec<crate::model::Address> = event
         .attendees
         .iter()
@@ -1386,22 +1398,14 @@ async fn send_itip(
     if recipients.is_empty() {
         return Ok(());
     }
+    let (subject_prefix, locale) = invitation_locale::subject_text(engine, mail);
     let when = chrono::DateTime::from_timestamp_millis(to_ms(&event.start))
-        .map(|d| {
-            d.with_timezone(&local_tz())
-                .format("%A, %B %-d, %Y %H:%M")
-                .to_string()
-        })
+        .map(|d| invitation_locale::format_date(&d.with_timezone(&local_tz()), locale))
         .unwrap_or_default();
-    let verb = if method == "CANCEL" {
-        "Cancelled"
-    } else {
-        "Invitation"
-    };
     let out = crate::compose::Outgoing {
         from: crate::model::Address::new(Some(account.name.clone()), account.email.clone()),
         to: recipients,
-        subject: format!("{verb}: {} @ {when}", event.summary),
+        subject: format!("{subject_prefix}: {} @ {when}", event.summary),
         html: format!(
             "<p><b>{}</b></p><p>{when}{}</p><p>{}</p>",
             html_escape::encode_text(&event.summary),

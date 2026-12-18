@@ -580,6 +580,9 @@ async fn a_proposal_files_the_invitation_on_caldav_without_inviting_anyone() {
 async fn accepting_a_proposal_moves_the_event_and_updates_every_attendee() {
     let server = caldav_server().await;
     let f = Fixture::new(Some(&server.uri()));
+    f.engine
+        .set_setting("language", &serde_json::json!("de"))
+        .unwrap();
     let collection = format!("{}/alex/work/", server.uri());
     let calendar = f.caldav_calendar(&collection);
     let href = format!("{collection}design.ics");
@@ -629,6 +632,14 @@ async fn accepting_a_proposal_moves_the_event_and_updates_every_attendee() {
     let sent = f.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].method, "REQUEST");
+    let when = chrono::DateTime::from_timestamp_millis(ms(4, 13, 0))
+        .unwrap()
+        .with_timezone(&crate::calendar::local_tz())
+        .format_localized("%A, %-d. %B %Y %H:%M", chrono::Locale::de_DE);
+    assert_eq!(
+        sent[0].subject,
+        format!("Einladung: Design review @ {when}")
+    );
     let mut to = sent[0].to.clone();
     to.sort();
     assert_eq!(to, [MAYA, "sofia@example.com"]);
