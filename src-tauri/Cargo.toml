@@ -13,7 +13,7 @@ name = "envelope_app"
 crate-type = ["rlib"]
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 envelope-core = { path = "../crates/envelope-core" }

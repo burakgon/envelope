@@ -218,6 +218,8 @@ async fn scenario(sam: &Engine, alex: &Engine, dav: &DavClient, calendar_href: &
             .find(|c| c.name == calendar_name)
     })
     .await;
+    sam.set_setting("language", &serde_json::json!("de"))
+        .unwrap();
     sam.create_event(EventInput {
         calendar_id: calendar.id,
         summary: summary.clone(),
@@ -244,6 +246,11 @@ async fn scenario(sam: &Engine, alex: &Engine, dav: &DavClient, calendar_href: &
         calendar_mail(alex, run, "REQUEST").into_iter().next()
     })
     .await;
+    assert!(
+        invitation
+            .subject
+            .starts_with(&format!("Einladung: {summary} @ "))
+    );
     let info = alex.invite_info(invitation.id).await.unwrap();
     assert!(info.can_propose);
     assert_eq!(info.organizer.map(|o| o.email), Some(SAM.to_string()));
