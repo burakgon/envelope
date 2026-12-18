@@ -1367,7 +1367,7 @@ pub(crate) async fn write_respond(
     Ok(())
 }
 
-// Invitations and updates are both REQUESTs and use the organizer's language.
+// Invitations and updates are both REQUESTs; cancellations are CANCELs.
 enum ItipMail {
     Invitation,
     Update,
@@ -1398,21 +1398,9 @@ async fn send_itip(
     if recipients.is_empty() {
         return Ok(());
     }
-    let (subject_prefix, locale) = match mail {
-        ItipMail::Invitation | ItipMail::Update => {
-            let (prefix, locale) = invitation_locale::invitation_text(engine);
-            (prefix, Some(locale))
-        }
-        ItipMail::Cancellation => ("Cancelled", None),
-    };
+    let (subject_prefix, locale) = invitation_locale::subject_text(engine, mail);
     let when = chrono::DateTime::from_timestamp_millis(to_ms(&event.start))
-        .map(|d| {
-            let date = d.with_timezone(&local_tz());
-            match locale {
-                Some(locale) => invitation_locale::format_date(&date, locale),
-                None => date.format("%A, %B %-d, %Y %H:%M").to_string(),
-            }
-        })
+        .map(|d| invitation_locale::format_date(&d.with_timezone(&local_tz()), locale))
         .unwrap_or_default();
     let out = crate::compose::Outgoing {
         from: crate::model::Address::new(Some(account.name.clone()), account.email.clone()),

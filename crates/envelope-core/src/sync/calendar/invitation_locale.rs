@@ -7,17 +7,18 @@ use chrono::format::{Fixed, Item, StrftimeItems};
 use chrono::{DateTime, Locale};
 use chrono_tz::Tz;
 
+use super::ItipMail;
 use crate::engine::Engine;
 
-const ENGLISH: &str = "Invitation";
-
 #[derive(serde::Deserialize)]
-struct InvitationText {
+struct CalendarMailText {
     #[serde(rename = "invite.invitation")]
-    label: String,
+    invitation: Option<String>,
+    #[serde(rename = "invite.cancelled")]
+    cancelled: Option<String>,
 }
 
-static LABELS: LazyLock<HashMap<&str, (String, Locale)>> = LazyLock::new(|| {
+static LABELS: LazyLock<HashMap<&str, (CalendarMailText, Locale)>> = LazyLock::new(|| {
     macro_rules! catalogs {
         ($($tag:literal => $locale:ident),+ $(,)?) => {
             [$(
@@ -42,21 +43,36 @@ static LABELS: LazyLock<HashMap<&str, (String, Locale)>> = LazyLock::new(|| {
     )
     .into_iter()
     .filter_map(|(tag, locale, json)| {
-        let text = serde_json::from_str::<InvitationText>(json).ok()?;
-        (!text.label.trim().is_empty()).then_some((tag, (text.label, locale)))
+        let text = serde_json::from_str::<CalendarMailText>(json).ok()?;
+        Some((tag, (text, locale)))
     })
     .collect()
 });
 
-pub(super) fn invitation_text(engine: &Engine) -> (&'static str, Locale) {
+pub(super) fn subject_text(engine: &Engine, mail: ItipMail) -> (&'static str, Locale) {
     let setting = engine.get_setting("language").ok().flatten();
     match setting.as_ref().and_then(serde_json::Value::as_str) {
-        None | Some("system") => text_for_locales(sys_locale::get_locales()),
-        Some(locale) => text_for_locales([locale]),
+        None | Some("system") => text_for_locales(sys_locale::get_locales(), mail),
+        Some(locale) => text_for_locales([locale], mail),
     }
 }
 
-fn text_for_locales(locales: impl IntoIterator<Item = impl AsRef<str>>) -> (&'static str, Locale) {
+fn text_for_locales(
+    locales: impl IntoIterator<Item = impl AsRef<str>>,
+    mail: ItipMail,
+) -> (&'static str, Locale) {
+    let label = |(text, locale): &'static (CalendarMailText, Locale)| {
+        match mail {
+            ItipMail::Invitation | ItipMail::Update => text.invitation.as_deref(),
+            ItipMail::Cancellation => text.cancelled.as_deref(),
+        }
+        .filter(|label| !label.trim().is_empty())
+        .map(|label| (label, *locale))
+    };
+    let english = match mail {
+        ItipMail::Invitation | ItipMail::Update => "Invitation",
+        ItipMail::Cancellation => "Event cancelled",
+    };
     locales
         .into_iter()
         .find_map(|locale| {
@@ -71,10 +87,10 @@ fn text_for_locales(locales: impl IntoIterator<Item = impl AsRef<str>>) -> (&'st
                 },
                 language => language,
             };
-            LABELS.get(catalog)
+            LABELS.get(catalog).and_then(label)
         })
-        .or_else(|| LABELS.get("en"))
-        .map_or((ENGLISH, Locale::en_US), |(label, locale)| (label, *locale))
+        .or_else(|| LABELS.get("en").and_then(label))
+        .unwrap_or((english, Locale::en_US))
 }
 
 fn capitalize_initial(text: &str) -> String {
@@ -116,29 +132,44 @@ mod tests {
     #[test]
     fn invitation_label_uses_the_first_supported_locale() {
         assert_eq!(
-            text_for_locales(["de-AT", "en"]),
+            text_for_locales(["de-AT", "en"], ItipMail::Invitation),
             ("Einladung", Locale::de_DE)
         );
         assert_eq!(
-            text_for_locales(["nl-NL", "pt-PT"]),
+            text_for_locales(["nl-NL", "pt-PT"], ItipMail::Invitation),
             ("Convite", Locale::pt_BR)
         );
         assert_eq!(
-            text_for_locales(["zh-Hant", "it"]),
+            text_for_locales(["zh-Hant", "it"], ItipMail::Invitation),
             ("Invito", Locale::it_IT)
         );
         assert_eq!(
-            text_for_locales(["zh-Hans-TW", "en"]),
+            text_for_locales(["zh-Hans-TW", "en"], ItipMail::Invitation),
             ("日程邀请", Locale::zh_CN)
         );
     }
 
     #[test]
     fn invitation_label_falls_back_to_english() {
-        assert_eq!(text_for_locales(["nl-NL"]), ("Invitation", Locale::en_US));
         assert_eq!(
-            text_for_locales(std::iter::empty::<&str>()),
+            text_for_locales(["nl-NL"], ItipMail::Invitation),
             ("Invitation", Locale::en_US)
+        );
+        assert_eq!(
+            text_for_locales(std::iter::empty::<&str>(), ItipMail::Invitation),
+            ("Invitation", Locale::en_US)
+        );
+    }
+
+    #[test]
+    fn cancellation_uses_the_existing_label_and_locale() {
+        assert_eq!(
+            text_for_locales(["de-AT"], ItipMail::Cancellation),
+            ("Termin abgesagt", Locale::de_DE)
+        );
+        assert_eq!(
+            text_for_locales(["nl-NL"], ItipMail::Cancellation),
+            ("Event cancelled", Locale::en_US)
         );
     }
 
