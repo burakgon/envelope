@@ -11,7 +11,7 @@ authors.workspace = true
 async-trait = "0.1.92"
 base64 = "0.23.1"
 bytes = "1.12.1"
-chrono = { version = "0.4.45", features = ["serde"] }
+chrono = { version = "0.4.45", features = ["serde", "unstable-locales"] }
 chrono-tz = "0.10.4"
 dirs = "7.0.0"
 envelope-ai = { path = "../envelope-ai" }

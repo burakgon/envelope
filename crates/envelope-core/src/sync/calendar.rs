@@ -1399,18 +1399,23 @@ async fn send_itip(
     if recipients.is_empty() {
         return Ok(());
     }
+    let (subject_prefix, locale) = match mail {
+        ItipMail::Invitation => {
+            let (prefix, locale) = invitation_locale::invitation_text(engine);
+            (prefix, Some(locale))
+        }
+        ItipMail::Update => (invitation_locale::ENGLISH, None),
+        ItipMail::Cancellation => ("Cancelled", None),
+    };
     let when = chrono::DateTime::from_timestamp_millis(to_ms(&event.start))
         .map(|d| {
-            d.with_timezone(&local_tz())
-                .format("%A, %B %-d, %Y %H:%M")
-                .to_string()
+            let date = d.with_timezone(&local_tz());
+            match locale {
+                Some(locale) => invitation_locale::format_date(&date, locale),
+                None => date.format("%A, %B %-d, %Y %H:%M").to_string(),
+            }
         })
         .unwrap_or_default();
-    let subject_prefix = match mail {
-        ItipMail::Invitation => invitation_locale::subject_prefix(engine),
-        ItipMail::Update => invitation_locale::ENGLISH,
-        ItipMail::Cancellation => "Cancelled",
-    };
     let out = crate::compose::Outgoing {
         from: crate::model::Address::new(Some(account.name.clone()), account.email.clone()),
         to: recipients,

@@ -246,10 +246,9 @@ async fn scenario(sam: &Engine, alex: &Engine, dav: &DavClient, calendar_href: &
         calendar_mail(alex, run, "REQUEST").into_iter().next()
     })
     .await;
-    assert!(
-        invitation
-            .subject
-            .starts_with(&format!("Einladung: {summary} @ "))
+    assert_eq!(
+        invitation.subject,
+        format!("Einladung: {summary} @ Montag, 4. März 2030 10:00")
     );
     let info = alex.invite_info(invitation.id).await.unwrap();
     assert!(info.can_propose);
