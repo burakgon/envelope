@@ -16,7 +16,7 @@
     "i18n:check": "bun scripts/i18n-check.mjs",
     "tauri": "tauri",
     "screenshots": "bun scripts/screenshots.mjs",
-    "e2e": "bun scripts/e2e.mjs",
+    "e2e": "LANG=en_US.UTF-8 LANGUAGE=en_US:en bun scripts/e2e.mjs",
     "test:quickadd": "bun scripts/quickadd-test.mjs",
     "test:mail": "bun scripts/mail-test.mjs",
     "test:rrule": "bun scripts/rrule-test.mjs"
