@@ -10,19 +10,28 @@ repository = "https://github.com/burakgon/envelope"
 authors = ["Envelope contributors"]
 
 [profile.release]
-# Each crate optimized as one unit, then across crates by thin LTO. Fat LTO
-# would be a little smaller, but with it LLVM (Rust 1.100) fails to build for
-# some newer processors, as with -C target-cpu=native on Arrow Lake.
+# Everything is optimized across crates at the end, by thin LTO. Fat LTO would be
+# a little smaller, but with it LLVM (Rust 1.100) fails to build for some newer
+# processors, as with -C target-cpu=native on Arrow Lake.
 lto = "thin"
-codegen-units = 1
+# Our own crates are built in parts, for that brings them together again: the
+# server needs as much processor time for the same work as with one part, and is
+# built in 55 seconds instead of 130. What others wrote is built once and kept.
+codegen-units = 16
 opt-level = 3
 strip = "debuginfo"
+
+[profile.release.package."*"]
+codegen-units = 1
 
 [profile.dev]
 debug = "line-tables-only"
 
+# Without debug information of theirs there is a fifth less to wait for after a
+# change: every test's program is linked with all of it.
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
 
 [workspace.dependencies]
 tokio = { version = "1.54", features = ["full"] }
