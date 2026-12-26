@@ -8,6 +8,14 @@ use crate::error::AiError;
 /// pathological inputs).
 const MAX_CANDIDATES: usize = 64;
 
+/// How many bytes are looked through in search of spans: a text full of
+/// opening brackets is read from each of them to its end. Answers have some
+/// ten thousand.
+const MAX_LOOKED_AT: usize = 8 << 20;
+
+/// How long the word after an opening code fence can be, in bytes.
+const MAX_INFO: usize = 64;
+
 /// Extracts and deserializes the JSON value a model was asked to produce.
 ///
 /// Models often wrap JSON in Markdown code fences, add a sentence before or
@@ -66,8 +74,14 @@ fn fenced_blocks(text: &str) -> Vec<&str> {
     let mut rest = text;
     while let Some(open) = rest.find("```") {
         let after_ticks = &rest[open + 3..];
-        // Skip the info string ("json", "JSON5", …) up to the end of the line.
-        let body_start = after_ticks.find('\n').map_or(0, |nl| nl + 1);
+        // Skip the info string ("json", "JSON5", …) up to the end of the line,
+        // which is looked for only as far as such a string goes: in a text of
+        // nothing but fences, each would be read to the end.
+        let body_start = after_ticks
+            .bytes()
+            .take(MAX_INFO)
+            .position(|b| b == b'\n')
+            .map_or(0, |nl| nl + 1);
         let info = &after_ticks[..body_start];
         let body_start = if info.trim().chars().all(|c| c.is_ascii_alphanumeric()) {
             body_start
@@ -97,23 +111,30 @@ fn fenced_blocks(text: &str) -> Vec<&str> {
 fn balanced_spans(text: &str) -> Vec<(usize, usize)> {
     let bytes = text.as_bytes();
     let mut spans = Vec::new();
+    let mut looked_at = 0;
     for (open, _) in bytes
         .iter()
         .enumerate()
         .filter(|(_, b)| **b == b'{' || **b == b'[')
     {
-        if let Some(close) = matching_close(bytes, open) {
-            spans.push((open, close + 1));
-            if spans.len() >= MAX_CANDIDATES {
-                break;
+        let end = match matching_close(bytes, open) {
+            Ok(close) => {
+                spans.push((open, close + 1));
+                close
             }
+            Err(end) => end,
+        };
+        looked_at += end - open;
+        if spans.len() >= MAX_CANDIDATES || looked_at > MAX_LOOKED_AT {
+            break;
         }
     }
     spans
 }
 
-/// Index of the bracket closing the one at `open`, if the span is balanced.
-fn matching_close(bytes: &[u8], open: usize) -> Option<usize> {
+/// Index of the bracket closing the one at `open`, or how far it was looked
+/// for when the span is not balanced.
+fn matching_close(bytes: &[u8], open: usize) -> Result<usize, usize> {
     let mut stack: Vec<u8> = Vec::new();
     let mut in_string = false;
     let mut escaped = false;
@@ -133,16 +154,16 @@ fn matching_close(bytes: &[u8], open: usize) -> Option<usize> {
             b'[' => stack.push(b']'),
             b'}' | b']' => {
                 if stack.pop() != Some(b) {
-                    return None;
+                    return Err(i);
                 }
                 if stack.is_empty() {
-                    return Some(i);
+                    return Ok(i);
                 }
             }
             _ => {}
         }
     }
-    None
+    Err(bytes.len())
 }
 
 /// Removes commas that directly precede `}` or `]` (outside strings).
@@ -193,6 +214,18 @@ mod tests {
         let repaired = remove_trailing_commas(r#"{"a": "x,}", "b": [1, 2,],}"#);
         assert_eq!(repaired.as_deref(), Some(r#"{"a": "x,}", "b": [1, 2]}"#));
         assert_eq!(remove_trailing_commas(r#"{"a": 1}"#), None);
+    }
+
+    /// Looked for from every bracket, the end of four megabytes of them would
+    /// take an hour to miss.
+    #[test]
+    fn brackets_that_never_close_end_the_search() {
+        let begun = std::time::Instant::now();
+        for text in ["[", "{\"a\":[", "[\"", "[}", "```[", "[,"] {
+            let text = text.repeat((4 << 20) / text.len());
+            assert!(extract_json::<serde_json::Value>(&text).is_err());
+        }
+        assert!(begun.elapsed().as_secs() < 30, "{:?}", begun.elapsed());
     }
 
     #[test]

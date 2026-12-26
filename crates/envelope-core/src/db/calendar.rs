@@ -1,5 +1,7 @@
 //! Calendars and events.
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -99,13 +101,17 @@ pub fn sync_calendars(
     let mut ids = Vec::new();
     for c in list {
         tx.execute(
-            "INSERT INTO calendars (account_id, kind, remote_id, name, color, read_only, is_default, timezone, sort_order, visible)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "INSERT INTO calendars (id, account_id, kind, remote_id, name, color, read_only, is_default, timezone, sort_order, visible)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (account_id, remote_id) DO UPDATE SET
                name = excluded.name, read_only = excluded.read_only, is_default = excluded.is_default,
                timezone = excluded.timezone, sort_order = excluded.sort_order, kind = excluded.kind,
-               color = CASE WHEN json_extract(calendars.sync_state, '$.colorOverride') = 1 THEN calendars.color ELSE excluded.color END",
+               color = CASE WHEN json_extract(calendars.sync_state, '$.colorOverride') = 1 THEN calendars.color ELSE excluded.color END
+             WHERE (name, read_only, is_default, timezone, sort_order, kind) IS NOT
+                 (excluded.name, excluded.read_only, excluded.is_default, excluded.timezone, excluded.sort_order, excluded.kind)
+               OR (color IS NOT excluded.color AND json_extract(calendars.sync_state, '$.colorOverride') IS NOT 1)",
             params![
+                super::new_id(tx, "calendars")?,
                 account_id,
                 kind,
                 c.remote_id,
@@ -214,10 +220,25 @@ pub fn rows_by_remote(c: &Connection, calendar_id: i64, remote_id: &str) -> Resu
 /// Rows whose UID matches in any calendar (invitations).
 pub fn rows_by_uid(c: &Connection, uid: &str) -> Result<Vec<EventRow>> {
     let mut st = c.prepare_cached(
-        "SELECT * FROM events WHERE uid = ? ORDER BY recurrence_id IS NOT NULL, id",
+        "SELECT * FROM events WHERE calendar_id IN (SELECT id FROM calendars) AND uid = ?
+         ORDER BY recurrence_id IS NOT NULL, id",
     )?;
     let rows = st.query_map([uid], event_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Whether an event with this UID is on one of the person's own calendars
+/// (subscribed ones do not count). `alone`: a changed occurrence without its
+/// series is enough.
+pub fn on_own_calendar(c: &Connection, uid: &str, alone: bool) -> Result<bool> {
+    // By calendar, because the index is.
+    let mut st = c.prepare_cached(
+        "SELECT 1 FROM events
+         WHERE calendar_id IN (SELECT id FROM calendars WHERE kind != 'subscription')
+           AND uid = ?1 AND (?2 OR recurrence_id IS NULL)
+         LIMIT 1",
+    )?;
+    Ok(st.exists(rusqlite::params![uid, alone])?)
 }
 
 /// `(remote_id, etag)` of every resource in a calendar.
@@ -245,6 +266,8 @@ pub struct EventWrite<'a> {
 }
 
 /// Inserts or replaces the row for (calendar, uid, recurrence-id).
+/// Stores an event and returns its id. One that is stored already, just as it is, is left alone:
+/// calendars are read again and again, and most of what they say is not new.
 pub fn upsert_event(tx: &Transaction<'_>, w: &EventWrite<'_>) -> Result<i64> {
     let rid = w
         .event
@@ -252,18 +275,39 @@ pub fn upsert_event(tx: &Transaction<'_>, w: &EventWrite<'_>) -> Result<i64> {
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
-    let existing: Option<i64> = tx
-        .query_row(
-            "SELECT id FROM events WHERE calendar_id = ? AND uid = ? AND recurrence_id IS ?",
-            params![w.calendar_id, w.event.uid, rid],
-            |r| r.get(0),
-        )
-        .optional()?;
     let is_recurring = w.event.is_recurring() && !w.expanded;
     let data = serde_json::to_string(w.event)?;
     let pd = w.provider_data.map(serde_json::to_string).transpose()?;
+    let existing: Option<(i64, bool)> = tx
+        .prepare_cached(
+            "SELECT id, remote_id IS ?4 AND etag IS ?5 AND start_ts IS ?6 AND end_ts IS ?7 AND until_ts IS ?8
+               AND all_day IS ?9 AND is_recurring IS ?10 AND summary IS ?11 AND data IS ?12 AND raw IS ?13
+               AND provider_data IS ?14 AND local_state IS 0
+             FROM events WHERE calendar_id = ?1 AND uid = ?2 AND recurrence_id IS ?3",
+        )?
+        .query_row(
+            params![
+                w.calendar_id,
+                w.event.uid,
+                rid,
+                w.remote_id,
+                w.etag,
+                w.start_ts,
+                w.end_ts,
+                w.until_ts,
+                w.event.is_all_day() as i64,
+                is_recurring as i64,
+                w.event.summary,
+                data,
+                w.raw,
+                pd
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
     match existing {
-        Some(id) => {
+        Some((id, true)) => Ok(id),
+        Some((id, false)) => {
             tx.execute(
                 "UPDATE events SET remote_id = ?, etag = ?, start_ts = ?, end_ts = ?, until_ts = ?, all_day = ?,
                    is_recurring = ?, summary = ?, data = ?, raw = ?, provider_data = ?, local_state = 0 WHERE id = ?",
@@ -285,11 +329,13 @@ pub fn upsert_event(tx: &Transaction<'_>, w: &EventWrite<'_>) -> Result<i64> {
             Ok(id)
         }
         None => {
+            let id = super::new_id(tx, "events")?;
             tx.execute(
-                "INSERT INTO events (calendar_id, remote_id, etag, uid, recurrence_id, start_ts, end_ts, until_ts, all_day,
+                "INSERT INTO events (id, calendar_id, remote_id, etag, uid, recurrence_id, start_ts, end_ts, until_ts, all_day,
                    is_recurring, summary, data, raw, provider_data)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
+                    id,
                     w.calendar_id,
                     w.remote_id,
                     w.etag,
@@ -306,12 +352,13 @@ pub fn upsert_event(tx: &Transaction<'_>, w: &EventWrite<'_>) -> Result<i64> {
                     pd
                 ],
             )?;
-            Ok(tx.last_insert_rowid())
+            Ok(id)
         }
     }
 }
 
 pub fn delete_by_remote(tx: &Transaction<'_>, calendar_id: i64, remote_id: &str) -> Result<usize> {
+    super::use_reserve(tx)?;
     Ok(tx.execute(
         "DELETE FROM events WHERE calendar_id = ? AND remote_id = ?",
         params![calendar_id, remote_id],
@@ -319,13 +366,42 @@ pub fn delete_by_remote(tx: &Transaction<'_>, calendar_id: i64, remote_id: &str)
 }
 
 pub fn delete_event_row(tx: &Transaction<'_>, id: i64) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute("DELETE FROM events WHERE id = ?", [id])?;
     Ok(())
 }
 
-pub fn clear_calendar(tx: &Transaction<'_>, calendar_id: i64) -> Result<()> {
-    tx.execute("DELETE FROM events WHERE calendar_id = ?", [calendar_id])?;
+/// Removes the rows of a calendar (with `remote_id`: of one object in it) that were not stored
+/// again just now; `kept` are those that were. Storing first and removing after, an event keeps
+/// its id, which an open window or an agent may hold.
+pub fn keep_events(
+    tx: &Transaction<'_>,
+    calendar_id: i64,
+    remote_id: Option<&str>,
+    kept: &HashSet<i64>,
+) -> Result<()> {
+    let ids = {
+        let mut st = tx.prepare_cached(
+            "SELECT id FROM events WHERE calendar_id = ?1 AND (?2 IS NULL OR remote_id = ?2)",
+        )?;
+        let rows = st.query_map(params![calendar_id, remote_id], |r| r.get::<_, i64>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for id in ids.into_iter().filter(|id| !kept.contains(id)) {
+        delete_event_row(tx, id)?;
+    }
     Ok(())
+}
+
+/// The first stored occurrence of a Microsoft 365 series, by the id of the series there.
+pub fn first_of_series(c: &Connection, calendar_id: i64, series: &str) -> Result<Option<i64>> {
+    Ok(c.query_row(
+        "SELECT id FROM events WHERE calendar_id = ? AND json_extract(provider_data, '$.seriesMasterId') = ?
+         ORDER BY start_ts, id LIMIT 1",
+        params![calendar_id, series],
+        |r| r.get(0),
+    )
+    .optional()?)
 }
 
 /// Whether calendars of this kind store concrete occurrences (Microsoft
@@ -335,22 +411,46 @@ pub fn stores_instances(kind: &str) -> bool {
     matches!(kind, "graph" | "ews")
 }
 
-/// Candidate rows for a time range: concrete events overlapping it, recurring
-/// masters that may produce occurrences in it, and their overrides.
-pub fn range_rows(c: &Connection, from: i64, to: i64) -> Result<Vec<EventRow>> {
+/// The most that the events of one calendar for a time range may take up, by
+/// what is stored of them: tens of thousands of events. Somebody else may
+/// write in a calendar, and could put millions there.
+const MAX_RANGE: usize = 32 << 20;
+
+/// Candidate rows of a calendar for a time range: concrete events overlapping
+/// it, recurring masters that may produce occurrences in it, and their
+/// overrides. All without the source they came from.
+pub fn range_rows(
+    c: &Connection,
+    calendar: &CalendarRow,
+    from: i64,
+    to: i64,
+) -> Result<Vec<EventRow>> {
     let mut st = c.prepare_cached(
-        "SELECT e.* FROM events e JOIN calendars c ON c.id = e.calendar_id
-         LEFT JOIN accounts a ON a.id = c.account_id
-         WHERE c.visible = 1 AND (c.account_id IS NULL OR a.enabled = 1) AND e.local_state != 3 AND (
-           (e.is_recurring = 0 AND (e.recurrence_id IS NULL OR c.kind IN ('graph', 'ews')) AND e.start_ts < ?2 AND e.end_ts > ?1)
-           OR (e.is_recurring = 1 AND e.start_ts < ?2 AND (e.until_ts IS NULL OR e.until_ts > ?1))
-           OR (e.recurrence_id IS NOT NULL AND c.kind NOT IN ('graph', 'ews') AND EXISTS (
+        "SELECT e.id, e.calendar_id, e.remote_id, e.etag, e.uid, e.recurrence_id, e.start_ts, e.end_ts,
+                e.is_recurring, e.data, NULL AS raw, e.provider_data
+         FROM events e
+         WHERE e.calendar_id = ?1 AND e.local_state != 3 AND (
+           (e.is_recurring = 0 AND (e.recurrence_id IS NULL OR ?4) AND e.start_ts < ?3 AND e.end_ts > ?2)
+           OR (e.is_recurring = 1 AND e.start_ts < ?3 AND (e.until_ts IS NULL OR e.until_ts > ?2))
+           OR (e.recurrence_id IS NOT NULL AND NOT ?4 AND EXISTS (
                 SELECT 1 FROM events m WHERE m.calendar_id = e.calendar_id AND m.uid = e.uid AND m.is_recurring = 1
-                  AND m.start_ts < ?2 AND (m.until_ts IS NULL OR m.until_ts > ?1)))
+                  AND m.start_ts < ?3 AND (m.until_ts IS NULL OR m.until_ts > ?2)))
          )",
     )?;
-    let rows = st.query_map(params![from, to], event_from_row)?;
-    Ok(rows.filter_map(|r| r.ok()).collect())
+    let instances = stores_instances(&calendar.kind);
+    let mut found = st.query(params![calendar.id, from, to, instances])?;
+    let mut rows = Vec::new();
+    let mut room = MAX_RANGE;
+    while let Some(row) = found.next()? {
+        let stored = row.get_ref("data")?.as_bytes().map_or(0, <[u8]>::len);
+        let Some(left) = room.checked_sub(1000 + stored) else {
+            tracing::warn!(calendar = calendar.id, "calendar: too many events at once");
+            break;
+        };
+        room = left;
+        rows.extend(event_from_row(row).ok());
+    }
+    Ok(rows)
 }
 
 /// Rows with alarms that may fire soon (for reminders).
@@ -373,16 +473,18 @@ pub fn create_subscription(
     name: &str,
     color: &str,
 ) -> Result<i64> {
+    let id = super::new_id(tx, "calendars")?;
     tx.execute(
-        "INSERT INTO calendars (account_id, kind, remote_id, name, color, read_only, is_default)
-         VALUES (NULL, 'subscription', ?, ?, ?, 1, 0)",
-        params![url, name, color],
+        "INSERT INTO calendars (id, account_id, kind, remote_id, name, color, read_only, is_default)
+         VALUES (?, NULL, 'subscription', ?, ?, ?, 1, 0)",
+        params![id, url, name, color],
     )?;
-    Ok(tx.last_insert_rowid())
+    Ok(id)
 }
 
 /// Removes a calendar with its events.
 pub fn delete_calendar(tx: &Transaction<'_>, id: i64) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute("DELETE FROM events WHERE calendar_id = ?", [id])?;
     tx.execute("DELETE FROM calendars WHERE id = ?", [id])?;
     Ok(())
@@ -390,9 +492,10 @@ pub fn delete_calendar(tx: &Transaction<'_>, id: i64) -> Result<()> {
 
 pub fn create_local_calendar(tx: &Transaction<'_>, name: &str, color: &str) -> Result<i64> {
     let remote = format!("local-{}", uuid::Uuid::new_v4());
+    let id = super::new_id(tx, "calendars")?;
     tx.execute(
-        "INSERT INTO calendars (account_id, kind, remote_id, name, color, is_default) VALUES (NULL, 'local', ?, ?, ?, 1)",
-        params![remote, name, color],
+        "INSERT INTO calendars (id, account_id, kind, remote_id, name, color, is_default) VALUES (?, NULL, 'local', ?, ?, ?, 1)",
+        params![id, remote, name, color],
     )?;
-    Ok(tx.last_insert_rowid())
+    Ok(id)
 }

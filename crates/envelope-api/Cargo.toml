@@ -1,0 +1,23 @@
+[package]
+name = "envelope-api"
+description = "The commands of Envelope's engine by name, for the desktop app and the server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+envelope-core = { path = "../envelope-core" }
+envelope-net = { path = "../envelope-net" }
+chrono = { workspace = true }
+crc32fast = "1.5"
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

@@ -1,13 +1,9 @@
 //! Transport: plain TCP or TLS (implicit or STARTTLS-upgraded).
 
 use std::pin::Pin;
-use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
-use rustls_platform_verifier::BuilderVerifierExt;
+use rustls_pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
@@ -89,31 +85,8 @@ impl AsyncWrite for Stream {
     }
 }
 
-/// Builds a rustls client config. `accept_invalid_certs` disables certificate
-/// verification entirely (for self-hosted servers with self-signed certificates).
-pub fn tls_config(accept_invalid_certs: bool) -> Result<Arc<ClientConfig>> {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let builder = ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(|e| Error::Tls(e.to_string()))?;
-    let config = if accept_invalid_certs {
-        builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
-            .with_no_client_auth()
-    } else {
-        builder
-            .with_platform_verifier()
-            .map_err(|e| Error::Tls(e.to_string()))?
-            .with_no_client_auth()
-    };
-    Ok(Arc::new(config))
-}
-
 pub(crate) async fn tcp_connect(host: &str, port: u16) -> Result<TcpStream> {
-    let stream = TcpStream::connect((host, port)).await?;
-    stream.set_nodelay(true)?;
-    Ok(stream)
+    Ok(envelope_net::connect(host, port).await?)
 }
 
 pub(crate) async fn tls_wrap(
@@ -121,60 +94,11 @@ pub(crate) async fn tls_wrap(
     host: &str,
     accept_invalid_certs: bool,
 ) -> Result<Stream> {
-    let config = tls_config(accept_invalid_certs)?;
-    let connector = TlsConnector::from(config);
+    let connector = TlsConnector::from(envelope_net::tls_for(accept_invalid_certs));
     let name = ServerName::try_from(host.to_string()).map_err(|e| Error::Tls(e.to_string()))?;
     let tls = connector
         .connect(name, tcp)
         .await
         .map_err(|e| Error::Tls(e.to_string()))?;
     Ok(Stream::Tls(Box::new(tls)))
-}
-
-#[derive(Debug)]
-struct NoVerify(Arc<rustls::crypto::CryptoProvider>);
-
-impl ServerCertVerifier for NoVerify {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
-    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
-        Ok(ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.0.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
-    }
 }

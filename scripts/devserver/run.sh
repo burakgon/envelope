@@ -39,9 +39,11 @@ if [ ! -e /usr/lib/dovecot/managesieve ] && [ ! -e /usr/libexec/dovecot/managesi
   echo "devserver: Pigeonhole not found, running without ManageSieve" >&2
 fi
 
+CONF=dovecot.conf.in
+case $(dovecot --version) in 2.[0-3].*) CONF=dovecot-2.3.conf.in ;; esac
 sed "${DROP_SIEVE[@]}" -e "s|@SIEVE_PROTOCOL@|$SIEVE_PROTOCOL|g" -e "s|@ROOT@|$ROOT|g" -e "s|@USER@|$(id -un)|g" -e "s|@GROUP@|$(id -gn)|g" \
     -e "s|@IMAP_PORT@|$IMAP_PORT|g" -e "s|@IMAPS_PORT@|$IMAPS_PORT|g" -e "s|@SIEVE_PORT@|$SIEVE_PORT|g" \
-    "$HERE/dovecot.conf.in" > "$ROOT/dovecot.conf"
+    "$HERE/$CONF" > "$ROOT/dovecot.conf"
 
 if [ ! -d "$ROOT/home/alex@envelope.test/Maildir" ]; then
   python3 "$HERE/seed.py" "$ROOT/home/alex@envelope.test/Maildir" alex@envelope.test
@@ -52,7 +54,8 @@ fi
 printf 'alex@envelope.test:password\nsam@envelope.test:password\n' > "$ROOT/radicale.users"
 
 pids=()
-cleanup() { kill "${pids[@]}" 2>/dev/null || true; }
+# Ends when they have: started again at once, Dovecot would find its ports taken.
+cleanup() { kill "${pids[@]}" 2>/dev/null || true; wait; }
 trap cleanup EXIT INT TERM
 
 dovecot -F -c "$ROOT/dovecot.conf" & pids+=($!)

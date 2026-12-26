@@ -13,15 +13,19 @@ name = "envelope_app"
 crate-type = ["rlib"]
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
+async-trait.workspace = true
+envelope-api = { path = "../crates/envelope-api" }
+envelope-client = { path = "../crates/envelope-client" }
 envelope-core = { path = "../crates/envelope-core" }
+futures.workspace = true
 notify-rust = "4.18.2"
 parking_lot = "0.13.0"
 percent-encoding = "2.3.2"
 serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-window-state = "2"

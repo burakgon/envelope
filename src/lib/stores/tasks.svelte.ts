@@ -5,7 +5,7 @@ import { t } from '../i18n';
 import { capitalize, dayDate, dayKey, daysFromToday, dueDay, dueLabel, relativeDay } from '../utils/due';
 import { dateFormat } from '../utils/format';
 import { mail } from './mail.svelte';
-import { errorMessage, toasts } from './toasts.svelte';
+import { errorMessage, outOfReach, toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 
 export type SmartView = 'today' | 'upcoming' | 'important' | 'all';
@@ -194,7 +194,7 @@ class Tasks {
     } catch (e) {
       if (seq === this.seq) {
         this.loading = false;
-        toasts.error(errorMessage(e));
+        if (ui.view === 'tasks' || !outOfReach(e)) toasts.error(errorMessage(e));
       }
     }
   }

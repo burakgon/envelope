@@ -14,7 +14,7 @@ use super::{NO_YEAR, parse_birthday};
 /// Whether a file's text looks like a CSV export of contacts: its first line
 /// names a column for an e-mail address or a name.
 pub fn looks_like_contacts(text: &str) -> bool {
-    let Some(header) = records(text).into_iter().next() else {
+    let Some(header) = records(text).next() else {
         return false;
     };
     header.iter().any(|h| {
@@ -23,14 +23,20 @@ pub fn looks_like_contacts(text: &str) -> bool {
     }) && header.len() > 1
 }
 
-/// The contacts of a CSV export, without empty rows.
-pub fn parse(text: &str) -> Vec<Contact> {
-    let mut rows = records(text).into_iter();
+/// How many columns of a row are read. Outlook writes about ninety, Google
+/// fewer unless a contact has very many addresses.
+const MAX_COLUMNS: usize = 1_000;
+
+/// The contacts of a CSV export, up to `most`, without empty rows.
+pub fn parse(text: &str, most: usize) -> Vec<Contact> {
+    let mut rows = records(text);
     let Some(header) = rows.next() else {
         return Vec::new();
     };
     let columns: Vec<Column> = header.iter().map(|h| Column::of(h)).collect();
-    rows.filter_map(|row| contact(&columns, &row)).collect()
+    rows.filter_map(|row| contact(&columns, &row))
+        .take(most)
+        .collect()
 }
 
 /// Text of a CSV file: UTF-8 or UTF-16 by its byte order mark, else UTF-8,
@@ -81,51 +87,56 @@ fn windows_1252(byte: u8) -> char {
 
 /// The records of a CSV text (RFC 4180: quoted fields may hold separators,
 /// quotes and line breaks). The separator is a comma, or the semicolon or tab
-/// the first line uses instead.
-fn records(text: &str) -> Vec<Vec<String>> {
+/// the first line uses instead. They are read one by one: a large file of
+/// nothing but separators would take fifty times its size.
+fn records(text: &str) -> impl Iterator<Item = Vec<String>> {
     let first = text.lines().next().unwrap_or_default();
     let separator = [',', ';', '\t']
         .into_iter()
         .max_by_key(|s| first.matches(*s).count())
         .unwrap_or(',');
-    let mut records = Vec::new();
-    let mut record = Vec::new();
-    let mut field = String::new();
-    let mut quoted = false;
     let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if quoted {
-            match c {
-                '"' if chars.peek() == Some(&'"') => {
-                    chars.next();
-                    field.push('"');
+    std::iter::from_fn(move || {
+        let mut record = Vec::new();
+        let mut field = String::new();
+        let mut quoted = false;
+        let end = |record: &mut Vec<String>, field: &mut String| {
+            let field = std::mem::take(field);
+            if record.len() < MAX_COLUMNS {
+                record.push(field);
+            }
+        };
+        let filled = |record: &[String]| record.iter().any(|f| !f.trim().is_empty());
+        while let Some(c) = chars.next() {
+            if quoted {
+                match c {
+                    '"' if chars.peek() == Some(&'"') => {
+                        chars.next();
+                        field.push('"');
+                    }
+                    '"' => quoted = false,
+                    _ => field.push(c),
                 }
-                '"' => quoted = false,
-                _ => field.push(c),
-            }
-        } else if c == '"' {
-            quoted = true;
-        } else if c == separator {
-            record.push(std::mem::take(&mut field));
-        } else if c == '\n' || c == '\r' {
-            if c == '\r' && chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-            record.push(std::mem::take(&mut field));
-            if record.iter().any(|f| !f.trim().is_empty()) {
-                records.push(std::mem::take(&mut record));
-            } else {
+            } else if c == '"' {
+                quoted = true;
+            } else if c == separator {
+                end(&mut record, &mut field);
+            } else if c == '\n' || c == '\r' {
+                if c == '\r' && chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                end(&mut record, &mut field);
+                if filled(&record) {
+                    return Some(record);
+                }
                 record.clear();
+            } else {
+                field.push(c);
             }
-        } else {
-            field.push(c);
         }
-    }
-    record.push(field);
-    if record.iter().any(|f| !f.trim().is_empty()) {
-        records.push(record);
-    }
-    records
+        end(&mut record, &mut field);
+        filled(&record).then_some(record)
+    })
 }
 
 /// A part of a postal address.

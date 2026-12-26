@@ -36,10 +36,11 @@ pub(crate) struct Messages {
 }
 
 impl Messages {
-    pub(crate) async fn open(path: &Path) -> Result<Messages> {
+    /// Opens a file the person knows as `shown`.
+    pub(crate) async fn open(path: &Path, shown: &Path) -> Result<Messages> {
         let file = tokio::fs::File::open(path)
             .await
-            .map_err(|_| Error::NotFound(format!("{} could not be opened.", path.display())))?;
+            .map_err(|_| Error::NotFound(format!("{} could not be opened.", shown.display())))?;
         let mut messages = Messages {
             reader: tokio::io::BufReader::new(file),
             mbox: false,
@@ -126,7 +127,7 @@ fn identity(
     Option<String>,
     Option<chrono::DateTime<chrono::FixedOffset>>,
 ) {
-    let Some(parsed) = mail_parser::MessageParser::new().parse_headers(message) else {
+    let Some(parsed) = crate::mime::headers_of(message) else {
         return (None, None);
     };
     let id = parsed.message_id().map(str::to_string);
@@ -146,6 +147,11 @@ impl Engine {
         folder_id: i64,
         paths: &[PathBuf],
     ) -> Result<MessagesImported> {
+        // As they are on disk, and as an error may call them.
+        let files = paths
+            .iter()
+            .map(|path| Ok((self.given_file(path)?, self.shown_file(path))))
+            .collect::<Result<Vec<_>>>()?;
         let folder = self
             .db
             .read(|c| crate::db::mail::get_folder(c, folder_id))?;
@@ -171,8 +177,8 @@ impl Engine {
         match account.kind {
             AccountKind::Imap | AccountKind::Gmail => {
                 self.with_imap(account.id, async |_, c| {
-                    for path in paths {
-                        let mut messages = Messages::open(path).await?;
+                    for (file, path) in &files {
+                        let mut messages = Messages::open(file, path).await?;
                         while let Some(message) = messages.next().await? {
                             let (id, date) = identity(&message);
                             if id.as_deref().is_some_and(|id| known(id).unwrap_or(false)) {
@@ -207,8 +213,8 @@ impl Engine {
                     }),
                     is_read: true,
                 };
-                for path in paths {
-                    let mut messages = Messages::open(path).await?;
+                for (file, path) in &files {
+                    let mut messages = Messages::open(file, path).await?;
                     while let Some(message) = messages.next().await? {
                         let (id, _) = identity(&message);
                         if id.as_deref().is_some_and(|id| known(id).unwrap_or(false)) {

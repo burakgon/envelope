@@ -1,0 +1,262 @@
+//! Notifications, sent to a push service of our own and opened as a browser
+//! does.
+
+use super::*;
+use base64::Engine as _;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD as BASE64;
+use envelope_core::model::{EngineEvent, ThreadSummary};
+use web_push_native::p256::SecretKey;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const VAPID: [u8; 32] = [9; 32];
+const AUTH: [u8; 16] = [5; 16];
+
+fn browser_key() -> SecretKey {
+    SecretKey::from_slice(&[7; 32]).unwrap()
+}
+
+fn target(service: &MockServer, name: &str) -> Value {
+    let public = browser_key().public_key().to_sec1_bytes();
+    json!({
+        "endpoint": format!("{}/{name}", service.uri()),
+        "expirationTime": null,
+        "keys": { "p256dh": BASE64.encode(public), "auth": BASE64.encode(AUTH) },
+    })
+}
+
+fn pusher() -> Pusher {
+    Pusher::new(&BASE64.encode(VAPID), &PUBLIC_URL.parse().unwrap()).unwrap()
+}
+
+fn server() -> Server {
+    Server::with(Setup {
+        pusher: Some(pusher().plain()),
+        ..Setup::default()
+    })
+}
+
+async fn answer(service: &MockServer, at: &str, with: ResponseTemplate) {
+    Mock::given(method("POST"))
+        .and(path(at))
+        .respond_with(with)
+        .mount(service)
+        .await;
+}
+
+/// What the browser reads of everything sent so far.
+async fn sent(service: &MockServer) -> Vec<Value> {
+    let requests = service.received_requests().await.unwrap();
+    requests
+        .iter()
+        .map(|r| {
+            assert_eq!(r.headers["content-encoding"], "aes128gcm");
+            assert!(
+                r.headers["authorization"]
+                    .to_str()
+                    .unwrap()
+                    .starts_with("vapid t=")
+            );
+            assert!(r.body.len() < 4096, "push services take 4 KB");
+            let text = web_push_native::decrypt(r.body.clone(), &browser_key(), &AUTH);
+            serde_json::from_slice(&text.unwrap()).unwrap()
+        })
+        .collect()
+}
+
+async fn until_sent(service: &MockServer, n: usize) -> Vec<Value> {
+    for _ in 0..200 {
+        if service.received_requests().await.unwrap().len() >= n {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // And no more than that.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let all = sent(service).await;
+    assert_eq!(all.len(), n, "{all:?}");
+    all
+}
+
+fn thread(id: i64, subject: &str) -> ThreadSummary {
+    serde_json::from_value(json!({
+        "id": id, "accountId": 1, "subject": subject, "snippet": "See you there",
+        "lastDate": 1, "messageCount": 1, "unreadCount": 1, "flagged": false,
+        "hasAttachments": false, "draftCount": 0,
+        "participants": [{ "name": "Maya Chen", "email": "maya@example.net" }],
+        "lastSender": null, "folderIds": [1], "category": null, "isInvite": false,
+        "muted": false, "snoozedUntil": null,
+    }))
+    .unwrap()
+}
+
+fn new_mail(threads: Vec<ThreadSummary>) -> EngineEvent {
+    EngineEvent::NewMail {
+        account_id: 1,
+        threads,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn who_does_not_look_is_told_by_their_settings() {
+    let service = MockServer::start().await;
+    answer(&service, "/phone", ResponseTemplate::new(201)).await;
+    let server = server();
+    let (who, other) = (server.people.join(), server.people.join());
+    let key = json_of(server.get(&who, "/api/push/key").await).await;
+    assert_eq!(
+        BASE64.decode(key["key"].as_str().unwrap()).unwrap().len(),
+        65
+    );
+    let on = target(&service, "phone").to_string();
+    let got = server.post(&who, "/api/push", on).await;
+    assert_eq!(got.status(), StatusCode::NO_CONTENT);
+    let room = server.room(&who).await;
+
+    // Of what happens to somebody else they hear nothing.
+    server
+        .room(&other)
+        .await
+        .engine
+        .emit(new_mail(vec![thread(1, "Not yours")]));
+    let long = "ü".repeat(5000);
+    let many = (0..30).map(|n| thread(n, &long)).collect();
+    room.engine.emit(new_mail(vec![thread(812, "Lunch")]));
+    let told = until_sent(&service, 1).await.remove(0);
+    assert_eq!(told["type"], "newMail");
+    assert_eq!(told["count"], 1);
+    assert_eq!(told["silent"], false);
+    assert_eq!(
+        told["threads"],
+        json!([{ "id": 812, "from": "Maya Chen", "subject": "Lunch", "snippet": "See you there" }])
+    );
+    room.engine.emit(new_mail(many));
+    let told = until_sent(&service, 2).await.remove(1);
+    assert_eq!(told["count"], 30);
+    assert_eq!(told["threads"].as_array().unwrap().len(), 4);
+
+    // Neither text where the list shows none, nor sound where none is wanted.
+    let set = |key: &str, value: Value| {
+        let args = json!({ "key": key, "value": value });
+        let (server, who) = (&server, &who);
+        async move { server.ok(who, "settings_set", args).await }
+    };
+    set("previewLines", json!(0)).await;
+    set("notificationSound", json!(false)).await;
+    room.engine.emit(new_mail(vec![thread(1, "Quiet")]));
+    let told = until_sent(&service, 3).await.remove(2);
+    assert_eq!(told["silent"], true);
+    assert!(told["threads"][0].get("snippet").is_none(), "{told}");
+
+    // What the desktop is quiet about, this is too.
+    set("notifications", json!(false)).await;
+    set("calendarNotifications", json!(false)).await;
+    set("taskNotifications", json!(false)).await;
+    let reminder = || EngineEvent::Reminder {
+        event_id: 3,
+        title: "Dentist".into(),
+        start: envelope_core::db::now_ms() + 600_000,
+        location: Some(" ".into()),
+    };
+    room.engine.emit(new_mail(vec![thread(1, "Off")]));
+    room.engine.emit(reminder());
+    room.engine.emit(EngineEvent::AccountsChanged);
+    until_sent(&service, 3).await;
+
+    // A window in front shows it itself.
+    for key in [
+        "notifications",
+        "calendarNotifications",
+        "taskNotifications",
+    ] {
+        set(key, json!(true)).await;
+    }
+    let mut device = server.listen(&who).await;
+    let stream = device.expect("hello").await.data["stream"].clone();
+    let focus = |focused: bool| {
+        let body = json!({ "stream": stream, "focused": focused }).to_string();
+        server.post(&who, "/api/presence", body)
+    };
+    assert_eq!(focus(true).await.status(), StatusCode::NO_CONTENT);
+    room.engine.emit(new_mail(vec![thread(1, "In front")]));
+    until_sent(&service, 3).await;
+    assert_eq!(focus(false).await.status(), StatusCode::NO_CONTENT);
+    room.engine.emit(reminder());
+    let told = until_sent(&service, 4).await.remove(3);
+    assert_eq!(told["type"], "reminder");
+    assert_eq!(told["location"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn browsers_that_are_gone_are_forgotten_and_others_are_not() {
+    let service = MockServer::start().await;
+    let server = server();
+    let who = server.people.join();
+    for (name, status) in [("gone", 410), ("never", 404), ("busy", 500), ("no", 403)] {
+        let answered = ResponseTemplate::new(status).insert_header("retry-after", "0");
+        answer(&service, &format!("/{name}"), answered).await;
+        let on = target(&service, name).to_string();
+        let got = server.post(&who, "/api/push", on).await;
+        assert_eq!(got.status(), StatusCode::NO_CONTENT);
+    }
+    let left = || {
+        let targets = server.people.targets.lock();
+        let mut names: Vec<String> = targets[&who.user]
+            .iter()
+            .map(|t| t.endpoint.rsplit('/').next().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let room = server.room(&who).await;
+    room.engine.emit(new_mail(vec![thread(1, "Hi")]));
+    until("the two are forgotten", || left().len() == 2).await;
+    // The busy one was asked twice.
+    until_sent(&service, 5).await;
+    assert_eq!(left(), ["busy", "no"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_what_can_be_sent_to_is_taken() {
+    let server = Server::with(Setup {
+        // As it runs for people: only https.
+        pusher: Some(pusher()),
+        ..Setup::default()
+    });
+    let who = server.people.join();
+    let public = BASE64.encode(browser_key().public_key().to_sec1_bytes());
+    let auth = BASE64.encode(AUTH);
+    let add = |endpoint: &str, public: &str, auth: &str| {
+        let keys = json!({ "p256dh": public, "auth": auth });
+        let body = json!({ "endpoint": endpoint, "keys": keys }).to_string();
+        server.post(&who, "/api/push", body)
+    };
+    let good = "https://push.example.net/abc";
+    for (endpoint, public, auth) in [
+        ("http://push.example.net/abc", &*public, &*auth),
+        ("ftp://push.example.net/abc", &public, &auth),
+        ("https://user:secret@push.example.net/", &public, &auth),
+        ("file:///etc/passwd", &public, &auth),
+        ("nonsense", &public, &auth),
+        (good, "AAAA", &auth),
+        (good, &public, "AAAA"),
+        (good, "", ""),
+    ] {
+        let got = add(endpoint, public, auth).await;
+        assert_eq!(got.status(), StatusCode::BAD_REQUEST, "{endpoint}");
+    }
+    let long = format!("https://push.example.net/{}", "x".repeat(3000));
+    assert_eq!(add(&long, &public, &auth).await.status(), 400);
+    // The same browser again counts once; 30 are enough for anybody.
+    for n in 0..30 {
+        let endpoint = format!("{good}{n}");
+        assert_eq!(add(&endpoint, &public, &auth).await.status(), 204);
+    }
+    assert_eq!(add(&format!("{good}0"), &public, &auth).await.status(), 204);
+    assert_eq!(add(good, &public, &auth).await.status(), 400);
+
+    let none = Server::new();
+    let who = none.people.join();
+    let key = json_of(none.get(&who, "/api/push/key").await).await;
+    assert_eq!(key, json!({ "key": null }));
+}

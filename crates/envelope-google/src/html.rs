@@ -69,7 +69,8 @@ const MARKERS: &[&str] = &[
 pub(crate) fn html_to_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut lists: Vec<Option<u32>> = Vec::new();
-    let mut anchors: Vec<Anchor> = Vec::new();
+    // Links do not nest: the next one ends the one before.
+    let mut open_link: Option<Anchor> = None;
     let mut rest = html;
     while let Some(first) = rest.chars().next() {
         if let Some(after) = rest.strip_prefix("<!--") {
@@ -124,12 +125,14 @@ pub(crate) fn html_to_text(html: &str) -> String {
                         out.push_str(&alt);
                     }
                 }
-                ("a", false) => anchors.push(Anchor {
-                    href: attribute(tag.attributes, "href"),
-                    start: out.len(),
-                }),
+                ("a", false) => {
+                    open_link = Some(Anchor {
+                        href: attribute(tag.attributes, "href"),
+                        start: out.len(),
+                    });
+                }
                 ("a", true) => {
-                    if let Some(anchor) = anchors.pop() {
+                    if let Some(anchor) = open_link.take() {
                         append_link_target(&mut out, anchor);
                     }
                 }
@@ -184,6 +187,9 @@ fn parse_tag(input: &str) -> Option<(Tag<'_>, usize)> {
                 end = Some(idx);
                 break;
             }
+            // Another tag begins before this one ends. To look further for the
+            // end from every `<` would take very long.
+            None if ch == '<' => return None,
             None => {}
         }
     }
@@ -204,10 +210,12 @@ fn parse_tag(input: &str) -> Option<(Tag<'_>, usize)> {
 
 /// Skips the content of a raw-text element such as `<script>`.
 fn skip_raw_text<'a>(rest: &'a str, name: &str) -> &'a str {
-    let closing = format!("</{name}");
-    let lower = rest.to_ascii_lowercase();
-    match lower.find(&closing) {
-        Some(start) => {
+    let end = rest.match_indices("</").find(|(at, _)| {
+        let tag = rest[at + 2..].get(..name.len());
+        tag.is_some_and(|tag| tag.eq_ignore_ascii_case(name))
+    });
+    match end {
+        Some((start, _)) => {
             let after = &rest[start..];
             after.find('>').map_or("", |end| &after[end + 1..])
         }
@@ -430,6 +438,30 @@ mod tests {
     fn ignores_scripts_comments_and_literal_angles() {
         let html = "<style>p{color:red}</style>a < b <!-- hidden --><span>c</span><script>alert(1)</script>";
         assert_eq!(html_to_text(html), "a < b c");
+    }
+
+    /// Descriptions come with invitations from anybody.
+    #[test]
+    fn markup_that_never_ends_is_read_in_time() {
+        let begun = std::time::Instant::now();
+        for unit in [
+            "<a",
+            "<a \"",
+            "<a '\"",
+            "<!--",
+            "&",
+            "<script></SCRIPT >",
+            "<a href=\"https://example.com\">x",
+            "<ul><li>",
+            "</a>",
+            " <br>",
+        ] {
+            let html = unit.repeat((1 << 20) / unit.len());
+            let text = html_to_text(&(html + &"</a>".repeat(100_000)));
+            assert!(text.len() <= 2 << 20, "{unit}");
+        }
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
+        assert_eq!(html_to_text("a<Script>x</SCRIPT >b"), "ab");
     }
 
     #[test]

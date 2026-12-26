@@ -9,10 +9,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 
-use envelope_core::model::FolderRole;
 use tauri::{AppHandle, Manager};
 
-use crate::AppState;
+use crate::state::AppState;
 
 /// The connection Envelope holds its bus name on: docks forget the count when
 /// it goes.
@@ -52,9 +51,9 @@ pub fn refresh(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
         COUNTING.store(false, Ordering::SeqCst);
-        let Some(count) = count(&app) else {
+        let Some(count) = count(&app).await else {
             return;
         };
         if SHOWN.swap(count, Ordering::SeqCst) == count {
@@ -84,17 +83,13 @@ pub fn refresh(app: &AppHandle) {
     });
 }
 
-/// The unread mail of the inboxes, as the interface counts it.
-fn count(app: &AppHandle) -> Option<i64> {
-    let state = app.try_state::<AppState>()?;
-    match state.engine.folders() {
-        Ok(folders) => Some(
-            folders
-                .iter()
-                .filter(|f| f.role == Some(FolderRole::Inbox))
-                .map(|f| f.unread_count)
-                .sum(),
-        ),
+/// The unread mail of the inboxes; `None` when nobody can say it now.
+async fn count(app: &AppHandle) -> Option<i64> {
+    let cloud = app.try_state::<AppState>()?.cloud();
+    match cloud.unread().await {
+        // There is none while nobody is signed in.
+        Ok(count) => Some(count.unwrap_or(0)),
+        Err(e) if e.is_network() => None,
         Err(e) => {
             tracing::warn!("could not count the unread mail: {e}");
             None

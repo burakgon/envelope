@@ -1,0 +1,49 @@
+#!/bin/bash
+# envelope-admin people | remove <id>: a command of the service itself, with the
+# settings and secrets the service has. For root, in a shell on the machine.
+#
+# It runs as the service's user, but in a unit of its own: it cannot write to the
+# mailboxes, and what it says goes to whoever asked and into no log.
+set -euo pipefail
+
+# Anything else could start a second server on the same mailboxes.
+case ${1:-} in
+people | remove) ;;
+*)
+  echo "usage: envelope-admin people | remove <id>" >&2
+  exit 64
+  ;;
+esac
+
+if [[ -n ${CREDENTIALS_DIRECTORY:-} ]]; then
+  # In the unit that is made below. systemd gives it the secrets in a place of
+  # its own, and hides the service's from it.
+  for name in ${!ENVELOPE_*}; do
+    [[ $name != *_FILE ]] || export "$name=$CREDENTIALS_DIRECTORY/${!name##*/}"
+  done
+  exec /opt/envelope/current/bin/envelope-server "$@"
+fi
+
+((EUID == 0)) || {
+  echo "envelope-admin: only root can do this: sudo $0 $*" >&2
+  exit 1
+}
+# Left there by the last start of the service.
+[[ -f /run/envelope/settings.env ]] || systemctl start envelope-settings.service
+
+variables=()
+for variable in $(systemctl show --property=Environment --value envelope-server.service); do
+  variables+=("--setenv=$variable")
+done
+
+# With a terminal when somebody types, else with plain input and output:
+# systemd-run takes the one of the two that fits.
+exec systemd-run --pty --pipe --wait --collect --quiet \
+  --description="envelope-admin $1" --uid=envelope --gid=envelope \
+  --property=EnvironmentFile=/etc/envelope/machine.env \
+  --property=EnvironmentFile=/run/envelope/settings.env \
+  --property=LoadCredential=secret:/run/envelope/secrets "${variables[@]}" \
+  --property=ProtectSystem=strict --property=ProtectHome=yes --property=PrivateTmp=yes \
+  --property=NoNewPrivileges=yes --property=CapabilityBoundingSet= --property=UMask=0077 \
+  --property=LimitCORE=0 --property=MemoryMax=300M --property=MemorySwapMax=0 \
+  /opt/envelope/current/machine/envelope-admin "$@"

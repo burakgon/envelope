@@ -318,18 +318,21 @@ impl Drop for Fixture {
 }
 
 async fn fixture() -> Fixture {
+    fixture_with_room(None).await
+}
+
+/// A mailbox that may only get so large.
+async fn fixture_with_room(max_size: Option<u64>) -> Fixture {
     let server = MockServer::start().await;
     let dir =
         std::env::temp_dir().join(format!("envelope-graph-{}", uuid::Uuid::new_v4().simple()));
     let events = Events::default();
-    let engine = Engine::start(
-        Paths {
-            data: dir.join("data"),
-            cache: dir.join("cache"),
-        },
-        events.clone(),
-    )
-    .expect("engine");
+    let mut options = crate::Options::local(Paths {
+        data: dir.join("data"),
+        cache: dir.join("cache"),
+    });
+    options.db.max_size = max_size;
+    let engine = Engine::start_with(options, events.clone()).expect("engine");
     let config = AccountConfig {
         auth: AuthMethod::OAuthMicrosoft,
         ..Default::default()
@@ -729,9 +732,23 @@ async fn syncs_folders_and_messages_through_delta_rounds() {
     assert_eq!(notified[0][0].id, m4.thread_id);
     let inbox_view = f.folder_view(f.folder("f-inbox").id);
     assert_eq!((inbox_view.total_count, inbox_view.unread_count), (2, 1));
+    let link = || DeltaState::load(&f.folder("f-inbox").sync_state).delta;
+    let d2 = Some(DeltaCursor::Done(f.link("f-inbox", "$deltatoken=d2")));
+    assert_eq!(link(), d2);
+
+    // Rounds that find nothing write nothing: the link from before is as good as the new one.
+    let notes = f.engine.db.notes();
+    for _ in 0..3 {
+        let round = session.sync_folders(None).await.expect("nothing new");
+        assert_eq!(round, (false, true));
+    }
+    assert_eq!(f.engine.db.notes(), notes);
+    // But not for longer than a day, links do not live forever.
+    f.engine.db.age(25 * 3_600_000);
+    session.sync_folders(None).await.expect("nothing new");
     assert_eq!(
-        DeltaState::load(&f.folder("f-inbox").sync_state).delta,
-        Some(DeltaCursor::Done(f.link("f-inbox", "$deltatoken=d2")))
+        link(),
+        Some(DeltaCursor::Done(f.link("f-inbox", "$deltatoken=empty")))
     );
 }
 
@@ -1198,6 +1215,25 @@ async fn sends_mime_with_bcc_recipients() {
 }
 
 #[tokio::test]
+async fn a_lost_answer_does_not_mean_not_sent() {
+    let mime = b"From: megan@contoso.com\r\nTo: danas@contoso.com\r\nSubject: hi\r\n\r\nhello\r\n";
+    // A gateway gave up on the server behind it, or the request was refused.
+    for (status, unclear) in [(502, true), (504, true), (400, false)] {
+        let f = fixture().await;
+        f.mount(
+            Mock::given(method("POST"))
+                .and(path("/v1.0/me/sendMail"))
+                .respond_with(ResponseTemplate::new(status))
+                .expect(1),
+        )
+        .await;
+        let err = send_with(&f.graph, mime, &[]).await.expect_err("not taken");
+        assert_eq!(matches!(err, Error::MaybeSent(_)), unclear, "{err:?}");
+        f.server.verify().await;
+    }
+}
+
+#[tokio::test]
 async fn uploads_drafts_and_replaces_the_old_copy() {
     let f = fixture().await;
     let session = f.first_sync().await;
@@ -1378,6 +1414,87 @@ async fn the_worker_syncs_replays_changes_and_stops() {
         .expect("replayed");
     stop.cancel();
     tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("stops")
+        .expect("no panic");
+    f.server.verify().await;
+}
+
+/// No new mail comes into a full mailbox, but what the person changes goes
+/// out, and once there is room it goes on.
+#[tokio::test]
+async fn the_worker_waits_while_the_mailbox_is_full() {
+    let f = fixture_with_room(Some(8 << 20)).await;
+    f.mount_mailbox().await;
+    f.mount_delta(
+        "f-inbox",
+        None,
+        json!({ "value": [m1()], "@odata.deltaLink": f.link("f-inbox", "$deltatoken=d1") }),
+        1,
+    )
+    .await;
+    f.mount(
+        Mock::given(method("POST"))
+            .and(path("/v1.0/$batch"))
+            .and(body_string_contains("\"isRead\":true"))
+            .respond_with(batch_ok(&[("0", json!({}))]))
+            .expect(1),
+    )
+    .await;
+    let (wake, stop) = (Arc::new(Notify::new()), CancellationToken::new());
+    let worker = tokio::spawn(run_with(
+        f.engine.clone(),
+        f.account.id,
+        f.graph.clone(),
+        wake.clone(),
+        stop.clone(),
+    ));
+    let state = async |wanted: SyncState| {
+        while f.engine.sync_state(f.account.id) != wanted || f.message("m1").is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let full = || SyncState::Error {
+        message: Error::Full.to_string(),
+        failures: 1,
+    };
+    let soon = Duration::from_secs(10);
+    tokio::time::timeout(soon, state(SyncState::Idle))
+        .await
+        .expect("first sync");
+
+    for n in 0.. {
+        let else_ = |tx: &rusqlite::Transaction<'_>| {
+            misc::kv_set(tx, &format!("else.{n}"), &"x".repeat(100_000))
+        };
+        f.engine.db.write(else_).expect("something else");
+        if f.engine.db.fullness().expect("fullness") > 0.95 {
+            break;
+        }
+    }
+    let seen = FlagChange {
+        seen: Some(true),
+        flagged: None,
+    };
+    let m1 = f.message("m1").expect("m1").id;
+    f.engine.set_flags(&[], &[m1], &seen).expect("flags");
+    wake.notify_one();
+    tokio::time::timeout(soon, state(full()))
+        .await
+        .expect("is full");
+    let queued = |c: &rusqlite::Connection| misc::queued_ops(c, f.account.id);
+    assert!(f.engine.db.read(queued).expect("ops").is_empty());
+
+    f.engine
+        .db
+        .write(|tx| Ok(tx.execute("DELETE FROM kv WHERE key LIKE 'else.%'", [])?))
+        .expect("room");
+    wake.notify_one();
+    tokio::time::timeout(soon, state(SyncState::Idle))
+        .await
+        .expect("goes on");
+    stop.cancel();
+    tokio::time::timeout(soon, worker)
         .await
         .expect("stops")
         .expect("no panic");

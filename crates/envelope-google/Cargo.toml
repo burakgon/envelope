@@ -8,6 +8,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+envelope-net = { path = "../envelope-net" }
 envelope-ical = { path = "../envelope-ical" }
 reqwest = { workspace = true }
 serde = { workspace = true }
@@ -24,5 +25,6 @@ bytes = { workspace = true }
 uuid = { version = "1.29.0", features = ["v4"] }
 
 [dev-dependencies]
+envelope-net = { path = "../envelope-net", features = ["testing"] }
 tokio = { workspace = true }
 wiremock = "0.6"

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
+use envelope_imap::FetchItem;
 use futures::StreamExt;
 use serde::Serialize;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
@@ -53,7 +54,7 @@ fn separator(sender: Option<&str>, arrived: DateTime<Utc>) -> String {
 /// takes one off again); and an empty line. `arrived` is when the server got
 /// the message, if it says; otherwise its Date header tells.
 pub(crate) fn mbox_entry(raw: &[u8], arrived: Option<DateTime<Utc>>) -> Vec<u8> {
-    let headers = mail_parser::MessageParser::new().parse_headers(raw);
+    let headers = crate::mime::headers_of(raw);
     let sender = headers.as_ref().and_then(|h| h.from()).and_then(|list| {
         list.mailboxes()
             .find_map(|m| m.address().map(str::to_string))
@@ -241,16 +242,13 @@ impl Engine {
             .with_imap(account.id, async |_, c| {
                 c.select(mailbox, None).await?;
                 let uids = c.uid_search("ALL").await?;
-                if uids.is_empty() {
-                    return Ok(Vec::new());
+                let mut sizes = Vec::with_capacity(uids.len());
+                for set in envelope_imap::uid_sets(&uids) {
+                    let items = c.uid_fetch(&set, "UID RFC822.SIZE").await?;
+                    let size = |i: FetchItem| Some((i.uid?, u64::from(i.size.unwrap_or(0))));
+                    sizes.extend(items.into_iter().filter_map(size));
                 }
-                let items = c
-                    .uid_fetch(&envelope_imap::uid_set_string(&uids), "UID RFC822.SIZE")
-                    .await?;
-                Ok(items
-                    .into_iter()
-                    .filter_map(|i| Some((i.uid?, u64::from(i.size.unwrap_or(0)))))
-                    .collect())
+                Ok(sizes)
             })
             .await?;
         sizes.sort_unstable();
@@ -318,7 +316,7 @@ impl Engine {
         account_id: i64,
         mailbox: &str,
         uids: &[u32],
-    ) -> Result<Vec<envelope_imap::FetchItem>> {
+    ) -> Result<Vec<FetchItem>> {
         let set = envelope_imap::uid_set_string(uids);
         let mut tries = 0;
         loop {

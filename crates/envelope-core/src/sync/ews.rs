@@ -27,8 +27,9 @@ mod mapping;
 mod tests;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::BuildHasher;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use envelope_ews::{
@@ -83,6 +84,12 @@ const CALENDAR_PUSH_GAP: Duration = Duration::from_secs(30);
 const DOWNLOADS_IN_FLIGHT: usize = 2;
 /// Minutes a notification stream stays open before it is renewed.
 const STREAM_MINUTES: u32 = 30;
+/// Contacts, events and tasks whose details are read, and stored, together: a
+/// server can answer with more than fits into memory.
+pub(super) const DETAILS_AT_ONCE: usize = 100;
+/// The longest list of what a folder holds, in pages: a server could go on
+/// with it for ever.
+const LIST_PAGES: usize = 4_000;
 /// After rejected credentials, wake-ups retry the sign-in at most this
 /// often (directory lockout policies count failed attempts).
 const AUTH_RETRY_GAP: Duration = Duration::from_secs(5 * 60);
@@ -117,19 +124,39 @@ struct ClientKey {
     anchor: String,
 }
 
-/// Clients by account. Clones share connections, which matters for NTLM:
-/// every new connection costs a handshake.
-fn clients() -> &'static parking_lot::Mutex<HashMap<i64, (ClientKey, EwsMail)>> {
-    static CLIENTS: OnceLock<parking_lot::Mutex<HashMap<i64, (ClientKey, EwsMail)>>> =
-        OnceLock::new();
-    CLIENTS.get_or_init(Default::default)
+/// What the Exchange accounts of one engine share while it runs. Account ids
+/// mean nothing outside their database: none of this may be process-wide.
+#[derive(Default)]
+pub(crate) struct Shared {
+    /// Clients by account. Clones share connections, which matters for NTLM:
+    /// every new connection costs a handshake.
+    clients: parking_lot::Mutex<HashMap<i64, (ClientKey, EwsMail)>>,
+    /// Accounts (and their servers) with automatic sign-in whose server
+    /// turned out not to offer NTLM: they use Basic while the engine runs.
+    pub(crate) basic_only: parking_lot::Mutex<HashSet<(i64, String)>>,
+    /// Held while the calendars of an account are synced or written.
+    calendars: parking_lot::Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
 }
 
-/// Accounts (and their servers) with automatic sign-in whose server turned
-/// out not to offer NTLM: they use Basic while the app runs.
-fn basic_only() -> &'static parking_lot::Mutex<HashSet<(i64, String)>> {
-    static BASIC: OnceLock<parking_lot::Mutex<HashSet<(i64, String)>>> = OnceLock::new();
-    BASIC.get_or_init(Default::default)
+impl Shared {
+    /// Lets go of connections and the passwords they were made with.
+    pub(crate) fn clear(&self) {
+        self.clients.lock().clear();
+    }
+
+    /// Serializes calendar syncs and writes of an account: the scheduler,
+    /// notifications and the user's own changes all read and replace the
+    /// same rows.
+    pub(crate) fn calendar_lock(&self, account_id: i64) -> Arc<tokio::sync::Mutex<()>> {
+        self.calendars.lock().entry(account_id).or_default().clone()
+    }
+
+    /// Forgets an account that was removed.
+    pub(crate) fn forget(&self, account_id: i64) {
+        self.clients.lock().remove(&account_id);
+        self.basic_only.lock().retain(|(id, _)| *id != account_id);
+        self.calendars.lock().remove(&account_id);
+    }
 }
 
 fn basic_key(account: &AccountRow) -> (i64, String) {
@@ -185,7 +212,7 @@ impl EwsMail {
         let scheme = match config.auth {
             ExchangeAuth::Ntlm => Scheme::Ntlm,
             ExchangeAuth::Basic => Scheme::Basic,
-            ExchangeAuth::Auto if basic_only().lock().contains(&basic_key(account)) => {
+            ExchangeAuth::Auto if engine.ews.basic_only.lock().contains(&basic_key(account)) => {
                 Scheme::Basic
             }
             ExchangeAuth::Auto => Scheme::Ntlm,
@@ -202,13 +229,17 @@ impl EwsMail {
             version: config.version.clone(),
             anchor: account.email.clone(),
         };
-        if let Some((cached, mail)) = clients().lock().get(&account.id)
+        if let Some((cached, mail)) = engine.ews.clients.lock().get(&account.id)
             && *cached == key
         {
             return Ok(mail.clone());
         }
         let mail = EwsMail::new(build_client(&key)?);
-        clients().lock().insert(account.id, (key, mail.clone()));
+        engine
+            .ews
+            .clients
+            .lock()
+            .insert(account.id, (key, mail.clone()));
         Ok(mail)
     }
 
@@ -428,15 +459,13 @@ struct PendingChanges {
 
 fn pending_changes(c: &rusqlite::Connection, account_id: i64) -> Result<PendingChanges> {
     let mut out = PendingChanges::default();
-    for op in misc::queued_ops(c, account_id)? {
-        match op {
-            PendingOp::Move { items, .. } | PendingOp::Expunge { items } => {
-                out.moving.extend(items.iter().map(|i| i.message_id));
-            }
-            PendingOp::Labels { message_ids, .. } => out.labeling.extend(message_ids),
-            _ => {}
+    misc::each_queued_op(c, account_id, |op| match op {
+        PendingOp::Move { items, .. } | PendingOp::Expunge { items } => {
+            out.moving.extend(items.iter().map(|i| i.message_id));
         }
-    }
+        PendingOp::Labels { message_ids, .. } => out.labeling.extend(message_ids),
+        _ => {}
+    })?;
     Ok(out)
 }
 
@@ -471,10 +500,11 @@ fn add_category_labels(
     for name in names {
         let label = category_upsert(name, None);
         tx.execute(
-            "INSERT INTO folders (account_id, remote_id, name, path, role, kind, delimiter, selectable, sort_order, color)
-             VALUES (?, ?, ?, ?, NULL, ?, NULL, 0, ?, NULL)
+            "INSERT INTO folders (id, account_id, remote_id, name, path, role, kind, delimiter, selectable, sort_order, color)
+             VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, 0, ?, NULL)
              ON CONFLICT (account_id, remote_id) DO NOTHING",
             rusqlite::params![
+                crate::db::new_id(tx, "folders")?,
                 account_id,
                 label.remote_id,
                 label.name,
@@ -666,7 +696,11 @@ pub async fn run(engine: Engine, account_id: i64, wake: Arc<Notify>, stop: Cance
             Err(Failure::NtlmNotOffered) => {
                 // Automatic sign-in: the server only takes Basic.
                 tracing::info!(account_id, "Exchange does not offer NTLM, using Basic");
-                basic_only().lock().insert(key);
+                engine.ews.basic_only.lock().insert(key);
+            }
+            // More came at once than there was room for.
+            Err(Failure::Other(Error::Full, _)) => {
+                super::wait_for_room(&engine, account_id, &wake, &stop, super::AFTER_FULL).await;
             }
             Err(Failure::Auth(e)) => {
                 tracing::warn!(account_id, "Exchange sign-in failed: {e}");
@@ -728,18 +762,18 @@ async fn run_once(
         .exchange
         .as_ref()
         .is_some_and(|c| c.auth == ExchangeAuth::Auto)
-        && !basic_only().lock().contains(&basic_key(&account));
+        && !engine.ews.basic_only.lock().contains(&basic_key(&account));
     let started = Instant::now();
     let push = Arc::new(PushState::default());
     let listener_stop = stop.child_token();
-    let listener = tokio::spawn(listen(
+    let listener = engine.spawn(listen(
         ews.client.clone(),
         push.clone(),
         listener_stop.clone(),
     ));
     let mut session = Session::new(engine.clone(), account, ews, stop.clone());
     session.push = Some(push);
-    let result = session.run(wake).await;
+    let result = crate::heavy::guarded(session.run(wake)).await;
     listener_stop.cancel();
     let _ = listener.await;
     match result {
@@ -787,6 +821,10 @@ struct Session {
     backfill: BTreeSet<i64>,
     /// Creating a missing archive folder was attempted.
     archive_checked: bool,
+    /// How much of the history is here, while it comes.
+    coming: super::Coming,
+    /// How many messages the server says are in each folder.
+    sizes: HashMap<String, u32>,
     /// `SyncFolderItems` returns read state, flag and categories (turned off
     /// should a server reject those properties).
     rich_sync: bool,
@@ -810,6 +848,8 @@ impl Session {
             initial_done: false,
             backfill: BTreeSet::new(),
             archive_checked: false,
+            coming: super::Coming::default(),
+            sizes: HashMap::new(),
             rich_sync: true,
         }
     }
@@ -843,6 +883,12 @@ impl Session {
                 return Ok(());
             }
             self.process_ops().await?;
+            if !super::has_room(&self.engine)? {
+                super::wait_for_room(&self.engine, self.id(), wake, &self.stop, super::AT_ONCE)
+                    .await;
+                self.last_full = None;
+                continue;
+            }
             if self.engine.take_folders_changed(self.id()) {
                 self.sync_folder_list().await?;
             }
@@ -877,7 +923,11 @@ impl Session {
             }
             more |= self.prefetch_bodies(if more { 30 } else { 100 }).await?;
             self.process_ops().await?;
-            self.engine.set_sync_state(self.id(), SyncState::Idle);
+            // Every message is in the lists. Their texts come unnoticed.
+            if self.backfill.is_empty() && self.initial_done {
+                self.coming.over(self.id());
+                self.engine.set_sync_state(self.id(), SyncState::Idle);
+            }
             if more {
                 // Keep downloading, but stay responsive to local changes.
                 tokio::select! {
@@ -897,12 +947,17 @@ impl Session {
         let Some(push) = self.push.clone() else {
             return BTreeSet::new();
         };
-        if push.resync.swap(false, Ordering::SeqCst)
-            && self
+        if push.resync.swap(false, Ordering::SeqCst) {
+            if self
                 .last_full
                 .is_none_or(|t| t.elapsed() >= MIN_FULL_SYNC_GAP)
-        {
-            self.last_full = None;
+            {
+                self.last_full = None;
+            } else {
+                // Not every folder again so soon. But nobody tells of the mail
+                // that came just before the subscription.
+                self.last_poll = None;
+            }
         }
         let remote: HashSet<String> = std::mem::take(&mut *push.folders.lock());
         if remote.is_empty() {
@@ -917,7 +972,7 @@ impl Session {
             let engine = self.engine.clone();
             let account = self.account.clone();
             let ews = self.ews.clone();
-            tokio::spawn(async move {
+            self.engine.spawn(async move {
                 match calendar::sync_with(&engine, &account, &ews).await {
                     Ok(changed) if !changed.is_empty() => {
                         engine.emit(EngineEvent::CalendarChanged {
@@ -1048,13 +1103,18 @@ impl Session {
         }
         // Categories seen on messages stay labels even when the master list
         // does not name them.
+        let listed: HashSet<String> = upserts.iter().map(|u| u.remote_id.clone()).collect();
         for f in self.folders.iter().filter(|f| f.kind == "label") {
             if let Some(name) = category_name(f)
-                && !upserts.iter().any(|u| u.remote_id == f.remote_id)
+                && !listed.contains(&f.remote_id)
             {
                 upserts.push(category_upsert(name, None));
             }
         }
+        self.sizes = tree
+            .iter()
+            .filter_map(|f| Some((f.id.id.clone(), f.total_count?)))
+            .collect();
         self.calendar_folders = tree
             .iter()
             .filter(|f| f.is_calendar())
@@ -1101,6 +1161,8 @@ impl Session {
     /// Makes sure every category of `incoming` has a label folder.
     fn ensure_categories(&mut self, incoming: &[Incoming]) -> Result<()> {
         let mut missing: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let room = mapping::MAX_LABELS.saturating_sub(self.categories.len());
         for item in incoming {
             let names = match item {
                 Incoming::Full { categories, .. } => categories.as_slice(),
@@ -1111,10 +1173,14 @@ impl Session {
                 _ => &[],
             };
             for name in names {
+                if missing.len() >= room {
+                    break;
+                }
                 let name = name.trim();
-                if !name.is_empty()
-                    && !self.categories.contains_key(&name.to_lowercase())
-                    && !missing.iter().any(|m| m.eq_ignore_ascii_case(name))
+                let key = name.to_lowercase();
+                if mapping::is_label(name)
+                    && !self.categories.contains_key(&key)
+                    && seen.insert(key)
                 {
                     missing.push(name.to_string());
                 }
@@ -1162,6 +1228,10 @@ impl Session {
             .cloned()
             .collect();
         list.sort_by_key(|f| folder_priority(f.role));
+        if only.is_none() {
+            self.coming
+                .count_listed(&self.engine, self.account.id, &list, &self.sizes)?;
+        }
         let total = list.len().max(1);
         let mut more = false;
         let mut clean = true;
@@ -1169,15 +1239,15 @@ impl Session {
             if self.stop.is_cancelled() {
                 return Ok((more, false));
             }
-            if !self.initial_done {
-                self.engine.set_sync_state(
-                    self.id(),
-                    SyncState::Syncing {
-                        folder: Some(folder.name.clone()),
-                        progress: Some(i as f32 / total as f32),
-                    },
-                );
+            // Full: the next cycle says so.
+            if !super::has_room(&self.engine)? {
+                return Ok((true, false));
             }
+            if self.coming.is_over() && !self.initial_done {
+                let state = SyncState::looking(&folder.name, i as f32 / total as f32);
+                self.engine.set_sync_state(self.id(), state);
+            }
+            self.tell(folder);
             match self.sync_folder(folder).await {
                 Ok(true) => {
                     self.backfill.insert(folder.id);
@@ -1199,6 +1269,26 @@ impl Session {
             self.process_ops().await?;
         }
         Ok((more, clean))
+    }
+
+    /// Says how much is here by now, unless that was said a moment ago.
+    fn tell(&mut self, folder: &FolderRow) {
+        if let Some(news) = self.coming.news(&folder.name) {
+            self.engine.set_sync_state(self.id(), news);
+        }
+    }
+
+    /// A page of a folder was stored.
+    fn page_came(&mut self, folder: &FolderRow) -> Result<()> {
+        if !self.coming.is_over() {
+            let here = self
+                .engine
+                .db
+                .read(|c| mail::count_messages(c, folder.id))?;
+            self.coming.are_here(folder.id, here);
+            self.tell(folder);
+        }
+        Ok(())
     }
 
     /// Runs (part of) the listing and the item sync of one folder. Returns
@@ -1251,7 +1341,7 @@ impl Session {
                     tracing::info!(
                         account_id = self.id(),
                         "sync state of {} expired, enumerating the folder again",
-                        folder.name
+                        folder.id
                     );
                     restarted = true;
                     items = ItemState {
@@ -1280,6 +1370,15 @@ impl Session {
                 Err(e) => return Err(self.err(e)),
             };
             pages += 1;
+            if items.current
+                && !items.prune
+                && items.sync_state.is_some()
+                && page.includes_last_item_in_range
+                && page.changes.is_empty()
+                && super::noted(state.last_sync)
+            {
+                return Ok(false);
+            }
             // New-mail notifications only for changes, not for enumerations.
             let notify = inbox && items.current;
             let incoming = self.resolve_changes(page.changes).await?;
@@ -1293,6 +1392,7 @@ impl Session {
             state.last_sync = Some(now_ms());
             items.store(&mut state);
             self.store(&folder, incoming, &state, notify).await?;
+            self.page_came(&folder)?;
             if done {
                 if items.prune {
                     self.prune_folder(&folder).await?;
@@ -1401,6 +1501,7 @@ impl Session {
             state.last_sync = Some(now_ms());
             items.store(state);
             self.store(folder, incoming, state, false).await?;
+            self.page_came(folder)?;
         }
         Ok(())
     }
@@ -1719,9 +1820,17 @@ impl Session {
     /// After an enumeration that replaced a lost sync state: removes local
     /// copies the server no longer has in the folder.
     async fn prune_folder(&self, folder: &FolderRow) -> Result<()> {
-        let mut on_server: HashSet<String> = HashSet::new();
+        // Of a folder with a million messages, their ids alone would take
+        // hundreds of megabytes.
+        let short = std::hash::RandomState::new();
+        let mut on_server: HashSet<u64> = HashSet::new();
         let mut offset = 0u32;
+        let mut pages = 0;
         loop {
+            pages += 1;
+            if pages > LIST_PAGES {
+                return Ok(());
+            }
             let options = FindMessagesOptions {
                 offset,
                 page_size: ews::MAX_FIND_PAGE_SIZE,
@@ -1736,7 +1845,7 @@ impl Session {
                 .await
                 .map_err(|e| self.err(e))?;
             let returned = page.items.len() as u32;
-            on_server.extend(page.items.into_iter().map(|m| m.id.id));
+            on_server.extend(page.items.iter().map(|m| short.hash_one(&m.id.id)));
             match page.next_offset {
                 Some(next) if returned > 0 && next > offset => offset = next,
                 _ => break,
@@ -1751,7 +1860,7 @@ impl Session {
                 let pending = pending_changes(tx, account_id)?;
                 let mut threads = BTreeSet::new();
                 for (id, thread, remote) in mail::folder_remote_ids(tx, folder_id)? {
-                    if !on_server.contains(&remote)
+                    if !on_server.contains(&short.hash_one(&remote))
                         && !pending.moving.contains(&id)
                         && mail::detach_from_folder(tx, folder_id, id)?.is_some()
                     {
@@ -1815,12 +1924,14 @@ impl Session {
     /// Downloads bodies of recent messages without attachments (messages with
     /// attachments are fetched when opened). Returns true if more are waiting.
     async fn prefetch_bodies(&mut self, limit: i64) -> Result<bool> {
-        let since = self.account.config.bodies_since(now_ms());
+        let Some(since) = super::ahead_since(&self.engine, &self.account.config)? else {
+            return Ok(false);
+        };
         let account_id = self.id();
         let mut ids = self
             .engine
             .db
-            .read(|c| mail::messages_without_body(c, account_id, since, true, limit + 1))?;
+            .read(|c| mail::messages_without_body(c, account_id, Some(since), true, limit + 1))?;
         if ids.is_empty() {
             return Ok(false);
         }
@@ -2268,25 +2379,66 @@ async fn download_bodies(
         .chunks(ews::GET_ITEM_MIME_BATCH_SIZE)
         .map(<[_]>::to_vec)
         .collect();
-    let fetched: Vec<(Vec<(i64, String)>, std::result::Result<Vec<_>, EwsError>)> =
-        futures::stream::iter(chunks)
-            .map(|chunk| {
-                let options = &options;
-                async move {
-                    let ids: Vec<ItemId> =
-                        chunk.iter().map(|(_, r)| ItemId::new(r.clone())).collect();
-                    let result = ews.client.get_messages(&ids, options).await;
-                    (chunk, result)
+    let get = async |chunk: Vec<(i64, String)>| {
+        let ids: Vec<ItemId> = chunk.iter().map(|(_, r)| ItemId::new(r.clone())).collect();
+        let result = ews.client.get_messages(&ids, &options).await;
+        (chunk, result)
+    };
+    let mut downloads = futures::stream::iter(chunks)
+        .map(&get)
+        .buffer_unordered(DOWNLOADS_IN_FLIGHT);
+    let mut threads = BTreeSet::new();
+    // Each alone, which are too large together.
+    let mut alone = Vec::new();
+    loop {
+        let mut some = Vec::new();
+        let mut size = 0;
+        while size < mail::BODIES_AT_ONCE {
+            let next = match downloads.next().await {
+                None => match alone.pop() {
+                    None => break,
+                    Some(one) => get(vec![one]).await,
+                },
+                Some((chunk, Err(EwsError::TooLarge(_)))) if chunk.len() > 1 => {
+                    alone.extend(chunk);
+                    continue;
                 }
-            })
-            .buffer_unordered(DOWNLOADS_IN_FLIGHT)
-            .collect()
-            .await;
+                Some(next) => next,
+            };
+            let sizes = next.1.iter().flatten().flatten();
+            size += sizes
+                .filter_map(|m| m.mime_content.as_ref())
+                .map(Vec::len)
+                .sum::<usize>();
+            some.push(next);
+        }
+        if some.is_empty() {
+            return Ok(threads);
+        }
+        threads.append(&mut store_bodies(engine, ews, account_id, some, keep_source).await?);
+    }
+}
+
+/// Messages asked for together, and what came of it.
+type Fetched = (
+    Vec<(i64, String)>,
+    std::result::Result<Vec<std::result::Result<ews::Message, ews::ResponseError>>, EwsError>,
+);
+
+async fn store_bodies(
+    engine: &Engine,
+    ews: &EwsMail,
+    account_id: i64,
+    fetched: Vec<Fetched>,
+    keep_source: bool,
+) -> Result<BTreeSet<i64>> {
     let mut sources = Vec::new();
     let mut failed = Vec::new();
+    let mut too_large = Vec::new();
     let mut error = None;
     for (chunk, result) in fetched {
         match result {
+            Err(EwsError::TooLarge(_)) => too_large.extend(chunk.into_iter().map(|(id, _)| id)),
             Ok(results) => {
                 for ((id, _), result) in chunk.into_iter().zip(results) {
                     match result {
@@ -2315,6 +2467,7 @@ async fn download_bodies(
             }
         }
     }
+    let hosted = engine.is_hosted();
     let (threads, keep, encrypted) = engine
         .db
         .write_async(move |tx| {
@@ -2327,6 +2480,9 @@ async fn download_bodies(
                         let pgp = crate::crypto::on_source(tx, id, &raw, &meta, &mut body)?;
                         if pgp.is_some_and(|k| k.is_encrypted()) {
                             encrypted.push(id);
+                        }
+                        if hosted {
+                            mime::shorten_body(&mut body.html, &mut body.text);
                         }
                         mail::store_body(
                             tx,
@@ -2353,12 +2509,15 @@ async fn download_bodies(
             for id in failed {
                 mail::mark_body_failed(tx, id)?;
             }
+            for id in too_large {
+                mail::mark_too_large(tx, id)?;
+            }
             Ok((threads, keep, encrypted))
         })
         .await?;
     engine.decrypt_later(encrypted);
     for (id, raw) in keep {
-        save_source(&source_path(engine, account_id, id), &raw).await;
+        save_source(engine, &source_path(engine, account_id, id), &raw).await;
     }
     match error {
         Some(e) => Err(e),
@@ -2378,6 +2537,7 @@ pub(crate) async fn source(
     let lock = source_lock(&path);
     let _guard = lock.lock().await;
     if let Ok(raw) = tokio::fs::read(&path).await {
+        engine.cache_used(&path);
         return Ok(raw);
     }
     let (_, remote) = engine
@@ -2392,7 +2552,7 @@ pub(crate) async fn source(
         .await
         .map_err(|e| ews.err(e))?;
     if keep {
-        save_source(&path, &raw).await;
+        save_source(engine, &path, &raw).await;
     }
     Ok(raw)
 }
@@ -2500,5 +2660,28 @@ async fn send_with(ews: &EwsMail, mime: &[u8], recipients: &[String]) -> Result<
     // exist in our envelope, so they travel in a `Bcc:` header Exchange
     // strips before delivery.
     let mime = super::graph::with_bcc_header(mime, recipients);
-    ews.client.send_mime(&mime).await.map_err(|e| ews.err(e))
+    ews.client.send_mime(&mime).await.map_err(|e| {
+        // With a lost answer, or a server that gave up in the middle of it,
+        // the message may have gone out.
+        let unclear = match &e {
+            EwsError::Transport(e) => !e.is_connect(),
+            EwsError::Timeout(_)
+            | EwsError::Xml(_)
+            | EwsError::InvalidResponse(_)
+            | EwsError::TooLarge(_) => true,
+            EwsError::Http { status, .. } => *status >= 500 && *status != 503,
+            e => matches!(
+                e.response_code(),
+                Some(
+                    ResponseCode::ErrorInternalServerTransientError
+                        | ResponseCode::ErrorTimeoutExpired
+                        | ResponseCode::ErrorConnectionFailed
+                )
+            ),
+        };
+        match ews.err(e) {
+            e if unclear => Error::MaybeSent(e.to_string()),
+            e => e,
+        }
+    })
 }

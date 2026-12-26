@@ -21,20 +21,29 @@
 
 <script lang="ts">
   import Popover from './Popover.svelte';
+  import { ui } from '../stores/ui.svelte';
   import { More } from '../icons';
   import { t } from '../i18n';
 
-  let { actions }: { actions: BarAction[] } = $props();
+  let {
+    actions,
+    most = Infinity,
+  }: {
+    actions: BarAction[];
+    /** How many buttons show at most, however wide the bar is. */
+    most?: number;
+  } = $props();
 
   let width = $state(0);
   let menu = $state<{ x: number; y: number } | null>(null);
 
-  // An icon button is 30px wide with 2px beside it; a separator takes 15px.
-  const BUTTON = 32;
+  // An icon button is 30px wide with 2px beside it (44px for a finger, phone.css); a separator takes 15px.
+  const BUTTON = $derived(ui.touch ? 46 : 32);
   const SEPARATOR = 15;
   const cost = (i: number) => BUTTON + (i > 0 && actions[i].group ? SEPARATOR : 0);
   /** How many buttons fit; the rest go into More (which takes a button's room). */
   const fits = $derived.by(() => {
+    if (most < actions.length) return most;
     if (actions.reduce((n, _, i) => n + cost(i), 0) <= width) return actions.length;
     let room = width - BUTTON;
     let n = 0;
@@ -74,7 +83,7 @@
           const at = menu!;
           menu = null;
           a.run(at);
-        }}><a.icon size={15} /><span class="truncate">{a.label ?? a.title}</span>{#if a.key}<span class="hint">{a.key}</span>{/if}</button>
+        }}><a.icon size={15} /><span class="truncate">{a.label ?? a.title}</span>{#if a.key}<span class="hint key">{a.key}</span>{/if}</button>
     {/each}
   </Popover>
 {/if}

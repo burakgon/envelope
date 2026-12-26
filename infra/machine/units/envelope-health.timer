@@ -1,0 +1,9 @@
+[Unit]
+Description=How this cell is, once a minute
+
+[Timer]
+OnCalendar=*:*:30
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

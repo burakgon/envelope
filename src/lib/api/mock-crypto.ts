@@ -238,7 +238,7 @@ export function createMockCrypto(identities: () => T.Identity[]): Api['crypto'] 
           encrypted: true,
           status: 'noKey',
           error: m.crypto === 'smime-encrypted'
-            ? 'This message was encrypted to a certificate whose private key is not on this computer.'
+            ? 'This message was encrypted to a certificate whose private key is not in Envelope.'
             : 'This message was not encrypted to any of your keys. It can only be read where the key it was encrypted to is.',
           signatures: [],
         });

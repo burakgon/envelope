@@ -10,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::Tz;
 use envelope_dav::{
     CalendarPatch, ComponentSet, DavClient, DavError, NewCalendar, ObjectKind, Precondition,
 };
@@ -17,7 +18,7 @@ use envelope_ical::{EventTime, Todo, TodoStatus, TzContext};
 use parking_lot::Mutex;
 
 use super::{Done, Failure, Pulled, TaskService};
-use crate::calendar::{local_tz, to_ms};
+use crate::calendar::to_ms;
 use crate::db::mail::AccountRow;
 use crate::db::now_ms;
 use crate::db::tasks::{
@@ -27,7 +28,7 @@ use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::sync::calendar::dav_client_at;
 use crate::sync::contacts::dav_err;
-use crate::tasks::{TaskListKind, local_day};
+use crate::tasks::{TaskListKind, day_in};
 
 /// Objects fetched per `calendar-multiget`.
 const MULTIGET_CHUNK: usize = 100;
@@ -240,13 +241,15 @@ impl TaskService for Caldav {
             ..Pulled::default()
         };
         for chunk in wanted.chunks(MULTIGET_CHUNK) {
+            pulled.store_found(&self.engine, list.id).await?;
             let result = self
                 .client
                 .multiget(&list.remote_id, chunk)
                 .await
                 .map_err(dav_err)?;
+            let tz = self.engine.time_zone();
             for object in result.objects {
-                if let Some(task) = remote_task(&object.href, object.etag, &object.data) {
+                if let Some(task) = remote_task(&object.href, object.etag, &object.data, tz) {
                     pulled.changed.push(task);
                 }
             }
@@ -279,10 +282,10 @@ impl TaskService for Caldav {
 
         if row.local_state == tdb::CREATED || server.is_none() {
             base = None;
-            let todo = outgoing(server.as_ref(), None, row);
+            let todo = outgoing(server.as_ref(), None, row, self.engine.time_zone());
             let text = write(&server_raw, &todo)?;
             match client.put(&href, &text, Precondition::IfNoneMatch).await {
-                Ok(etag) => return Ok(saved(&href, etag, &text)),
+                Ok(etag) => return Ok(saved(&href, etag, &text, self.engine.time_zone())),
                 Err(DavError::PreconditionFailed { .. }) => {
                     // Already there: an earlier upload whose answer was lost,
                     // or a clash with another task.
@@ -302,18 +305,18 @@ impl TaskService for Caldav {
         }
 
         for _ in 0..3 {
-            let todo = outgoing(server.as_ref(), base.as_ref(), row);
+            let todo = outgoing(server.as_ref(), base.as_ref(), row, self.engine.time_zone());
             let text = write(&server_raw, &todo)?;
             let condition = etag.clone().map(Precondition::IfMatch).unwrap_or_default();
             match client.put(&href, &text, condition).await {
-                Ok(etag) => return Ok(saved(&href, etag, &text)),
+                Ok(etag) => return Ok(saved(&href, etag, &text, self.engine.time_zone())),
                 Err(DavError::PreconditionFailed { .. } | DavError::NotFound { .. }) => {}
                 Err(e) => return Err(e.into()),
             }
             // Changed (or deleted) on the server since we last saw it.
             match client.get(&href).await {
                 Ok(fresh) => {
-                    tracing::info!(%href, "merging a task that also changed on the server");
+                    tracing::info!("merging a task that also changed on the server");
                     server = first_todo(&fresh.data);
                     server_raw = fresh.data;
                     etag = fresh.etag;
@@ -321,7 +324,7 @@ impl TaskService for Caldav {
                 Err(DavError::NotFound { .. }) => {
                     // Deleted there while edited here: the edit wins.
                     return match client.put(&href, &text, Precondition::IfNoneMatch).await {
-                        Ok(etag) => Ok(saved(&href, etag, &text)),
+                        Ok(etag) => Ok(saved(&href, etag, &text, self.engine.time_zone())),
                         Err(e) => Err(e.into()),
                     };
                 }
@@ -338,6 +341,7 @@ impl TaskService for Caldav {
             task.remote_id.as_deref()?,
             task.etag.clone(),
             task.data.as_deref()?,
+            self.engine.time_zone(),
         )
     }
 
@@ -421,21 +425,25 @@ fn is_important(priority: u8) -> bool {
 
 /// The due date as Envelope keeps it: the day, and the time when there is
 /// one.
-fn due_parts(due: Option<&EventTime>) -> (Option<String>, Option<i64>) {
+fn due_parts(due: Option<&EventTime>, tz: Tz) -> (Option<String>, Option<i64>) {
     match due {
         None => (None, None),
         Some(EventTime::Date { date }) => (Some(date.format("%Y-%m-%d").to_string()), None),
         Some(time) => {
-            let at = to_ms(time);
-            (Some(local_day(at)), Some(at))
+            let at = to_ms(time, tz);
+            (Some(day_in(at, tz)), Some(at))
         }
     }
 }
 
 /// A due date as iCalendar writes it: a date, or a time in the zone of the
 /// task's current due time (`like`), else in the user's zone.
-fn due_time(day: Option<&str>, at: Option<i64>, like: Option<&EventTime>) -> Option<EventTime> {
-    let tz = local_tz();
+fn due_time(
+    day: Option<&str>,
+    at: Option<i64>,
+    like: Option<&EventTime>,
+    tz: Tz,
+) -> Option<EventTime> {
     match (at, day) {
         (Some(at), _) => {
             let instant = DateTime::from_timestamp_millis(at)?;
@@ -457,8 +465,14 @@ fn due_time(day: Option<&str>, at: Option<i64>, like: Option<&EventTime>) -> Opt
 }
 
 /// What Envelope stores of a task from the server.
-fn remote_from_todo(href: &str, etag: Option<String>, data: &str, todo: &Todo) -> RemoteTask {
-    let (due_date, due_at) = due_parts(todo.due.as_ref());
+fn remote_from_todo(
+    href: &str,
+    etag: Option<String>,
+    data: &str,
+    todo: &Todo,
+    tz: Tz,
+) -> RemoteTask {
+    let (due_date, due_at) = due_parts(todo.due.as_ref(), tz);
     RemoteTask {
         remote_id: href.to_owned(),
         etag,
@@ -488,13 +502,18 @@ fn remote_from_todo(href: &str, etag: Option<String>, data: &str, todo: &Todo) -
 
 /// The task stored in a calendar object from the server (`None`: there is
 /// none, or it cannot be read).
-pub(super) fn remote_task(href: &str, etag: Option<String>, data: &str) -> Option<RemoteTask> {
-    match envelope_ical::parse_todos(data) {
+pub(super) fn remote_task(
+    href: &str,
+    etag: Option<String>,
+    data: &str,
+    tz: Tz,
+) -> Option<RemoteTask> {
+    match crate::heavy::reading(data.len(), || envelope_ical::parse_todos(data)) {
         Ok(todos) => todos
             .first()
-            .map(|todo| remote_from_todo(href, etag, data, todo)),
+            .map(|todo| remote_from_todo(href, etag, data, todo, tz)),
         Err(e) => {
-            tracing::warn!("unreadable task {href}: {e}");
+            tracing::warn!("unreadable task: {e}");
             None
         }
     }
@@ -503,8 +522,8 @@ pub(super) fn remote_task(href: &str, etag: Option<String>, data: &str) -> Optio
 /// The task to write: the server's copy (`server`; `None` for a new task)
 /// with the changes made here, that is the fields where `row` differs from
 /// `base`, the copy the changes started from (`None`: every field).
-fn outgoing(server: Option<&Todo>, base: Option<&Todo>, row: &TaskRow) -> Todo {
-    let before = base.map(|b| remote_from_todo("", None, "", b));
+fn outgoing(server: Option<&Todo>, base: Option<&Todo>, row: &TaskRow, tz: Tz) -> Todo {
+    let before = base.map(|b| remote_from_todo("", None, "", b, tz));
     let changed = |same: &dyn Fn(&RemoteTask) -> bool| before.as_ref().is_none_or(|b| !same(b));
     let mut todo = server.cloned().unwrap_or_default();
     todo.uid = row.uid.clone();
@@ -515,8 +534,8 @@ fn outgoing(server: Option<&Todo>, base: Option<&Todo>, row: &TaskRow) -> Todo {
         todo.description = Some(row.notes.clone()).filter(|n| !n.is_empty());
     }
     if changed(&|b| b.due_date == row.due_date && b.due_at == row.due_at) {
-        let due = due_time(row.due_date.as_deref(), row.due_at, todo.due.as_ref());
-        todo = todo.reschedule(due, local_tz());
+        let due = due_time(row.due_date.as_deref(), row.due_at, todo.due.as_ref(), tz);
+        todo = todo.reschedule(due, tz);
     }
     if changed(&|b| b.completed_at.is_some() == row.completed_at.is_some()) {
         match row.completed_at {
@@ -544,8 +563,8 @@ fn write(existing: &str, todo: &Todo) -> std::result::Result<String, Failure> {
 
 /// The task as the server stores it after an upload of `text`. Reading the
 /// text back gives the same form a later pull would.
-fn saved(href: &str, etag: Option<String>, text: &str) -> Done {
-    let task = remote_task(href, etag.clone(), text).unwrap_or_else(|| RemoteTask {
+fn saved(href: &str, etag: Option<String>, text: &str, tz: Tz) -> Done {
+    let task = remote_task(href, etag.clone(), text, tz).unwrap_or_else(|| RemoteTask {
         remote_id: href.to_owned(),
         etag,
         data: Some(text.to_owned()),
@@ -557,14 +576,18 @@ fn saved(href: &str, etag: Option<String>, text: &str) -> Done {
 /// For a repeating task of a CalDAV list: its next due date, `(day, time)`,
 /// which completing it moves it to. `None` when it does not repeat, has no
 /// due date, or its series ends with this occurrence.
-pub(crate) fn next_due(list: &ListRow, row: &TaskRow) -> Option<(Option<String>, Option<i64>)> {
+pub(crate) fn next_due(
+    list: &ListRow,
+    row: &TaskRow,
+    tz: Tz,
+) -> Option<(Option<String>, Option<i64>)> {
     if list.kind != TaskListKind::Caldav || !row.repeats {
         return None;
     }
     let base = first_todo(row.data.as_deref()?)?;
     // The task as it is here, with the edits not uploaded yet.
-    let current = outgoing(Some(&base), Some(&base), row);
+    let current = outgoing(Some(&base), Some(&base), row, tz);
     current.due.as_ref()?;
-    let next = current.next_occurrence(local_tz())?;
-    Some(due_parts(next.due.as_ref()))
+    let next = current.next_occurrence(tz)?;
+    Some(due_parts(next.due.as_ref(), tz))
 }

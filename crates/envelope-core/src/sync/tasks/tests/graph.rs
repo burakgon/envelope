@@ -29,10 +29,7 @@ fn todo_service(fx: &Fixture, server: &MockServer) -> Graph {
 
 /// The service, waiting at most `timeout` for an answer.
 fn todo_service_waiting(fx: &Fixture, server: &MockServer, timeout: Duration) -> Graph {
-    let http = reqwest::Client::builder()
-        .timeout(timeout)
-        .build()
-        .expect("http");
+    let http = envelope_net::http().timeout(timeout).build().expect("http");
     let client = GraphClient::builder(Arc::new(StaticToken::new("token")))
         .base_url(format!("{}/v1.0", server.uri()))
         .retry_policy(RetryPolicy::none())

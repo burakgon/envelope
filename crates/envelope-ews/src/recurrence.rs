@@ -708,10 +708,7 @@ fn parse_weekday(code: &str) -> Option<Weekday> {
 /// Parses a `BYDAY` entry such as `MO`, `2TU` or `-1FR`.
 fn parse_by_day(entry: &str) -> Option<(Option<i32>, Weekday)> {
     let entry = entry.trim();
-    if entry.len() < 2 {
-        return None;
-    }
-    let (ordinal, code) = entry.split_at(entry.len() - 2);
+    let (ordinal, code) = entry.split_at_checked(entry.len().checked_sub(2)?)?;
     let day = parse_weekday(code)?;
     let ordinal = if ordinal.is_empty() {
         None
@@ -907,6 +904,18 @@ mod tests {
             written(&yearly, true),
             "<t:Recurrence><t:AbsoluteYearlyRecurrence><t:DayOfMonth>24</t:DayOfMonth><t:Month>December</t:Month></t:AbsoluteYearlyRecurrence><t:NoEndRecurrence><t:StartDate>2024-12-24</t:StartDate></t:NoEndRecurrence></t:Recurrence>"
         );
+    }
+
+    /// Rules come from invitations and from files other people made.
+    #[test]
+    fn unreadable_days_are_an_error() {
+        for day in ["€", "1€", "é", "M", "", "2ΜΟ", "99999999999MO"] {
+            let rule = format!("FREQ=WEEKLY;BYDAY={day}");
+            assert!(
+                Recurrence::from_rrule(&rule, date(2026, 1, 5)).is_err(),
+                "{rule}"
+            );
+        }
     }
 
     #[test]

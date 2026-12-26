@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::db::beginning;
 use crate::engine::Engine;
 use crate::error::Result;
 
@@ -42,8 +43,9 @@ impl Engine {
 /// nor are conversations in Trash or Spam.
 fn list(c: &Connection) -> Result<Vec<Subscription>> {
     let mut stmt = c.prepare(
-        "SELECT m.id, m.thread_id, m.from_email, m.from_name, m.date, (m.flags & 1) = 0,
-                m.list_unsubscribe IS NOT NULL, m.unsubscribe_post != 0, m.list_id,
+        // All mail of a sender is sorted by date in memory: not with texts of any length.
+        "SELECT m.id, m.thread_id, m.from_email, substr(m.from_name, 1, 1000), m.date, (m.flags & 1) = 0,
+                m.list_unsubscribe IS NOT NULL, m.unsubscribe_post != 0, substr(m.list_id, 1, 1000),
                 EXISTS (SELECT 1 FROM thread_folders y JOIN folders yf ON yf.id = y.folder_id
                         WHERE y.thread_id = m.thread_id AND yf.role = 'inbox')
          FROM messages m JOIN accounts a ON a.id = m.account_id AND a.enabled = 1
@@ -64,15 +66,14 @@ fn list(c: &Connection) -> Result<Vec<Subscription>> {
         let id: i64 = r.get(0)?;
         let thread: i64 = r.get(1)?;
         let email: String = r.get(2)?;
+        if email.len() > 1000 {
+            continue; // Nobody's address.
+        }
         let name: Option<String> = r.get(3)?;
         let date: i64 = r.get(4)?;
-        let (is_unread, can_leave, one_click, list_id, in_inbox): (
-            bool,
-            bool,
-            bool,
-            Option<String>,
-            bool,
-        ) = (r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?);
+        let (is_unread, can_leave, one_click, in_inbox): (bool, bool, bool, bool) =
+            (r.get(5)?, r.get(6)?, r.get(7)?, r.get(9)?);
+        let list_id: Option<String> = r.get(8)?;
         if out.last().is_none_or(|s| s.email != email) {
             if let Some(s) = out.last_mut() {
                 s.name = name_of(&names, &lists);
@@ -95,13 +96,17 @@ fn list(c: &Connection) -> Result<Vec<Subscription>> {
             });
         }
         let s = out.last_mut().expect("a sender was just added");
-        if let Some(name) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
-            && !names.contains(&name)
+        // Two are as good as a thousand: see `name_of`.
+        let name = name.as_deref().map(|n| beginning(n.trim()));
+        if let Some(name) = name.filter(|n| !n.is_empty())
+            && names.len() < 2
+            && !names.iter().any(|n| n == name)
         {
-            names.push(name);
+            names.push(name.to_owned());
         }
-        if !lists.contains(&list_id) {
-            lists.push(list_id);
+        let list_id = list_id.as_deref().map(beginning);
+        if lists.len() < 2 && !lists.iter().any(|l| l.as_deref() == list_id) {
+            lists.push(list_id.map(str::to_owned));
         }
         if can_leave && s.unsubscribe_message_id.is_none() {
             s.unsubscribe_message_id = Some(id);

@@ -2,26 +2,16 @@
 
 Gmail and Microsoft accounts are added through the provider's own sign-in page (OAuth 2.0 with PKCE). For that, the provider has to know the app: Envelope needs an **OAuth client id** for Google and one for Microsoft.
 
-Official release builds ship with client ids. If you build Envelope yourself, register your own clients as described below — it takes about ten minutes and costs nothing. Accounts that use a password or an app password (iCloud, Yahoo, Fastmail, any IMAP server) do not need any of this.
+It is the server that signs in to Google and Microsoft, for every app and browser that uses it. So this is for those who [run a server](CLOUD.md) of their own; at https://envelope.bgnresearch.com it is done. It takes about ten minutes for each of the two and costs nothing. Without it everything else works: people sign in to Envelope with a passkey, and add mail accounts with a password or an app password (iCloud, Yahoo, Fastmail, any IMAP server, and Gmail, of which that brings the mail only).
 
-Client ids are read from environment variables, either **at build time** (baked into the binary) or **at run time** (overriding the built-in value):
+The server reads them from its environment when it starts:
 
 | Variable | Used for |
 | --- | --- |
-| `ENVELOPE_GOOGLE_CLIENT_ID` | Google sign-in |
-| `ENVELOPE_GOOGLE_CLIENT_SECRET` | Google sign-in (desktop clients get a "secret" that is not confidential; Google still requires it) |
-| `ENVELOPE_MICROSOFT_CLIENT_ID` | Microsoft sign-in |
-| `ENVELOPE_MICROSOFT_TENANT` | Optional: `common` (default — work, school and personal accounts), `organizations`, `consumers` or your tenant id |
+| `ENVELOPE_GOOGLE_CLIENT_ID`, `ENVELOPE_GOOGLE_CLIENT_SECRET` | Google |
+| `ENVELOPE_MICROSOFT_CLIENT_ID`, `ENVELOPE_MICROSOFT_CLIENT_SECRET` | Microsoft |
 
-```sh
-# bake them into a build
-ENVELOPE_GOOGLE_CLIENT_ID=… ENVELOPE_GOOGLE_CLIENT_SECRET=… ENVELOPE_MICROSOFT_CLIENT_ID=… bun run tauri build
-
-# or provide them when starting the app
-ENVELOPE_MICROSOFT_CLIENT_ID=… envelope
-```
-
-Envelope receives the sign-in result on a temporary loopback address (`http://127.0.0.1:<random port>` for Google, `http://localhost:<random port>` for Microsoft), so no web server or redirect domain is involved, and tokens are stored in the system keyring (Secret Service or KWallet). Only if no keyring is available do they fall back to a file readable by your user alone.
+The secrets are secret: they stay on the server, and in no app. Both providers need two redirect addresses (replace `envelope.example.com` with your server's name). The first is for signing in to Envelope, the second for adding a mail account.
 
 ## Google
 
@@ -37,26 +27,38 @@ Envelope receives the sign-in result on a temporary loopback address (`http://12
      - `https://www.googleapis.com/auth/gmail.settings.basic`
      - `https://www.googleapis.com/auth/tasks`
      - `openid`, `email`, `profile`
-   - While the app is in *Testing*, add the Google accounts you want to use under **Audience → Test users**. (`https://mail.google.com/` is a restricted scope; publishing an app with it for everyone requires Google's verification.)
-4. **Clients → Create client**, application type **Desktop app**. Copy the client id and client secret into `ENVELOPE_GOOGLE_CLIENT_ID` and `ENVELOPE_GOOGLE_CLIENT_SECRET`.
+   - While the app is in *Testing*, add the Google accounts you want to use under **Audience → Test users**.
+4. **Clients → Create client**, application type **Web application**, with these **Authorized redirect URIs**:
+   - `https://envelope.example.com/auth/google/callback`
+   - `https://envelope.example.com/connect/callback`
+5. **Branding**: home page `https://envelope.example.com`, privacy policy `https://envelope.example.com/privacy`, terms of service `https://envelope.example.com/terms`, and your domain under **Authorized domains**.
+6. Give the client id and secret to the server as `ENVELOPE_GOOGLE_CLIENT_ID` and `ENVELOPE_GOOGLE_CLIENT_SECRET`.
+
+Signing in to Envelope with Google asks only for name and address and works for everybody. Adding a Gmail account asks for more, and Google limits that:
+
+- While the app is in *Testing*, only the test users you list can add their Gmail account, [100 at most, and each connection ends after seven days](https://support.google.com/cloud/answer/15549945).
+- Published and not verified, it works for 100 people altogether, who see a warning first: **Advanced → Go to …** goes on.
+- To let everybody in, have it [verified](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification). Because a server keeps mail read with a restricted scope (`https://mail.google.com/`), that includes a security assessment by a lab Google approves, [repeated every year](https://support.google.com/cloud/answer/13463816) and paid by you.
 
 ## Microsoft (Outlook.com, Hotmail, Microsoft 365)
 
 1. Open the [Microsoft Entra admin center](https://entra.microsoft.com/) → **App registrations → New registration**.
    - Name: anything, e.g. *Envelope*.
-   - Supported account types: **Accounts in any organizational directory and personal Microsoft accounts** (or narrower, matching `ENVELOPE_MICROSOFT_TENANT`).
-   - Redirect URI: platform **Public client/native (mobile & desktop)**, URI `http://localhost`.
-2. In the new registration, **Authentication**: make sure `http://localhost` is listed under *Mobile and desktop applications* and set **Allow public client flows** to *Yes*. No client secret is needed.
+   - Supported account types: **Accounts in any organizational directory and personal Microsoft accounts**.
+   - Redirect URI: platform **Web**, `https://envelope.example.com/auth/microsoft/callback`.
+2. In the new registration, **Authentication**: add `https://envelope.example.com/connect/callback` to the redirect addresses of the same platform.
 3. **API permissions → Add a permission → Microsoft Graph → Delegated permissions**, add:
    `offline_access`, `openid`, `email`, `profile`, `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `MailboxSettings.ReadWrite`, `Calendars.ReadWrite`, `Contacts.ReadWrite`, `People.Read`, `Tasks.ReadWrite`.
    For work or school tenants that require it, an administrator can **Grant admin consent** here.
-4. Copy the **Application (client) id** from the overview page into `ENVELOPE_MICROSOFT_CLIENT_ID`.
+4. **Certificates & secrets → New client secret**. It lasts two years at most: write down when it ends, because nobody can sign in or stay connected with Microsoft after that.
+5. Give the **Application (client) id** from the overview page and the secret's value (not its id) to the server as `ENVELOPE_MICROSOFT_CLIENT_ID` and `ENVELOPE_MICROSOFT_CLIENT_SECRET`.
+
+Personal accounts (Outlook.com, Hotmail) work at once. For work and school accounts, Microsoft's [default policy](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-app-consent-policies) lets only an administrator approve an app that reads mail, and an app without a [verified publisher](https://learn.microsoft.com/en-us/entra/identity-platform/publisher-verification-overview) is refused in more organizations still.
 
 ## Troubleshooting
 
-- *"No Google/Microsoft OAuth client is configured"* — the client id variable was empty both at build time and at run time.
-- *Google: "Access blocked: app has not completed the Google verification process"* — add your account as a test user (step 3), or use an app password with IMAP instead.
-- *Microsoft: "AADSTS50011: redirect URI mismatch"* — the registration is missing the `http://localhost` redirect under *Mobile and desktop applications*.
-- *Microsoft: "Need admin approval"* — your organization restricts user consent; ask an administrator to grant consent for the permissions above. Envelope 0.3 added `Tasks.ReadWrite`, so an organization that approved an earlier set needs to approve again before **Sign in again** works; until then the account keeps syncing with the permissions it has.
-- *The tasks of a Google or Microsoft account don't show up* — the account was signed in before Envelope supported tasks, or the tasks permission was not granted (Google lets you untick it on the consent screen). Everything else keeps working without it; **Settings → Accounts → Sign in again** asks for it. With your own Google client, also check that the Google Tasks API is enabled (step 2).
-- The browser shows "connection refused" after signing in — the sign-in took longer than ten minutes, or another program is filtering loopback connections. Try again.
+- *Google or Microsoft is not offered* — the server was started without that client's id or secret.
+- *Google: "Access blocked: app has not completed the Google verification process"* — the app is in *Testing*: add the account as a test user (step 3), or publish it.
+- *Google: "Error 400: redirect_uri_mismatch"*, *Microsoft: "AADSTS50011"* — one of the two redirect addresses is missing at the client, or is not written exactly as the server's address is.
+- *Microsoft: "Need admin approval"* — your organization restricts user consent; ask an administrator to grant consent for the permissions above.
+- *The tasks of a Google or Microsoft account don't show up* — that permission was not granted (Google lets people untick it). Everything else keeps working without it; **Settings → Accounts → Sign in again** asks for it. Check too that the Google Tasks API is enabled (step 2). The same goes for the calendar and the contacts.

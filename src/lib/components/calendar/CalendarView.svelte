@@ -3,17 +3,20 @@
   import type { Occurrence } from '../../api';
   import { cal, addDays, startOfDay } from '../../stores/calendar.svelte';
   import { BIRTHDAYS } from '../../utils/birthdays';
+  import { dateFormat } from '../../utils/format';
   import { isoWeek, weekOfRow } from '../../utils/weeks';
   import type { CalView } from '../../stores/calendar.svelte';
   import { ui } from '../../stores/ui.svelte';
   import { t, type MessageKey } from '../../i18n';
+  import AccountAlerts from '../AccountAlerts.svelte';
   import WindowControls from '../WindowControls.svelte';
   import TimeGrid from './TimeGrid.svelte';
   import MonthGrid from './MonthGrid.svelte';
   import Agenda from './Agenda.svelte';
   import EventPopover from './EventPopover.svelte';
   import BirthdayPopover from './BirthdayPopover.svelte';
-  import { ChevronLeft, ChevronRight, PanelLeft, Plus, Spinner } from '../../icons';
+  import { ChevronLeft, ChevronRight, Menu, PanelLeft, Plus, Spinner } from '../../icons';
+  import { pages } from '../../actions/pages';
 
   let popover = $state.raw<{ key: string; rect: DOMRect } | null>(null);
   // Follows reloads (e.g. after an RSVP) and goes away with the event.
@@ -36,6 +39,10 @@
     { id: 'month', label: 'calendar.view.month', tooltip: 'calendar.view.monthTooltip', key: 'M' },
     { id: 'agenda', label: 'calendar.view.agenda', tooltip: 'calendar.view.agendaTooltip', key: 'A' },
   ];
+
+  /** On a phone the days one after the other come first; five columns are too many to tell from seven. */
+  const phoneTitle = $derived(cal.view === 'day' ? dateFormat({ month: 'long', year: 'numeric' }).format(cal.range[0]) : cal.title);
+  const phoneViews = (['agenda', 'day', 'week', 'month'] as CalView[]).map((id) => views.find((v) => v.id === id)!);
 
   function open(o: Occurrence, rect: DOMRect) {
     popover = { key: o.key, rect };
@@ -60,9 +67,25 @@
 </script>
 
 <section class="calendar" onwheel={onWheel}>
+  {#if ui.phone}
+  <header>
+    <button class="icon-btn" title={t('calendar.header.showSidebar')} aria-label={t('calendar.header.showSidebar')} onclick={() => ui.showSidebar()}><Menu size={21} /></button>
+    <h1>{phoneTitle}</h1>
+    {#if cal.loading}<span class="spin"><Spinner size={14} /></span>{/if}
+    <span class="grow"></span>
+    <button class="icon-btn" title={t('time.today')} aria-label={t('time.today')} onclick={() => cal.today()}><span class="today-box">{new Date().getDate()}</span></button>
+    <button class="icon-btn" title={t('calendar.header.previousPeriod')} aria-label={t('calendar.header.previousPeriod')} onclick={() => cal.step(-1)}><ChevronLeft size={21} /></button>
+    <button class="icon-btn" title={t('calendar.header.nextPeriod')} aria-label={t('calendar.header.nextPeriod')} onclick={() => cal.step(1)}><ChevronRight size={21} /></button>
+  </header>
+  <div class="seg" role="tablist">
+    {#each phoneViews as v (v.id)}
+      <button role="tab" aria-selected={cal.view === v.id} class:on={cal.view === v.id} onclick={() => cal.setView(v.id)}>{t(v.label)}</button>
+    {/each}
+  </div>
+  {:else}
   <header data-tauri-drag-region>
     {#if ui.sidebarHidden}
-      <button class="icon-btn" title={t('calendar.header.showSidebar')} onclick={() => (ui.sidebarCollapsed = false)}><PanelLeft size={17} /></button>
+      <button class="icon-btn" title={t('calendar.header.showSidebar')} onclick={() => ui.showSidebar()}><PanelLeft size={17} /></button>
     {/if}
     <button class="btn sm today" onclick={() => cal.today()} title={t('calendar.header.todayTooltip', { key: 'T' })}>{t('time.today')}</button>
     <div class="nav">
@@ -81,9 +104,11 @@
     <button class="btn primary sm new" onclick={() => cal.newEvent()} title={t('calendar.header.newEventTooltip', { key: 'C' })}><Plus size={15} strokeWidth={2.4} />{t('calendar.header.newEventButton')}</button>
     <WindowControls />
   </header>
+  {/if}
+  <AccountAlerts of="rest" />
 
   {#key cal.view}
-    <div class="body">
+    <div class="body" use:pages={{ step: (dir) => cal.step(dir), on: ui.phone && cal.view !== 'agenda' }}>
       {#if timeGrid}
         <TimeGrid {days} onopen={open} />
       {:else if cal.view === 'month'}
@@ -156,6 +181,18 @@
   .grow {
     flex: 1;
     align-self: stretch;
+  }
+  /* Today's date in a leaf of the calendar. */
+  .today-box {
+    display: grid;
+    place-items: center;
+    width: 23px;
+    height: 23px;
+    border-radius: 6px;
+    box-shadow: inset 0 0 0 1.8px currentColor;
+    font-size: 11.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
   }
   .seg {
     display: flex;

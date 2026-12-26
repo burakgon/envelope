@@ -4,6 +4,7 @@
 pub mod calendar;
 pub mod contacts;
 pub mod crypto;
+mod limit;
 pub mod mail;
 pub mod misc;
 pub mod smime;
@@ -12,11 +13,14 @@ pub mod tasks;
 use std::path::Path;
 use std::sync::Arc;
 
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use rusqlite::functions::FunctionFlags;
-use rusqlite::{Connection, OpenFlags, Transaction};
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, OpenFlags, Row, Rows, Statement, Transaction};
 
 use crate::error::{Error, Result};
+use limit::Limit;
+pub(crate) use limit::use_reserve;
 
 const SCHEMA: &str = concat!(
     include_str!("schema.sql"),
@@ -25,9 +29,21 @@ const SCHEMA: &str = concat!(
     include_str!("crypto.sql"),
     include_str!("tasks.sql"),
     include_str!("vips.sql"),
-    include_str!("smime.sql")
+    include_str!("smime.sql"),
+    include_str!("hosted.sql"),
+    include_str!("ids.sql")
 );
-const SCHEMA_VERSION: i64 = 15;
+/// The next one is 20: servers of December 2026 gave their mailboxes 19, with the tables `moved` and
+/// `moved_marks`, which nothing uses any more.
+const SCHEMA_VERSION: i64 = 18;
+/// The oldest version that can still work with a database of this one: on a server the release
+/// before takes over again when a new one does not come up (infra/README.md).
+///
+/// It stays while the steps after it only add tables, and columns with a default. One that removes
+/// or renames something, or gives it another meaning, raises this to its own version.
+const WORKS_FROM: i64 = 18;
+/// Where a database says so (`kv`).
+const WORKS_FROM_KEY: &str = "schema.worksFrom";
 
 /// Steps from one schema version to the next, applied in order to older databases.
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -65,6 +81,17 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (10, include_str!("vips.sql")),
     // S/MIME certificates.
     (12, include_str!("smime.sql")),
+    // Sealed secrets, the log of agents and uploads, for engines on a server, and ids that do
+    // not come back. Which ones were given out before is not known: all of them count as used.
+    // (16 and 17 never left development, and lacked some of it.)
+    (
+        18,
+        concat!(
+            include_str!("hosted.sql"),
+            include_str!("ids.sql"),
+            "UPDATE used_ids SET id = max(id, 1);"
+        ),
+    ),
 ];
 
 /// Columns added to existing tables: (version, table, column, declaration).
@@ -87,7 +114,82 @@ const NEW_COLUMNS: &[(i64, &str, &str, &str)] = &[
     // How important the sender marked a message.
     (14, "messages", "importance", "INTEGER NOT NULL DEFAULT 0"),
 ];
-const MAX_READERS: usize = 6;
+
+/// The key of an encrypted database: 32 bytes, used as they are.
+#[derive(Clone)]
+pub struct DbKey([u8; 32]);
+
+impl DbKey {
+    pub fn new(key: [u8; 32]) -> DbKey {
+        DbKey(key)
+    }
+}
+
+impl std::fmt::Debug for DbKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DbKey")
+    }
+}
+
+/// Who moves the write-ahead log into the database file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Checkpoint {
+    /// SQLite by itself, as the log grows and as the database closes.
+    #[default]
+    Auto,
+    /// Only whoever replicates the database (`envelope-replica`): never by
+    /// itself, and not on closing either.
+    Replicator,
+}
+
+/// How a database is opened.
+#[derive(Debug, Clone)]
+pub struct DbOptions {
+    /// Encrypts the database (SQLCipher; needs the `cipher` feature).
+    pub key: Option<DbKey>,
+    /// Page cache of each connection.
+    pub cache_kib: u32,
+    pub mmap_bytes: u64,
+    /// Idle read connections kept open.
+    pub max_readers: usize,
+    pub checkpoint: Checkpoint,
+    /// How large the database may get, in bytes: what does not fit fails
+    /// with [`Error::Full`]. What makes room, or notes what has happened
+    /// already, may take a quarter more (4 MB at least; [`use_reserve`]).
+    pub max_size: Option<u64>,
+}
+
+/// How large the mailbox of one person on a server may get, unless it is
+/// told otherwise: its disk is everybody's.
+const HOSTED_SIZE: u64 = 2 << 30;
+
+impl Default for DbOptions {
+    /// For the one mailbox of a computer.
+    fn default() -> DbOptions {
+        DbOptions {
+            key: None,
+            cache_kib: 32 * 1024,
+            mmap_bytes: 256 * 1024 * 1024,
+            max_readers: 6,
+            checkpoint: Checkpoint::Auto,
+            max_size: None,
+        }
+    }
+}
+
+impl DbOptions {
+    /// For one mailbox of many on a server.
+    pub fn hosted(key: DbKey) -> DbOptions {
+        DbOptions {
+            key: Some(key),
+            cache_kib: 2048,
+            mmap_bytes: 0,
+            max_readers: 3,
+            checkpoint: Checkpoint::Replicator,
+            max_size: Some(HOSTED_SIZE),
+        }
+    }
+}
 
 /// Handle to the local database. Cheap to clone.
 #[derive(Clone)]
@@ -97,20 +199,172 @@ pub struct Db {
 
 struct Inner {
     path: String,
+    options: DbOptions,
+    limit: Option<Limit>,
     writer: Mutex<Connection>,
     readers: Mutex<Vec<Connection>>,
+    /// Hears of every committed change ([`Db::watch`]).
+    watch: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    gate: Gate,
 }
 
-fn configure(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
+/// Lets reads and writes in until the database is closed, and knows when the
+/// last one has ended.
+#[derive(Default)]
+struct Gate {
+    state: Mutex<GateState>,
+    empty: Condvar,
+}
+
+#[derive(Default)]
+struct GateState {
+    closed: bool,
+    inside: usize,
+    #[cfg(test)]
+    entries: usize,
+}
+
+/// A read or write under way.
+struct Inside<'a>(&'a Gate);
+
+impl Gate {
+    fn enter(&self) -> Result<Inside<'_>> {
+        let mut state = self.state.lock();
+        if state.closed {
+            return Err(Error::Closed);
+        }
+        state.inside += 1;
+        #[cfg(test)]
+        {
+            state.entries += 1;
+        }
+        Ok(Inside(self))
+    }
+
+    /// Lets nobody in any more, and waits for those inside.
+    fn close(&self) {
+        let mut state = self.state.lock();
+        state.closed = true;
+        while state.inside > 0 {
+            self.empty.wait(&mut state);
+        }
+    }
+}
+
+impl Drop for Inside<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock();
+        state.inside -= 1;
+        if state.closed && state.inside == 0 {
+            self.0.empty.notify_all();
+        }
+    }
+}
+
+/// The most that is gathered for one answer, in bytes. Whoever sends mail,
+/// runs a calendar or keeps tasks can make a text as long as they like, and
+/// some thousand of them would take all the memory of a server.
+pub(crate) const ONE_ANSWER: usize = 16 << 20;
+
+/// Reads rows into a list, until they hold [`ONE_ANSWER`]. For lists to look
+/// at: whoever has to get at every row asks for their ids instead.
+pub(crate) fn gather<T>(
+    mut rows: Rows<'_>,
+    read: impl Fn(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>> {
+    let mut list = Vec::new();
+    let mut held = 0;
+    while let Some(row) = rows.next()? {
+        held += held_by(row);
+        // The first one comes in any case, or whoever asks for page after page gets nowhere.
+        if held > ONE_ANSWER && !list.is_empty() {
+            tracing::warn!("a list was too large and ends after {} rows", list.len());
+            break;
+        }
+        list.push(read(row)?);
+    }
+    Ok(list)
+}
+
+/// The same for a list in an order that no index has. SQLite sorts in memory,
+/// each row with everything that is asked for: so `ids` alone are sorted, and
+/// `one` reads the row with an id.
+pub(crate) fn gather_sorted<T>(
+    one: &mut Statement<'_>,
+    ids: &[i64],
+    read: impl Fn(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>> {
+    let mut list = Vec::new();
+    let mut held = 0;
+    for id in ids {
+        let mut rows = one.query([id])?;
+        // Deleted a moment ago, maybe.
+        let Some(row) = rows.next()? else { continue };
+        held += held_by(row);
+        if held > ONE_ANSWER && !list.is_empty() {
+            tracing::warn!("a list was too large and ends after {} rows", list.len());
+            break;
+        }
+        list.push(read(row)?);
+    }
+    Ok(list)
+}
+
+/// What a row holds, in bytes: its texts, and a little for each column.
+pub(crate) fn held_by(row: &Row<'_>) -> usize {
+    (0..row.as_ref().column_count())
+        .map(|column| match row.get_ref(column) {
+            Ok(ValueRef::Text(data) | ValueRef::Blob(data)) => 24 + data.len(),
+            _ => 8,
+        })
+        .sum()
+}
+
+/// A text for a list, which only ever shows the beginning of it.
+pub(crate) fn beginning(text: &str) -> &str {
+    &text[..text.floor_char_boundary(1000)]
+}
+
+/// Runs `f` in a transaction. Whatever it returns, none is open afterwards.
+fn transact<T>(conn: &mut Connection, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+    let tx = conn.transaction()?;
+    let out = f(&tx)?;
+    tx.commit()?;
+    Ok(out)
+}
+
+/// Starts SQLite, once for the process and with everybody else waiting: it says that it is ready
+/// a moment before SQLCipher is, and a database which another thread opens in that moment takes no
+/// key. A server that starts opens many at once.
+fn start_sqlite() {
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| drop(Connection::open_in_memory()));
+}
+
+fn configure(conn: &Connection, options: &DbOptions) -> Result<()> {
+    // Before anything is read: a database that does not open is closed again, and its log must
+    // stay where it is then, too.
+    if options.checkpoint == Checkpoint::Replicator {
+        conn.set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+            true,
+        )?;
+        conn.execute_batch("PRAGMA wal_autocheckpoint = 0;")?;
+    }
+    // The key comes next: nothing can be read without it.
+    if let Some(DbKey(key)) = &options.key {
+        unlock(conn, key)?;
+    }
+    conn.execute_batch(&format!(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
          PRAGMA temp_store = MEMORY;
-         PRAGMA mmap_size = 268435456;
-         PRAGMA cache_size = -32768;
+         PRAGMA mmap_size = {};
+         PRAGMA cache_size = -{};
          PRAGMA busy_timeout = 5000;",
-    )?;
+        options.mmap_bytes, options.cache_kib,
+    ))?;
     // How a sender sorts, for the queries and triggers of sort.sql.
     conn.create_scalar_function(
         "sort_key",
@@ -127,9 +381,37 @@ fn configure(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Gives SQLCipher its key, and makes sure the database opens with it.
+#[cfg(feature = "cipher")]
+fn unlock(conn: &Connection, key: &[u8; 32]) -> Result<()> {
+    use std::fmt::Write;
+    let mut literal = String::with_capacity(67);
+    literal.push_str("x'");
+    for byte in key {
+        let _ = write!(literal, "{byte:02x}");
+    }
+    literal.push('\'');
+    conn.pragma_update(None, "key", &literal)?;
+    conn.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))
+        .map_err(|_| Error::Other("the mailbox does not open with its key".into()))
+}
+
+/// Never an unencrypted database where an encrypted one was asked for.
+#[cfg(not(feature = "cipher"))]
+fn unlock(_: &Connection, _: &[u8; 32]) -> Result<()> {
+    Err(Error::Other(
+        "this build of Envelope cannot encrypt databases (feature `cipher`)".into(),
+    ))
+}
+
 impl Db {
     /// Opens (and migrates) the database at `path`. Use `:memory:` for tests.
     pub fn open(path: &Path) -> Result<Db> {
+        Db::open_with(path, &DbOptions::default())
+    }
+
+    /// Opens (and migrates) the database at `path` as `options` say.
+    pub fn open_with(path: &Path, options: &DbOptions) -> Result<Db> {
         let path_str = path.to_string_lossy().to_string();
         let in_memory = path_str == ":memory:";
         let uri = if in_memory {
@@ -145,12 +427,19 @@ impl Db {
             | OpenFlags::SQLITE_OPEN_CREATE
             | OpenFlags::SQLITE_OPEN_URI
             | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        start_sqlite();
         let writer = Connection::open_with_flags(&uri, flags)?;
-        configure(&writer)?;
+        configure(&writer, options)?;
         migrate(&writer)?;
+        // Only now: a full mailbox has to get through a migration, too.
+        let limit = Limit::set(&writer, options.max_size)?;
         Ok(Db {
             inner: Arc::new(Inner {
                 path: uri,
+                options: options.clone(),
+                limit,
+                watch: Mutex::new(None),
+                gate: Gate::default(),
                 writer: Mutex::new(writer),
                 readers: Mutex::new(Vec::new()),
             }),
@@ -159,15 +448,62 @@ impl Db {
 
     /// Runs `f` inside a write transaction.
     pub fn write<T>(&self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
-        let mut conn = self.inner.writer.lock();
-        let tx = conn.transaction()?;
-        let out = f(&tx)?;
-        tx.commit()?;
+        let _inside = self.inner.gate.enter()?;
+        let (out, changed) = {
+            let mut conn = self.inner.writer.lock();
+            let before = conn.total_changes();
+            let mut out = transact(&mut conn, f);
+            if let Some(limit) = &self.inner.limit {
+                out = out.map_err(|e| limit.explain(&conn, e));
+                // The reserve is for the one write that asked for it.
+                if let Err(e) = limit.restore(&conn) {
+                    tracing::warn!("the limit of a mailbox was not set again: {e}");
+                }
+            }
+            (out?, conn.total_changes() != before)
+        };
+        // Nothing to copy after a write that found nothing to do.
+        if changed {
+            let watch = self.inner.watch.lock().clone();
+            if let Some(watch) = watch {
+                watch();
+            }
+        }
         Ok(out)
+    }
+
+    /// Calls `f` after every committed change (replication), until the
+    /// database is closed. Only the first one asked for is kept.
+    pub fn watch(&self, f: impl Fn() + Send + Sync + 'static) {
+        self.inner.watch.lock().get_or_insert_with(|| Arc::new(f));
+    }
+
+    /// Refuses every read and write from now on, and returns once those
+    /// under way have ended. [`Db::with_writer`] still works: what was
+    /// written may have to be copied yet.
+    pub fn close(&self) {
+        self.inner.gate.close();
+        self.inner.watch.lock().take();
+        self.inner.readers.lock().clear();
+    }
+
+    /// How much of its limit the database takes, from 0 to 1 (a little more
+    /// when the reserve is in use). 0 without a limit.
+    pub(crate) fn fullness(&self) -> Result<f64> {
+        match &self.inner.limit {
+            Some(limit) => self.read(|c| limit.fullness(c)),
+            None => Ok(0.0),
+        }
+    }
+
+    /// The database file.
+    pub fn path(&self) -> &Path {
+        Path::new(&self.inner.path)
     }
 
     /// Runs `f` with a read-only connection from the pool.
     pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let _inside = self.inner.gate.enter()?;
         let conn = {
             let mut pool = self.inner.readers.lock();
             pool.pop()
@@ -179,16 +515,80 @@ impl Db {
                     | OpenFlags::SQLITE_OPEN_URI
                     | OpenFlags::SQLITE_OPEN_NO_MUTEX;
                 let c = Connection::open_with_flags(&self.inner.path, flags)?;
-                configure(&c)?;
+                configure(&c, &self.inner.options)?;
                 c
             }
         };
         let out = f(&conn);
         let mut pool = self.inner.readers.lock();
-        if pool.len() < MAX_READERS {
+        if pool.len() < self.inner.options.max_readers {
             pool.push(conn);
         }
         out
+    }
+
+    /// Runs `f` with the writer connection, outside a transaction, while
+    /// nothing else writes (replication: checkpoints).
+    pub fn with_writer<T>(&self, f: impl FnOnce(&Connection) -> T) -> T {
+        f(&self.inner.writer.lock())
+    }
+
+    /// How many hold on to the database, for tests.
+    #[cfg(test)]
+    pub(crate) fn handles(&self) -> usize {
+        Arc::strong_count(&self.inner)
+    }
+
+    /// What is noted of the rounds of synchronization, all of it, for tests.
+    #[cfg(test)]
+    pub(crate) fn notes(&self) -> Vec<String> {
+        self.read(|c| {
+            let mut st = c.prepare(
+                "SELECT 'folder ' || id || sync_state FROM folders
+                 UNION ALL SELECT 'calendar ' || id || sync_state FROM calendars
+                 UNION ALL SELECT 'book ' || id || sync_state FROM address_books
+                 UNION ALL SELECT 'list ' || id || sync_state FROM task_lists ORDER BY 1",
+            )?;
+            let notes = st.query_map([], |r| r.get(0))?;
+            Ok(notes.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap()
+    }
+
+    /// The last rounds of synchronization were `ms` milliseconds earlier, for tests.
+    #[cfg(test)]
+    pub(crate) fn age(&self, ms: i64) {
+        self.write(|tx| {
+            for (table, key) in [
+                ("folders", "$.last_sync"),
+                ("calendars", "$.lastSync"),
+                ("address_books", "$.lastSync"),
+                ("task_lists", "$.lastSync"),
+            ] {
+                tx.execute(
+                    &format!(
+                        "UPDATE {table} SET sync_state = json_set(sync_state, ?1, json_extract(sync_state, ?1) - ?2)
+                         WHERE json_extract(sync_state, ?1) IS NOT NULL"
+                    ),
+                    rusqlite::params![key, ms],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// Reads and writes so far, for tests.
+    #[cfg(test)]
+    pub(crate) fn entries(&self) -> usize {
+        self.inner.gate.state.lock().entries
+    }
+
+    /// Closes the read connections that are idle, to give their memory back;
+    /// they open again as they are needed.
+    pub fn rest(&self) {
+        self.inner.readers.lock().clear();
+        let _ = self.inner.writer.lock().release_memory();
     }
 
     /// Runs a write on the blocking thread pool (for large batches).
@@ -217,9 +617,14 @@ impl Db {
 fn migrate(conn: &Connection) -> Result<()> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version > SCHEMA_VERSION {
-        return Err(Error::Other(format!(
-            "database was created by a newer version of Envelope (schema {version})"
-        )));
+        let works_from: Option<i64> = misc::kv_get(conn, WORKS_FROM_KEY).unwrap_or_default();
+        return match works_from {
+            // It stays as the newer version left it: nothing is written, its number least of all.
+            Some(oldest) if oldest <= SCHEMA_VERSION => Ok(()),
+            _ => Err(Error::Other(format!(
+                "database was created by a newer version of Envelope (schema {version})"
+            ))),
+        };
     }
     if version < 1 {
         conn.execute_batch(SCHEMA)?;
@@ -257,7 +662,12 @@ fn migrate(conn: &Connection) -> Result<()> {
             recolor(conn)?;
         }
     }
-    conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
+    let tx = conn.unchecked_transaction()?;
+    if version < SCHEMA_VERSION {
+        misc::kv_set(&tx, WORKS_FROM_KEY, &WORKS_FROM)?;
+    }
+    tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -299,6 +709,29 @@ fn recolor(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Ids that go on from the clock count the seconds since then (2026-01-01).
+const IDS_SINCE_MS: i64 = 1_767_225_600_000;
+
+/// The id for a new row of a table whose ids never come back (ids.sql).
+///
+/// Once ids have been in use that the table no longer has, new ones go on from the clock at least:
+/// it is ahead of whatever was given out before they were written down, and of what the original
+/// gave out after a copy was made that now takes its place. For accounts, which agents are limited
+/// to, that goes from the second one on.
+pub(crate) fn new_id(tx: &Transaction<'_>, table: &str) -> Result<i64> {
+    let mut st = tx.prepare_cached(&format!(
+        "SELECT coalesce((SELECT max(id) FROM {table}), 0),
+                coalesce((SELECT id FROM used_ids WHERE name = ?), 0)"
+    ))?;
+    let (last, used): (i64, i64) = st.query_row([table], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let clock = if used > 0 || (table == "accounts" && last > 0) {
+        (now_ms() - IDS_SINCE_MS) / 1000
+    } else {
+        0
+    };
+    Ok(last.max(used).max(clock) + 1)
+}
+
 /// Compresses text for storage.
 pub fn pack(text: &str) -> Vec<u8> {
     zstd::bulk::compress(text.as_bytes(), 3).unwrap_or_else(|_| text.as_bytes().to_vec())
@@ -323,7 +756,10 @@ pub fn now_ms() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
+    use crate::model::{AccountConfig, AccountKind, DraftInput};
 
     #[test]
     fn opens_and_migrates() {
@@ -360,6 +796,56 @@ mod tests {
             .unwrap();
         assert_eq!(muted, 1);
         drop(db);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+
+    #[test]
+    fn the_version_before_can_take_over_again() {
+        let path = std::env::temp_dir().join(format!("envelope-back-{}.db", uuid::Uuid::new_v4()));
+        let number = |db: &Db| -> i64 {
+            db.read(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?))
+                .unwrap()
+        };
+        // What the next version does as it opens a database.
+        let next = |works_from: Option<i64>| {
+            let db = Db::open(&path).unwrap();
+            db.write(|tx| {
+                tx.execute("DELETE FROM kv WHERE key = ?", [WORKS_FROM_KEY])?;
+                if let Some(oldest) = works_from {
+                    misc::kv_set(tx, WORKS_FROM_KEY, &oldest)?;
+                }
+                tx.execute_batch(&format!(
+                    "CREATE TABLE IF NOT EXISTS later (id INTEGER PRIMARY KEY);
+                     PRAGMA user_version = {};",
+                    SCHEMA_VERSION + 1
+                ))?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        let db = Db::open(&path).unwrap();
+        let says = db.read(|c| misc::kv_get::<i64>(c, WORKS_FROM_KEY)).unwrap();
+        assert_eq!((number(&db), says), (SCHEMA_VERSION, Some(WORKS_FROM)));
+        drop(db);
+
+        next(Some(SCHEMA_VERSION));
+        let db = Db::open(&path).unwrap();
+        // The next version finds it as it left it.
+        assert_eq!(number(&db), SCHEMA_VERSION + 1);
+        db.write(|tx| misc::kv_set(tx, "still", &"works")).unwrap();
+        drop(db);
+
+        for changed in [Some(SCHEMA_VERSION + 1), None] {
+            next(changed);
+            let refused = Db::open(&path).err().unwrap().to_string();
+            assert!(refused.contains("newer version"), "{refused}");
+            // Lets the next round open it.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))
+                .unwrap();
+        }
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
@@ -493,6 +979,168 @@ mod tests {
                 .iter()
                 .all(|(_, n)| RECOLOR.iter().all(|(o, _)| o != n))
         );
+    }
+
+    #[test]
+    fn ids_never_come_back() {
+        let path = std::env::temp_dir().join(format!("envelope-ids-{}.db", uuid::Uuid::new_v4()));
+        let account = |tx: &Transaction<'_>| {
+            let config = AccountConfig::default();
+            mail::insert_account(
+                tx,
+                AccountKind::Imap,
+                "generic",
+                "me@example.com",
+                "Me",
+                "#000",
+                &config,
+            )
+        };
+        // Everything that is told apart by an id outside the engine, one of each.
+        let one_of_each = |db: &Db, account_id: i64| -> Vec<(&'static str, i64)> {
+            db.write(|tx| {
+                let data = DraftInput {
+                    account_id,
+                    ..DraftInput::default()
+                };
+                let draft = misc::draft_store(tx, None, &data)?.id;
+                let meta = misc::OutboxMeta::default();
+                let folder = mail::FolderUpsert {
+                    remote_id: "Projects".into(),
+                    name: "Projects".into(),
+                    path: "Projects".into(),
+                    parent_remote_id: None,
+                    role: None,
+                    kind: "folder".into(),
+                    delimiter: None,
+                    selectable: true,
+                    sort_order: 0,
+                    color: None,
+                };
+                let folder = mail::upsert_folder(tx, account_id, &folder, None)?;
+                let message = mail::MessageMeta {
+                    subject: "Hello".into(),
+                    ..Default::default()
+                };
+                let stored = mail::upsert_message(tx, account_id, folder, Some(1), &message)?;
+                let file = mail::AttachmentMeta {
+                    filename: "plan.pdf".into(),
+                    ..Default::default()
+                };
+                mail::replace_attachments(tx, stored.message_id, &[file])?;
+                let attachment =
+                    tx.query_row("SELECT max(id) FROM attachments", [], |r| r.get(0))?;
+                let identity = tx.query_row("SELECT max(id) FROM identities", [], |r| r.get(0))?;
+                Ok(vec![
+                    ("accounts", account_id),
+                    ("identities", identity),
+                    ("folders", folder),
+                    ("threads", stored.thread_id),
+                    ("messages", stored.message_id),
+                    ("attachments", attachment),
+                    ("drafts", draft),
+                    (
+                        "outbox",
+                        misc::outbox_add(tx, account_id, Some(draft), b"", &meta, 0)?,
+                    ),
+                    (
+                        "calendars",
+                        calendar::create_local_calendar(tx, "Mine", "#000")?,
+                    ),
+                    ("task_lists", tasks::create_local_list(tx, "Mine", false)?),
+                    ("address_books", contacts::create_local_book(tx, "Mine")?),
+                ])
+            })
+            .unwrap()
+        };
+        let clear = |db: &Db| {
+            db.write(|tx| {
+                tx.execute_batch(
+                    "DELETE FROM accounts; DELETE FROM threads; DELETE FROM calendars;
+                     DELETE FROM task_lists; DELETE FROM address_books;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        let mut db = Db::open(&path).unwrap();
+        let first = db.write(account).unwrap();
+        assert_eq!(first, 1);
+        let mut given: HashSet<(&str, i64)> = HashSet::new();
+        let mut fresh = |ids: Vec<(&'static str, i64)>| {
+            for id in ids {
+                assert!(given.insert(id), "{id:?} came back");
+            }
+        };
+        fresh(one_of_each(&db, first));
+        // Everything goes. SQLite alone would begin with 1 again.
+        clear(&db);
+        let second = db.write(account).unwrap();
+        fresh(one_of_each(&db, second));
+        clear(&db);
+        drop(db);
+        db = Db::open(&path).unwrap();
+        let third = db.write(account).unwrap();
+        fresh(one_of_each(&db, third));
+
+        // A mailbox brought back from a copy that is older than the last account: the next one
+        // is not taken for it. (It takes a second to be sure.)
+        let copy = std::env::temp_dir().join(format!("envelope-ids-{}.db", uuid::Uuid::new_v4()));
+        db.write(|tx| {
+            tx.execute("DELETE FROM accounts", [])?;
+            tx.execute_batch("UPDATE used_ids SET id = 0; DELETE FROM threads;")?;
+            tx.execute(
+                "INSERT INTO accounts (id, kind, provider, email, name, color, config, created_at)
+                 VALUES (1, 'imap', 'generic', 'me@example.com', 'Me', '#000', '{}', 0)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        db.read(|c| Ok(c.execute("VACUUM INTO ?", [copy.to_str()])?))
+            .unwrap();
+        let fourth = db.write(account).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let restored = Db::open(&copy).unwrap();
+        assert!(restored.write(account).unwrap() > fourth);
+        drop(restored);
+
+        // A database of a version that did not write them down: nobody knows how many accounts
+        // there have been, and an agent may still be limited to one of them.
+        db.write(|tx| {
+            let mut undo = String::new();
+            let mut st = tx.prepare(
+                "SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name LIKE '%_used'",
+            )?;
+            for name in st.query_map([], |r| r.get::<_, String>(0))? {
+                undo.push_str(&format!("DROP TRIGGER {};", name?));
+            }
+            tx.execute_batch(&undo)?;
+            tx.execute_batch(
+                "DROP TABLE used_ids; DROP TABLE sent_drafts; DROP TABLE uploads;
+                 DROP TABLE secrets; DROP TABLE agent_log; DELETE FROM accounts;
+                 PRAGMA user_version = 15;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        drop(db);
+        db = Db::open(&path).unwrap();
+        assert!(db.write(account).unwrap() > 1_000_000);
+        let empty: i64 = db
+            .read(|c| {
+                let count =
+                    "SELECT (SELECT count(*) FROM uploads) + (SELECT count(*) FROM sent_drafts)";
+                Ok(c.query_row(count, [], |r| r.get(0))?)
+            })
+            .unwrap();
+        assert_eq!(empty, 0);
+        drop(db);
+        for path in [path, copy] {
+            for suffix in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+            }
+        }
     }
 
     #[test]

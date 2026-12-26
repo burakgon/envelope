@@ -115,6 +115,4 @@ export const mockPresets: T.AiPreset[] = [
   { id: 'openai', name: 'OpenAI', kind: 'OpenAI-compatible', baseUrl: 'https://api.openai.com/v1', requiresKey: true, keyUrl: 'https://platform.openai.com/api-keys', defaultModel: null, local: false },
   { id: 'anthropic', name: 'Anthropic', kind: 'Anthropic', baseUrl: 'https://api.anthropic.com/v1', requiresKey: true, keyUrl: 'https://console.anthropic.com/settings/keys', defaultModel: null, local: false },
   { id: 'gemini', name: 'Google Gemini', kind: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', requiresKey: true, keyUrl: 'https://aistudio.google.com/apikey', defaultModel: null, local: false },
-  { id: 'ollama', name: 'Ollama', kind: 'OpenAI-compatible', baseUrl: 'http://localhost:11434/v1', requiresKey: false, keyUrl: null, defaultModel: null, local: true },
-  { id: 'lmstudio', name: 'LM Studio', kind: 'OpenAI-compatible', baseUrl: 'http://localhost:1234/v1', requiresKey: false, keyUrl: null, defaultModel: null, local: true },
 ];

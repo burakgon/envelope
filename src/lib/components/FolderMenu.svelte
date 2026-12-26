@@ -13,7 +13,7 @@
 
   let { x, y, account, folder, onclose }: { x: number; y: number; account: Account; folder: Folder | null; onclose: () => void } = $props();
 
-  const gmail = $derived(account.kind === 'gmail');
+  const gmail = $derived(mail.byLabel(account));
   const label = $derived(folder?.kind === 'label');
   /** Folders can be made inside ordinary folders, Inbox and Archive (labels inside labels in Gmail). */
   const canHoldFolders = $derived(

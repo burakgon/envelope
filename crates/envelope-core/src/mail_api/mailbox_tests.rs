@@ -547,6 +547,36 @@ async fn rules_run_on_existing_mail_and_undo() {
     assert!(!crate::rules::acts_on_existing(&quiet));
 }
 
+/// A conversation comes where its newest message that matches does, in
+/// whatever order its mail arrived.
+#[tokio::test]
+async fn rules_list_conversations_by_their_newest_match() {
+    let fx = fixture();
+    let shop = "orders@shop.example";
+    let mail = |uid, id: &str, reply_to: Option<&str>, from: &str, date| {
+        let subject = format!("Order {}", &id[..1]);
+        fx.message("INBOX", uid, id, reply_to, from, &subject, date, 0)
+            .1
+    };
+    let third = mail(1, "a1@x", None, shop, 2_000);
+    let second = mail(2, "b1@x", None, shop, 3_000);
+    let first = mail(3, "c1@x", None, shop, 1_000);
+    assert_eq!(mail(4, "c2@x", Some("c1@x"), shop, 4_000), first);
+    assert_eq!(mail(5, "b2@x", Some("b1@x"), shop, 500), second);
+    // Newer than all of them, but it does not match.
+    assert_eq!(
+        mail(6, "a2@x", Some("a1@x"), "ann@example.com", 5_000),
+        third
+    );
+    let orders = rule(
+        r#"{"name":"Orders","conditions":[{"field":"from","op":"contains","value":"shop.example"}],"actions":[{"kind":"read"}]}"#,
+    );
+    let found = |limit| fx.engine.rule_matches(&orders, limit).expect("matches");
+    assert_eq!(found(100).thread_ids, [first, second, third]);
+    assert_eq!(found(2).thread_ids, [first, second]);
+    assert_eq!(found(2).total, 3);
+}
+
 #[tokio::test]
 async fn blocking_moves_only_conversations_the_sender_alone_wrote() {
     let fx = fixture();

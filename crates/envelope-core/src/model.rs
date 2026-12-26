@@ -85,7 +85,8 @@ pub struct AccountConfig {
     /// (servers like Gmail and Outlook do it automatically).
     pub save_sent_copy: Option<bool>,
     /// How many days of mail to download message bodies for: a year when
-    /// unset, all mail with 0 (see [`AccountConfig::bodies_since`]).
+    /// unset, all mail with 0 (see [`AccountConfig::bodies_since`]). A year at
+    /// most on a server.
     pub body_sync_days: Option<u32>,
     /// Which new mail of the account notifies.
     pub notify: NotifyMode,
@@ -157,6 +158,12 @@ pub enum SyncState {
         folder: Option<String>,
         /// 0..=1 progress of the initial sync, when known.
         progress: Option<f32>,
+        /// While the account's history comes: how many messages are here, and
+        /// how many there are.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fetched: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        total: Option<u64>,
     },
     /// The server could not be reached; retried with growing pauses.
     Offline {
@@ -179,6 +186,16 @@ pub enum SyncState {
 }
 
 impl SyncState {
+    /// Looking through the folders of an account, of which this is one.
+    pub fn looking(folder: &str, progress: f32) -> SyncState {
+        SyncState::Syncing {
+            folder: Some(folder.to_string()),
+            progress: Some(progress),
+            fetched: None,
+            total: None,
+        }
+    }
+
     /// A failed attempt to sync (offline when it may work again by itself).
     pub fn failed(message: String, transient: bool) -> SyncState {
         if transient {
@@ -519,6 +536,10 @@ pub struct MessageView {
     pub has_attachments: bool,
     pub attachments: Vec<AttachmentInfo>,
     pub body: Option<MessageBody>,
+    /// There is no `body`, and there will be none: it is more than a server
+    /// of ours takes in at once.
+    #[serde(default)]
+    pub too_large: bool,
     pub unsubscribe: Option<UnsubscribeInfo>,
     pub calendar_method: Option<String>,
     pub is_auto: bool,
@@ -614,6 +635,15 @@ pub struct DraftInput {
     pub smime: Option<bool>,
     /// How important it is marked: 1 high, -1 low, 0 normal.
     pub importance: i64,
+    /// The device that wrote it last. Without one it was somebody else: an
+    /// agent, or another mail app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub writer: Option<String>,
+    /// The `updated_at` of the draft that `writer` started from. Somebody
+    /// else's changes since then are not written over: this becomes a draft of
+    /// its own. Not kept.
+    #[serde(skip_serializing)]
+    pub seen: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -658,6 +688,9 @@ pub struct OutboxItem {
     pub subject: String,
     pub to: Vec<Address>,
     pub send_at: i64,
+    /// `queued`, `sending`, `sent`, `failed`; or `checking` and `unsure`, for one that may have
+    /// been sent: Envelope looks for it in Sent, then leaves it to the person to send it again
+    /// or not.
     pub state: String,
     pub error: Option<String>,
 }
@@ -767,12 +800,23 @@ pub enum EngineEvent {
         list_ids: Vec<i64>,
     },
     OutboxChanged,
+    /// A draft was written, by this device ([`DraftInput::writer`]).
+    DraftChanged {
+        draft_id: i64,
+        writer: Option<String>,
+    },
     /// A message failed to send: for good, or (`retrying`, said at the first try only) it could
     /// not reach the server and waits in the outbox to be tried again.
     SendFailed {
         outbox_id: i64,
         error: String,
         retrying: bool,
+    },
+    /// A message may have been sent or not, and Envelope could not find out: it is in the outbox
+    /// (`unsure`), for the person to look at.
+    SendUnclear {
+        outbox_id: i64,
+        subject: String,
     },
     /// An event reminder is due.
     Reminder {

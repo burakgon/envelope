@@ -1,0 +1,41 @@
+[package]
+name = "envelope-server"
+description = "Envelope Cloud: the service that runs people's mailboxes and answers their devices and agents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+axum = { workspace = true }
+base64 = { workspace = true }
+brotli = "9.1.6"
+bytes = { workspace = true }
+chrono = { workspace = true }
+envelope-accounts = { path = "../envelope-accounts" }
+envelope-cloud = { path = "../envelope-cloud" }
+envelope-core = { path = "../envelope-core" }
+envelope-mcp = { path = "../envelope-mcp" }
+envelope-net = { path = "../envelope-net" }
+envelope-rooms = { path = "../envelope-rooms" }
+futures = { workspace = true }
+http = { workspace = true }
+http-body = "1"
+listenfd = "1.0.2"
+mimalloc = "3.7.3"
+mime_guess = "2.0.5"
+object_store = { workspace = true }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sd-notify = "0.5.0"
+sha2 = "0.11"
+tokio = { workspace = true }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+tower = { workspace = true }
+tower-http = { workspace = true, features = ["compression-br", "compression-gzip", "catch-panic", "set-header", "timeout"] }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
+url = { workspace = true }
+uuid = { workspace = true }

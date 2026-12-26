@@ -1,6 +1,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { onMount, tick } from 'svelte';
+  import { portal } from '../actions/portal';
+  import { nav } from '../stores/nav.svelte';
+  import { ui } from '../stores/ui.svelte';
   import { isTyping, restoreFocus, tabbables, trapTab } from '../utils/focus';
 
   let {
@@ -38,9 +41,44 @@
   let before = document.activeElement;
   /** Opened from a field being typed in (a time): the field keeps the keyboard, the popover only offers choices. */
   const fromField = isTyping(before);
+  /** On a phone: a sheet at the bottom of the screen, which back closes, as a tap beside it or a pull down does. */
+  const sheet = ui.phone;
+  let scrim: HTMLDivElement | undefined = $state();
+  let leaving = false;
+
+  /** The sheet goes down, then it closes. */
+  function leave() {
+    if (leaving) return;
+    leaving = true;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (calm || !el) return onclose();
+    scrim?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' });
+    el.animate([{ transform: 'translateY(100%)' }], { duration: 170, easing: 'ease-in', fill: 'forwards' }).finished.then(onclose, onclose);
+  }
+
+  /** Pulling the sheet down by its handle puts it away. */
+  function grab(e: PointerEvent) {
+    const from = e.clientY;
+    const handle = e.currentTarget as HTMLElement;
+    handle.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => el && (el.style.transform = `translateY(${Math.max(0, ev.clientY - from)}px)`);
+    const up = (ev: PointerEvent) => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointercancel', up);
+      if (ev.type === 'pointerup' && ev.clientY - from > 60) leave();
+      else if (el) {
+        el.animate([{ transform: el.style.transform }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
+        el.style.transform = '';
+      }
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', up);
+  }
 
   function place() {
-    if (!el) return;
+    if (!el || sheet) return;
     // Its laid-out size: the opening animation scales what getBoundingClientRect() reports.
     const r = { width: el.offsetWidth, height: el.offsetHeight };
     const pad = 8;
@@ -80,7 +118,8 @@
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault();
-      onclose();
+      if (sheet) leave();
+      else onclose();
     } else if (e.key === 'Tab') {
       if (el) trapTab(e, el);
     } else if (moves[e.key] && !e.defaultPrevented && !fieldKey(e.target as Element, e.key) && !e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -92,6 +131,16 @@
   }
 
   onMount(() => {
+    if (sheet) {
+      const left = nav.layer(leave);
+      // The keyboard goes, for the sheet to have the room (a field in the sheet brings it back).
+      if (before instanceof HTMLElement && !el?.contains(document.activeElement)) before.blur();
+      el?.focus({ preventScroll: true });
+      return () => {
+        left();
+        if (!fromField) restoreFocus(before);
+      };
+    }
     tick().then(() => {
       place();
       // Opened from another menu as it closed: where that one gave the focus back.
@@ -134,6 +183,15 @@
   });
 </script>
 
+{#if sheet}
+<div class="sheet-layer" class:over use:portal>
+  <div class="scrim" role="presentation" bind:this={scrim} onclick={leave}></div>
+  <div bind:this={el} class="popover sheet" {role} aria-label={label} tabindex="-1" onkeydown={key}>
+    <div class="grab" role="presentation" onpointerdown={grab}></div>
+    {@render children()}
+  </div>
+</div>
+{:else}
 <div
   bind:this={el}
   class="popover"
@@ -149,6 +207,7 @@
 >
   {@render children()}
 </div>
+{/if}
 
 <style>
   .popover {

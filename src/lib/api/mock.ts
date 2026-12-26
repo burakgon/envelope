@@ -368,6 +368,8 @@ export function createMockApi(): Api {
 
   const api: Api = {
     isDemo: true,
+    platform: 'demo',
+    cloud: null,
     ready: async () => [],
     busy: () => 0,
     // Tests: the shell asking whether the hidden window can go is an `envelope:release` event on
@@ -389,7 +391,7 @@ export function createMockApi(): Api {
         return true;
       },
     },
-    info: async () => ({ version: '0.6.1', dataDir: '(demo)', googleConfigured: true, microsoftConfigured: true, trayAvailable: true }),
+    info: async () => ({ version: '0.7.0', googleConfigured: true, microsoftConfigured: true, trayAvailable: true }),
     // Up to date, unless a test asks for a newer release.
     newerRelease: async () => (sessionStorage.getItem('envelope.demo.release') ? { version: '0.9.0', url: 'https://github.com/burakgon/envelope/releases' } : null),
     autostart: {
@@ -425,7 +427,14 @@ export function createMockApi(): Api {
       await delay(null, 900);
       throw { message: 'Adding accounts is disabled in the demo', kind: 'invalid' };
     },
-    addOAuthAccount: async () => { throw { message: 'Adding accounts is disabled in the demo', kind: 'invalid' }; },
+    addOAuthAccount: async (provider, hint) => {
+      // One that is here with an app password goes over to Google's sign-in.
+      const a = data.accounts.find((x) => x.email === hint && x.kind === 'gmail' && x.config.auth === 'password');
+      if (provider !== 'google' || !a) throw { message: 'Adding accounts is disabled in the demo', kind: 'invalid' };
+      Object.assign(a, { hasCalendar: true, hasContacts: true, config: { ...a.config, auth: 'oAuthGoogle' } });
+      emit({ type: 'accountsChanged' });
+      return structuredClone(a);
+    },
     // The demo's servers take any settings but a server named like a mistake.
     verifyAccount: async (_id, config) => {
       await delay(null, 500);
@@ -445,8 +454,6 @@ export function createMockApi(): Api {
     },
     removeAccount: async () => {},
     reorderAccounts: async () => {},
-    oauthClient: async () => ({ clientId: '' }),
-    setOAuthClient: async () => {},
     syncNow: async (accountId) => {
       for (const a of data.accounts.filter((x) => !accountId || x.id === accountId)) {
         // An account in trouble (see `envelope.demo.sync`) stays in it, one failure more.
@@ -830,7 +837,11 @@ export function createMockApi(): Api {
     drafts: async () => drafts.list(),
     draft: async (id) => drafts.get(id),
     draftForMessage: async (messageId) => delay(drafts.forMessage(messageId), 120),
-    saveDraft: async (id, d, upload) => drafts.save(id, d, upload),
+    saveDraft: async (id, d, upload) => {
+      const draftId = drafts.save(id, d, upload);
+      emit({ type: 'draftChanged', draftId, writer: d.writer ?? null });
+      return draftId;
+    },
     deleteDraft: async (id) => drafts.remove(id),
     composeReply: async (messageId, mode, quote) => {
       const m = messages.find((x) => x.id === messageId)!;

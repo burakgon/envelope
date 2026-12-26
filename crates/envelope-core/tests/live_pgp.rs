@@ -96,7 +96,10 @@ async fn encrypted_signed_mail_to_self() {
         ..Default::default()
     };
     let t0 = Instant::now();
-    engine.send(None, &draft, 0, None).await.expect("queue");
+    engine
+        .send(None, &draft, 0, None, None)
+        .await
+        .expect("queue");
 
     // Wait for it to arrive: an encrypted message whose decrypted text
     // carries the marker.

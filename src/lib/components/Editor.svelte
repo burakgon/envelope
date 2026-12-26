@@ -2,7 +2,6 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { Editor } from '@tiptap/core';
   import StarterKit from '@tiptap/starter-kit';
-  import Image from '@tiptap/extension-image';
   import { TextStyle, Color, BackgroundColor, FontSize } from '@tiptap/extension-text-style';
   import TextAlign from '@tiptap/extension-text-align';
   import { Placeholder } from '@tiptap/extensions';
@@ -14,6 +13,8 @@
   import { dialogs } from '../stores/dialogs.svelte';
   import { toasts } from '../stores/toasts.svelte';
   import Popover from './Popover.svelte';
+  import { quiet } from '../utils/trusted';
+  import { Picture, waitingPictures } from './editor-picture';
   import { Signature, signatureRange, focusAboveSignature, written } from './editor-signature';
 
   let {
@@ -25,6 +26,7 @@
     onkeysend,
     onpastefiles,
     editorRef = $bindable(),
+    own,
   }: {
     html: string;
     placeholder?: string;
@@ -34,6 +36,8 @@
     onkeysend?: () => void;
     onpastefiles?: (files: File[]) => void;
     editorRef?: Editor | null;
+    /** The part of `html` that is surely the person's (the signature). Pictures on the web in the rest wait for a click. */
+    own?: string | null;
   } = $props();
 
   let el: HTMLDivElement | undefined = $state();
@@ -48,15 +52,16 @@
   const MAX_PICTURE = 10 * 1024 * 1024;
 
   onMount(() => {
+    const { waits, wanted, started } = waitingPictures(own);
     editor = new Editor({
       element: el!,
-      content: html,
+      content: quiet(html),
       extensions: [
         StarterKit.configure({
           link: { openOnClick: false, autolink: true, linkOnPaste: true, HTMLAttributes: { rel: 'noopener noreferrer' } },
           heading: { levels: [1, 2, 3] },
         }),
-        Image.configure({ inline: true, allowBase64: true }),
+        Picture.configure({ inline: true, allowBase64: true, waits, wanted, label: () => t('message.loadImages') }),
         TextStyle,
         Color,
         BackgroundColor,
@@ -96,6 +101,7 @@
       // Also while the composer is being taken down: removing the focused editor blurs it.
       onTransaction: () => untrack(() => tick++),
     });
+    started();
     editorRef = editor;
   });
 
@@ -432,6 +438,18 @@
   }
   .editor :global(.prose img.ProseMirror-selectednode) {
     outline: 2px solid var(--accent);
+  }
+  .editor :global(.prose .waiting) {
+    max-width: 100%;
+    padding: 4px 10px;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--r);
+    font-size: var(--text-sm);
+    color: var(--text-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
   }
   .editor :global(.prose h1),
   .editor :global(.prose h2),

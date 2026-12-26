@@ -144,8 +144,9 @@ pub fn sync_books(
                     changed.push(*id);
                 }
                 tx.execute(
-                    "UPDATE address_books SET name = ?, read_only = ?, is_default = ?, sort_order = ?, kind = ?
-                     WHERE id = ?",
+                    "UPDATE address_books SET name = ?1, read_only = ?2, is_default = ?3, sort_order = ?4, kind = ?5
+                     WHERE id = ?6
+                       AND (name, read_only, is_default, sort_order, kind) IS NOT (?1, ?2, ?3, ?4, ?5)",
                     params![
                         b.name,
                         b.read_only as i64,
@@ -157,10 +158,12 @@ pub fn sync_books(
                 )?;
             }
             None => {
+                let id = super::new_id(tx, "address_books")?;
                 tx.execute(
-                    "INSERT INTO address_books (account_id, kind, remote_id, name, read_only, is_default, sort_order)
-                     VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO address_books (id, account_id, kind, remote_id, name, read_only, is_default, sort_order)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     params![
+                        id,
                         account_id,
                         kind,
                         b.remote_id,
@@ -170,7 +173,7 @@ pub fn sync_books(
                         b.sort_order
                     ],
                 )?;
-                changed.push(tx.last_insert_rowid());
+                changed.push(id);
             }
         }
     }
@@ -194,11 +197,12 @@ pub fn set_book_sync_state(tx: &Transaction<'_>, id: i64, state: &BookSyncState)
 
 pub fn create_local_book(tx: &Transaction<'_>, name: &str) -> Result<i64> {
     let remote = format!("local-{}", uuid::Uuid::new_v4());
+    let id = super::new_id(tx, "address_books")?;
     tx.execute(
-        "INSERT INTO address_books (account_id, kind, remote_id, name, is_default) VALUES (NULL, 'local', ?, ?, 1)",
-        params![remote, name],
+        "INSERT INTO address_books (id, account_id, kind, remote_id, name, is_default) VALUES (?, NULL, 'local', ?, ?, 1)",
+        params![id, remote, name],
     )?;
-    Ok(tx.last_insert_rowid())
+    Ok(id)
 }
 
 /// Remembers something about an account's server (such as the CardDAV
@@ -600,11 +604,13 @@ pub fn upsert_synced(
             id
         }
         None => {
+            let id = super::new_id(tx, "contacts")?;
             tx.execute(
-                "INSERT INTO contacts (book_id, uid, remote_id, etag, name, sort_key, search, email, emails,
+                "INSERT INTO contacts (id, book_id, uid, remote_id, etag, name, sort_key, search, email, emails,
                    organization, data, base, is_group)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
+                    id,
                     book_id,
                     item.uid,
                     item.remote_id,
@@ -620,7 +626,7 @@ pub fn upsert_synced(
                     item.is_group as i64
                 ],
             )?;
-            tx.last_insert_rowid()
+            id
         }
     };
     apply_photo(tx, id, &item.photo)?;
@@ -630,6 +636,7 @@ pub fn upsert_synced(
 /// Removes a contact the server no longer has. Contacts changed here stay:
 /// pushing them puts them back on the server. Returns whether a row went.
 pub fn delete_synced(tx: &Transaction<'_>, book_id: i64, remote_id: &str) -> Result<bool> {
+    super::use_reserve(tx)?;
     Ok(tx.execute(
         "DELETE FROM contacts WHERE book_id = ? AND remote_id = ? AND local_state IN (?, ?)",
         params![book_id, remote_id, SYNCED, DELETED],
@@ -638,6 +645,7 @@ pub fn delete_synced(tx: &Transaction<'_>, book_id: i64, remote_id: &str) -> Res
 
 /// After a full listing: removes synced contacts the server did not report.
 pub fn sweep(tx: &Transaction<'_>, book_id: i64, seen: &HashSet<String>) -> Result<usize> {
+    super::use_reserve(tx)?;
     let stale: Vec<i64> = {
         let mut st = tx.prepare(
             "SELECT id, remote_id FROM contacts WHERE book_id = ? AND remote_id IS NOT NULL AND local_state IN (?, ?)",
@@ -704,11 +712,13 @@ pub fn insert_local(
     photo: &PhotoEdit,
 ) -> Result<i64> {
     let d = derived(contact);
+    let id = super::new_id(tx, "contacts")?;
     tx.execute(
-        "INSERT INTO contacts (book_id, uid, remote_id, name, sort_key, search, email, emails, organization,
+        "INSERT INTO contacts (id, book_id, uid, remote_id, name, sort_key, search, email, emails, organization,
            data, local_state, version)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
         params![
+            id,
             book_id,
             uid,
             remote_id,
@@ -722,7 +732,6 @@ pub fn insert_local(
             state
         ],
     )?;
-    let id = tx.last_insert_rowid();
     apply_photo_edit(tx, id, photo, state != SYNCED)?;
     Ok(id)
 }
@@ -758,6 +767,7 @@ pub fn update_local(
 
 /// Marks a contact deleted here; the push step deletes it on the server.
 pub fn mark_deleted(tx: &Transaction<'_>, id: i64) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute(
         "UPDATE contacts SET local_state = ?, version = version + 1, push_attempts = 0, push_after = 0,
            push_error = NULL WHERE id = ?",
@@ -767,6 +777,7 @@ pub fn mark_deleted(tx: &Transaction<'_>, id: i64) -> Result<()> {
 }
 
 pub fn delete_row(tx: &Transaction<'_>, id: i64) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute("DELETE FROM contacts WHERE id = ?", [id])?;
     Ok(())
 }
@@ -795,22 +806,29 @@ pub fn insert_local_group(
 
 /// The groups of an address book that are not deleted, by name.
 pub fn book_groups(c: &Connection, book_id: i64) -> Result<Vec<ContactRow>> {
-    let mut st = c.prepare_cached(&format!(
-        "SELECT {ROW_COLUMNS} FROM contacts WHERE book_id = ? AND is_group = 1 AND local_state != ?
-         ORDER BY sort_key, id"
-    ))?;
-    let rows = st.query_map(params![book_id, DELETED], contact_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let ids = group_ids(c, book_id)?;
+    ids.into_iter().map(|id| get_contact(c, id)).collect()
+}
+
+/// The same, for whoever reads one after the other: all their cards together
+/// can be large.
+pub fn group_ids(c: &Connection, book_id: i64) -> Result<Vec<i64>> {
+    let mut st = c.prepare_cached(
+        "SELECT id FROM contacts WHERE book_id = ? AND is_group = 1 AND local_state != ?
+         ORDER BY sort_key, id",
+    )?;
+    let ids = st.query_map(params![book_id, DELETED], |r| r.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Contacts of a book with local changes due to be pushed.
-pub fn dirty_rows(c: &Connection, book_id: i64) -> Result<Vec<ContactRow>> {
-    let mut st = c.prepare_cached(&format!(
-        "SELECT {ROW_COLUMNS} FROM contacts WHERE book_id = ? AND local_state != 0 AND push_after <= ?
-         ORDER BY id"
-    ))?;
-    let rows = st.query_map(params![book_id, now_ms()], contact_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+pub fn dirty_ids(c: &Connection, book_id: i64) -> Result<Vec<i64>> {
+    let mut st = c.prepare_cached(
+        "SELECT id FROM contacts WHERE book_id = ? AND local_state != 0 AND push_after <= ?
+         ORDER BY id",
+    )?;
+    let ids = st.query_map(params![book_id, now_ms()], |r| r.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
 /// When the next upload waiting out a retry delay comes due. Uploads that
@@ -1052,32 +1070,43 @@ pub fn list_contacts(
         "SELECT c.id, c.book_id, c.name, c.email, c.organization, nullif(c.thumb, '') {from}
          WHERE {filter} ORDER BY c.sort_key, c.id LIMIT ? OFFSET ?"
     ))?;
-    let rows = st.query_map(rusqlite::params_from_iter(page_args.iter()), |r| {
-        Ok(SummaryRow {
-            id: r.get(0)?,
-            book_id: r.get(1)?,
-            name: r.get(2)?,
-            email: r.get(3)?,
-            organization: r.get(4)?,
-            thumb: r.get(5)?,
-        })
-    })?;
-    Ok((total, rows.collect::<rusqlite::Result<_>>()?))
+    let rows = st.query(rusqlite::params_from_iter(page_args.iter()))?;
+    Ok((total, super::gather(rows, summary_from_row)?))
+}
+
+/// These contacts as a list shows them, in this order.
+pub fn contacts_shown(c: &Connection, ids: &[i64]) -> Result<Vec<SummaryRow>> {
+    let mut st = c.prepare_cached(
+        "SELECT c.id, c.book_id, c.name, c.email, c.organization, nullif(c.thumb, '')
+         FROM contacts c WHERE c.id = ?",
+    )?;
+    super::gather_sorted(&mut st, ids, summary_from_row)
+}
+
+fn summary_from_row(r: &Row<'_>) -> rusqlite::Result<SummaryRow> {
+    let shown = |text: Option<&str>| text.map(|t| super::beginning(t).to_owned());
+    Ok(SummaryRow {
+        id: r.get(0)?,
+        book_id: r.get(1)?,
+        name: super::beginning(r.get_ref(2)?.as_str()?).to_owned(),
+        email: shown(r.get_ref(3)?.as_str_or_null()?),
+        organization: shown(r.get_ref(4)?.as_str_or_null()?),
+        thumb: r.get(5)?,
+    })
 }
 
 /// Groups of visible address books whose search text holds `term`
 /// (folded), by name: the candidates for address autocomplete.
-pub fn groups_matching(c: &Connection, term: &str, limit: i64) -> Result<Vec<ContactRow>> {
-    let mut st = c.prepare_cached(&format!(
-        "SELECT {ROW_COLUMNS} FROM contacts WHERE id IN (
-           SELECT c.id FROM contacts c JOIN address_books b ON b.id = c.book_id
-             LEFT JOIN accounts a ON a.id = b.account_id
-           WHERE c.local_state != 3 AND c.is_group = 1 AND (b.account_id IS NULL OR a.enabled = 1)
-             AND instr(c.search, ?))
-         ORDER BY sort_key, id LIMIT ?"
-    ))?;
-    let rows = st.query_map(params![term, limit], contact_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+pub fn groups_matching(c: &Connection, term: &str, limit: i64) -> Result<Vec<i64>> {
+    let mut st = c.prepare_cached(
+        "SELECT c.id FROM contacts c JOIN address_books b ON b.id = c.book_id
+           LEFT JOIN accounts a ON a.id = b.account_id
+         WHERE c.local_state != 3 AND c.is_group = 1 AND (b.account_id IS NULL OR a.enabled = 1)
+           AND instr(c.search, ?)
+         ORDER BY c.sort_key, c.id LIMIT ?",
+    )?;
+    let ids = st.query_map(params![term, limit], |r| r.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
 /// A contact found for address autocomplete.

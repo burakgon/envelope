@@ -136,7 +136,7 @@ impl AiClient {
     /// [`AiError::InvalidConfig`] when the base URL or a header is malformed or
     /// the HTTP client cannot be initialized.
     pub fn with_options(config: ProviderConfig, options: ClientOptions) -> Result<Self, AiError> {
-        let http = reqwest::Client::builder()
+        let http = envelope_net::http()
             .user_agent(USER_AGENT)
             .connect_timeout(options.connect_timeout)
             .redirect(same_host_redirects())
@@ -292,11 +292,24 @@ enum StreamState {
     Finished,
 }
 
+/// The longest answer taken, in bytes as sent. The longest there are, with a
+/// few hundred bytes around every token, stay well below; without a limit a
+/// server that never stops would fill the memory.
+const STREAM_LIMIT: usize = 128 * 1024 * 1024;
+
+/// The longest text taken, in bytes: models write a megabyte at the most.
+const TEXT_LIMIT: usize = 4 * 1024 * 1024;
+
 /// An open SSE response being decoded.
 struct ActiveStream {
     body: BoxStream<'static, reqwest::Result<Bytes>>,
     decoder: StreamDecoder,
     pending: VecDeque<Result<ChatEvent, AiError>>,
+    /// How many more bytes to take, and how many of text.
+    room: usize,
+    text_room: usize,
+    /// What an event takes up that is not complete yet.
+    held: envelope_net::Room,
     idle_timeout: Duration,
     host: String,
 }
@@ -315,6 +328,9 @@ async fn next_event(mut state: StreamState) -> Option<(Result<ChatEvent, AiError
                         body: response.bytes_stream().boxed(),
                         decoder: StreamDecoder::with_model(inner.config.kind, &model),
                         pending: VecDeque::new(),
+                        room: STREAM_LIMIT,
+                        text_room: TEXT_LIMIT,
+                        held: envelope_net::Room::new(),
                         idle_timeout: inner.options.idle_timeout,
                         host: inner.host.clone(),
                     }))
@@ -324,15 +340,38 @@ async fn next_event(mut state: StreamState) -> Option<(Result<ChatEvent, AiError
             },
             StreamState::Streaming(mut active) => {
                 if let Some(item) = active.pending.pop_front() {
+                    if let Ok(ChatEvent::Delta(text)) = &item {
+                        let Some(room) = active.text_room.checked_sub(text.len()) else {
+                            return Some((Err(endless()), StreamState::Finished));
+                        };
+                        active.text_room = room;
+                    }
                     return Some((item, StreamState::Streaming(active)));
                 }
                 if active.decoder.is_finished() {
                     drain(active.body).await;
                     return None;
                 }
-                match tokio::time::timeout(active.idle_timeout, active.body.next()).await {
+                if active
+                    .held
+                    .grow(active.decoder.buffered_len())
+                    .await
+                    .is_err()
+                {
+                    return Some((Err(endless()), StreamState::Finished));
+                }
+                let next = tokio::time::timeout(active.idle_timeout, active.body.next());
+                let Ok(next) = active.held.wait(next).await else {
+                    return Some((Err(endless()), StreamState::Finished));
+                };
+                match next {
                     Err(_) => return Some((Err(AiError::Timeout), StreamState::Finished)),
                     Ok(Some(Ok(chunk))) => {
+                        active.held.came(chunk.len());
+                        let Some(room) = active.room.checked_sub(chunk.len()) else {
+                            return Some((Err(endless()), StreamState::Finished));
+                        };
+                        active.room = room;
                         let events = active.decoder.feed(&chunk);
                         active.pending.extend(events);
                     }
@@ -349,6 +388,10 @@ async fn next_event(mut state: StreamState) -> Option<(Result<ChatEvent, AiError
             }
         };
     }
+}
+
+fn endless() -> AiError {
+    AiError::invalid_response("the answer does not end")
 }
 
 /// Reads what is left of a finished stream (usually just the end of the chunked

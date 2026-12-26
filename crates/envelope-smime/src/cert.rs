@@ -63,8 +63,20 @@ pub enum Validity {
     NotYetValid,
 }
 
+/// Many times the size of any certificate for mail. Reading one compares its
+/// extensions, its names and the parts of each with each other.
+const MAX_SIZE: usize = 64 << 10;
+
+/// How many certificates are read from one message, bundle or file. Messages
+/// carry the signers' and those of the authorities above them, and the
+/// largest collections of authorities have some hundreds.
+pub(crate) const MAX_CERTIFICATES: usize = 1_000;
+
 impl Certificate {
     pub fn from_der(der: &[u8]) -> Result<Certificate> {
+        if der.len() > MAX_SIZE {
+            return Err(invalid("the certificate is too large"));
+        }
         let unreadable = |_| invalid("unreadable certificate");
         let x509 = x509_cert::Certificate::from_der(der).map_err(unreadable)?;
         // The signed part as it was encoded, to check the issuer's signature.
@@ -180,7 +192,9 @@ impl Certificate {
         if text.contains("-----BEGIN ") {
             let mut out = Vec::new();
             let mut rest: &str = &text;
-            while let Some(start) = rest.find("-----BEGIN ") {
+            while out.len() < MAX_CERTIFICATES
+                && let Some(start) = rest.find("-----BEGIN ")
+            {
                 let block = &rest[start..];
                 let next = block[11..]
                     .find("-----BEGIN ")

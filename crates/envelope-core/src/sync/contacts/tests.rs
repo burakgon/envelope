@@ -151,7 +151,7 @@ impl Fixture {
     }
 
     async fn photos(&self) {
-        let http = reqwest::Client::new();
+        let http = envelope_net::http().build().unwrap();
         fetch_photos(&self.engine, &http, |_| None).await;
         make_thumbnails(&self.engine).await;
     }
@@ -814,6 +814,17 @@ async fn google_contacts_two_way_sync() {
     google_sync(&fx.engine, &account, &client, true, true)
         .await
         .expect("conflict sync");
+    // Nothing was new on the server in either round, so its tokens are not noted: the first is as
+    // good, for a day.
+    let token = || fx.books(&account)[0].sync_state.sync_token.clone();
+    assert_eq!(token().as_deref(), Some("t1"));
+    for next in ["t2", "t3"] {
+        fx.engine.db.age(25 * 3_600_000);
+        google_sync(&fx.engine, &account, &client, true, true)
+            .await
+            .expect("a day later");
+        assert_eq!(token().as_deref(), Some(next));
+    }
     let view = fx.engine.contact(ada_id).await.expect("view");
     assert_eq!(view.notes.as_deref(), Some("Wrote the first program"));
     assert_eq!(
@@ -1111,7 +1122,7 @@ async fn graph_contacts_two_way_sync() {
             ("Pavel Bansky".into(), Some("pavelb@contoso.example".into()))
         ]
     );
-    let http = reqwest::Client::new();
+    let http = envelope_net::http().build().unwrap();
     let injected = client.clone();
     fetch_photos(&fx.engine, &http, move |_| Some(injected.clone())).await;
     let pavel = fx.id_of("Pavel Bansky").await;
@@ -1206,6 +1217,7 @@ async fn graph_contacts_two_way_sync() {
             .await;
     }
 
+    fx.engine.db.age(25 * 3_600_000);
     graph_sync(&fx.engine, &account, &client, true, true)
         .await
         .expect("second sync");
@@ -1762,9 +1774,11 @@ async fn exchange_contacts_bring_notes_addresses_and_web_sites() {
     );
     assert_eq!(stored("Charles Babbage").note, None);
 
-    // Unchanged contacts are not read again; a changed one is.
+    // Unchanged contacts are not read again, and nothing is written; a changed one is.
+    let notes = fx.engine.db.notes();
     ews_sync(&fx.engine, &account, true).await.expect("sync");
     assert_eq!(fake.reads.lock().len(), 1);
+    assert_eq!(fx.engine.db.notes(), notes);
     fake.contacts.lock()[1] = (
         "c2".into(),
         "k2".into(),

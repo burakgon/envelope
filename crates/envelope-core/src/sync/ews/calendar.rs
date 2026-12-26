@@ -9,24 +9,25 @@
 //! a day as a safety net).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, OnceLock, Weak};
 
 use chrono::{Duration, Utc};
+use chrono_tz::Tz;
 use envelope_ews::{
     self as ews, BodyType, CalendarItemUpdate, DeleteType, FolderId, GetCalendarItemsOptions,
     ItemId, ItemRef, SendCancellations, SendInvitations, SendUpdates,
 };
-use envelope_ical::{Event, PartStat};
+use envelope_ical::{Event, EventTime, PartStat};
 
 use super::EwsMail;
 use super::mapping::{self, EventContext};
-use crate::calendar::{EditScope, EventInput, local_tz};
+use crate::calendar::{EditScope, EventInput};
 use crate::db::calendar::{self as cdb, CalendarRow, CalendarSyncState, CalendarUpsert, EventRow};
 use crate::db::mail::AccountRow;
 use crate::db::now_ms;
 use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::model::{AccountKind, EngineEvent, SyncState};
+use crate::sync::calendar::{Moved, go_on, rule_from, wall, zone_of};
 
 /// Days before today the calendar view covers.
 const PAST_DAYS: i64 = 180;
@@ -35,22 +36,6 @@ const FUTURE_DAYS: i64 = 400;
 /// Every item of a calendar is read again this often, whatever its change
 /// key says.
 const FULL_REFRESH_MS: i64 = 12 * 3_600_000;
-
-/// Serializes calendar syncs and writes of an account: the scheduler,
-/// notifications and the user's own changes all read and replace the same
-/// rows.
-fn calendar_lock(account_id: i64) -> Arc<tokio::sync::Mutex<()>> {
-    type Locks = parking_lot::Mutex<HashMap<i64, Weak<tokio::sync::Mutex<()>>>>;
-    static LOCKS: OnceLock<Locks> = OnceLock::new();
-    let mut locks = LOCKS.get_or_init(Default::default).lock();
-    locks.retain(|_, lock| lock.strong_count() > 0);
-    if let Some(lock) = locks.get(&account_id).and_then(Weak::upgrade) {
-        return lock;
-    }
-    let lock = Arc::new(tokio::sync::Mutex::new(()));
-    locks.insert(account_id, Arc::downgrade(&lock));
-    lock
-}
 
 /// Synchronizes the calendars of an Exchange account.
 pub(crate) async fn sync_account(engine: &Engine, account: &AccountRow) -> Result<()> {
@@ -76,7 +61,7 @@ pub(super) async fn sync_with(
     account: &AccountRow,
     ews: &EwsMail,
 ) -> Result<Vec<i64>> {
-    let lock = calendar_lock(account.id);
+    let lock = engine.ews.calendar_lock(account.id);
     let _guard = lock.lock().await;
     let tree = ews.client.folder_tree().await.map_err(|e| ews.err(e))?;
     let upserts = calendar_upserts(&tree, &account.color);
@@ -91,7 +76,7 @@ pub(super) async fn sync_with(
             Ok(true) => changed.push(row.id),
             Ok(false) => {}
             Err(e) if e.is_auth() || e.is_transient() => return Err(e),
-            Err(e) => tracing::warn!("Exchange calendar {} sync failed: {e}", row.name),
+            Err(e) => tracing::warn!("Exchange calendar {} sync failed: {e}", row.id),
         }
     }
     Ok(changed)
@@ -264,7 +249,8 @@ pub(super) async fn sync_calendar(
         }
     }
     let mut changed = false;
-    if !stale.is_empty() {
+    let mut series: HashMap<String, Series> = HashMap::new();
+    for stale in stale.chunks(super::DETAILS_AT_ONCE) {
         let refs: Vec<ItemRef> = stale
             .iter()
             .map(|i| ItemRef::Id(ItemId::new(i.id.id.clone())))
@@ -287,9 +273,14 @@ pub(super) async fn sync_calendar(
                 Err(e) => tracing::debug!("cannot read calendar item {}: {e}", summary.id.id),
             }
         }
-        let series = series_masters(ews, items.iter().map(|(_, item)| item)).await?;
+        let unknown = items.iter().map(|(_, item)| item).filter(|item| {
+            let uid = item.uid.as_ref();
+            uid.is_some_and(|uid| !series.contains_key(uid))
+        });
+        let found = series_masters(ews, unknown).await?;
+        series.extend(found);
         let me = account.email.to_lowercase();
-        let default_tz = local_tz();
+        let default_tz = engine.time_zone();
         for (summary, item) in &items {
             let master = item.uid.as_deref().and_then(|uid| series.get(uid));
             let cx = EventContext {
@@ -336,9 +327,11 @@ pub(super) async fn sync_calendar(
         },
         ..CalendarSyncState::default()
     };
-    engine
-        .db
-        .write(|tx| cdb::set_calendar_sync_state(tx, cal_id, &state))?;
+    if changed || full_refresh || !super::super::noted(cal.sync_state.last_sync) {
+        engine
+            .db
+            .write(|tx| cdb::set_calendar_sync_state(tx, cal_id, &state))?;
+    }
     Ok(changed)
 }
 
@@ -435,8 +428,13 @@ async fn apply_update(
 
 /// Moves one occurrence to new times. Only the instants change, which is
 /// all an occurrence takes.
-async fn move_occurrence(ews: &EwsMail, id: &str, event: &Event, notify: bool) -> Result<()> {
-    let tz = local_tz();
+async fn move_occurrence(
+    ews: &EwsMail,
+    id: &str,
+    event: &Event,
+    notify: bool,
+    tz: Tz,
+) -> Result<()> {
     let timing = mapping::event_timing(&event.start, &event.end, tz);
     let (start, end) = mapping::instants(&timing);
     let request = mapping::occurrence_times_request(id, start, end, notify);
@@ -459,18 +457,14 @@ async fn end_series_before(
     master: &ews::CalendarItem,
     occurrence: &EventRow,
     send: SendUpdates,
+    tz: Tz,
 ) -> Result<()> {
     let mut recurrence = master
         .recurrence
         .clone()
         .ok_or_else(|| Error::Invalid("Exchange does not know this series".into()))?;
-    let zone = master.start_tz().unwrap_or_else(local_tz);
-    let original = occurrence
-        .event
-        .recurrence_id
-        .as_ref()
-        .unwrap_or(&occurrence.event.start);
-    let day = mapping::local_date(original, zone);
+    let zone = master.start_tz().unwrap_or(tz);
+    let day = mapping::local_date(original_start(occurrence), zone);
     let start = recurrence.range.start();
     let last = day.pred_opt().unwrap_or(day).max(start);
     recurrence.range = ews::RecurrenceRange::EndDate { start, end: last };
@@ -479,6 +473,12 @@ async fn end_series_before(
         ..CalendarItemUpdate::default()
     };
     apply_update(ews, &master.id.id, &update, send).await
+}
+
+/// When an occurrence would be if nobody had moved it.
+fn original_start(occurrence: &EventRow) -> &EventTime {
+    let event = &occurrence.event;
+    event.recurrence_id.as_ref().unwrap_or(&event.start)
 }
 
 /// Whether an occurrence is the first of its series.
@@ -493,7 +493,7 @@ fn is_first(master: &ews::CalendarItem, occurrence: &EventRow) -> bool {
 /// window).
 pub(crate) async fn write_create(engine: &Engine, cal: &CalendarRow, event: &Event) -> Result<i64> {
     let account = account_of(engine, cal)?;
-    let lock = calendar_lock(account.id);
+    let lock = engine.ews.calendar_lock(account.id);
     let _guard = lock.lock().await;
     let ews = EwsMail::for_account(engine, &account).await?;
     let me = account.email.to_lowercase();
@@ -503,7 +503,7 @@ pub(crate) async fn write_create(engine: &Engine, cal: &CalendarRow, event: &Eve
         .organizer
         .as_ref()
         .is_none_or(|o| o.email.eq_ignore_ascii_case(&me));
-    let item = mapping::new_calendar_item(event, &me, mine, local_tz())?;
+    let item = mapping::new_calendar_item(event, &me, mine, engine.time_zone())?;
     let invites = !item.required_attendees.is_empty()
         || !item.optional_attendees.is_empty()
         || !item.resources.is_empty();
@@ -539,11 +539,11 @@ pub(crate) async fn write_update(
     input: &EventInput,
 ) -> Result<()> {
     let account = account_of(engine, cal)?;
-    let lock = calendar_lock(account.id);
+    let lock = engine.ews.calendar_lock(account.id);
     let _guard = lock.lock().await;
     let ews = EwsMail::for_account(engine, &account).await?;
     let me = account.email.to_lowercase();
-    let tz = local_tz();
+    let tz = engine.time_zone();
     let instance = Instance::of(row)?;
     let mut event = engine.event_from_input(input, Some(&row.event), cal)?;
     event.uid = row.uid.clone();
@@ -575,47 +575,50 @@ pub(crate) async fn write_update(
             let update = mapping::calendar_update(&row.event, &event, &me);
             apply_update(&ews, &instance.id, &update, send).await?;
             if mapping::times_differ(&row.event, &event, tz) {
-                move_occurrence(&ews, &instance.id, &event, instance.notifies()).await?;
+                move_occurrence(&ews, &instance.id, &event, instance.notifies(), tz).await?;
             }
         }
         EditScope::All => {
             let master = master_of(&ews, &instance).await?;
-            update_series(&ews, &master, row, &event, &me, send).await?;
+            update_series(&ews, &master, row, &event, &me, send, tz).await?;
         }
         EditScope::Following => {
             let master = master_of(&ews, &instance).await?;
             if is_first(&master, row) {
-                update_series(&ews, &master, row, &event, &me, send).await?;
+                update_series(&ews, &master, row, &event, &me, send, tz).await?;
             } else {
                 if instance.declines() {
                     return Err(Error::Invalid(
                         "Only the organizer can change later occurrences of a meeting".into(),
                     ));
                 }
-                end_series_before(&ews, &master, row, send).await?;
-                // A new series from this occurrence on, with the changes.
+                // A new series from this occurrence on, with the changes, and then the old one
+                // ends before it: if one of the two fails, there is an event too many rather
+                // than none.
                 let mut fresh = event.clone();
                 fresh.uid = envelope_ical::new_uid();
                 fresh.recurrence_id = None;
-                fresh.rrule = input
-                    .rrule
-                    .clone()
-                    .filter(|r| !r.trim().is_empty())
-                    .or_else(|| mapping::series_rule(&master));
+                let from = original_start(row);
+                let chosen = input.rrule.as_deref().filter(|r| !r.trim().is_empty());
+                let series = mapping::series(&master, &row.event, tz);
+                fresh.rrule = rule_from(&series, from, chosen, tz);
+                go_on(&series, from, &row.event, &mut fresh, tz);
                 let item = mapping::new_calendar_item(&fresh, &me, instance.organizer, tz)?;
                 let invites = instance.notifies()
                     && (!item.required_attendees.is_empty()
                         || !item.optional_attendees.is_empty()
                         || !item.resources.is_empty());
-                let send = if invites {
+                let invitations = if invites {
                     SendInvitations::SendToAllAndSaveCopy
                 } else {
                     SendInvitations::SendToNone
                 };
+                let folder = FolderId::new(cal.remote_id.clone());
                 ews.client
-                    .create_calendar_item(FolderId::new(cal.remote_id.clone()), &item, send)
+                    .create_calendar_item(folder, &item, invitations)
                     .await
                     .map_err(|e| ews.err(e))?;
+                end_series_before(&ews, &master, row, send, tz).await?;
             }
         }
     }
@@ -623,8 +626,7 @@ pub(crate) async fn write_update(
     Ok(())
 }
 
-/// Applies changes made to one occurrence to its whole series; a changed
-/// time shifts the series by as much.
+/// Applies changes made to one occurrence to its whole series.
 async fn update_series(
     ews: &EwsMail,
     master: &ews::CalendarItem,
@@ -632,36 +634,56 @@ async fn update_series(
     event: &Event,
     me: &str,
     send: SendUpdates,
+    tz: Tz,
 ) -> Result<()> {
-    let tz = local_tz();
-    let mut update = mapping::calendar_update(&occurrence.event, event, me);
-    if mapping::times_differ(&occurrence.event, event, tz) {
-        update.timing = Some(mapping::shifted_timing(
-            master,
-            &occurrence.event,
-            event,
-            tz,
-        ));
-    }
-    let first = master
+    let update = series_update(master, &occurrence.event, event, me, tz)?;
+    apply_update(ews, &master.id.id, &update, send).await
+}
+
+/// How the series `master` changes when its occurrence `old` becomes `event`
+/// and the others change with it: a changed time shifts them by as much.
+pub(super) fn series_update(
+    master: &ews::CalendarItem,
+    old: &Event,
+    event: &Event,
+    me: &str,
+    tz: Tz,
+) -> Result<CalendarItemUpdate> {
+    let mut update = mapping::calendar_update(old, event, me);
+    let mut event = event.clone();
+    let mut first = master
         .recurrence
         .as_ref()
         .map(|r| r.range.start())
-        .unwrap_or_else(|| mapping::start_date(event, tz));
-    if !mapping::same_rule(
-        event.rrule.as_deref(),
-        occurrence.event.rrule.as_deref(),
-        first,
-    ) {
-        update.recurrence = Some(
-            event
-                .rrule
-                .as_deref()
-                .map(|rule| mapping::recurrence(rule, first, event, tz))
-                .transpose()?,
-        );
+        .unwrap_or_else(|| mapping::start_date(&event, tz));
+    let mut rule = old.rrule.clone();
+    if mapping::times_differ(old, &event, tz) {
+        let there = zone_of(&event.start).unwrap_or(tz);
+        let zone = zone_of(&old.start).unwrap_or(there);
+        let (was, is) = (wall(&old.start, zone), wall(&event.start, there));
+        let from = old.recurrence_id.as_ref().unwrap_or(&old.start);
+        let moved = Moved::new(wall(from, zone).date(), was, is);
+        update.timing = Some(if moved.to_another_day() {
+            // The pattern names the days, and has to follow.
+            let series = mapping::series(master, old, tz);
+            if mapping::same_rule(event.rrule.as_deref(), rule.as_deref(), first) {
+                event.rrule = series.rrule.clone();
+                rule = series.rrule.clone();
+            }
+            let length = wall(&event.end, there) - is;
+            moved.series(&series, &mut event, length, zone);
+            first = mapping::start_date(&event, tz);
+            mapping::event_timing(&event.start, &event.end, tz)
+        } else {
+            mapping::shifted_timing(master, old, &event, tz)
+        });
     }
-    apply_update(ews, &master.id.id, &update, send).await
+    if !mapping::same_rule(event.rrule.as_deref(), rule.as_deref(), first) {
+        let rule = event.rrule.as_deref();
+        let recurrence = rule.map(|rule| mapping::recurrence(rule, first, &event, tz));
+        update.recurrence = Some(recurrence.transpose()?);
+    }
+    Ok(update)
 }
 
 /// Removes an event, one occurrence, this and the following occurrences or
@@ -674,7 +696,7 @@ pub(crate) async fn write_delete(
     scope: EditScope,
 ) -> Result<()> {
     let account = account_of(engine, cal)?;
-    let lock = calendar_lock(account.id);
+    let lock = engine.ews.calendar_lock(account.id);
     let _guard = lock.lock().await;
     let ews = EwsMail::for_account(engine, &account).await?;
     let instance = Instance::of(row)?;
@@ -700,7 +722,14 @@ pub(crate) async fn write_delete(
             if is_first(&master, row) {
                 delete_item(&ews, &master.id.id, cancellations).await?;
             } else {
-                end_series_before(&ews, &master, row, instance.send_updates()).await?;
+                end_series_before(
+                    &ews,
+                    &master,
+                    row,
+                    instance.send_updates(),
+                    engine.time_zone(),
+                )
+                .await?;
             }
         }
         EditScope::This => {
@@ -767,7 +796,7 @@ pub(crate) async fn write_respond(
     notify: bool,
 ) -> Result<()> {
     let account = account_of(engine, cal)?;
-    let lock = calendar_lock(account.id);
+    let lock = engine.ews.calendar_lock(account.id);
     let _guard = lock.lock().await;
     let ews = EwsMail::for_account(engine, &account).await?;
     let instance = Instance::of(row)?;

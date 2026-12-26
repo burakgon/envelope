@@ -1,0 +1,186 @@
+//! Adding a Google or Microsoft account. The danger is that somebody sends the
+//! address of the provider's page to a person who then gives them their mail.
+
+use super::*;
+
+async fn begin(server: &Server, who: &Who) -> Value {
+    let got = server
+        .post(
+            who,
+            "/api/connect/google",
+            r#"{"hint":" alex@example.com "}"#,
+        )
+        .await;
+    assert_eq!(got.status(), StatusCode::OK);
+    json_of(got).await
+}
+
+/// The person comes back from the provider in this browser.
+async fn come_back(server: &Server, who: Option<&Who>, query: &str) -> Response {
+    let path = format!("/connect/callback?{query}");
+    let request = match who {
+        Some(who) => ask(who, "GET", &path, ""),
+        None => Request::get(&path).body(Body::empty()).unwrap(),
+    };
+    server.send(request).await
+}
+
+/// What a page tells the window that opened it.
+fn told(page: &str) -> Value {
+    let line = page
+        .lines()
+        .find_map(|l| l.strip_prefix("const message = "));
+    serde_json::from_str(line.expect("a message").trim_end_matches(';')).unwrap()
+}
+
+async fn accounts(server: &Server, who: &Who) -> usize {
+    let all = server.ok(who, "accounts", json!({})).await;
+    all.as_array().unwrap().len()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_is_added_where_it_was_asked_for_and_once() {
+    let server = Server::new();
+    let who = server.people.join();
+    let begun = begin(&server, &who).await;
+    let url: url::Url = begun["url"].as_str().unwrap().parse().unwrap();
+    let asked = |name: &str| {
+        let value = url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v);
+        value.unwrap_or_default().into_owned()
+    };
+    assert_eq!(url.host_str(), Some("accounts.google.com"));
+    assert_eq!(
+        asked("redirect_uri"),
+        format!("{PUBLIC_URL}/connect/callback")
+    );
+    assert_eq!(asked("login_hint"), "alex@example.com");
+    let state = begun["state"].as_str().unwrap();
+    assert_eq!(asked("state"), state);
+
+    let mut device = server.listen(&who).await;
+    device.expect("hello").await;
+    let page = come_back(&server, Some(&who), &format!("state={state}&code=good")).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let headers = page.headers().clone();
+    assert_eq!(headers["cross-origin-opener-policy"], "unsafe-none");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+    let page = text_of(page).await;
+    let policy = headers["content-security-policy"].to_str().unwrap();
+    let nonce = policy
+        .split("'nonce-")
+        .nth(1)
+        .unwrap()
+        .split('\'')
+        .next()
+        .unwrap();
+    assert!(page.contains(&format!("<script nonce=\"{nonce}\">")));
+    let message = told(&page);
+    assert_eq!(message["type"], "envelope-connect");
+    assert_eq!(message["state"], state);
+    assert_eq!(message["ok"]["email"], "alex@example.com");
+    // The window learns of it by the events too.
+    let event = loop {
+        let event = device.next().await.unwrap();
+        if event.name == "connect" {
+            break event;
+        }
+    };
+    assert_eq!(event.data["state"], state);
+    assert_eq!(event.data["ok"], message["ok"]);
+    assert_eq!(accounts(&server, &who).await, 1);
+
+    // Again: nothing.
+    let page = come_back(&server, Some(&who), &format!("state={state}&code=good")).await;
+    assert_eq!(told(&text_of(page).await)["err"]["kind"], "invalid");
+    assert_eq!(accounts(&server, &who).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn somebody_elses_browser_gives_nothing_away() {
+    let server = Server::new();
+    let (mallory, victim) = (server.people.join(), server.people.join());
+    let same = server.people.sign_in(mallory.user, Via::Browser);
+    let app = server.people.sign_in(mallory.user, Via::App);
+    let from_browser = begin(&server, &mallory).await;
+    let from_app = begin(&server, &app).await;
+    for begun in [&from_browser, &from_app] {
+        let query = format!("state={}&code=good", begun["state"].as_str().unwrap());
+        // The victim follows the address, signed in as themselves or not at all.
+        let page = come_back(&server, Some(&victim), &query).await;
+        assert_eq!(told(&text_of(page).await)["err"]["kind"], "invalid");
+        let page = come_back(&server, None, &query).await;
+        assert_eq!(page.status(), StatusCode::SEE_OTHER);
+        let to = page.headers()["location"].to_str().unwrap();
+        assert!(
+            to.starts_with("/?next=%2Fconnect%2Fcallback%3Fstate%3D"),
+            "{to}"
+        );
+        // An agent or an app of the same person's is no browser.
+        let page = come_back(&server, Some(&app), &query).await;
+        assert_eq!(told(&text_of(page).await)["err"]["kind"], "invalid");
+    }
+    assert_eq!(
+        server.commands.begun.load(Ordering::SeqCst),
+        0,
+        "no code was used"
+    );
+    // Started in a browser it ends in that session only; for an app, which has
+    // no browser, in any where the person is signed in.
+    let query = |begun: &Value| format!("state={}&code=good", begun["state"].as_str().unwrap());
+    let page = come_back(&server, Some(&same), &query(&from_browser)).await;
+    assert_eq!(told(&text_of(page).await)["err"]["kind"], "invalid");
+    let page = come_back(&server, Some(&same), &query(&from_app)).await;
+    assert!(told(&text_of(page).await)["ok"].is_object());
+    assert_eq!(accounts(&server, &victim).await, 0);
+    assert_eq!(accounts(&server, &mallory).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_can_fail_in_many_ways_and_says_how() {
+    let server = Server::new();
+    let who = server.people.join();
+    for (answer, kind) in [
+        ("error=access_denied", "cancelled"),
+        ("error=server_error&error_description=%3Cscript%3E", "auth"),
+        ("code=wrong", "auth"),
+        ("", "auth"),
+    ] {
+        let state = begin(&server, &who).await["state"].clone();
+        let state = state.as_str().unwrap();
+        let query = format!("state={state}&{answer}");
+        let page = text_of(come_back(&server, Some(&who), &query).await).await;
+        assert_eq!(told(&page)["err"]["kind"], kind, "{answer}");
+        // What a provider says does not become part of the page.
+        assert_eq!(page.matches("</script>").count(), 1, "{page}");
+        assert!(!page.contains("<b>"));
+    }
+    for query in ["", "state=", "state=x&code=good", "code=good"] {
+        let page = text_of(come_back(&server, Some(&who), query).await).await;
+        assert_eq!(told(&page)["err"]["kind"], "invalid", "{query}");
+    }
+    for (path, body, status) in [
+        ("/api/connect/example", "{}", 404),
+        ("/api/connect/google", "", 400),
+        ("/api/connect/google", "[]", 400),
+    ] {
+        let got = server.post(&who, path, body).await;
+        assert_eq!(got.status(), status, "{path} {body}");
+    }
+
+    // Only the last ten are remembered: nobody fills the memory with them.
+    let mut begun = Vec::new();
+    for _ in 0..11 {
+        begun.push(
+            begin(&server, &who).await["state"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        );
+    }
+    let query = |state: &str| format!("state={state}&error=access_denied");
+    for (state, kind) in [(&begun[0], "invalid"), (&begun[1], "cancelled")] {
+        let page = come_back(&server, Some(&who), &query(state)).await;
+        assert_eq!(told(&text_of(page).await)["err"]["kind"], kind);
+    }
+}

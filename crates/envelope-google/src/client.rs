@@ -270,7 +270,7 @@ impl GoogleClient {
 
     /// Creates a client with a custom configuration and its own HTTP client.
     pub fn with_config(tokens: Arc<dyn TokenSource>, config: ClientConfig) -> Result<Self> {
-        let http = reqwest::Client::builder()
+        let http = envelope_net::http()
             .user_agent(config.user_agent.clone())
             .connect_timeout(Duration::from_secs(15))
             .timeout(config.timeout)
@@ -344,10 +344,13 @@ impl GoogleClient {
                     let status = response.status();
                     let retry_after = retry_after(response.headers());
                     let date = server_date(response.headers());
-                    response
-                        .bytes()
-                        .await
-                        .map(|body| (status, retry_after, date, body))
+                    match envelope_net::read_limited(response, envelope_net::answer_limit()).await {
+                        Ok(body) => Ok((status, retry_after, date, body)),
+                        Err(envelope_net::BodyError::Http(err)) => Err(err),
+                        Err(too_large) => {
+                            return Err(Error::InvalidResponse(too_large.to_string()));
+                        }
+                    }
                 }
                 Err(err) => Err(err),
             };
@@ -358,7 +361,7 @@ impl GoogleClient {
                         let delay = retry.delay(attempt, None);
                         tracing::warn!(
                             error = %err,
-                            path = url.path(),
+                            path = %logged(&url),
                             attempt = attempt + 1,
                             ?delay,
                             "transport error talking to Google; retrying"
@@ -372,7 +375,7 @@ impl GoogleClient {
             };
             tracing::debug!(
                 method = %request.method,
-                path = url.path(),
+                path = %logged(&url),
                 status = status.as_u16(),
                 elapsed = ?started.elapsed(),
                 "Google API request"
@@ -382,7 +385,7 @@ impl GoogleClient {
             }
             let error = ApiError::from_response(status.as_u16(), &body);
             if status == StatusCode::UNAUTHORIZED && !token_refreshed {
-                tracing::debug!(path = url.path(), "access token rejected; refreshing once");
+                tracing::debug!(path = %logged(&url), "access token rejected; refreshing once");
                 self.inner.tokens.invalidate().await;
                 token_refreshed = true;
                 continue;
@@ -392,7 +395,7 @@ impl GoogleClient {
                 tracing::warn!(
                     status = status.as_u16(),
                     reason = error.reason().unwrap_or_default(),
-                    path = url.path(),
+                    path = %logged(&url),
                     attempt = attempt + 1,
                     ?delay,
                     "Google API request failed transiently; retrying"
@@ -503,6 +506,16 @@ fn parse_base_url(raw: &str) -> Result<Url> {
         )));
     }
     Ok(url)
+}
+
+/// The path of a request as the log has it: the ids of calendars are people's
+/// addresses.
+fn logged(url: &Url) -> String {
+    let parts = url.path().split('/').map(|part| {
+        let address = part.contains('@') || part.contains("%40");
+        if address { "…" } else { part }
+    });
+    parts.collect::<Vec<_>>().join("/")
 }
 
 fn retryable_transport(err: &reqwest::Error, request: &ApiRequest<'_>) -> bool {

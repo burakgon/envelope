@@ -2,6 +2,7 @@
 // for the source messages; `bun run i18n:check` keeps the other catalogs in step.
 
 export {
+  formatCount,
   i18n,
   intlLocale,
   languages,

@@ -1,8 +1,8 @@
-//! OAuth 2.0 for desktop apps: authorization code + PKCE with a loopback
-//! redirect (RFC 8252), token refresh and storage.
+//! OAuth 2.0 with Google and Microsoft: authorization code + PKCE, token refresh
+//! and storage. The answer comes to a page of the server.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use base64::Engine;
@@ -10,8 +10,6 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 
 use crate::error::{Error, Result};
 use crate::secrets::{Secrets, oauth_key};
@@ -34,7 +32,24 @@ pub struct ClientConfig {
     pub tenant: Option<String>,
 }
 
+/// The clients of a server, for Google and Microsoft.
+static SERVER: OnceLock<[ClientConfig; 2]> = OnceLock::new();
+
+/// The clients that every engine in this process signs in with. Called once,
+/// as the server starts; a provider without a client cannot be signed in to.
+pub fn set_clients(google: Option<ClientConfig>, microsoft: Option<ClientConfig>) {
+    let _ = SERVER.set([google.unwrap_or_default(), microsoft.unwrap_or_default()]);
+}
+
 impl Provider {
+    fn server_client(&self) -> Option<&'static ClientConfig> {
+        let [google, microsoft] = SERVER.get()?;
+        Some(match self {
+            Provider::Google => google,
+            Provider::Microsoft => microsoft,
+        })
+    }
+
     fn auth_url(&self, cfg: &ClientConfig) -> String {
         match self {
             Provider::Google => "https://accounts.google.com/o/oauth2/v2/auth".into(),
@@ -113,41 +128,54 @@ impl Provider {
         }
     }
 
-    /// Built-in client registration, from build-time environment variables, which
-    /// can be overridden at runtime through the environment or settings.
-    pub fn default_client(&self) -> ClientConfig {
-        fn pick(runtime: &str, build: Option<&'static str>) -> Option<String> {
-            std::env::var(runtime)
-                .ok()
-                .or_else(|| build.map(str::to_string))
-                .filter(|v| !v.trim().is_empty())
+    /// The server's client registration ([`set_clients`]), or an empty one.
+    pub fn client(&self) -> ClientConfig {
+        self.server_client().cloned().unwrap_or_default()
+    }
+}
+
+/// What is written down of the client a grant belongs to. A server's secret
+/// stays with the server: it is not copied into every mailbox, and it can be
+/// replaced (Microsoft's last two years at most) without anybody signing in
+/// again.
+fn kept(client: ClientConfig, server: Option<&ClientConfig>) -> ClientConfig {
+    match server {
+        Some(server) if server.client_id == client.client_id => ClientConfig {
+            client_secret: None,
+            ..client
+        },
+        _ => client,
+    }
+}
+
+/// The client to ask with, from what was written down: `ours` with its secret
+/// of today, or the one that the server had before, as it was.
+fn current(written: &ClientConfig, ours: ClientConfig) -> ClientConfig {
+    if written.client_id.is_empty() {
+        return ours;
+    }
+    let mut client = written.clone();
+    if client.client_id == ours.client_id && ours.client_secret.is_some() {
+        client.client_secret = ours.client_secret;
+    }
+    client
+}
+
+/// A provider that turns down a server's own client (its secret ran out) says
+/// nothing about anybody's account: that is for whoever runs the server to
+/// repair, and until then every account waits as if it were offline.
+fn server_refused(provider: Provider, error: Error, server: Option<&ClientConfig>) -> Error {
+    match error {
+        Error::Auth(why)
+            if server.is_some()
+                && ["invalid_client", "unauthorized_client"]
+                    .iter()
+                    .any(|code| why.starts_with(code)) =>
+        {
+            tracing::error!(provider = provider.name(), %why, "this server's OAuth client is refused");
+            Error::Network(format!("{} does not answer this server", provider.name()))
         }
-        match self {
-            Provider::Google => ClientConfig {
-                client_id: pick(
-                    "ENVELOPE_GOOGLE_CLIENT_ID",
-                    option_env!("ENVELOPE_GOOGLE_CLIENT_ID"),
-                )
-                .unwrap_or_default(),
-                client_secret: pick(
-                    "ENVELOPE_GOOGLE_CLIENT_SECRET",
-                    option_env!("ENVELOPE_GOOGLE_CLIENT_SECRET"),
-                ),
-                tenant: None,
-            },
-            Provider::Microsoft => ClientConfig {
-                client_id: pick(
-                    "ENVELOPE_MICROSOFT_CLIENT_ID",
-                    option_env!("ENVELOPE_MICROSOFT_CLIENT_ID"),
-                )
-                .unwrap_or_default(),
-                client_secret: None,
-                tenant: pick(
-                    "ENVELOPE_MICROSOFT_TENANT",
-                    option_env!("ENVELOPE_MICROSOFT_TENANT"),
-                ),
-            },
-        }
+        other => other,
     }
 }
 
@@ -255,45 +283,34 @@ fn random_token(len: usize) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-const DONE_PAGE: &str = r#"<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Envelope</title>
-<style>body{margin:0;height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;background:light-dark(#f4f4f4,#151515);color:light-dark(#1b1b1b,#ededed)}
-.card{text-align:center;padding:40px 48px;border-radius:10px;background:light-dark(#fff,#1f1f1f);box-shadow:0 0 0 1px light-dark(rgb(0 0 0/.09),rgb(255 255 255/.08))}
-.check{width:48px;height:48px;margin:0 auto 18px;color:light-dark(#1d7348,#4cc38a)}
-h1{font-size:20px;font-weight:600;margin:0 0 6px}p{margin:0;color:light-dark(#505050,#ababab)}</style></head>
-<body><div class="card"><svg class="check" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M15.5 24.5 21.5 30.5 33 18.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg><h1>You're signed in</h1><p>You can close this tab and return to Envelope.</p></div></body></html>"#;
-
-const FAIL_PAGE: &str = r#"<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Envelope</title>
-<style>body{margin:0;height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;background:light-dark(#f4f4f4,#151515);color:light-dark(#1b1b1b,#ededed)}
-.card{text-align:center;padding:40px 48px;border-radius:10px;background:light-dark(#fff,#1f1f1f);box-shadow:0 0 0 1px light-dark(rgb(0 0 0/.09),rgb(255 255 255/.08))}h1{font-size:20px;font-weight:600;margin:0 0 6px}p{margin:0;color:light-dark(#505050,#ababab)}</style></head>
-<body><div class="card"><h1>Sign-in was not completed</h1><p>Return to Envelope and try again.</p></div></body></html>"#;
-
-/// Runs the interactive authorization flow. `open` must open the URL in the
-/// user's browser.
-pub async fn authorize(
+/// A sign-in under way: the person is at `url`, and its answer comes to the
+/// redirect address with `state`.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignIn {
+    /// The provider's page, for the person's browser.
+    pub url: String,
+    /// What the redirect must bring back.
+    pub state: String,
     provider: Provider,
     client: ClientConfig,
+    redirect_uri: String,
+    verifier: String,
+}
+
+/// Starts a sign-in whose answer comes to `redirect_uri`.
+pub fn begin(
+    provider: Provider,
+    client: ClientConfig,
+    redirect_uri: &str,
     login_hint: Option<&str>,
-    open: impl FnOnce(String) -> Result<()>,
-) -> Result<Authorized> {
+) -> Result<SignIn> {
     if client.client_id.is_empty() {
         return Err(Error::Auth(format!(
             "No {} OAuth client is configured. See docs/OAUTH.md to set one up, or use an app password.",
             provider.name()
         )));
     }
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let port = listener.local_addr()?.port();
-    let redirect = match provider {
-        Provider::Google => format!("http://127.0.0.1:{port}"),
-        Provider::Microsoft => format!("http://localhost:{port}"),
-    };
-    // Microsoft redirects to "localhost", which browsers may resolve to ::1.
-    let listener6 = if provider == Provider::Microsoft {
-        TcpListener::bind(("::1", port)).await.ok()
-    } else {
-        None
-    };
-
     let verifier = random_token(48);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let state = random_token(16);
@@ -302,7 +319,7 @@ pub async fn authorize(
     {
         let mut q = url.query_pairs_mut();
         q.append_pair("client_id", &client.client_id)
-            .append_pair("redirect_uri", &redirect)
+            .append_pair("redirect_uri", redirect_uri)
             .append_pair("response_type", "code")
             .append_pair("scope", provider.scopes())
             .append_pair("state", &state)
@@ -321,62 +338,29 @@ pub async fn authorize(
             q.append_pair("login_hint", hint);
         }
     }
-    open(url.to_string())?;
-
-    let code = tokio::time::timeout(Duration::from_secs(600), async {
-        loop {
-            let accepted = match &listener6 {
-                Some(l6) => tokio::select! {
-                    r = listener.accept() => r,
-                    r = l6.accept() => r,
-                },
-                None => listener.accept().await,
-            };
-            let (mut sock, _) = accepted?;
-            let mut buf = vec![0u8; 8192];
-            let n = sock.read(&mut buf).await?;
-            let request = String::from_utf8_lossy(&buf[..n]).to_string();
-            let path = request
-                .lines()
-                .next()
-                .and_then(|l| l.split_whitespace().nth(1))
-                .unwrap_or("/")
-                .to_string();
-            let parsed = url::Url::parse(&format!("http://localhost{path}")).ok();
-            let params: HashMap<String, String> = parsed
-                .map(|u| u.query_pairs().into_owned().collect())
-                .unwrap_or_default();
-            if params.is_empty() {
-                // Favicon or other noise.
-                let _ = sock
-                    .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                    .await;
-                continue;
-            }
-            let ok = params.get("state") == Some(&state) && params.contains_key("code");
-            let page = if ok { DONE_PAGE } else { FAIL_PAGE };
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-                page.len()
-            );
-            let _ = sock.write_all(response.as_bytes()).await;
-            let _ = sock.shutdown().await;
-            if let Some(err) = params.get("error") {
-                let desc = params.get("error_description").cloned().unwrap_or_default();
-                return Err(Error::Auth(format!("{err}: {desc}")));
-            }
-            if !ok {
-                return Err(Error::Auth("invalid OAuth response (state mismatch)".into()));
-            }
-            return Ok(params["code"].clone());
-        }
+    Ok(SignIn {
+        url: url.to_string(),
+        state,
+        provider,
+        client: kept(client, provider.server_client()),
+        redirect_uri: redirect_uri.to_owned(),
+        verifier,
     })
-    .await
-    .map_err(|_| Error::Auth("sign-in timed out".into()))??;
+}
 
+/// Exchanges the `code` a sign-in's redirect brought for its tokens.
+pub async fn finish(sign_in: SignIn, code: &str) -> Result<Authorized> {
+    let SignIn {
+        provider,
+        client,
+        redirect_uri: redirect,
+        verifier,
+        ..
+    } = sign_in;
+    let client = current(&client, provider.client());
     let mut form = vec![
         ("client_id", client.client_id.clone()),
-        ("code", code),
+        ("code", code.to_owned()),
         ("code_verifier", verifier),
         ("grant_type", "authorization_code".to_string()),
         ("redirect_uri", redirect),
@@ -384,7 +368,9 @@ pub async fn authorize(
     if let Some(secret) = &client.client_secret {
         form.push(("client_secret", secret.clone()));
     }
-    let resp = token_request(&provider.token_url(&client), &form).await?;
+    let resp = token_request(&provider.token_url(&client), &form)
+        .await
+        .map_err(|e| server_refused(provider, e, provider.server_client()))?;
     let claims = resp
         .id_token
         .as_deref()
@@ -405,7 +391,7 @@ pub async fn authorize(
         refresh_token: resp.refresh_token,
         expires_at: chrono::Utc::now().timestamp() + resp.expires_in.unwrap_or(3600),
         scope: resp.scope,
-        client,
+        client: kept(client, provider.server_client()),
     };
     let email = match email {
         Some(e) => e,
@@ -423,14 +409,14 @@ async fn fetch_email(tokens: &TokenSet) -> Result<String> {
         Provider::Google => "https://openidconnect.googleapis.com/v1/userinfo",
         Provider::Microsoft => "https://graph.microsoft.com/v1.0/me",
     };
-    let v: serde_json::Value = http()
+    let answer = http()
         .get(url)
         .bearer_auth(&tokens.access_token)
         .send()
         .await?
-        .error_for_status()?
-        .json()
-        .await?;
+        .error_for_status()?;
+    let answer = envelope_net::read_limited(answer, MAX_ANSWER).await?;
+    let v: serde_json::Value = serde_json::from_slice(&answer)?;
     v.get("email")
         .or_else(|| v.get("mail"))
         .or_else(|| v.get("userPrincipalName"))
@@ -445,15 +431,18 @@ fn jwt_claims(token: &str) -> Option<serde_json::Map<String, serde_json::Value>>
     serde_json::from_slice(&bytes).ok()
 }
 
+/// The largest answer taken, in bytes; tokens and profiles are far smaller.
+const MAX_ANSWER: usize = 1024 * 1024;
+
 fn http() -> reqwest::Client {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            reqwest::Client::builder()
+            envelope_net::http()
                 .timeout(Duration::from_secs(30))
                 .user_agent(concat!("Envelope/", env!("CARGO_PKG_VERSION")))
                 .build()
-                .unwrap_or_default()
+                .expect("a client with fixed settings")
         })
         .clone()
 }
@@ -461,7 +450,7 @@ fn http() -> reqwest::Client {
 async fn token_request(url: &str, form: &[(&str, String)]) -> Result<TokenResponse> {
     let resp = http().post(url).form(form).send().await?;
     let status = resp.status();
-    let body = resp.bytes().await?;
+    let body = envelope_net::read_limited(resp, MAX_ANSWER).await?;
     if !status.is_success() {
         let msg = serde_json::from_slice::<ErrorResponse>(&body)
             .map(|e| format!("{}: {}", e.error, e.error_description.unwrap_or_default()))
@@ -542,11 +531,7 @@ impl TokenManager {
             .refresh_token
             .clone()
             .ok_or_else(|| Error::Auth("session expired, please sign in again".into()))?;
-        let client = if tokens.client.client_id.is_empty() {
-            tokens.provider.default_client()
-        } else {
-            tokens.client.clone()
-        };
+        let client = current(&tokens.client, tokens.provider.client());
         let mut form = vec![
             ("client_id", client.client_id.clone()),
             ("grant_type", "refresh_token".to_string()),
@@ -560,6 +545,7 @@ impl TokenManager {
         }
         let resp = token_request(&tokens.provider.token_url(&client), &form)
             .await
+            .map_err(|e| server_refused(tokens.provider, e, tokens.provider.server_client()))
             .map_err(|e| match e {
                 Error::Auth(m) if m.contains("invalid_grant") => {
                     Error::Auth("access was revoked or expired, please sign in again".into())
@@ -592,6 +578,57 @@ mod tests {
             scope: scope.map(str::to_owned),
             client: ClientConfig::default(),
         }
+    }
+
+    #[test]
+    fn a_servers_secret_stays_with_the_server_and_may_change() {
+        let client = |id: &str, secret: Option<&str>| ClientConfig {
+            client_id: id.into(),
+            client_secret: secret.map(str::to_owned),
+            tenant: None,
+        };
+        let ours = client("ours", Some("first"));
+        // Written down without it, asked with as it is today.
+        let written = kept(ours.clone(), Some(&ours));
+        assert_eq!(written.client_id, "ours");
+        assert_eq!(written.client_secret, None);
+        let today = current(&written, client("ours", Some("second")));
+        assert_eq!(today.client_secret.as_deref(), Some("second"));
+
+        // On a computer everything is written down, as it always was, and a
+        // secret that changed with an update is the one that counts.
+        let written = kept(ours.clone(), None);
+        assert_eq!(written.client_secret.as_deref(), Some("first"));
+        let updated = current(&written, client("ours", Some("second")));
+        assert_eq!(updated.client_secret.as_deref(), Some("second"));
+        let gone = current(&written, client("ours", None));
+        assert_eq!(gone.client_secret.as_deref(), Some("first"));
+
+        // Somebody's own client is left alone, tenant and all.
+        let own = ClientConfig {
+            tenant: Some("contoso".into()),
+            ..client("own", Some("theirs"))
+        };
+        let kept = kept(own, Some(&ours));
+        let asked = current(&kept, ours);
+        assert_eq!(asked.client_id, "own");
+        assert_eq!(asked.client_secret.as_deref(), Some("theirs"));
+        assert_eq!(asked.tenant.as_deref(), Some("contoso"));
+    }
+
+    #[test]
+    fn a_server_whose_secret_ran_out_signs_nobody_out() {
+        let ours = ClientConfig::default();
+        let error = |why: &str| Error::Auth(why.into());
+        let expired = "invalid_client: AADSTS7000222: The provided client secret keys are expired";
+        let refused = |why, server| server_refused(Provider::Microsoft, error(why), server);
+        assert!(matches!(refused(expired, Some(&ours)), Error::Network(_)));
+        assert!(matches!(
+            refused("invalid_grant: revoked", Some(&ours)),
+            Error::Auth(_)
+        ));
+        // On a computer there is nobody else to tell.
+        assert!(matches!(refused(expired, None), Error::Auth(_)));
     }
 
     #[test]

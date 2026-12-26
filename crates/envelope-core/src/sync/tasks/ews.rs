@@ -16,7 +16,6 @@ use envelope_ews::{
 use serde::{Deserialize, Serialize};
 
 use super::{Done, Failure, Pulled, TaskService};
-use crate::calendar::local_tz;
 use crate::db::mail::AccountRow;
 use crate::db::now_ms;
 use crate::db::tasks::{
@@ -24,8 +23,11 @@ use crate::db::tasks::{
 };
 use crate::engine::Engine;
 use crate::error::{Error, Result};
-use crate::sync::ews::{EwsMail, ews_error};
+use crate::sync::ews::{DETAILS_AT_ONCE, EwsMail, ews_error};
 use crate::tasks::TaskListKind;
+
+/// Rounds of changes in one pull, 100,000 tasks: a server could go on for ever.
+const ROUNDS: usize = 200;
 
 /// Pull bookkeeping of a folder, kept in [`ListSyncState::cursor`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -38,24 +40,28 @@ struct Cursor {
 /// The task service of an Exchange account.
 pub(crate) struct Ews {
     client: EwsClient,
+    engine: Engine,
 }
 
 impl Ews {
     /// The service for an Exchange account, signing in with its password.
     pub(crate) async fn connect(engine: &Engine, account: &AccountRow) -> Result<Ews> {
         let mail = EwsMail::for_account(engine, account).await?;
-        Ok(Ews::new(mail.client().clone()))
+        Ok(Ews::new(engine, mail.client().clone()))
     }
 
-    pub(crate) fn new(client: EwsClient) -> Ews {
-        Ews { client }
+    pub(crate) fn new(engine: &Engine, client: EwsClient) -> Ews {
+        Ews {
+            client,
+            engine: engine.clone(),
+        }
     }
 
     /// The task as the server has it now, after a write. The write is done,
     /// so a failure to read it back must not undo it: the task is then
     /// stored as written, without a server copy.
     async fn saved(&self, id: ItemId, row: &TaskRow) -> Done {
-        match self.client.get_task(&id, local_tz()).await {
+        match self.client.get_task(&id, self.engine.time_zone()).await {
             Ok(task) => Done::Saved(Box::new(remote_task(&task))),
             Err(e) => {
                 tracing::debug!(task = row.id, "could not read a saved task back: {e}");
@@ -91,7 +97,11 @@ impl Ews {
         };
         let id = self
             .client
-            .create_task(FolderId::new(&list.remote_id), &task, local_tz())
+            .create_task(
+                FolderId::new(&list.remote_id),
+                &task,
+                self.engine.time_zone(),
+            )
             .await?;
         Ok(self.saved(id, row).await)
     }
@@ -134,8 +144,10 @@ impl TaskService for Ews {
         let mut restarted = false;
         // The latest version of each changed task, by id.
         let mut changed: HashMap<String, ItemId> = HashMap::new();
-        let mut removed: Vec<String> = Vec::new();
-        loop {
+        let mut removed: HashSet<String> = HashSet::new();
+        let mut whole = false;
+        // What does not come in these rounds comes the next time.
+        for _ in 0..ROUNDS {
             match self
                 .client
                 .sync_tasks(folder.clone(), state.as_deref(), MAX_SYNC_CHANGES)
@@ -143,15 +155,16 @@ impl TaskService for Ews {
             {
                 Ok(page) => {
                     for id in page.created.into_iter().chain(page.updated) {
-                        removed.retain(|r| *r != id.id);
+                        removed.remove(&id.id);
                         changed.insert(id.id.clone(), id);
                     }
                     for id in page.deleted {
                         changed.remove(&id.id);
-                        removed.push(id.id);
+                        removed.insert(id.id);
                     }
                     state = Some(page.sync_state);
                     if page.includes_last_item_in_range {
+                        whole = true;
                         break;
                     }
                 }
@@ -178,25 +191,28 @@ impl TaskService for Ews {
             })
             .collect();
         let mut pulled = Pulled {
-            removed,
+            removed: removed.into_iter().collect(),
             ..Pulled::default()
         };
-        let fetched = self
-            .client
-            .get_tasks(&wanted, local_tz())
-            .await
-            .map_err(ews_error)?;
-        for (id, result) in wanted.iter().zip(fetched) {
-            match result {
-                Ok(task) => pulled.changed.push(remote_task(&task)),
-                Err(e) if e.code.is_not_found() => {
-                    listed.remove(&id.id);
-                    pulled.removed.push(id.id.clone());
+        for wanted in wanted.chunks(DETAILS_AT_ONCE) {
+            pulled.store_found(&self.engine, list.id).await?;
+            let fetched = self
+                .client
+                .get_tasks(wanted, self.engine.time_zone())
+                .await
+                .map_err(ews_error)?;
+            for (id, result) in wanted.iter().zip(fetched) {
+                match result {
+                    Ok(task) => pulled.changed.push(remote_task(&task)),
+                    Err(e) if e.code.is_not_found() => {
+                        listed.remove(&id.id);
+                        pulled.removed.push(id.id.clone());
+                    }
+                    Err(e) => tracing::warn!("task {} could not be read: {e}", id.id),
                 }
-                Err(e) => tracing::warn!("task {} could not be read: {e}", id.id),
             }
         }
-        pulled.listed = full.then_some(listed);
+        pulled.listed = (full && whole).then_some(listed);
         pulled.state = ListSyncState {
             cursor: serde_json::to_value(Cursor { sync_state: state }).ok(),
             ..ListSyncState::default()
@@ -228,7 +244,11 @@ impl TaskService for Ews {
             .as_deref()
             .and_then(|d| serde_json::from_str::<Task>(d).ok());
         let update = update_for(row, base.as_ref().map(remote_task).as_ref());
-        match self.client.update_task(&id, &update, local_tz()).await {
+        match self
+            .client
+            .update_task(&id, &update, self.engine.time_zone())
+            .await
+        {
             Ok(saved) => Ok(self.saved(saved, row).await),
             // Deleted there while edited here: the edit wins.
             Err(e) if e.is_not_found() => self.create(list, row).await,

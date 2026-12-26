@@ -1,0 +1,24 @@
+#!/bin/bash
+# Installs security updates at night, and restarts what runs on old code: the
+# machine when the kernel or the C library changed, else single services. An
+# Amazon Linux image stays on the versions it was made with unless told to look
+# for the latest release.
+set -euo pipefail
+
+dnf --assumeyes --quiet --refresh --releasever=latest --security upgrade
+
+if ! dnf --quiet needs-restarting --reboothint >/dev/null; then
+  echo "envelope-update: restarting the machine for the updates"
+  # The service copies what is left to S3 as it stops.
+  systemctl reboot
+  exit
+fi
+dnf --quiet needs-restarting --services 2>/dev/null | while read -r unit; do
+  case $unit in
+  envelope-update.service | dbus* | systemd-* | user@*) ;;
+  *.service)
+    echo "envelope-update: restarting $unit"
+    systemctl try-restart "$unit"
+    ;;
+  esac
+done

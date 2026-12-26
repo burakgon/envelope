@@ -2,6 +2,7 @@
 //! time-range queries.
 
 use chrono::{DateTime, Utc};
+use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 use url::Url;
@@ -207,6 +208,26 @@ impl DavClient {
             .own_entry()
             .and_then(|(url, response)| calendar_from_response(url, response))
             .ok_or_else(|| DavError::InvalidResponse(format!("{url} is not a calendar")))
+    }
+
+    /// Whether the server itself mails the guests of an event as it is stored
+    /// in the calendar at `href`, and the organizer when a guest answers
+    /// (automatic scheduling, RFC 6638).
+    pub async fn schedules(&self, href: &str) -> Result<bool> {
+        let url = self.resolve_input(href)?;
+        let response = self.send(DavRequest::new(Method::OPTIONS, url)).await?;
+        if !response.status.is_success() {
+            return Err(response.into_error());
+        }
+        let offers = response.headers.get_all("dav").iter();
+        Ok(offers
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .any(|feature| {
+                feature
+                    .trim()
+                    .eq_ignore_ascii_case("calendar-auto-schedule")
+            }))
     }
 
     /// Creates a calendar with `MKCALENDAR` inside `home_set` and returns
@@ -430,6 +451,7 @@ mod tests {
         let reply = MultiStatusReply {
             url: home.clone(),
             multistatus: parse_multistatus(xml).unwrap(),
+            _place: None,
         };
         reply
             .entries()

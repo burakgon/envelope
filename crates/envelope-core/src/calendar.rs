@@ -2,45 +2,112 @@
 //! invitations, proposals for a new time and reminders.
 
 mod proposals;
+#[cfg(test)]
+mod series_tests;
+#[cfg(test)]
+pub(crate) mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use chrono_tz::Tz;
 use envelope_ical::{
-    Alarm, AlarmAction, Attendee, AttendeeRole, Event, EventStatus, EventTime, ExpandOptions,
-    Organizer, PartStat, Transparency, TzContext,
+    Alarm, AlarmAction, Attendee, AttendeeRole, Budget, Event, EventStatus, EventTime,
+    ExpandOptions, Organizer, PartStat, Transparency, TzContext,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::db::calendar::{self as cdb, CalendarRow, EventRow, EventWrite};
-use crate::db::{mail, now_ms};
+use crate::db::{mail, misc, now_ms};
 use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::model::{Address, EngineEvent};
+use crate::sync::LONGEST;
 
 pub use proposals::{ProposalInfo, ProposalState};
 
-/// The user's time zone.
-pub fn local_tz() -> Tz {
+/// The most occurrences of one calendar, and of all of them, in the range
+/// asked for. Nobody has fifty a day all year; but a calendar that somebody
+/// else feeds could have millions.
+const MAX_OCCURRENCES: usize = 20_000;
+const MAX_ALL_OCCURRENCES: usize = 30_000;
+
+/// The longest text an occurrence carries, in bytes: its series can have
+/// thousands of them. All of it is in the event's details.
+const MAX_SHOWN: usize = 500;
+
+fn shorten(o: &mut Occurrence) {
+    let texts = [&mut o.uid, &mut o.title, &mut o.color];
+    for text in texts.into_iter().chain(&mut o.location) {
+        text.truncate(text.floor_char_boundary(MAX_SHOWN));
+    }
+    // A part of an address leads nowhere.
+    o.conference_url = o.conference_url.take().filter(|url| url.len() <= 2_000);
+}
+
+/// The most reminders that go out at once.
+const MAX_REMINDERS: usize = 100;
+
+/// The time zone of the computer Envelope runs on. An engine on a server is
+/// for somebody elsewhere: ask [`Engine::time_zone`] instead.
+pub fn system_time_zone() -> Tz {
     iana_time_zone::get_timezone()
         .ok()
         .and_then(|n| n.parse::<Tz>().ok())
         .unwrap_or(Tz::UTC)
 }
 
-pub(crate) fn to_ms(t: &EventTime) -> i64 {
-    envelope_ical::to_utc(t, &TzContext::new(), local_tz()).timestamp_millis()
+/// The instant of a time, on the clocks of `tz` (the person's zone) when it
+/// names no zone itself: a day, or a time without one.
+pub(crate) fn to_ms(t: &EventTime, tz: Tz) -> i64 {
+    envelope_ical::to_utc(t, &TzContext::new(), tz).timestamp_millis()
+}
+
+/// When an event starts and ends, and when its series ends at the latest, as
+/// the database keeps them for range queries.
+pub(crate) fn placed(event: &Event, tz: Tz) -> (i64, i64, Option<i64>) {
+    let start = to_ms(&event.start, tz);
+    let end = to_ms(&event.end, tz).max(start);
+    let until = event.is_recurring().then(|| until_ms(event, tz)).flatten();
+    (start, end, until)
+}
+
+/// Places every event again for a person who is in `tz` now: all-day events
+/// and times without a zone are elsewhere on the time line there. Returns
+/// the calendars with events that moved.
+pub(crate) fn place_events(tx: &rusqlite::Transaction<'_>, tz: Tz) -> Result<Vec<i64>> {
+    let mut moved = std::collections::BTreeSet::new();
+    let mut st =
+        tx.prepare("SELECT id, calendar_id, start_ts, end_ts, until_ts, data FROM events")?;
+    let mut update =
+        tx.prepare("UPDATE events SET start_ts = ?, end_ts = ?, until_ts = ? WHERE id = ?")?;
+    let mut rows = st.query([])?;
+    let mut again = Vec::new();
+    while let Some(r) = rows.next()? {
+        let data: String = r.get("data")?;
+        let Ok(event) = serde_json::from_str::<Event>(&data) else {
+            continue;
+        };
+        let now = placed(&event, tz);
+        if now != (r.get("start_ts")?, r.get("end_ts")?, r.get("until_ts")?) {
+            again.push((r.get::<_, i64>("id")?, now));
+            moved.insert(r.get::<_, i64>("calendar_id")?);
+        }
+    }
+    for (id, (start, end, until)) in again {
+        update.execute(rusqlite::params![start, end, until, id])?;
+    }
+    Ok(moved.into_iter().collect())
 }
 
 /// End of the recurrence for range queries (None = unbounded or COUNT-limited).
-pub(crate) fn until_ms(event: &Event) -> Option<i64> {
+pub(crate) fn until_ms(event: &Event, tz: Tz) -> Option<i64> {
     let rule = event.rrule.as_deref()?;
     let until = rule.split(';').find_map(|p| {
         p.strip_prefix("UNTIL=")
             .or_else(|| p.strip_prefix("until="))
     })?;
-    let duration = to_ms(&event.end) - to_ms(&event.start);
+    let duration = to_ms(&event.end, tz) - to_ms(&event.start, tz);
     let ts = if until.len() == 8 {
         NaiveDate::parse_from_str(until, "%Y%m%d")
             .ok()?
@@ -53,8 +120,7 @@ pub(crate) fn until_ms(event: &Event) -> Option<i64> {
         if until.ends_with('Z') {
             naive.and_utc().timestamp_millis()
         } else {
-            local_tz()
-                .from_local_datetime(&naive)
+            tz.from_local_datetime(&naive)
                 .earliest()?
                 .timestamp_millis()
         }
@@ -318,18 +384,54 @@ impl Engine {
 
     /// Occurrences of visible calendars overlapping `[from, to)`.
     pub fn occurrences(&self, from: i64, to: i64) -> Result<Vec<Occurrence>> {
-        let rows = self.db.read(|c| cdb::range_rows(c, from, to))?;
-        let calendars: HashMap<i64, CalendarRow> = self
-            .db
-            .read(cdb::list_calendars)?
-            .into_iter()
-            .map(|c| (c.id, c))
-            .collect();
+        self.occurrences_in(from, to, false)
+    }
+
+    /// The same; with `ringing`, only of events that have reminders.
+    fn occurrences_in(&self, from: i64, to: i64, ringing: bool) -> Result<Vec<Occurrence>> {
+        let mut calendars = self.db.read(cdb::list_calendars)?;
+        calendars.retain(|c| c.visible);
+        // What others feed comes last, and finds what the person's own
+        // calendars leave of the work and the room.
+        calendars.sort_by_key(|c| c.kind == "subscription");
         let me = self.my_emails()?;
-        let tz = local_tz();
         let ctx = TzContext::new();
+        let mut budget = Budget::default();
+        let mut out = Vec::new();
+        for cal in &calendars {
+            let room = MAX_OCCURRENCES.min(MAX_ALL_OCCURRENCES - out.len());
+            let mut rows = self.db.read(|c| cdb::range_rows(c, cal, from, to))?;
+            if ringing {
+                let with: HashSet<String> = rows
+                    .iter()
+                    .filter(|r| !r.event.alarms.is_empty())
+                    .map(|r| r.uid.clone())
+                    .collect();
+                rows.retain(|r| with.contains(&r.uid));
+            }
+            let mut found = budget.share(|budget| {
+                self.occurrences_of(cal, &rows, (from, to), room, &me, &ctx, budget)
+            });
+            found.truncate(room);
+            out.append(&mut found);
+        }
+        out.sort_by_key(|o| (o.start, -(o.end - o.start)));
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn occurrences_of(
+        &self,
+        cal: &CalendarRow,
+        rows: &[EventRow],
+        (from, to): (i64, i64),
+        room: usize,
+        me: &[String],
+        ctx: &TzContext,
+        budget: &mut Budget,
+    ) -> Vec<Occurrence> {
         let opts = ExpandOptions {
-            default_tz: tz,
+            default_tz: self.time_zone(),
             ..Default::default()
         };
         let window_from = Utc
@@ -341,72 +443,76 @@ impl Engine {
             .single()
             .unwrap_or_else(Utc::now);
 
+        // Looks through the guests: once for each event, not each occurrence.
+        let shown = |row: &EventRow, event: &Event| {
+            let mut o = self.occurrence(row, event, cal, 0, 0, None, me);
+            shorten(&mut o);
+            o
+        };
         let mut out = Vec::new();
         let mut masters: Vec<&EventRow> = Vec::new();
-        let mut overrides: HashMap<(i64, &str), Vec<&EventRow>> = HashMap::new();
-        for r in &rows {
-            let Some(cal) = calendars.get(&r.calendar_id) else {
-                continue;
-            };
+        let mut overrides: HashMap<&str, (Vec<&EventRow>, Vec<Event>)> = HashMap::new();
+        for r in rows {
+            if out.len() >= room {
+                break;
+            }
             if r.is_recurring {
                 masters.push(r);
             } else if r.recurrence_id.is_some() && !cdb::stores_instances(&cal.kind) {
-                overrides
-                    .entry((r.calendar_id, r.uid.as_str()))
-                    .or_default()
-                    .push(r);
+                let (rows, events) = overrides.entry(r.uid.as_str()).or_default();
+                rows.push(r);
+                events.push(r.event.clone());
             } else {
                 if r.event.status == EventStatus::Cancelled && r.recurrence_id.is_some() {
                     continue;
                 }
-                let mut o = self.occurrence(
-                    r,
-                    &r.event,
-                    cal,
-                    r.start_ts,
-                    r.end_ts,
-                    r.recurrence_id.clone(),
-                    &me,
-                );
-                o.start_date = date_str(&r.event.start);
-                o.end_date = date_str(&r.event.end);
-                out.push(o);
+                out.push(Occurrence {
+                    key: format!("{}:{}", r.id, r.start_ts),
+                    start: r.start_ts,
+                    end: r.end_ts,
+                    recurrence_id: r.recurrence_id.clone(),
+                    start_date: date_str(&r.event.start),
+                    end_date: date_str(&r.event.end),
+                    ..shown(r, &r.event)
+                });
             }
         }
+        let none = Default::default();
         for m in masters {
-            let Some(cal) = calendars.get(&m.calendar_id) else {
-                continue;
-            };
-            let ovs: Vec<&EventRow> = overrides
-                .get(&(m.calendar_id, m.uid.as_str()))
-                .cloned()
-                .unwrap_or_default();
-            let ov_events: Vec<Event> = ovs.iter().map(|r| r.event.clone()).collect();
-            let expansion =
-                envelope_ical::expand(&m.event, &ov_events, window_from, window_to, &ctx, &opts);
+            if out.len() >= room {
+                break;
+            }
+            let (changed, changes) = overrides.get(m.uid.as_str()).unwrap_or(&none);
+            let expansion = envelope_ical::expand_within(
+                budget,
+                &m.event,
+                changes,
+                window_from,
+                window_to,
+                ctx,
+                &opts,
+            );
+            let series = shown(m, &m.event);
             for occ in expansion.occurrences {
-                let (row, event) = match occ.override_index {
-                    Some(i) => (ovs[i], &ov_events[i]),
-                    None => (m, &m.event),
+                let (row, o) = match occ.override_index {
+                    Some(i) => (changed[i], shown(changed[i], &changes[i])),
+                    None => (m, series.clone()),
                 };
-                let mut o = self.occurrence(
-                    row,
-                    event,
-                    cal,
-                    occ.start.timestamp_millis(),
-                    occ.end.timestamp_millis(),
-                    occ.recurrence_id.clone(),
-                    &me,
-                );
-                o.event_id = m.id;
-                o.is_recurring = true;
-                o.start_date = date_str(&occ.start_time);
-                o.end_date = date_str(&occ.end_time);
-                out.push(o);
+                let start = occ.start.timestamp_millis();
+                out.push(Occurrence {
+                    key: format!("{}:{start}", row.id),
+                    event_id: m.id,
+                    start,
+                    end: occ.end.timestamp_millis(),
+                    is_recurring: true,
+                    recurrence_id: occ.recurrence_id,
+                    start_date: date_str(&occ.start_time),
+                    end_date: date_str(&occ.end_time),
+                    ..o
+                });
             }
         }
-        out.sort_by_key(|o| (o.start, -(o.end - o.start)));
-        Ok(out)
+        out
     }
 
     pub fn event_detail(
@@ -417,20 +523,20 @@ impl Engine {
         let row = self.db.read(|c| cdb::get_event(c, event_id))?;
         let cal = self.db.read(|c| cdb::get_calendar(c, row.calendar_id))?;
         let me = self.my_emails()?;
+        let tz = self.time_zone();
         // An occurrence of a series may have its own override row.
         let (event, start, end, src_row) = match &recurrence_id {
             Some(rid) if row.is_recurring => {
                 let series = self
                     .db
                     .read(|c| cdb::series_rows(c, row.calendar_id, &row.uid))?;
-                match series
-                    .iter()
-                    .find(|r| r.recurrence_id.as_ref().map(to_ms) == Some(to_ms(rid)))
-                {
+                match series.iter().find(|r| {
+                    r.recurrence_id.as_ref().map(|t| to_ms(t, tz)) == Some(to_ms(rid, tz))
+                }) {
                     Some(o) => (o.event.clone(), o.start_ts, o.end_ts, o.clone()),
                     None => {
                         let dur = row.end_ts - row.start_ts;
-                        let start = to_ms(rid);
+                        let start = to_ms(rid, tz);
                         let mut e = row.event.clone();
                         e.recurrence_id = Some(rid.clone());
                         (e, start, start + dur, row.clone())
@@ -482,7 +588,7 @@ impl Engine {
             .timezone
             .as_deref()
             .and_then(envelope_ical::resolve_tzid)
-            .unwrap_or_else(local_tz);
+            .unwrap_or_else(|| self.time_zone());
         let tz_name = tz.name().to_string();
         let (start, end) = if input.all_day {
             let s =
@@ -524,7 +630,13 @@ impl Engine {
         e.location = input.location.clone().filter(|l| !l.trim().is_empty());
         e.start = start;
         e.end = end;
-        e.rrule = input.rrule.clone().filter(|r| !r.trim().is_empty());
+        let rule = input.rrule.clone().filter(|r| !r.trim().is_empty());
+        let long = rule.as_ref().map_or(0, String::len) > envelope_ical::MAX_RULE;
+        // One that is there already may stay.
+        if long && rule != e.rrule {
+            return Err(Error::Invalid("The rule for repeating is too long.".into()));
+        }
+        e.rrule = rule;
         e.color = input.color.clone();
         e.transparency = if input.transparent {
             Transparency::Transparent
@@ -607,14 +719,10 @@ impl Engine {
         provider_data: Option<&serde_json::Value>,
         expanded: bool,
     ) -> Result<i64> {
-        let start_ts = to_ms(&event.start);
-        let end_ts = to_ms(&event.end).max(start_ts);
-        let until_ts = if event.is_recurring() {
-            until_ms(event)
-        } else {
-            None
-        };
         self.db.write(|tx| {
+            // The zone as it is now: a change of it waits for this write, or
+            // has been written, and then places the event again.
+            let (start_ts, end_ts, until_ts) = placed(event, self.time_zone());
             cdb::upsert_event(
                 tx,
                 &EventWrite {
@@ -637,16 +745,10 @@ impl Engine {
     /// it changed).
     pub(crate) fn replace_events(&self, calendar_id: i64, events: &[Event]) -> Result<()> {
         self.db.write(|tx| {
-            cdb::clear_calendar(tx, calendar_id)?;
+            let mut kept = HashSet::new();
             for event in events {
-                let start_ts = to_ms(&event.start);
-                let end_ts = to_ms(&event.end).max(start_ts);
-                let until_ts = if event.is_recurring() {
-                    until_ms(event)
-                } else {
-                    None
-                };
-                cdb::upsert_event(
+                let (start_ts, end_ts, until_ts) = placed(event, self.time_zone());
+                kept.insert(cdb::upsert_event(
                     tx,
                     &EventWrite {
                         calendar_id,
@@ -660,19 +762,25 @@ impl Engine {
                         until_ts,
                         expanded: false,
                     },
-                )?;
+                )?);
             }
-            Ok(())
+            cdb::keep_events(tx, calendar_id, None, &kept)
         })
     }
 
     /// Creates an event and returns its id.
     pub async fn create_event(&self, input: EventInput) -> Result<i64> {
+        self.create_without(input, Vec::new()).await
+    }
+
+    /// Creates an event, as a series without the days `exdates`.
+    async fn create_without(&self, input: EventInput, exdates: Vec<EventTime>) -> Result<i64> {
         let cal = self.db.read(|c| cdb::get_calendar(c, input.calendar_id))?;
         if cal.read_only {
             return Err(Error::Invalid("This calendar is read-only".into()));
         }
-        let event = self.event_from_input(&input, None, &cal)?;
+        let mut event = self.event_from_input(&input, None, &cal)?;
+        event.exdates = exdates;
         let id =
             crate::sync::calendar::write_create(self, &cal, &event, input.add_conference).await?;
         self.emit(EngineEvent::CalendarChanged {
@@ -681,7 +789,9 @@ impl Engine {
         Ok(id)
     }
 
-    /// Updates an event (or occurrence/series according to `scope`).
+    /// Updates an event (or occurrence/series according to `scope`). The times
+    /// in `input` are those of the occurrence `recurrence_id`: a whole series
+    /// moves as far as they were moved. Without one they are the event's own.
     pub async fn update_event(
         &self,
         event_id: i64,
@@ -695,17 +805,61 @@ impl Engine {
             return Err(Error::Invalid("This calendar is read-only".into()));
         }
         if input.calendar_id != row.calendar_id {
-            // Moving between calendars: create in the new one, delete the old.
-            let mut moved = input.clone();
-            moved.rrule = moved.rrule.or(row.event.rrule.clone());
-            self.create_event(moved).await?;
-            return self.delete_event(event_id, None, EditScope::All).await;
+            return self
+                .change_calendar(&cal, &row, recurrence_id, scope, input)
+                .await;
         }
         crate::sync::calendar::write_update(self, &cal, &row, recurrence_id, scope, &input).await?;
         self.emit(EngineEvent::CalendarChanged {
             calendar_ids: vec![cal.id],
         });
         Ok(())
+    }
+
+    /// Moves an event to another calendar: it is created there, then deleted
+    /// here. Of a series goes what `scope` says; the rest of it stays.
+    async fn change_calendar(
+        &self,
+        cal: &CalendarRow,
+        row: &EventRow,
+        rid: Option<EventTime>,
+        scope: EditScope,
+        mut input: EventInput,
+    ) -> Result<()> {
+        use crate::sync::calendar::{rest_of_series, whole_series};
+        // Microsoft 365 and Exchange keep each occurrence of a series, and not the series.
+        let alone = !row.is_recurring && row.event.recurrence_id.is_some();
+        let scope = if alone || (row.is_recurring && rid.is_some()) {
+            scope
+        } else {
+            EditScope::All
+        };
+        let series = match (&rid, scope) {
+            (_, EditScope::This) => {
+                input.rrule = None;
+                None
+            }
+            _ if alone => {
+                return Err(Error::Invalid(
+                    "The events of this series can go to another calendar one by one, but not all at once.".into(),
+                ));
+            }
+            (Some(rid), EditScope::Following) => Some(rest_of_series(self, cal, row, rid, &input)?),
+            _ if row.is_recurring => Some(whole_series(self, cal, row, rid.as_ref(), &input)?),
+            _ => None,
+        };
+        let mut exdates = Vec::new();
+        if let Some(series) = series {
+            let tz = self.time_zone();
+            input.start = to_ms(&series.start, tz);
+            input.end = to_ms(&series.end, tz);
+            input.start_date = date_str(&series.start);
+            input.end_date = date_str(&series.end);
+            input.rrule = series.rrule;
+            exdates = series.exdates;
+        }
+        self.create_without(input, exdates).await?;
+        self.delete_event(row.id, rid, scope).await
     }
 
     /// Moves/resizes an occurrence (drag and drop).
@@ -718,6 +872,7 @@ impl Engine {
         end: i64,
     ) -> Result<()> {
         let detail = self.event_detail(event_id, recurrence_id.clone())?;
+        let tz = self.time_zone();
         let e = &detail.event;
         let input = EventInput {
             calendar_id: detail.calendar.id,
@@ -729,7 +884,7 @@ impl Engine {
             end,
             start_date: if e.is_all_day() {
                 DateTime::from_timestamp_millis(start).map(|d| {
-                    d.with_timezone(&local_tz())
+                    d.with_timezone(&tz)
                         .date_naive()
                         .format("%Y-%m-%d")
                         .to_string()
@@ -739,7 +894,7 @@ impl Engine {
             },
             end_date: if e.is_all_day() {
                 DateTime::from_timestamp_millis(end).map(|d| {
-                    d.with_timezone(&local_tz())
+                    d.with_timezone(&tz)
                         .date_naive()
                         .format("%Y-%m-%d")
                         .to_string()
@@ -802,23 +957,41 @@ impl Engine {
         Ok(())
     }
 
-    /// Fires due reminders (called periodically).
-    pub(crate) fn check_reminders(&self, since: i64, now: i64) -> Result<()> {
-        let horizon = now + 7 * 86_400_000;
-        let occurrences = self.occurrences(since - 86_400_000, horizon)?;
+    /// Fires the reminders due since the last look (on a computer, every
+    /// half minute).
+    pub(crate) fn check_reminders(&self, now: i64) -> Result<()> {
+        self.fire_reminders(now, 7 * 86_400_000).map(drop)
+    }
+
+    /// Fires the reminders due since the last look, and returns when the next
+    /// one is due, as far as events up to `ahead` milliseconds from now tell.
+    fn fire_reminders(&self, now: i64, ahead: i64) -> Result<Option<i64>> {
+        let since = (*self.reminded.lock()).min(now);
+        let occurrences = self.occurrences_in(since - 86_400_000, now + ahead, true)?;
+        // The occurrences of a series share its reminders.
+        let mut alarms: HashMap<i64, Vec<i64>> = HashMap::new();
+        let mut fired = 0;
+        let mut next = None;
         for o in occurrences {
             if o.status == EventStatus::Cancelled || o.my_status == Some(PartStat::Declined) {
                 continue;
             }
-            let Ok(row) = self.db.read(|c| cdb::get_event(c, o.event_id)) else {
-                continue;
-            };
-            for alarm in &row.event.alarms {
-                if alarm.action == AlarmAction::Email {
-                    continue;
-                }
-                let fire = o.start - alarm.minutes_before * 60_000;
-                if fire > since && fire <= now && o.start > now - 3_600_000 {
+            let alarms = alarms.entry(o.event_id).or_insert_with(|| {
+                self.db
+                    .read(|c| cdb::get_event(c, o.event_id))
+                    .map(|row| row.event.alarms)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|a| a.action != AlarmAction::Email)
+                    .map(|a| a.minutes_before)
+                    .collect()
+            });
+            for minutes in alarms {
+                let fire = o.start.saturating_sub(minutes.saturating_mul(60_000));
+                if fire > now {
+                    next = Some(next.map_or(fire, |n: i64| n.min(fire)));
+                } else if fire > since && o.start > now - 3_600_000 && fired < MAX_REMINDERS {
+                    fired += 1;
                     self.emit(EngineEvent::Reminder {
                         event_id: o.event_id,
                         title: o.title.clone(),
@@ -828,9 +1001,45 @@ impl Engine {
                 }
             }
         }
+        *self.reminded.lock() = now;
+        if fired > 0 && self.hosted {
+            self.db.write(|tx| misc::kv_set(tx, REMINDED_KEY, &now))?;
+        }
+        Ok(next)
+    }
+
+    /// A hosted engine goes on where the last one stopped: reminders that
+    /// came due while the server restarted still go out.
+    pub(crate) fn resume_reminders(&self) -> Result<()> {
+        let now = now_ms();
+        let last: Option<i64> = self.db.read(|c| misc::kv_get(c, REMINDED_KEY))?;
+        match last {
+            Some(last) => *self.reminded.lock() = last.clamp(now - 3_600_000, now),
+            None => self.db.write(|tx| misc::kv_set(tx, REMINDED_KEY, &now))?,
+        }
         Ok(())
     }
+
+    /// Remembers up to when reminders went out, for the next one to go on
+    /// from ([`Engine::resume_reminders`]).
+    pub(crate) fn keep_reminded(&self) -> Result<()> {
+        let last = *self.reminded.lock();
+        self.db.write(|tx| misc::kv_set(tx, REMINDED_KEY, &last))
+    }
+
+    /// Fires the reminders of a hosted engine and returns when the next one is
+    /// due, if that is before it looks again anyway ([`LONGEST`]).
+    pub(crate) fn hosted_reminders(&self, now: i64) -> Result<Option<i64>> {
+        self.fire_reminders(now, REMINDERS_AHEAD + 2 * LONGEST.as_millis() as i64)
+    }
 }
+
+/// Up to when a hosted engine fired reminders (written when it does, and as
+/// it closes).
+const REMINDED_KEY: &str = "calendar.reminded";
+/// Longest time before an event its reminder may be (four weeks, as with
+/// Google).
+const REMINDERS_AHEAD: i64 = 28 * 86_400_000;
 
 /// An invitation found in a message.
 #[derive(Debug, Clone, Serialize)]
@@ -891,8 +1100,9 @@ impl Engine {
             .iter()
             .find(|a| me.contains(&a.email.to_lowercase()))
             .map(|a| a.partstat);
-        let start = envelope_ical::to_utc(&event.start, &itip.tz, local_tz()).timestamp_millis();
-        let end = envelope_ical::to_utc(&event.end, &itip.tz, local_tz()).timestamp_millis();
+        let tz = self.time_zone();
+        let start = envelope_ical::to_utc(&event.start, &itip.tz, tz).timestamp_millis();
+        let end = envelope_ical::to_utc(&event.end, &itip.tz, tz).timestamp_millis();
         let can_propose = self.takes_proposal(message_id, &itip, event, &existing, &me)?;
         Ok(InviteInfo {
             method: itip
@@ -1023,10 +1233,4 @@ fn invited_event(itip: &envelope_ical::ItipMessage) -> Result<&Event> {
         .find(|e| e.recurrence_id.is_none())
         .or(itip.events.first())
         .ok_or_else(|| Error::NotFound("event".into()))
-}
-
-/// Last time reminders were checked (unix ms), shared by the scheduler.
-pub(crate) fn reminder_cursor() -> &'static parking_lot::Mutex<i64> {
-    static CURSOR: std::sync::OnceLock<parking_lot::Mutex<i64>> = std::sync::OnceLock::new();
-    CURSOR.get_or_init(|| parking_lot::Mutex::new(now_ms()))
 }

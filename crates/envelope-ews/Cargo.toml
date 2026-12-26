@@ -8,6 +8,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+envelope-net = { path = "../envelope-net" }
 envelope-ical = { path = "../envelope-ical" }
 async-trait = { workspace = true }
 base64 = { workspace = true }
@@ -31,6 +32,7 @@ percent-encoding = "2"
 sha2 = "0.11"
 
 [dev-dependencies]
+envelope-net = { path = "../envelope-net", features = ["testing"] }
 futures = { workspace = true }
 tokio = { workspace = true }
 wiremock = "0.6.5"

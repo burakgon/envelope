@@ -11,8 +11,6 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::engine::Engine;
-use crate::error::Result;
 use crate::model::{Security, ServerConfig};
 
 /// How an account found elsewhere is added here.
@@ -45,26 +43,6 @@ pub struct FoundAccount {
     pub smtp: Option<ServerConfig>,
     /// Exchange: the server's EWS address, when known.
     pub ews_url: Option<String>,
-}
-
-impl Engine {
-    /// Accounts set up in other mail programs on this computer that are not
-    /// added here yet.
-    pub fn accounts_elsewhere(&self) -> Result<Vec<FoundAccount>> {
-        let Some(home) = dirs::home_dir() else {
-            return Ok(Vec::new());
-        };
-        let config = dirs::config_dir().unwrap_or_else(|| home.join(".config"));
-        let added: HashSet<String> = self
-            .accounts()?
-            .into_iter()
-            .map(|a| a.email.to_lowercase())
-            .collect();
-        Ok(find(&home, &config)
-            .into_iter()
-            .filter(|a| !added.contains(&a.email.to_lowercase()))
-            .collect())
-    }
 }
 
 /// The accounts set up in the other mail programs of a user whose home and

@@ -277,16 +277,12 @@ impl Contact {
     /// an Exchange-only address) are left out.
     pub fn member_addresses(&self) -> Vec<Mailbox> {
         let mut out: Vec<Mailbox> = Vec::new();
+        let mut known = std::collections::HashSet::new();
         for member in &self.members {
             let Some(address) = member.smtp_address().map(str::trim) else {
                 continue;
             };
-            let known = out.iter().any(|m| {
-                m.email
-                    .as_deref()
-                    .is_some_and(|e| e.eq_ignore_ascii_case(address))
-            });
-            if address.is_empty() || known {
+            if address.is_empty() || !known.insert(address.to_ascii_lowercase()) {
                 continue;
             }
             let name = member
@@ -893,6 +889,17 @@ Flat 2</t:Street><t:City>London</t:City><t:PostalCode>SW1Y 4JH</t:PostalCode></t
             ],
             "one address once, without lists or Exchange-only addresses, and no name that is the address"
         );
+    }
+
+    #[test]
+    fn a_group_of_very_many_is_read_in_time() {
+        let list = r#"<DistributionList><ItemId Id="g"/></DistributionList>"#;
+        let mut group = Contact::from_element(&xml::parse(list).unwrap()).unwrap();
+        let members = (0..200_000).map(|n| Mailbox::new(format!("{n}@example.com")));
+        group.members = members.collect();
+        let begun = std::time::Instant::now();
+        assert_eq!(group.member_addresses().len(), 200_000);
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
     }
 
     #[test]

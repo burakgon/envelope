@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use chrono_tz::Tz;
+use envelope_net::BodyError;
 use sha2::{Digest, Sha256};
 
 use crate::calendar::CalendarView;
@@ -23,7 +25,7 @@ const COLORS: &[&str] = &[
 ];
 
 /// `webcal://` is `https://` for every server that still offers it.
-fn feed_url(input: &str) -> Result<url::Url> {
+pub(crate) fn feed_url(input: &str) -> Result<url::Url> {
     let trimmed = input.trim();
     let text = if let Some(rest) = trimmed
         .strip_prefix("webcals://")
@@ -48,7 +50,7 @@ fn url_input_is_webcal(input: &str) -> bool {
 }
 
 fn http() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    envelope_net::http()
         .timeout(Duration::from_secs(60))
         .connect_timeout(Duration::from_secs(15))
         .user_agent(concat!("Envelope/", env!("CARGO_PKG_VERSION")))
@@ -58,7 +60,9 @@ fn http() -> Result<reqwest::Client> {
 
 /// A fetched feed, or `None` when it did not change since `state`.
 struct Feed {
-    bytes: Vec<u8>,
+    /// As they came, not copied: they count as an answer until they are
+    /// dropped, also while they wait to be read.
+    bytes: bytes::Bytes,
     etag: Option<String>,
     modified: Option<String>,
 }
@@ -101,26 +105,14 @@ async fn fetch(
             .map(str::to_owned)
     };
     let (etag, modified) = (header("etag"), header("last-modified"));
-    let too_large = || Error::Invalid("This calendar is too large to subscribe to.".into());
-    if response
-        .content_length()
-        .is_some_and(|n| n > MAX_FEED as u64)
-    {
-        return Err(too_large());
-    }
-    // Read in pieces, so that an endless answer is cut off early.
-    let mut bytes = Vec::new();
-    let mut response = response;
-    while let Some(chunk) = response
-        .chunk()
+    let bytes = envelope_net::read_limited(response, MAX_FEED)
         .await
-        .map_err(|e| Error::Network(e.to_string()))?
-    {
-        if bytes.len() + chunk.len() > MAX_FEED {
-            return Err(too_large());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
+        .map_err(|e| match e {
+            BodyError::TooLarge(_) => {
+                Error::Invalid("This calendar is too large to subscribe to.".into())
+            }
+            BodyError::Http(e) => Error::Network(e.to_string()),
+        })?;
     Ok(Some(Feed {
         bytes,
         etag,
@@ -137,15 +129,16 @@ fn digest(bytes: &[u8]) -> String {
 
 /// The parsed feed (legacy character sets decoded) and its events as they
 /// are stored: times in unnamed zones fixed, the feed's own alarms dropped.
-fn feed_calendar(feed: &Feed) -> Result<(envelope_ical::CalendarData, Vec<envelope_ical::Event>)> {
-    let data = envelope_ical::parse_calendar_bytes(&feed.bytes)
+fn feed_calendar(
+    feed: &Feed,
+    tz: Tz,
+) -> Result<(envelope_ical::CalendarData, Vec<envelope_ical::Event>)> {
+    let mut data = envelope_ical::parse_calendar_bytes(&feed.bytes)
         .map_err(|_| Error::Invalid("This address does not lead to a calendar.".into()))?;
-    let events = data
-        .events
-        .iter()
-        .cloned()
+    let events = std::mem::take(&mut data.events)
+        .into_iter()
         .map(|mut e| {
-            crate::files::utc_where_unknown(&mut e, &data.tz);
+            crate::files::utc_where_unknown(&mut e, &data.tz, tz);
             // A feed's own alarms would remind of things nobody asked for.
             e.alarms.clear();
             e
@@ -177,7 +170,8 @@ async fn refresh_one(engine: &Engine, client: &reqwest::Client, cal: &CalendarRo
     let hash = digest(&feed.bytes);
     let changed = state.cursor.as_deref() != Some(hash.as_str());
     if changed {
-        let (_, events) = feed_calendar(&feed)?;
+        let tz = engine.time_zone();
+        let (_, events) = engine.heavy(|| feed_calendar(&feed, tz)).await??;
         engine.replace_events(cal.id, &events)?;
     }
     state.ctag = feed.etag;
@@ -192,40 +186,66 @@ async fn refresh_one(engine: &Engine, client: &reqwest::Client, cal: &CalendarRo
 
 /// Keeps subscribed calendars up to date in the background.
 pub(crate) fn spawn(engine: Engine) {
-    tokio::spawn(async move {
-        let Ok(client) = http() else {
-            return;
-        };
+    engine.clone().spawn(async move {
         loop {
-            let due: Vec<CalendarRow> = engine
+            let feeds: Vec<CalendarRow> = engine
                 .db
                 .read(cdb::list_calendars)
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|c| c.kind == "subscription")
+                .collect();
+            let next = feeds
+                .iter()
+                .filter_map(|c| c.sync_state.last_sync)
+                .map(|t| t + REFRESH)
+                .filter(|t| *t > now_ms())
+                .min();
+            let due: Vec<CalendarRow> = feeds
+                .into_iter()
                 .filter(|c| {
                     c.sync_state
                         .last_sync
                         .is_none_or(|t| now_ms() - t >= REFRESH)
                 })
                 .collect();
-            for cal in due {
-                match refresh_one(&engine, &client, &cal).await {
-                    Ok(true) => engine.emit(EngineEvent::CalendarChanged {
-                        calendar_ids: vec![cal.id],
-                    }),
-                    Ok(false) => {}
-                    Err(e) => {
-                        tracing::info!(calendar = cal.id, "subscribed calendar not refreshed: {e}")
-                    }
-                }
+            let any_due = !due.is_empty();
+            if any_due {
+                engine.round(Box::pin(refresh(&engine, due))).await;
             }
+            // Most mailboxes of a server have none, or none due: a new one
+            // was just fetched, so its turn comes after this wait at the
+            // earliest.
+            let wait = if engine.hosted && !any_due {
+                next.map_or(Duration::from_millis(REFRESH as u64), super::until)
+                    .max(Duration::from_secs(60))
+            } else {
+                Duration::from_secs(15 * 60)
+            };
             tokio::select! {
                 _ = engine.shutdown.cancelled() => return,
-                _ = tokio::time::sleep(Duration::from_secs(15 * 60)) => {}
+                _ = tokio::time::sleep(wait) => {}
             }
         }
     });
+}
+
+/// Fetches the feeds that are `due`.
+async fn refresh(engine: &Engine, due: Vec<CalendarRow>) {
+    let Ok(client) = http() else {
+        return;
+    };
+    for cal in due {
+        match crate::heavy::guarded(refresh_one(engine, &client, &cal)).await {
+            Ok(true) => engine.emit(EngineEvent::CalendarChanged {
+                calendar_ids: vec![cal.id],
+            }),
+            Ok(false) => {}
+            Err(e) => {
+                tracing::info!(calendar = cal.id, "subscribed calendar not refreshed: {e}")
+            }
+        }
+    }
 }
 
 impl Engine {
@@ -255,7 +275,8 @@ impl Engine {
             Err(e) => return Err(e),
         };
         let feed = feed.ok_or_else(|| Error::Network("the calendar server sent nothing".into()))?;
-        let (data, events) = feed_calendar(&feed)?;
+        let tz = self.time_zone();
+        let (data, events) = self.heavy(|| feed_calendar(&feed, tz)).await??;
         let name =
             feed_name(&data).unwrap_or_else(|| url.host_str().unwrap_or("Calendar").to_owned());
         let count = self.db.read(cdb::calendar_count)?;

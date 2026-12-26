@@ -73,7 +73,7 @@
   aria-selected={selected}
   aria-checked={mail.checked.size ? checked : undefined}
   tabindex="-1"
-  draggable={!local}
+  draggable={!local && !ui.touch}
   ondragstart={dragStart}
   onclick={onopen}
   ondblclick={(e) => {

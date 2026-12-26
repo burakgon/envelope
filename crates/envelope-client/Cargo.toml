@@ -1,0 +1,31 @@
+[package]
+name = "envelope-client"
+description = "The desktop app's side of Envelope Cloud: sign-in through the browser, calls, events and files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+envelope-api = { path = "../envelope-api" }
+envelope-core = { path = "../envelope-core" }
+envelope-net = { path = "../envelope-net" }
+async-trait = { workspace = true }
+base64 = { workspace = true }
+bytes = { workspace = true }
+futures = { workspace = true }
+iana-time-zone = "0.1.65"
+parking_lot = "0.13.0"
+percent-encoding = "2.3.2"
+rand = "0.10.3"
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = "0.11.1"
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true, features = ["http2"] }

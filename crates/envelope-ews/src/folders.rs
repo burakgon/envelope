@@ -491,7 +491,9 @@ pub(crate) fn order_tree(root: &str, folders: Vec<Folder>) -> Vec<Folder> {
     let mut seen = HashSet::new();
     let mut queue = VecDeque::from([root.to_owned()]);
     while let Some(parent) = queue.pop_front() {
-        for &index in children.get(&parent).map(Vec::as_slice).unwrap_or_default() {
+        // Taken out: folders that all have the same id would each look
+        // through the same children.
+        for index in children.remove(&parent).unwrap_or_default() {
             if seen.insert(index) {
                 order.push(index);
                 queue.push_back(folders[index].id.id.clone());
@@ -556,9 +558,11 @@ impl EwsClient {
         let parent = parent.into();
         let mut folders = Vec::new();
         let mut offset = 0u32;
+        let mut taken = 0;
         loop {
             let body = find_folder_request(&parent, traversal, offset, FIND_FOLDER_PAGE_SIZE);
-            let response = self.call(&SoapRequest::read("FindFolder", body)).await?;
+            let request = SoapRequest::read("FindFolder", body);
+            let response = self.call_page(&request, &mut taken).await?;
             let page = parse_find_folder(soap::single(&response)?)?;
             let returned = page.folders.len();
             folders.extend(page.folders);
@@ -590,6 +594,7 @@ impl EwsClient {
                 ids.insert(*role, id);
             }
         }
+        drop(response);
         if self.archive_id_unsupported() {
             return Ok(ids);
         }
@@ -967,6 +972,22 @@ mod tests {
         );
         let names: Vec<&str> = ordered.iter().map(|f| f.display_name.as_str()).collect();
         assert_eq!(names, ["inbox", "sent", "child", "grandchild", "orphan"]);
+    }
+
+    /// Folders that are all their own parents, as no server has them.
+    #[test]
+    fn folders_that_share_an_id_are_ordered_once() {
+        let one = |id: &str, parent: &str| {
+            let folder = format!(
+                r#"<Folder><FolderId Id="{id}"/><ParentFolderId Id="{parent}"/><DisplayName>x</DisplayName></Folder>"#
+            );
+            Folder::from_element(&xml::parse(&folder).unwrap()).unwrap()
+        };
+        let mut folders = vec![one("a", "a"); 200_000];
+        folders.push(one("a", "root"));
+        let begun = std::time::Instant::now();
+        assert_eq!(order_tree("root", folders).len(), 200_001);
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
     }
 
     #[test]

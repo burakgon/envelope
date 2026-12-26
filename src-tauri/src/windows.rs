@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
-use crate::AppState;
+use crate::state::{self, setting};
 
 /// What a window of its own shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -75,11 +75,6 @@ fn label(kind: Kind, id: Option<i64>) -> String {
             NEW.fetch_add(1, Ordering::Relaxed)
         ),
     }
-}
-
-fn setting(app: &AppHandle, key: &str) -> Option<serde_json::Value> {
-    app.try_state::<AppState>()
-        .and_then(|s| s.engine.get_setting(key).ok().flatten())
 }
 
 /// Brings a window of its own forward when one is open for this conversation
@@ -155,13 +150,10 @@ pub fn closed(window: &tauri::Window) {
         return;
     };
     let size = SIZES.lock().as_mut().and_then(|s| s.remove(window.label()));
-    if let (Some((width, height)), Some(state)) =
-        (size, window.app_handle().try_state::<AppState>())
-    {
+    if let Some((width, height)) = size {
         let value = serde_json::json!({ "width": width.round(), "height": height.round() });
-        if let Err(e) = state.engine.set_setting(&kind.size_setting(), &value) {
-            tracing::warn!("could not remember the size of a window: {e}");
-        }
+        let setting = serde_json::json!({ "key": kind.size_setting(), "value": value });
+        state::run(window.app_handle(), "settings_set", setting);
     }
 }
 
@@ -181,18 +173,33 @@ pub fn close_all(app: &AppHandle) {
     }
 }
 
-/// Quits Envelope once the windows of their own have closed (saving what is
-/// being written in them), or after a few seconds.
-pub fn quit(app: &AppHandle) {
+/// Closes the windows of their own, and waits until they have saved what is
+/// being written in them and are gone, or for a few seconds.
+pub async fn close_others(app: &AppHandle) {
     close_all(app);
+    for _ in 0..30 {
+        if others(app).is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Quits Envelope once the windows of their own have closed.
+pub fn quit(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        for _ in 0..30 {
-            if others(&app).is_empty() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        close_others(&app).await;
         app.exit(0);
     });
+}
+
+/// Whether somebody looks at one of Envelope's windows. One in the tray or
+/// minimized can still report the focus.
+pub fn in_front(app: &AppHandle) -> bool {
+    app.webview_windows().values().any(|w| {
+        w.is_visible().unwrap_or(false)
+            && !w.is_minimized().unwrap_or(false)
+            && w.is_focused().unwrap_or(false)
+    })
 }
