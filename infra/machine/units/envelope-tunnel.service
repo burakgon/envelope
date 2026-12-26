@@ -1,0 +1,64 @@
+[Unit]
+Description=Cloudflare Tunnel to Envelope Cloud
+Documentation=https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
+Wants=network-online.target envelope-settings.service
+After=network-online.target envelope-settings.service envelope-server.socket
+# There from the first apply of infra/cloudflare on.
+ConditionPathExists=/run/envelope/tunnel-token
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+DynamicUser=yes
+# For every request that breaks off, and each closed stream of events is one, it
+# logs the whole address: names of files, codes of a sign-in. Lines with an
+# address in them are not kept anywhere. It writes nothing else of a request,
+# as of 2026.12.2.
+ExecStart=/bin/bash -c 'exec /opt/envelope/current/bin/cloudflared --no-autoupdate --metrics 127.0.0.1:20241 \
+  tunnel run --token-file %d/tunnel-token 2> >(exec grep --line-buffered --invert-match --extended-regexp "://[^ /]+/")'
+# The filter goes when cloudflared has written its last line.
+KillMode=mixed
+LoadCredential=tunnel-token:/run/envelope/tunnel-token
+Restart=always
+RestartSec=5
+TimeoutStartSec=60
+TimeoutStopSec=40
+
+MemoryMax=384M
+Environment=GOMEMLIMIT=256MiB
+LimitNOFILE=65536
+LimitCORE=0
+
+# To the service and to Cloudflare, not to this machine's credentials.
+IPAddressAllow=localhost
+IPAddressDeny=link-local multicast 10.0.0.0/8 100.64.0.0/10 172.16.0.0/12 192.168.0.0/16 fc00::/7
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+DevicePolicy=closed
+UMask=0077
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

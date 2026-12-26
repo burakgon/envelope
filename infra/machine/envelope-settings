@@ -1,0 +1,112 @@
+#!/usr/bin/python3 -I
+"""Fetches the service's settings and secrets from Parameter Store before it starts.
+
+They go to /run/envelope, which is memory and gone with the machine:
+
+  settings.env    ENVELOPE_… settings, and for each secret ENVELOPE_…_FILE
+  secrets/        one file each, handed to the service as systemd credentials
+  tunnel-token    for cloudflared
+
+Without network it tries for a while; when it gives up, the service does not
+start, and the next connection or the next minute tries again.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+RUN = os.environ.get("RUNTIME_DIRECTORY", "/run/envelope")
+# Where systemd puts the files of LoadCredential=secret:… for the service.
+CREDENTIALS = "/run/credentials/envelope-server.service"
+UNSET = "unset"  # infra/aws/settings.tf
+PATIENCE = 240
+
+
+def machine():
+    with open("/etc/envelope/machine.env") as f:
+        return dict(line.strip().split("=", 1) for line in f if "=" in line)
+
+
+def fetch(region, path):
+    """Every parameter below a path, by the rest of its name."""
+    until = time.monotonic() + PATIENCE
+    wait = 1
+    while True:
+        try:
+            out = subprocess.run(
+                ["aws", "ssm", "get-parameters-by-path", "--region", region, "--path", path,
+                 "--recursive", "--with-decryption", "--output", "json"],
+                check=True, timeout=60, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ).stdout
+            found = {p["Name"][len(path) + 1:]: p["Value"].strip() for p in json.loads(out)["Parameters"]}
+            if found:
+                return found
+            why = f"nothing below {path}"
+        except subprocess.CalledProcessError as e:
+            # What AWS says about a failure; never a value.
+            why = e.stderr.decode(errors="replace").strip()
+        except (subprocess.TimeoutExpired, ValueError, KeyError) as e:
+            why = type(e).__name__
+        if time.monotonic() + wait > until:
+            sys.exit(f"envelope-settings: {why}")
+        print(f"envelope-settings: {why}; trying again", file=sys.stderr)
+        time.sleep(wait)
+        wait = min(wait * 2, 30)
+
+
+def write(name, text):
+    """Replaces a file as a whole, readable by root alone."""
+    path = os.path.join(RUN, name)
+    fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(path + ".new", path)
+
+
+def main():
+    here = machine()
+    found = fetch(here["AWS_REGION"], here["PARAMETERS"])
+    settings, secrets = {}, {}
+    for name, value in found.items():
+        kind, _, key = name.partition("/")
+        if kind not in ("settings", "secrets") or value in ("", UNSET):
+            continue
+        # Nothing but the service's own variables: no LD_PRELOAD, no PATH.
+        if not re.fullmatch(r"ENVELOPE_[A-Z0-9_]+", key) or "\n" in value:
+            print(f"envelope-settings: {name} is left out", file=sys.stderr)
+            continue
+        (settings if kind == "settings" else secrets)[key] = value
+
+    # The service takes a provider's two or refuses to start. One alone, such as
+    # between two calls of secrets.sh, must not stop it for everybody.
+    for provider in ("GOOGLE", "MICROSOFT"):
+        pair = {f"ENVELOPE_{provider}_CLIENT_ID", f"ENVELOPE_{provider}_CLIENT_SECRET"}
+        for alone in pair & secrets.keys() if not pair <= secrets.keys() else ():
+            print(f"envelope-settings: {alone} is left out: the other of the two is not set", file=sys.stderr)
+            del secrets[alone]
+
+    os.makedirs(os.path.join(RUN, "secrets"), mode=0o700, exist_ok=True)
+    for key, value in secrets.items():
+        write(f"secrets/{key}", value)
+    for old in os.listdir(os.path.join(RUN, "secrets")):
+        if old not in secrets:
+            os.remove(os.path.join(RUN, "secrets", old))
+
+    # systemd takes the characters between double quotes as they are, but for
+    # these four.
+    quote = lambda v: '"' + re.sub(r'([\\"`$])', r"\\\1", v) + '"'
+    lines = [f"{key}={quote(value)}" for key, value in sorted(settings.items())]
+    lines += [f"{key}_FILE={CREDENTIALS}/secret_{key}" for key in sorted(secrets)]
+    write("settings.env", "\n".join(lines) + "\n")
+
+    token = found.get(f"cells/{here['ENVELOPE_CELL']}/tunnel-token", UNSET)
+    if token != UNSET:
+        write("tunnel-token", token)
+    print(f"envelope-settings: {len(settings)} settings, {len(secrets)} secrets, "
+          f"{'a' if token != UNSET else 'no'} tunnel token")
+
+
+main()

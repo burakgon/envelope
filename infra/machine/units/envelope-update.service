@@ -1,0 +1,10 @@
+[Unit]
+Description=Security updates
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/envelope/current/machine/envelope-update
+TimeoutStartSec=30min
+Nice=10

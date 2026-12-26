@@ -1,0 +1,2 @@
+# These tools talk only to servers of their own on this computer, so the rules
+# about connections in the repository's clippy.toml do not apply to them.

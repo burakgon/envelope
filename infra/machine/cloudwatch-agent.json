@@ -1,0 +1,42 @@
+{
+  "agent": {
+    "region": "@REGION@",
+    "run_as_user": "cwagent",
+    "usage_data": false
+  },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/var/log/envelope/server.log",
+            "log_group_name": "@LOGS@/@CELL@/server",
+            "log_stream_name": "{instance_id}"
+          },
+          {
+            "file_path": "/var/log/envelope/machine.log",
+            "log_group_name": "@LOGS@/@CELL@/machine",
+            "log_stream_name": "{instance_id}"
+          }
+        ]
+      },
+      "journald": {
+        "collect_list": [
+          {
+            "log_group_name": "@LOGS@/@CELL@/journal",
+            "log_stream_name": "{instance_id}-envelope",
+            "units": ["envelope-server", "envelope-settings", "envelope-tunnel", "envelope-release", "envelope-update"],
+            "priority": "info"
+          },
+          {
+            "log_group_name": "@LOGS@/@CELL@/journal",
+            "log_stream_name": "{instance_id}-system",
+            "priority": "err"
+          }
+        ]
+      }
+    },
+    "log_stream_name": "{instance_id}",
+    "force_flush_interval": 15
+  }
+}

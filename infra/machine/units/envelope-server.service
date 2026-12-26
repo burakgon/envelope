@@ -1,0 +1,108 @@
+[Unit]
+Description=Envelope Cloud
+Documentation=https://github.com/burakgon/envelope/blob/main/infra/README.md
+Requires=envelope-server.socket envelope-settings.service
+After=envelope-server.socket envelope-settings.service network-online.target
+Wants=network-online.target
+# Never on the system's disk because the volume is late.
+RequiresMountsFor=/var/lib/envelope
+# Tries for as long as it takes. With a limit, an outage of what the service
+# needs would close the socket for good, and it would stay down afterwards.
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=envelope
+Group=envelope
+ExecStart=/opt/envelope/current/bin/envelope-server
+
+# ENVELOPE_CELL and AWS_REGION; the rest is from Parameter Store.
+EnvironmentFile=/etc/envelope/machine.env
+EnvironmentFile=/run/envelope/settings.env
+LoadCredential=secret:/run/envelope/secrets
+Environment=ENVELOPE_DATA_DIR=/var/lib/envelope
+Environment=ENVELOPE_WEB_DIR=/opt/envelope/current/web
+Environment=ENVELOPE_LISTEN=127.0.0.1:8080
+# mimalloc then gives back pieces of 64 KiB and not only whole ones of 2 MiB:
+# 100 mailboxes after their first sync take 375 MiB instead of 814.
+Environment=MIMALLOC_ALLOW_THP=0
+
+# Lines of JSON, some of which CloudWatch counts (infra/aws/watch.tf). The
+# journal would wrap each in its own. What goes wrong at the start and panics
+# are in the journal: journalctl -u envelope-server.
+StandardOutput=append:/var/log/envelope/server.log
+StandardError=journal
+
+Restart=always
+RestartSec=2
+# A setting is wrong: trying again does not make it right. The next connection
+# does, with the settings fetched anew.
+RestartPreventExitStatus=78
+TimeoutStartSec=120
+# Copying what is left to S3 takes up to about 70 seconds.
+TimeoutStopSec=90
+KillMode=mixed
+
+# A share of the machine, whatever its size, so that Session Manager's way in is
+# never what goes. At the limit the service is ended and starts anew within
+# seconds. There is no MemoryHigh on purpose: the kernel brakes a service above
+# it until every request times out, and it did not recover from that.
+MemoryAccounting=yes
+MemoryMax=88%
+# The server does not lock its memory (scripts/cloud/build.sh), so keys and mail
+# must have no way to a disk. The machines have no swap; should one get some:
+MemorySwapMax=0
+OOMPolicy=stop
+TasksMax=4096
+LimitNOFILE=262144
+LimitCORE=0
+
+StateDirectory=envelope
+StateDirectoryMode=0700
+UMask=0077
+
+# The second wall behind the service's own guard (envelope-net): addresses that
+# people type in must not lead into private networks, to other services on this
+# machine or to its neighbours. What it does need there: name servers (in
+# resolvers.conf, by install.sh) and the credentials of its role.
+IPAddressAllow=169.254.169.254
+IPAddressDeny=localhost link-local multicast
+IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 172.16.0.0/12 192.168.0.0/16
+IPAddressDeny=192.0.0.0/24 192.0.2.0/24 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 240.0.0.0/4
+IPAddressDeny=fc00::/7 64:ff9b::/96 64:ff9b:1::/48 2001:db8::/32 2002::/16
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+DevicePolicy=closed
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+# Nothing here starts programs, from the volume least of all.
+NoExecPaths=/
+ExecPaths=/opt/envelope /usr/lib /usr/lib64
+
+[Install]
+WantedBy=multi-user.target

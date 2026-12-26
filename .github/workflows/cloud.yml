@@ -1,0 +1,93 @@
+# Envelope Cloud: what ci.yml, which tests every crate, does not look at. Runs
+# once the repository's variable CLOUD_CI is "true".
+name: Cloud
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "infra/**"
+      - "scripts/cloud/**"
+      - "scripts/cloud-e2e.mjs"
+      - "scripts/devserver/**"
+      - "Cargo.lock"
+      - ".github/workflows/cloud*.yml"
+
+concurrency:
+  group: cloud-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  server:
+    name: Server
+    if: vars.CLOUD_CI == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # Without PostgreSQL on the runner the tests of the accounts would pass
+      # without having looked at anything.
+      - run: test -x /usr/lib/postgresql/*/bin/initdb
+      - run: cargo fmt --check -p envelope-accounts -p envelope-cloud -p envelope-net -p envelope-replica -p envelope-rooms -p envelope-server
+      - run: cargo clippy -p envelope-accounts -p envelope-cloud -p envelope-net -p envelope-replica -p envelope-rooms -p envelope-server --all-targets -- -D warnings
+      - run: cargo test -p envelope-accounts -p envelope-cloud -p envelope-net -p envelope-replica -p envelope-rooms -p envelope-server
+
+  # The whole service with mail servers of its own, used by browsers, a second
+  # device and agents; it loses its disk and dies in between.
+  acceptance:
+    name: The service as people use it
+    if: vars.CLOUD_CI == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dovecot-imapd dovecot-sieve dovecot-managesieved radicale python3-aiosmtpd
+      - run: bun install --frozen-lockfile
+      - run: bunx --bun playwright install --with-deps chromium
+      - run: bun run build:web
+      - run: cargo build -p envelope-server
+      - run: PATH=$(echo /usr/lib/postgresql/*/bin):$PATH bun scripts/cloud-e2e.mjs
+
+  # A release as deploy.sh would upload it: what does not build for the
+  # machines, C libraries included, is noticed before it is merged.
+  release:
+    name: Release for the machines
+    if: vars.CLOUD_CI == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/cloud/build.sh
+
+  infra:
+    name: Infrastructure
+    if: vars.CLOUD_CI == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/cloud/tools.sh tofu shellcheck >> "$GITHUB_PATH"
+      - run: shellcheck -x scripts/cloud/*.sh infra/machine/{envelope-agent,envelope-health,envelope-release,envelope-update,install.sh}
+      - run: tofu fmt -check -recursive infra
+      # No credentials: neither of these asks AWS or Cloudflare.
+      - run: tofu -chdir=infra/aws init -backend=false && tofu -chdir=infra/aws validate
+      - run: tofu -chdir=infra/cloudflare init -backend=false && tofu -chdir=infra/cloudflare test

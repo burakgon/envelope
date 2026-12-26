@@ -1,0 +1,18 @@
+#!/bin/bash
+# How this machine is, once a minute, as a line of CloudWatch's embedded metric
+# format (infra/aws/watch.tf makes alarms of it).
+set -uo pipefail
+
+# shellcheck source=/dev/null
+. /etc/envelope/machine.env # ENVELOPE_CELL
+
+used() { df --output=pcent "$1" 2>/dev/null | tail -n 1 | tr -dc 0-9; }
+answers() { curl --silent --fail --output /dev/null --max-time 12 "$1" && echo 1 || echo 0; }
+
+ready=$(answers http://127.0.0.1:8080/readyz)
+tunnel=$(answers http://127.0.0.1:20241/ready)
+memory=$(awk '/^MemTotal:/ { all = $2 } /^MemAvailable:/ { free = $2 } END { printf "%d", 100 * (all - free) / all }' /proc/meminfo)
+
+printf '{"_aws":{"Timestamp":%s,"CloudWatchMetrics":[{"Namespace":"Envelope","Dimensions":[["Cell"]],"Metrics":[{"Name":"Ready","Unit":"Count"},{"Name":"TunnelReady","Unit":"Count"},{"Name":"DiskUsed","Unit":"Percent"},{"Name":"SystemDiskUsed","Unit":"Percent"},{"Name":"MemoryUsed","Unit":"Percent"}]}]},"Cell":"%s","Ready":%d,"TunnelReady":%d,"DiskUsed":%d,"SystemDiskUsed":%d,"MemoryUsed":%d}\n' \
+  "$(date +%s%3N)" "$ENVELOPE_CELL" "$ready" "$tunnel" \
+  "$(used /var/lib/envelope)" "$(used /)" "$memory"

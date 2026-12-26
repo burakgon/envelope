@@ -1,0 +1,11 @@
+# Values of one installation, and what tofu keeps beside the code.
+*.tfvars
+*.tfvars.json
+backend.hcl
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+override.tf
+*_override.tf
+crash.log

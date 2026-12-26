@@ -1,0 +1,31 @@
+[package]
+name = "envelope-load"
+description = "How many people one server of Envelope Cloud carries, what they cost, and what survives a crash (README.md)"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+# On its own: the workspace of Envelope neither builds nor locks it.
+[workspace]
+
+[dependencies]
+aws-lc-rs = "1.18"
+axum = "0.8.9"
+base64 = "0.23"
+brotli = "9"
+bytes = "1"
+flate2 = "1"
+futures = "0.3"
+percent-encoding = "2.3.2"
+rcgen = { version = "0.14.11", default-features = false, features = ["aws_lc_rs", "pem"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream"] }
+rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher-vendored-openssl"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.11"
+tokio = { version = "1.54", features = ["full"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+
+[profile.release]
+debug = "line-tables-only"

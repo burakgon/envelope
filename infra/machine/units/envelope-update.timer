@@ -1,0 +1,11 @@
+# At night where the people are; not at the same moment on every cell.
+[Unit]
+Description=Security updates, every night
+
+[Timer]
+OnCalendar=*-*-* 01:30:00 UTC
+RandomizedDelaySec=60min
+Persistent=no
+
+[Install]
+WantedBy=timers.target
