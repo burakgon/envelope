@@ -787,16 +787,24 @@ async fn agents_mail_waits_for_the_directory() {
 
     server.people.to_stop.lock().insert(who.user);
     let next = server.another_with(Timing {
-        agents_wait: Duration::from_millis(600),
+        agents_wait: Duration::from_millis(1500),
         ..Timing::default()
     });
     let room = next.room(&who).await;
-    tokio::time::sleep(Duration::from_millis(900)).await;
-    assert_eq!(in_outbox(&room, sent).state, "queued");
+    let waits_on = async || {
+        let before = in_outbox(&room, sent).send_at;
+        until("it is told to wait on", || {
+            in_outbox(&room, sent).send_at > before
+        })
+        .await;
+        assert_eq!(in_outbox(&room, sent).state, "queued");
+    };
+    waits_on().await;
     server.people.down.store(true, Ordering::SeqCst);
     server.people.to_stop.lock().clear();
-    tokio::time::sleep(Duration::from_millis(900)).await;
-    assert_eq!(in_outbox(&room, sent).state, "queued");
+    // The first may have been asked for before it was down.
+    waits_on().await;
+    waits_on().await;
     server.people.down.store(false, Ordering::SeqCst);
     until("it is sent", || in_outbox(&room, sent).state != "queued").await;
 }

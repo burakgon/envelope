@@ -483,8 +483,8 @@ impl Room {
         let wait = timing.agents_wait;
         let end = Instant::now() + timing.agents_most;
         loop {
-            // In time to have it wait on.
-            tokio::time::sleep(wait * 2 / 3).await;
+            // In time to have it wait on, also where everything takes long.
+            tokio::time::sleep(wait / 3).await;
             let asked = tokio::time::timeout(wait / 6, directory.agents_to_stop(self.user));
             if let Ok(Ok(false)) = asked.await {
                 return;
