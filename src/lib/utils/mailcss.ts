@@ -39,12 +39,30 @@ function addresses(value: string): string[] | null {
   return LOADS.test(unescaped(rest)) || (/["']|\/\*/.test(rest) && LOADS.test(unescaped(value))) ? null : found;
 }
 
+/** Lengths that go by how tall the page is, and strings, which have none in them. */
+const OF_HEIGHT = /"(?:[^"\\]|\\[\s\S])*"|(^|[^\w.-])([+-]?(?:\d*\.)?\d+)[sld]?v(h|b|min|max)\b/gi;
+/** Whether a style may have such lengths, as the message wrote it. */
+export const measuresHeight = (css: string) => /v(?:h|b|min|max)|\\/i.test(css);
+
+/**
+ * A message's frame is as tall as the message: one that is as tall as its page, and a margin, would
+ * grow for ever. For it, the page is as tall as the window.
+ */
+function settleHeight(style: CSSStyleDeclaration) {
+  const { cssText } = style;
+  if (!measuresHeight(cssText)) return;
+  const of = { h: innerHeight, b: innerHeight, min: Math.min(innerWidth, innerHeight), max: Math.max(innerWidth, innerHeight) };
+  const settled = cssText.replace(OF_HEIGHT, (all, before: string, n?: string, unit?: string) => (n ? `${before}${(+n * of[unit!.toLowerCase() as keyof typeof of]) / 100}px` : all));
+  if (settled !== cssText) style.cssText = settled;
+}
+
 /**
  * Takes out of a style what loads from where it may not. `strict`: pictures from elsewhere are on,
  * so nothing may choose between them by what the message says. `passing`: the style is only there
  * at times (under the pointer), so it can't bring anything new.
  */
 export function tameStyle(style: CSSStyleDeclaration, may: MayLoad, strict = false, passing = false) {
+  settleHeight(style);
   const whole = style.cssText;
   if (!passing && !whole.includes('(')) return;
   for (const name of [...style]) {
@@ -87,7 +105,10 @@ const LASTING =
   /^(?:root|scope|is|where|not|has|empty|lang|dir|link|any-link|(?:first|last|only|nth|nth-last)-(?:child|of-type)|before|after|first-line|first-letter|marker|placeholder|-(?:webkit|moz)-any)$/i;
 const passes = (selector: string) => [...selector.matchAll(/::?([\w-]+)/g)].some(([, name]) => !LASTING.test(name));
 
-/** Conditions on the height of the page: a message's frame is as tall as its text. */
+/**
+ * Conditions on the height of the page. A message's frame is as tall as its text: they would tell how
+ * much is written there, or make it taller, and so no longer hold, and shorter again.
+ */
 export const grows = (media: string) => /height|aspect-ratio|orientation/i.test(media.replace(/device-(?:height|aspect-ratio)/gi, ''));
 
 type AnyRule = CSSRule & { selectorText: string; style: CSSStyleDeclaration; media: MediaList; cssRules?: CSSRuleList; deleteRule(i: number): void };
@@ -115,7 +136,7 @@ function tameRule(rule: AnyRule, may: MayLoad, strict: boolean, passing: boolean
       tameStyle(rule.style, passing ? embedded : may, strict, passing);
       return true;
     case 'CSSMediaRule':
-      if (strict && grows(rule.media.mediaText)) return false;
+      if (grows(rule.media.mediaText)) return false;
       tameRules(rule, may, strict, passing);
       return true;
     case 'CSSSupportsRule':
@@ -144,7 +165,7 @@ export function addSheets(doc: Document, styles: HTMLStyleElement[], may: MayLoa
   if (!doc.adoptedStyleSheets) return;
   const { CSSStyleSheet } = doc.defaultView as Window & typeof globalThis;
   for (const { textContent, media, type } of styles) {
-    if (!/^(?:text\/css)?$/i.test(type) || (strict && grows(media))) continue;
+    if (!/^(?:text\/css)?$/i.test(type) || grows(media)) continue;
     const sheet = new CSSStyleSheet({ media });
     sheet.replaceSync(textContent ?? '');
     tameRules(sheet, may, strict, false);

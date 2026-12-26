@@ -136,9 +136,13 @@
 
   /** How often in a row the message got taller with nothing new in it. */
   let grown = 0;
+  /** The height before this one, when it changed, and how often in a row it has gone back to it. */
+  let before = 0;
+  let changed = 0;
+  let turns = 0;
 
-  /** `again`: only because the message's size changed. */
-  function measure(again = false) {
+  /** `why`: something is new in the message, or only its size or the frame's width changed. */
+  function measure(why: 'new' | 'size' | 'width' = 'new') {
     const doc = frame?.contentDocument;
     if (!doc?.documentElement || !doc.body) return;
     fit(doc);
@@ -150,11 +154,20 @@
         : Math.ceil(doc.body.getBoundingClientRect().bottom + (parseFloat(doc.defaultView?.getComputedStyle(doc.body).marginBottom ?? '') || 0));
     if (h <= 0) return;
     // As tall as its frame and a little more (100vh and a margin), it would grow for ever.
-    grown = again && h > height ? grown + 1 : 0;
+    grown = why === 'size' && h > height ? grown + 1 : 0;
     if (grown > 30) return;
     measured = true;
+    if (Math.abs(h - height) > 1) {
+      // As tall as the pane, a message can bring the pane's scrollbar, be narrower for it and so
+      // shorter, and the scrollbar goes: on and on. Of the two heights it stays at the taller.
+      const now = performance.now();
+      turns = why !== 'new' && Math.abs(h - before) <= 1 && now - changed < 1000 ? turns + 1 : 0;
+      if (turns > 3 && h < height) return;
+      before = height;
+      changed = now;
+      height = h;
+    }
     heights.set(key, h);
-    if (Math.abs(h - height) > 1) height = h;
   }
 
   onMount(() => {
@@ -166,7 +179,7 @@
       const width = frame?.clientWidth ?? 0;
       if (width === frameWidth) return;
       frameWidth = width;
-      if (measured) measure();
+      if (measured) measure('width');
     });
     if (frame) frameObserver.observe(frame);
   });
@@ -181,7 +194,7 @@
     prepared.fill(doc);
     measure();
     observer?.disconnect();
-    observer = new ResizeObserver(() => measure(true));
+    observer = new ResizeObserver(() => measure('size'));
     if (doc.body) observer.observe(doc.body);
     const zoomable = (img: HTMLImageElement) => {
       if (onimage && img.naturalWidth >= 120 && img.naturalHeight >= 80 && !img.closest('a')) img.style.cursor = 'zoom-in';

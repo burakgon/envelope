@@ -38,7 +38,7 @@ body:
     id: version
     attributes:
       label: Envelope version
-      placeholder: "e.g. 0.7.0 (Settings → About)"
+      placeholder: "e.g. 0.7.1 (Settings → About)"
     validations:
       required: true
   - type: input

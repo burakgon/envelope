@@ -16,7 +16,7 @@
 
 import DOMPurify from 'dompurify';
 import { t } from '../i18n';
-import { addSheets, grows, hasRemotePictures, tameStyle, type MayLoad } from './mailcss';
+import { addSheets, grows, hasRemotePictures, measuresHeight, tameStyle, type MayLoad } from './mailcss';
 import { ownPage, quiet } from './trusted';
 
 export interface PreparedEmail {
@@ -211,7 +211,7 @@ function settle(root: Element, opts: PrepareOptions): { blocked: number; tracker
     if (tag === 'source' && grows(el.getAttribute('media') ?? '')) el.remove();
     if (/auto|height|orientation|aspect/i.test(el.getAttribute('sizes') ?? '')) el.removeAttribute('sizes');
     const style = el.getAttribute('style');
-    if (style && /[(\\]/.test(style)) {
+    if (style && (/[(\\]/.test(style) || measuresHeight(style))) {
       if (!opts.allowRemote && hasRemotePictures(style)) blocked++;
       tameStyle((el as HTMLElement).style, may, opts.allowRemote);
     }
@@ -255,7 +255,9 @@ function wholePage(html: HTMLElement, body: HTMLElement, opts: PrepareOptions, d
   tameStyle(hints, mayLoad(opts.allowRemote), opts.allowRemote);
   // Dark words on a page that isn't given: ours is dark too in the dark theme.
   if (opts.dark && !designed) for (const from of [style, hints]) from.removeProperty('color');
-  const look = style.cssText;
+  // As tall as what is in it, whatever a sheet says: its frame goes by that (MailFrame).
+  const tall = 'height: auto !important; min-height: 0 !important;';
+  const look = `${style.cssText} ${tall}`;
 
   return (doc, content) => {
     // Not for the page itself: what is too wide for it would stick out on the left, out of reach.
@@ -271,7 +273,8 @@ function wholePage(html: HTMLElement, body: HTMLElement, opts: PrepareOptions, d
     if (id) page.id = id;
     page.classList.add(...className.split(/\s+/).filter(Boolean));
     if (lang) page.lang = lang;
-    if (look) page.style.cssText = look;
+    page.style.cssText = look;
+    doc.documentElement.style.cssText = tall;
     if (!hints.length) return;
     // What the page looks like with the message's sheets and without them.
     const sheets = [...(doc.adoptedStyleSheets ?? [])];

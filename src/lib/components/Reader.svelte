@@ -402,6 +402,14 @@
   .scroll {
     flex: 1;
     overflow-y: auto;
+    /* The scrollbar's room is kept: messages are as wide with it as without it. */
+    scrollbar-gutter: stable;
+  }
+  /* WebKit keeps none for scrollbars of our own (app.css). Without anything to scroll they don't show. */
+  @supports selector(::-webkit-scrollbar) {
+    .scroll {
+      overflow-y: scroll;
+    }
   }
   .scroll:focus-visible {
     outline: none;

@@ -249,6 +249,8 @@ impl Mailbox {
 
     /// The machine is gone: the next one opens the mailbox as the store has it.
     fn restored(&self) -> Mailbox {
+        // A copy still under way arrives first, and no other is written over what is opened.
+        self.store.set_away(true);
         self.engine.shutdown();
         Mailbox::open(self.store.dir.clone(), self.account)
     }
