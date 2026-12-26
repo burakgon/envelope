@@ -9,6 +9,13 @@
 // release. The newer version is the same AppImage with another number in it. APP names another
 // AppImage than the one just built, OUT a directory for pictures. It needs WebKitWebDriver, Xvfb,
 // xwd and ImageMagick, and mksquashfs, in the PATH or as MKSQUASHFS.
+//
+//   gh release download v1.2.3 --dir /tmp/draft
+//   RELEASE=/tmp/draft dbus-run-session -- bun scripts/update-e2e.mjs
+//
+// This is for a draft, before it is published: whether an earlier Envelope takes the file as it was
+// signed. The earlier one is the same AppImage too, with a lower number. The WebDriver has to be of
+// the WebKit that is in the file, so this wants the system that the release is built on.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -16,14 +23,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const repo = new URL('..', import.meta.url).pathname;
-const { version } = JSON.parse(readFileSync(join(repo, 'src-tauri/tauri.conf.json'), 'utf8'));
+const release = process.env.RELEASE && { ...JSON.parse(readFileSync(join(process.env.RELEASE, 'latest.json'), 'utf8')), file: join(process.env.RELEASE, 'Envelope-x86_64.AppImage') };
+const built = release?.version ?? JSON.parse(readFileSync(join(repo, 'src-tauri/tauri.conf.json'), 'utf8')).version;
 const target = process.env.CARGO_TARGET_DIR ?? join(repo, 'target');
-const APP = process.env.APP ?? join(target, `release/bundle/appimage/Envelope_${version}_amd64.AppImage`);
+const APP = release?.file ?? process.env.APP ?? join(target, `release/bundle/appimage/Envelope_${built}_amd64.AppImage`);
 const KEY = process.env.KEY;
 const PORT = Number(process.env.PORT ?? 19300);
-if (!KEY) throw new Error('KEY: the key for tests that the AppImage was built for');
-// As long as the other, so that it fits into its place in the program.
-const newer = `${version.slice(0, -1)}${version.endsWith('9') ? 'x' : 9}`;
+if (!KEY && !release) throw new Error('KEY: the key for tests that the AppImage was built for');
+// Another number is as long as the one it takes the place of in the program.
+const changed = (by) => built.replace(/^(\d+)\.(\d)/, (_, major, minor) => `${major}.${Number(minor) + by}`);
+const [version, newer] = release ? [changed(-1), built] : [built, changed(1)];
 const root = mkdtempSync(join(tmpdir(), 'envelope-update-e2e-'));
 const out = process.env.OUT ?? join(root, 'out');
 mkdirSync(out, { recursive: true });
@@ -51,37 +60,40 @@ const equal = (a, b, what) => {
   if (a !== b) throw new Error(`${what}: ${a}, not ${b}`);
 };
 
-// ----- the newer version -----------------------------------------------------------
+// ----- the two versions ------------------------------------------------------------
 
 const home = join(root, 'home');
 const share = join(home, '.local/share');
 // Wherever people put it, with whatever is in the path.
 const file = join(home, 'My $Apps', 'Envelope 100%.AppImage');
 mkdirSync(join(home, 'My $Apps'), { recursive: true });
-copyFileSync(APP, file);
-chmodSync(file, 0o755);
-
 const next = join(root, 'Envelope-x86_64.AppImage');
-{
+
+/** The AppImage with another number in it. What the compiler has put into its code stays: `app_info` says the old one. */
+function renumbered(number, at) {
   execFileSync(APP, ['--appimage-extract'], { cwd: root, stdio: 'ignore' });
   const program = join(root, 'squashfs-root/usr/bin/envelope');
   const bytes = readFileSync(program);
-  // Where it is text by itself. What the compiler has put into its code stays: `app_info` says the old one.
-  for (let at = -1; (at = bytes.indexOf(version, at + 1, 'latin1')) >= 0; ) bytes.write(newer, at, 'latin1');
+  for (let at = -1; (at = bytes.indexOf(built, at + 1, 'latin1')) >= 0; ) bytes.write(number, at, 'latin1');
   writeFileSync(program, bytes);
   const squashfs = join(root, 'squashfs');
   execFileSync(process.env.MKSQUASHFS ?? 'mksquashfs', [join(root, 'squashfs-root'), squashfs, '-comp', 'zstd', '-Xcompression-level', '1', '-root-owned', '-noappend', '-quiet', '-no-progress'], { stdio: 'ignore' });
   const runtime = Number(execFileSync(APP, ['--appimage-offset'], { encoding: 'utf8' }));
-  writeFileSync(next, Buffer.concat([readFileSync(APP).subarray(0, runtime), readFileSync(squashfs)]), { mode: 0o755 });
+  writeFileSync(at, Buffer.concat([readFileSync(APP).subarray(0, runtime), readFileSync(squashfs)]));
   rmSync(join(root, 'squashfs-root'), { recursive: true });
   rmSync(squashfs);
 }
+chmodSync(APP, 0o755);
+renumbered(release ? version : newer, release ? file : next);
+copyFileSync(APP, release ? next : file);
+chmodSync(file, 0o755);
+
 /** Signs a file as a version. */
 const sign = (version) => {
   execFileSync('bun', ['tauri', 'signer', 'sign', '--app-version', version, next], { cwd: repo, env, stdio: 'ignore' });
   return Buffer.from(readFileSync(`${next}.sig`, 'utf8'), 'base64').toString();
 };
-const honest = { version: newer, size: statSync(next).size, signature: sign(newer) };
+const honest = release ? { version: release.version, size: release.size, signature: release.signature } : { version: newer, size: statSync(next).size, signature: sign(newer) };
 let latest = honest;
 let fetched = 0;
 const releases = createServer((ask, answer) => {
@@ -150,11 +162,19 @@ const content = () => execFileSync('sha256sum', [file], { encoding: 'utf8' }).sp
 const expected = execFileSync('sha256sum', [next], { encoding: 'utf8' }).split(' ')[0];
 
 const app = new App();
+const entry = join(share, 'applications/io.github.burakgon.Envelope.desktop');
+// Where Envelope is installed as a package, the menu has it.
+const packaged = existsSync('/usr/share/applications/io.github.burakgon.Envelope.desktop');
 try {
-  await step('an AppImage starts, and is in the menu', async () => {
+  if (packaged) await step('an AppImage starts, and leaves the menu to the package that is installed', async () => {
     await app.open();
-    equal((await app.invoke('app_info')).version, version, 'the version');
-    const entry = join(share, 'applications/io.github.burakgon.Envelope.desktop');
+    if (!app.log.includes(`Envelope ${version}`)) throw new Error(`not that version\n${app.log}`);
+    await sleep(1000);
+    if (existsSync(entry)) throw new Error(readFileSync(entry, 'utf8'));
+  });
+  else await step('an AppImage starts, and is in the menu', async () => {
+    await app.open();
+    if (!app.log.includes(`Envelope ${version}`)) throw new Error(`not that version\n${app.log}`);
     const text = await until(() => existsSync(entry) && readFileSync(entry, 'utf8'), () => `no entry\n${app.log}`, 10);
     const check = spawnSync('desktop-file-validate', [entry], { encoding: 'utf8' });
     if (/error|warning/i.test(check.stdout)) throw new Error(check.stdout);
@@ -167,12 +187,12 @@ try {
 
   await step('what is not signed as what it is said to be does not replace it', async () => {
     const before = content();
-    for (const [what, release] of [
+    for (const [what, wrong] of [
       ['an older version passed off as a newer one', { ...honest, version: '9.0.0' }],
       ['a signature of something else', { ...honest, signature: honest.signature.replace(/^RU../m, 'RUQA') }],
       ['another length', { ...honest, size: honest.size - 1 }],
     ]) {
-      latest = release;
+      latest = wrong;
       equal((await app.invoke('newer_release', { look: 'now' })).installs, true, 'it can be replaced');
       const error = await app.invoke('release_install', { asked: true }).then(() => null, (e) => e.message);
       if (!error) throw new Error(`${what} was installed`);
@@ -184,8 +204,8 @@ try {
 
   let old;
   await step('a newer version takes its place while it runs', async () => {
-    const release = await app.invoke('newer_release', { look: 'now' });
-    equal(JSON.stringify([release.version, release.installs, release.installed]), JSON.stringify([newer, true, false]), 'what is found');
+    const found = await app.invoke('newer_release', { look: 'now' });
+    equal(JSON.stringify([found.version, found.installs, found.installed]), JSON.stringify([newer, true, false]), 'what is found');
     fetched = 0;
     equal((await app.invoke('release_install', { asked: false })).installed, true, 'it is there');
     equal(content(), expected, 'the file');
@@ -193,7 +213,6 @@ try {
     // Nothing is fetched twice, and the one that runs goes on.
     await app.invoke('release_install', { asked: true });
     equal(fetched, 1, 'times it was fetched');
-    equal((await app.invoke('app_info')).version, version, 'the one that runs');
     old = running();
     equal(old.length, 1, 'programs that run');
   });
