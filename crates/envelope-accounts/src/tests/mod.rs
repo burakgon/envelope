@@ -88,16 +88,9 @@ fn start_cluster() -> Result<Cluster, String> {
         .tempdir()
         .map_err(|e| e.to_string())?
         .keep();
-    let data = directory.join("data");
-    let made = Command::new(bin.join("initdb"))
-        .args(["--no-sync", "--username=envelope", "--auth=trust"])
-        .args(["--encoding=UTF8", "--locale=C", "-D"])
-        .arg(&data)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !made.status.success() {
+    if let Err(why) = empty_cluster(&bin.join("initdb"), &directory.join("data")) {
         let _ = std::fs::remove_dir_all(&directory);
-        return Err(String::from_utf8_lossy(&made.stderr).into_owned());
+        return Err(why);
     }
     let log = std::fs::File::create(directory.join("log")).map_err(|e| e.to_string())?;
     let shell = Command::new("sh")
@@ -126,6 +119,48 @@ fn start_cluster() -> Result<Cluster, String> {
         std::thread::sleep(Duration::from_millis(50));
     }
     Err("it did not start".into())
+}
+
+/// What `initdb` makes, at `data`. It takes a quarter of a second, and where
+/// every test is a process (cargo-nextest), each needs one: so the first is
+/// kept beside the program of the tests, for the others to copy.
+fn empty_cluster(initdb: &Path, data: &Path) -> Result<(), String> {
+    let copy = |from: &Path, to: &Path| {
+        let done = Command::new("cp").arg("-R").args([from, to]).status();
+        done.is_ok_and(|status| status.success())
+    };
+    let kept = std::env::current_exe().ok().zip(initdb.metadata().ok());
+    let kept = kept.and_then(|(program, about)| {
+        // Another PostgreSQL makes another.
+        let made = about.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
+        let name = format!("initdb-{}-{}", made.ok()?.as_secs(), about.len());
+        Some(program.with_file_name(name))
+    });
+    if kept
+        .as_ref()
+        .is_some_and(|kept| kept.exists() && copy(kept, data))
+    {
+        return Ok(());
+    }
+    let _ = std::fs::remove_dir_all(data);
+    let made = Command::new(initdb)
+        .args(["--no-sync", "--username=envelope", "--auth=trust"])
+        .args(["--encoding=UTF8", "--locale=C", "-D"])
+        .arg(data)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !made.status.success() {
+        return Err(String::from_utf8_lossy(&made.stderr).into_owned());
+    }
+    // It is there at once, whole, and only one of those that begin together
+    // puts it there.
+    if let Some(kept) = kept.filter(|kept| !kept.exists()) {
+        let ours = kept.with_extension(std::process::id().to_string());
+        if !copy(data, &ours) || std::fs::rename(&ours, &kept).is_err() {
+            let _ = std::fs::remove_dir_all(&ours);
+        }
+    }
+    Ok(())
 }
 
 fn postgres_binaries() -> Option<PathBuf> {

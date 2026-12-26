@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::*;
 
 const PLAIN: Style = Style {
@@ -374,7 +376,7 @@ fn quoted_mail_folds() {
 fn hostile_html_is_given_up_on() {
     let many = |n: usize, one: &dyn Fn(usize) -> String| (0..n).map(one).collect::<String>();
     let evil = "<p style='display:none'>EVIL</p>";
-    for (what, html) in [
+    let pages = [
         ("nested", format!("{evil}{}deep", "<div>".repeat(200_000))),
         (
             "quoted",
@@ -483,16 +485,25 @@ fn hostile_html_is_given_up_on() {
                 "<i>x</i>".repeat(40_000)
             ),
         ),
-    ] {
-        let start = Instant::now();
-        let read = from_html(&html, PLAIN);
-        // Half read, it would show what is hidden.
-        assert!(!read.text.contains("EVIL"), "{what}");
-        let took = start.elapsed();
-        println!("{what}: {took:?}, {} characters", read.text.len());
-        // The limit, and what one more step takes on a busy computer.
-        assert!(took < MAX_TIME * 4, "{what} took {took:?}");
-    }
+    ];
+    // Many of them take as long as they may, so some at once.
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..6 {
+            scope.spawn(|| {
+                while let Some((what, html)) = pages.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let start = Instant::now();
+                    let read = from_html(html, PLAIN);
+                    // Half read, it would show what is hidden.
+                    assert!(!read.text.contains("EVIL"), "{what}");
+                    let took = start.elapsed();
+                    println!("{what}: {took:?}, {} characters", read.text.len());
+                    // The limit, and what one more step takes on a busy computer.
+                    assert!(took < MAX_TIME * 4, "{what} took {took:?}");
+                }
+            });
+        }
+    });
     for odd in [
         "<",
         "<a href=",

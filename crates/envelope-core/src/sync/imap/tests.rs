@@ -673,7 +673,8 @@ impl Person {
     /// Starts Envelope again, and waits until it has compared the
     /// conversations with their messages.
     async fn restart(&mut self) {
-        self.engine.shutdown();
+        // One that is still busy would get in the way of the next.
+        self.engine.close().await;
         let options = Person::options(&self.dir);
         self.engine = Engine::start_with(options, self.told.clone()).unwrap();
         self.compared().await;
@@ -1263,56 +1264,68 @@ async fn a_draft_that_waited_for_the_connection() {
 
 /// Thousands of messages at a time, whatever happens to them.
 #[tokio::test(flavor = "multi_thread")]
-async fn large_folders() {
-    for caps in [PLAIN, CONDSTORE, QRESYNC] {
-        let server = Server::start(caps);
-        let me = Person::new();
-        server.receive(5_000, "\\Seen");
-        me.sync(&server).await.unwrap();
-        me.agrees(&server);
-        // The list of what is missing is asked for once, not for every portion.
-        assert_eq!(server.asked("UID SEARCH"), 1, "{caps}");
+async fn large_folders_plain() {
+    large_folders(PLAIN).await;
+}
 
-        // Nothing is new, so nothing is written.
-        let written = || {
-            let count = "SELECT total_changes()";
-            let write = me
-                .engine
-                .db
-                .write(|tx| Ok(tx.query_row(count, [], |r| r.get(0))?));
-            let rows: i64 = write.unwrap();
-            rows
-        };
-        me.sync(&server).await.unwrap();
-        let before = written();
-        me.sync(&server).await.unwrap();
-        assert_eq!(written(), before, "{caps}");
+#[tokio::test(flavor = "multi_thread")]
+async fn large_folders_condstore() {
+    large_folders(CONDSTORE).await;
+}
 
-        // More of them are new than are asked for at once, others go.
-        server.receive(1_200, "");
-        me.sync(&server).await.unwrap();
-        me.agrees(&server);
-        server.remove_all(1_000..=3_499);
-        server.mark(5_500, "\\Seen");
-        me.sync(&server).await.unwrap();
-        me.agrees(&server);
-        server.receive(700, "");
-        server.remove_all(1..=6_000);
-        me.sync(&server).await.unwrap();
-        me.agrees(&server);
+#[tokio::test(flavor = "multi_thread")]
+async fn large_folders_qresync() {
+    large_folders(QRESYNC).await;
+}
 
-        // And all of them are thrown away at once.
-        let mut session = me.session(&server).await.unwrap();
-        let empty = PendingOp::EmptyFolder {
-            folder: "INBOX".into(),
-            max_uid: Some(server.inbox.lock().last_uid),
-            subfolders: Vec::new(),
-        };
-        session.apply_op(&empty).await.unwrap();
-        assert!(server.inbox.lock().mail.is_empty(), "{caps}");
-        me.sync(&server).await.unwrap();
-        me.agrees(&server);
-    }
+async fn large_folders(caps: &'static str) {
+    let server = Server::start(caps);
+    let me = Person::new();
+    server.receive(5_000, "\\Seen");
+    me.sync(&server).await.unwrap();
+    me.agrees(&server);
+    // The list of what is missing is asked for once, not for every portion.
+    assert_eq!(server.asked("UID SEARCH"), 1, "{caps}");
+
+    // Nothing is new, so nothing is written.
+    let written = || {
+        let count = "SELECT total_changes()";
+        let write = me
+            .engine
+            .db
+            .write(|tx| Ok(tx.query_row(count, [], |r| r.get(0))?));
+        let rows: i64 = write.unwrap();
+        rows
+    };
+    me.sync(&server).await.unwrap();
+    let before = written();
+    me.sync(&server).await.unwrap();
+    assert_eq!(written(), before, "{caps}");
+
+    // More of them are new than are asked for at once, others go.
+    server.receive(1_200, "");
+    me.sync(&server).await.unwrap();
+    me.agrees(&server);
+    server.remove_all(1_000..=3_499);
+    server.mark(5_500, "\\Seen");
+    me.sync(&server).await.unwrap();
+    me.agrees(&server);
+    server.receive(700, "");
+    server.remove_all(1..=6_000);
+    me.sync(&server).await.unwrap();
+    me.agrees(&server);
+
+    // And all of them are thrown away at once.
+    let mut session = me.session(&server).await.unwrap();
+    let empty = PendingOp::EmptyFolder {
+        folder: "INBOX".into(),
+        max_uid: Some(server.inbox.lock().last_uid),
+        subfolders: Vec::new(),
+    };
+    session.apply_op(&empty).await.unwrap();
+    assert!(server.inbox.lock().mail.is_empty(), "{caps}");
+    me.sync(&server).await.unwrap();
+    me.agrees(&server);
 }
 
 /// "Mark all as read" can name more messages than SQLite takes variables.

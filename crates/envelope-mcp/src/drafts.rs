@@ -21,7 +21,15 @@ use crate::text::{self, Style, line, quoted};
 use crate::{markup, when};
 
 /// How long a sent message waits and can be stopped.
-const DELAY: i64 = 60_000;
+fn delay() -> i64 {
+    const DELAY: i64 = 60_000;
+    // The test of the whole service (scripts/cloud-e2e.mjs) has no minute to wait.
+    #[cfg(debug_assertions)]
+    if let Ok(seconds) = std::env::var("ENVELOPE_TEST_AGENTS_MAIL_WAITS") {
+        return seconds.parse::<i64>().map_or(DELAY, |s| s * 1000);
+    }
+    DELAY
+}
 /// People one message may go to.
 const PEOPLE: usize = 50;
 const MAX_BODY: usize = 200_000;
@@ -883,7 +891,7 @@ async fn send(cx: Arc<Cx>, args: SendArgs) -> Result<Sent> {
             let at = match &args.send_at {
                 None => None,
                 Some(at) => match when::parse(at, tz, false)? {
-                    when::When::At(at) if at >= now + DELAY && at <= now + YEAR => Some(at),
+                    when::When::At(at) if at >= now + delay() && at <= now + YEAR => Some(at),
                     when::When::At(at) => {
                         return told(format!(
                             "{} is not within the next year: it is {} now.",
@@ -953,7 +961,7 @@ async fn send(cx: Arc<Cx>, args: SendArgs) -> Result<Sent> {
     let key = crate::queue::key(cx.grant.id, draft.id, draft.updated_at);
     let sending = match cx
         .engine()
-        .send(Some(draft.id), &data, DELAY, at, Some(&key))
+        .send(Some(draft.id), &data, delay(), at, Some(&key))
         .await
     {
         Ok(id) => id,
@@ -963,7 +971,7 @@ async fn send(cx: Arc<Cx>, args: SendArgs) -> Result<Sent> {
         }
     };
     cx.queued(vec![sending]).await?;
-    let goes_out = at.unwrap_or_else(|| chrono::Utc::now().timestamp_millis() + DELAY);
+    let goes_out = at.unwrap_or_else(|| chrono::Utc::now().timestamp_millis() + delay());
     Ok(Sent {
         note: OTHERS_WORDS,
         result: if at.is_some() {

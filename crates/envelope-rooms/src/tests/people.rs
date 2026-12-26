@@ -149,6 +149,8 @@ async fn two_people_never_meet() {
     // What is on the disk and in the store is under each one's own key.
     let (one, two) = (server.place(&a.who), server.place(&b.who));
     let read = |place: &PathBuf| std::fs::read(place.join("data/envelope.db")).unwrap();
+    // Closing would wait for these.
+    drop((at_a, at_b, mixed));
     server.rooms.close().await;
     assert!(!read(&one).starts_with(b"SQLite format 3"));
     std::fs::copy(two.join("data/envelope.db"), one.join("data/envelope.db")).unwrap();

@@ -17,7 +17,7 @@ use crate::model::*;
 use crate::uploads::safe_file_name;
 
 /// Delay before moves hit the server, so they can be undone cheaply.
-const UNDO_WINDOW_MS: i64 = 6_000;
+const UNDO_WINDOW_MS: i64 = if cfg!(test) { 3_000 } else { 6_000 };
 /// How long to wait for the store once a message is in the outbox. It goes out
 /// in any case.
 pub(crate) const SEND_STORE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);

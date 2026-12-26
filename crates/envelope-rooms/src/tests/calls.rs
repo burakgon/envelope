@@ -277,6 +277,7 @@ async fn one_person_does_not_slow_the_others_down() {
         "{:?}",
         start.elapsed()
     );
+    server.commands.let_go.cancel();
     // Beyond what one person may ask for at once, they are told to wait.
     let mut refused = 0;
     for asked in asking {

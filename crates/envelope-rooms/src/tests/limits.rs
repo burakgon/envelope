@@ -177,6 +177,7 @@ async fn who_is_busy_keeps_no_place_of_all_people() {
     let sent = server.post(&other, "/api/call/settings_set", set);
     let sent = timeout(Duration::from_secs(5), sent).await;
     assert_eq!(sent.unwrap().status(), StatusCode::OK);
+    server.commands.let_go.cancel();
     for asked in asking {
         assert_eq!(asked.await.unwrap().status(), StatusCode::OK);
     }

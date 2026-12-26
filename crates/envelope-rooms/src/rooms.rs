@@ -46,10 +46,6 @@ pub(crate) const FULL: &str = "no more mailboxes fit in the memory of this serve
 const RESTING: usize = 8;
 /// Between two tries to store something as the server stops.
 const AGAIN: Duration = Duration::from_secs(1);
-/// After a failure the next requests get the same answer for this long,
-/// instead of asking a store in trouble again and again.
-const PAUSE: Duration = Duration::from_secs(2);
-
 /// Gives freed memory back to the system. That of the databases comes from the
 /// C library, which keeps what is freed in between things that are not: all the
 /// mailboxes would take for good what each took when it was used most.
@@ -86,6 +82,9 @@ pub(crate) struct Timing {
     pub round: Duration,
     /// …and how soon again when something went wrong with one.
     pub soon: Duration,
+    /// After a mailbox did not open, the next requests get the same answer for
+    /// this long, instead of asking a store in trouble again and again.
+    pub pause: Duration,
     /// A mailbox nobody wants running is closed when it was not used this long.
     pub let_go: Duration,
     /// Closing waits this long for requests under way…
@@ -136,6 +135,7 @@ impl Default for Timing {
             rest: Duration::from_secs(60),
             round: Duration::from_secs(60 * 60),
             soon: Duration::from_secs(15),
+            pause: Duration::from_secs(2),
             let_go: Duration::from_secs(60 * 60),
             patience: Duration::from_secs(8),
             closing: Duration::from_secs(40),
@@ -463,7 +463,7 @@ impl Inner {
                         }
                         inner.there.fetch_sub(1, Ordering::Relaxed);
                         let e = Arc::new(e);
-                        *state = State::Failed(Instant::now() + PAUSE, e.clone());
+                        *state = State::Failed(Instant::now() + inner.timing.pause, e.clone());
                         Err(e)
                     }
                 }
