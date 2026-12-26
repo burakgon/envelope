@@ -5,7 +5,7 @@ nextest-version = { recommended = "0.9.100" }
 [profile.default]
 fail-fast = false
 status-level = "fail"
-final-status-level = "fail"
+final-status-level = "slow"
 # None of them takes half a minute. One that hangs is ended, and says so.
 slow-timeout = { period = "30s", terminate-after = 6 }
 

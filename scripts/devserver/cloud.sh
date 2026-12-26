@@ -34,6 +34,8 @@ SERVER=
 # Ends with what the server ended with, so that a stop that went wrong is seen.
 cleanup() {
   local status=$?
+  # Told a second time, it would leave some of it.
+  trap '' INT TERM
   if [ -n "$SERVER" ] && kill "$SERVER" 2>/dev/null; then
     status=0
     wait "$SERVER" || status=$?
