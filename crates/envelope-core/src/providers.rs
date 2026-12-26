@@ -156,6 +156,25 @@ pub const PRESETS: &[Preset] = &[
         help_url: Some("https://app.fastmail.com/settings/security/devicekeys"),
     },
     Preset {
+        // Also for every domain whose mail is hosted there. Calendars and
+        // contacts are at sync.infomaniak.com, but want the person's
+        // Infomaniak user (AB12345) and its password, not those of the mail.
+        id: "infomaniak",
+        name: "Infomaniak",
+        kind: AccountKind::Imap,
+        auth: AuthMethod::Password,
+        domains: &["ik.me", "ikmail.com", "etik.com", "infomaniak.com"],
+        mx: &["infomaniak.ch", "infomaniak.com"],
+        imap: Some(("mail.infomaniak.com", 993, Security::Tls)),
+        smtp: Some(("mail.infomaniak.com", 465, Security::Tls)),
+        caldav: None,
+        carddav: None,
+        password_hint: Some(
+            "Infomaniak needs a device password for this address, not the password of your Infomaniak login. Its configuration page can create one.",
+        ),
+        help_url: Some("https://config.infomaniak.com/"),
+    },
+    Preset {
         id: "proton",
         name: "Proton Mail (Bridge)",
         kind: AccountKind::Imap,
@@ -277,6 +296,15 @@ pub fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id == id)
 }
 
+/// The provider that this mail exchanger belongs to.
+fn hosted_by(exchanger: &str) -> Option<&'static Preset> {
+    let of = |domain: &str| {
+        let name = exchanger.strip_suffix(domain);
+        name.is_some_and(|name| name.is_empty() || name.ends_with('.'))
+    };
+    PRESETS.iter().find(|p| p.mx.iter().any(|mx| of(mx)))
+}
+
 fn server(s: (&str, u16, Security)) -> ServerConfig {
     ServerConfig {
         host: s.0.to_string(),
@@ -372,25 +400,18 @@ pub async fn discover(email: &str) -> Discovery {
     }
 
     let mx_hosts = mx_lookup(&domain).await;
-    for host in &mx_hosts {
-        if let Some(p) = PRESETS.iter().find(|p| {
-            p.mx.iter()
-                .any(|m| host == m || host.ends_with(&format!(".{m}")))
-        }) {
-            let mut d = from_preset(email, p);
-            if p.kind == AccountKind::Imap {
-                // Custom domain hosted by the provider: same servers.
-                d.provider = p.id.to_string();
-            }
-            return d;
-        }
+    // A domain of somebody's own that is hosted by the provider: same servers.
+    if let Some(p) = mx_hosts.iter().find_map(|host| hosted_by(host)) {
+        return from_preset(email, p);
     }
 
     // Exchange shows itself on `autodiscover.<domain>` (checked without
-    // credentials, alongside the autoconfig lookups).
-    let (autoconfigured, exchange) = tokio::join!(
+    // credentials). Servers that do not answer take their time: all of them
+    // are asked at once.
+    let (autoconfigured, exchange, announced) = tokio::join!(
         autoconfig(email, &domain, &mx_hosts),
         crate::sync::ews::exchange_hint(&domain),
+        srv_lookup(&domain),
     );
     if exchange == crate::sync::ews::ExchangeHint::Microsoft365
         && let Some(p) = preset("outlook")
@@ -405,7 +426,7 @@ pub async fn discover(email: &str) -> Discovery {
     if exchange == crate::sync::ews::ExchangeHint::OnPremises {
         return exchange_discovery(email);
     }
-    if let Some((imap, smtp)) = srv_lookup(&domain).await {
+    if let Some((imap, smtp)) = announced {
         return generic(imap, smtp);
     }
     let imap = Some(ServerConfig {
@@ -659,5 +680,18 @@ mod tests {
         assert!(d.caldav_url.is_some());
         let d = discover("x@hotmail.com").await;
         assert_eq!(d.kind, AccountKind::Microsoft);
+        let d = discover("someone@ik.me").await;
+        assert_eq!(d.imap.unwrap().host, "mail.infomaniak.com");
+    }
+
+    #[test]
+    fn a_mail_exchanger_tells_who_hosts_a_domain() {
+        let hosted = |exchanger| hosted_by(exchanger).map(|p| p.id);
+        assert_eq!(hosted("mta-gw.infomaniak.ch"), Some("infomaniak"));
+        assert_eq!(hosted("aspmx.l.google.com"), Some("gmail"));
+        assert_eq!(hosted("mta7.am0.yahoodns.net"), Some("yahoo"));
+        assert_eq!(hosted("infomaniak.ch"), Some("infomaniak"));
+        assert_eq!(hosted("mail.notinfomaniak.ch"), None);
+        assert_eq!(hosted("mx.example.com"), None);
     }
 }

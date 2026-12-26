@@ -189,6 +189,7 @@ These are numbers of the engine by itself. Real mail servers add their latency t
 | Exchange 2013 – Subscription Edition (on-premises) | Exchange Web Services | Exchange Web Services | Windows password (NTLM or Basic) |
 | iCloud Mail | IMAP | CalDAV | App-specific password |
 | Yahoo Mail | IMAP | CalDAV | App password |
+| Infomaniak, and domains with their mail there | IMAP | not yet | Device password |
 | AOL | IMAP | — | App password |
 | Fastmail | IMAP | CalDAV | App password |
 | Any other provider | IMAP + SMTP (auto-detected) | CalDAV (optional) | Password |
