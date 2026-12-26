@@ -37,6 +37,7 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - A mail server that lets nobody sign in for a while, because there were too many sign-ins, gets the break it wants, and Envelope says so. It asked for the password again, and kept trying, which made the wait longer.
 - What other apps mark as read or starred shows in old messages too, not only in the newest 2,000 of a folder, with mail servers that do not say what changed.
 - An address at Infomaniak, or at a domain whose mail is there, finds its servers by itself. For other domains the search for servers takes less time.
+- Which password a provider wants, as Yahoo, iCloud and Infomaniak want one of their own, is said in your language when you add an account. It was in English where the servers had been found by themselves.
 - An inbox that the mail server does not let Envelope read is no longer shown as up to date.
 - A message opens after a long pause without an error: the connection for that had been closed by the server meanwhile.
 - A Microsoft 365 series that is kept in UTC, and moved to another day, no longer shifts by the hours between UTC and where you are.
