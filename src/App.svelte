@@ -338,6 +338,7 @@
       return;
     }
     if (typing || e.defaultPrevented) return;
+    if (compose.typeAhead(e)) return;
     if (cal.editor || cal.scopeAsk) return;
     if (ui.overlay) {
       if (key === 'Escape') ui.close();

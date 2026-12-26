@@ -22,6 +22,7 @@
     placeholder,
     onupdate,
     focus = 0,
+    onfocused,
     showToolbar = false,
     onkeysend,
     onpastefiles,
@@ -32,6 +33,8 @@
     placeholder?: string;
     onupdate: (html: string) => void;
     focus?: number;
+    /** It was asked to take the keyboard, and has it. */
+    onfocused?: (editor: Editor) => void;
     showToolbar?: boolean;
     onkeysend?: () => void;
     onpastefiles?: (files: File[]) => void;
@@ -117,10 +120,19 @@
   });
 
   $effect(() => {
-    if (focus && editor) {
-      // Put the caret at the start, above any signature or quote.
-      setTimeout(() => editor?.chain().focus('start').run(), 30);
-    }
+    if (!focus || !editor) return;
+    // A moment later: what it was opened from may still be giving the keyboard back.
+    setTimeout(() => {
+      if (!editor || editor.isDestroyed) return;
+      // Whoever is in it already, and may be writing, stays where they are.
+      if (!editor.view.hasFocus()) {
+        // Now, not on the next frame as the focus command does: what is typed right away goes here.
+        editor.view.focus();
+        // Above any signature or quote.
+        editor.commands.focus('start');
+      }
+      onfocused?.(editor);
+    }, 30);
   });
 
   /**

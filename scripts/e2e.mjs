@@ -751,6 +751,30 @@ const personal = (p) => p.locator('.sidebar .account').nth(1);
 const toast = (p, text) => p.locator('.toast', { hasText: text }).first().waitFor({ timeout: 5000 });
 
 together = null;
+await step('who writes already keeps the caret, however late the reply takes the keyboard', async () => {
+  const p = await open();
+  try {
+    await p.goto(url);
+    await p.locator('.row', { hasText: 'Hafta sonu' }).first().click();
+    await p.locator('.reader .subject-block h2', { hasText: 'Hafta sonu' }).waitFor({ timeout: 5000 });
+    // A busy computer: what was to happen a moment later happens in the middle of a word.
+    await p.evaluate(() => {
+      const later = window.setTimeout.bind(window);
+      window.setTimeout = (run, ms = 0, ...rest) => later(run, ms + 1000, ...rest);
+    });
+    await p.locator('body').press('r');
+    const text = p.locator('.reader .composer.inline .ProseMirror');
+    await text.click();
+    await p.keyboard.type('Cu');
+    await p.waitForTimeout(1300);
+    await p.keyboard.type('martesi uyar.');
+    const written = await text.locator('p').first().innerText();
+    if (written !== 'Cumartesi uyar.') throw new Error(`it says “${written}”`);
+  } finally {
+    await p.close();
+  }
+});
+
 await step('account setup forgets the provider it backed out of', async () => {
   const p = await fresh();
   try {

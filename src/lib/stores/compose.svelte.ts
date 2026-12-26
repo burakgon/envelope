@@ -58,6 +58,9 @@ const LONGEST = 10_000;
 /** Without an answer to Send for this long, the person is told, and the text is kept as a draft. */
 const ANSWERED = 2000;
 
+/** From a composer coming up until its field has the keyboard. */
+const COMES_UP = 1000;
+
 const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 function emptyDraft(accountId: number): DraftInput {
@@ -108,7 +111,47 @@ class Compose {
   /** Composers asking something before sending, however often Send is pressed meanwhile. */
   private asking = new Set<number>();
 
+  /** What is typed while a composer is on its way here; null when none is. */
+  private ahead: string | null = null;
+  private expected = 0;
+
   floating = $derived(this.list.filter((c) => !c.inline));
+
+  /**
+   * R, and the answer is begun before the server has sent the reply: those keys are words, not
+   * shortcuts (E would archive the conversation). Returns whether the key is taken.
+   */
+  typeAhead(e: KeyboardEvent): boolean {
+    if (this.ahead == null || e.ctrlKey || e.metaKey || e.altKey) return false;
+    const key = e.key === 'Enter' ? '\n' : e.key;
+    if (key === 'Backspace') this.ahead = this.ahead.slice(0, -1);
+    else if ([...key].length !== 1) return false;
+    // A key held a little too long is the one that asked for the composer.
+    else if (!e.repeat) this.ahead += key;
+    e.preventDefault();
+    return true;
+  }
+
+  /** What was typed on the way here, for the field that has the keyboard now. */
+  takeAhead(): string {
+    const text = this.ahead ?? '';
+    this.ahead = null;
+    return text;
+  }
+
+  /** Opens a composer that has to be asked for; what is typed until it is there goes into it. */
+  private async coming(open: () => Promise<void>) {
+    const me = ++this.expected;
+    this.ahead ??= '';
+    try {
+      await open();
+    } catch (e) {
+      if (me === this.expected) this.ahead = null;
+      throw e;
+    }
+    // Its field takes it as it gets the keyboard. Should it not, the keys are shortcuts again.
+    setTimeout(() => me === this.expected && (this.ahead = null), COMES_UP);
+  }
 
   constructor() {
     // Undo sending or discarding, and opening a draft put away: here, or handed over by a window of its own.
@@ -258,9 +301,11 @@ class Compose {
       // the attachments inside an encryption or an opaque S/MIME signature).
       const original = mail.detail?.messages.find((m) => m.id === messageId);
       if (original && isContained(original)) await pgp.open(messageId);
-      const data = await api.composeReply(messageId, mode, quoteText(original?.date ?? date));
-      const threadId = mail.detail ? mail.conversationOf(mail.detail.thread) : null;
-      this.open(data, { inline, threadId, showCc: data.cc.length > 0 });
+      await this.coming(async () => {
+        const data = await api.composeReply(messageId, mode, quoteText(original?.date ?? date));
+        const threadId = mail.detail ? mail.conversationOf(mail.detail.thread) : null;
+        this.open(data, { inline, threadId, showCc: data.cc.length > 0 });
+      });
     } catch (e) {
       toasts.error(errorMessage(e));
     }
