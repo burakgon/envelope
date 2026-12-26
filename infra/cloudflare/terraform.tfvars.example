@@ -11,4 +11,5 @@ hosts = {
 # An address in the zone that people write to and alarms go to, and whose mailbox
 # it ends in. Needs Email Routing; left out, none is made.
 # contact    = "envelope@example.com"
+# alarms     = "envelope-alerts@example.com"
 # contact_to = "you@example.net"

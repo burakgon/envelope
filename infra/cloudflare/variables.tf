@@ -42,13 +42,23 @@ variable "hosts" {
 }
 
 variable "contact" {
-  description = "An address in the zone for people to write to and for alarms, the same as `contact` in infra/aws. Empty: none is made."
+  description = "An address in the zone for people to write to, the same as `contact` in infra/aws. Empty: none is made."
   type        = string
   default     = ""
 }
 
+variable "alarms" {
+  description = "An address in the zone for alarms, one of `alarm_emails` in infra/aws. Empty: none is made."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.alarms == "" || (var.contact_to != "" && var.alarms != var.contact)
+    error_message = "alarms is an address of its own, and needs contact_to."
+  }
+}
+
 variable "contact_to" {
-  description = "Where mail to it goes: an address that is verified in the account's Email Routing."
+  description = "Where mail to both goes: an address that is verified in the account's Email Routing."
   type        = string
   default     = ""
   validation {

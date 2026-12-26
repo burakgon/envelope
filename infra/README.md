@@ -180,11 +180,11 @@ curl https://envelope.example.com/readyz
 From now on, rules that somebody adds to the zone in the dashboard land in the same lists, and tofu wants to remove them
 again. Its plan shows that: move them into `rules.tf` first.
 
-**7. An address for people and for alarms**, if the zone's mail is at Cloudflare: *Email → Email Routing* is on, and your
-own address is verified there. Put `contact` and `contact_to` into `infra/cloudflare/terraform.tfvars`, and the same
-address into `contact` and `alarm_emails` in `infra/aws/terraform.tfvars`. Apply Cloudflare first: AWS sends a mail there,
-and no alarm reaches anybody before the link in it is opened. `/privacy` and `/terms` show the address once the service
-has started again (`scripts/cloud/deploy.sh --again`).
+**7. Addresses for people and for alarms**, if the zone's mail is at Cloudflare: *Email → Email Routing* is on, and your
+own address is verified there. Put `contact`, `alarms` and `contact_to` into `infra/cloudflare/terraform.tfvars`, and the
+first two into `contact` and `alarm_emails` in `infra/aws/terraform.tfvars`. Apply Cloudflare first: AWS sends a mail to
+the address for alarms, and no alarm reaches anybody before the link in it is opened. `/privacy` and `/terms` show the
+address for people once the service has started again (`scripts/cloud/deploy.sh --again`).
 
 **8. Once, by hand:**
 
