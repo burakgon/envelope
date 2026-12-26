@@ -45,9 +45,6 @@ fn person(hosted: bool, max_size: Option<u64>) -> Person {
     envelope_net::set_reach(envelope_net::Reach::Anywhere);
     let dir = std::env::temp_dir().join(format!("envelope-much-{}", uuid::Uuid::new_v4()));
     let mut db = DbOptions::hosted(DbKey::new([7; 32]));
-    if !cfg!(feature = "cipher") {
-        db.key = None;
-    }
     db.max_size = max_size.or(db.max_size).filter(|_| hosted);
     let options = Options {
         paths: Paths {

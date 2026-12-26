@@ -9,7 +9,7 @@ authors.workspace = true
 
 [dependencies]
 envelope-cloud = { path = "../envelope-cloud" }
-envelope-core = { path = "../envelope-core", features = ["cipher"] }
+envelope-core = { path = "../envelope-core" }
 axum = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }

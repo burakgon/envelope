@@ -28,10 +28,7 @@ impl Drop for Fixture {
 
 fn options(dir: &Path) -> Options {
     envelope_net::set_reach(envelope_net::Reach::Anywhere);
-    let mut db = DbOptions::hosted(DbKey::new([7; 32]));
-    if !cfg!(feature = "cipher") {
-        db.key = None;
-    }
+    let db = DbOptions::hosted(DbKey::new([7; 32]));
     Options {
         paths: Paths {
             data: dir.join("data"),

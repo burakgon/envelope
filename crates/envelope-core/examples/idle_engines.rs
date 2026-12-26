@@ -53,10 +53,7 @@ async fn main() {
     let mut engines = Vec::new();
     for n in 0..count {
         let key = [(n % 251) as u8; 32];
-        let mut db = DbOptions::hosted(DbKey::new(key));
-        if !cfg!(feature = "cipher") {
-            db.key = None;
-        }
+        let db = DbOptions::hosted(DbKey::new(key));
         let options = Options {
             paths: Paths {
                 data: dir.join(format!("{n}/data")),

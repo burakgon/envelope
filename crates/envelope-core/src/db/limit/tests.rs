@@ -25,10 +25,10 @@ impl Drop for Mailbox {
     }
 }
 
-/// Encrypted, when that is built in: SQLCipher answers some things itself.
+/// Encrypted: SQLCipher answers some things itself.
 fn open(file: &std::path::Path, max_size: Option<u64>) -> Db {
     let options = DbOptions {
-        key: cfg!(feature = "cipher").then(|| DbKey::new([7; 32])),
+        key: Some(DbKey::new([7; 32])),
         max_size,
         checkpoint: Checkpoint::Replicator,
         ..DbOptions::default()

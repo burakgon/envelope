@@ -8,7 +8,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-envelope-core = { path = "../envelope-core", features = ["cipher"] }
+envelope-core = { path = "../envelope-core" }
 async-trait = { workspace = true }
 axum = { workspace = true }
 http = { workspace = true }

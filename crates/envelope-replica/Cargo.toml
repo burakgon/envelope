@@ -7,15 +7,12 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
-[features]
-# Tests with an encrypted database (SQLCipher).
-cipher = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
-
 [dependencies]
 bytes = { workspace = true }
 futures = { workspace = true }
 object_store = { workspace = true }
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+# The same SQLite as the engine's, which is SQLCipher.
+rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher-vendored-openssl"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.11.3"
