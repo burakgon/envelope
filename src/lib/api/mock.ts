@@ -396,7 +396,7 @@ export function createMockApi(): Api {
         return true;
       },
     },
-    info: async () => ({ version: '0.7.0', googleConfigured: true, microsoftConfigured: true, trayAvailable: true, updatesItself: true }),
+    info: async () => ({ version: '0.7.1', googleConfigured: true, microsoftConfigured: true, trayAvailable: true, updatesItself: true }),
     // Up to date, unless a test asks for a newer release: `page` has it only on its page, `metered`
     // when the person asks for it, `fails` never arrives.
     newerRelease: async () => release(),
