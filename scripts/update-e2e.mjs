@@ -14,7 +14,8 @@
 //   RELEASE=/tmp/draft dbus-run-session -- bun scripts/update-e2e.mjs
 //
 // This is for a draft, before it is published: whether an earlier Envelope takes the file as it was
-// signed. The earlier one is the same AppImage too, with a lower number. The WebDriver has to be of
+// signed. The earlier one is the same AppImage too, with a lower number, or, with EARLIER, the one
+// that people have: a directory with the files of the release before. The WebDriver has to be of
 // the WebKit that is in the file, so this wants the system that the release is built on.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -23,16 +24,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const repo = new URL('..', import.meta.url).pathname;
-const release = process.env.RELEASE && { ...JSON.parse(readFileSync(join(process.env.RELEASE, 'latest.json'), 'utf8')), file: join(process.env.RELEASE, 'Envelope-x86_64.AppImage') };
+const files = (at) => at && { ...JSON.parse(readFileSync(join(at, 'latest.json'), 'utf8')), file: join(at, 'Envelope-x86_64.AppImage') };
+const release = files(process.env.RELEASE);
+const earlier = files(process.env.EARLIER);
 const built = release?.version ?? JSON.parse(readFileSync(join(repo, 'src-tauri/tauri.conf.json'), 'utf8')).version;
 const target = process.env.CARGO_TARGET_DIR ?? join(repo, 'target');
 const APP = release?.file ?? process.env.APP ?? join(target, `release/bundle/appimage/Envelope_${built}_amd64.AppImage`);
 const KEY = process.env.KEY;
 const PORT = Number(process.env.PORT ?? 19300);
 if (!KEY && !release) throw new Error('KEY: the key for tests that the AppImage was built for');
+if (earlier && !release) throw new Error('EARLIER: the release that comes after it goes into RELEASE');
 // Another number is as long as the one it takes the place of in the program.
 const changed = (by) => built.replace(/^(\d+)\.(\d)/, (_, major, minor) => `${major}.${Number(minor) + by}`);
-const [version, newer] = release ? [changed(-1), built] : [built, changed(1)];
+const [version, newer] = release ? [earlier?.version ?? changed(-1), built] : [built, changed(1)];
 const root = mkdtempSync(join(tmpdir(), 'envelope-update-e2e-'));
 const out = process.env.OUT ?? join(root, 'out');
 mkdirSync(out, { recursive: true });
@@ -84,7 +88,8 @@ function renumbered(number, at) {
   rmSync(squashfs);
 }
 chmodSync(APP, 0o755);
-renumbered(release ? version : newer, release ? file : next);
+if (earlier) copyFileSync(earlier.file, file);
+else renumbered(release ? version : newer, release ? file : next);
 copyFileSync(APP, release ? next : file);
 chmodSync(file, 0o755);
 
