@@ -61,6 +61,7 @@ async fn sync_read_archive_send() {
             name: "Alex Morgan".into(),
             provider: "generic".into(),
             password: "password".into(),
+            dav_password: None,
             config: AccountConfig {
                 imap: Some(ServerConfig {
                     host: "127.0.0.1".into(),

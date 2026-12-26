@@ -121,9 +121,18 @@ commands! { engine;
         };
         engine.add_exchange_account(input).await?
     }
-    account_verify(id: i64, config: AccountConfig, password: Option<String>) read async {
+    account_verify(
+        id: i64,
+        config: AccountConfig,
+        password: Option<String>,
+        dav_password: Option<String>
+    ) read async {
         hosted::check_account(&engine, &config)?;
-        engine.verify_account_settings(id, &config, password).await?
+        engine.verify_account_settings(id, &config, password, dav_password).await?
+    }
+    // Calendars and contacts that want another user name and password than the mail.
+    account_dav_sign_in(id: i64, username: String, password: String) write async {
+        engine.sign_in_to_calendars(id, &username, password).await?
     }
     account_update(id: i64, patch: AccountPatch) write async {
         if let Some(config) = &patch.config {

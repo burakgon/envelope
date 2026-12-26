@@ -129,6 +129,7 @@ async fn accounts_calendars_and_unsubscribing() {
             name: String::new(),
             provider: String::new(),
             password: "password".into(),
+            dav_password: None,
             config: AccountConfig {
                 imap: Some(server.clone()),
                 smtp: Some(server),

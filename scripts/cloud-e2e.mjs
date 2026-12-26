@@ -465,6 +465,40 @@ try {
       const { json: devices } = await first.ask('GET', '/api/devices');
       same((await other.ask('DELETE', `/api/devices/${devices[0].id}`)).status, 404, "somebody else's device");
     });
+
+    await step('a calendar with a sign-in of its own is connected in the app, where it is missing', async () => {
+      const dav = `http://127.0.0.1:${ports.DAV_PORT}/`;
+      const made = await fetch(`${dav}AB12345/kept-apart/`, {
+        method: 'MKCALENDAR',
+        headers: { authorization: `Basic ${btoa('AB12345:calendar')}`, 'content-type': 'application/xml' },
+        body: '<C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:set><D:prop><D:displayname>Kept apart</D:displayname></D:prop></D:set></C:mkcalendar>',
+      });
+      same(made.status, 201, 'the calendar on the server');
+      const server = (port, security) => ({ host: '127.0.0.1', port, security, username: '' });
+      const config = { auth: 'password', imap: server(ports.IMAPS_PORT, 'tls'), smtp: server(ports.SMTP_PORT, 'none'), caldavUrl: dav, carddavUrl: null, acceptInvalidCerts: true, saveSentCopy: null, bodySyncDays: null };
+      const { id } = await other.call('account_add_password', { input: { email: 'mia@envelope.test', name: 'Mia', provider: 'generic', password: 'password', config } });
+      const app = await other.context.newPage();
+      try {
+        await app.goto(`${base}/`);
+        await app.locator('.sidebar [title^="Calendar"]').first().click();
+        const alert = app.locator('.alert', { hasText: 'brings only its mail so far' });
+        await alert.getByRole('button', { name: 'Connect calendar and contacts' }).click();
+        const dialog = app.getByRole('dialog', { name: 'Calendar and contacts' });
+        await dialog.getByLabel('User name').fill('AB12345');
+        await dialog.getByLabel('Password').fill('password');
+        await app.keyboard.press('Enter');
+        await dialog.getByText('The calendar server didn’t accept this user name and password.').waitFor();
+        await dialog.getByLabel('Password').fill('calendar');
+        await app.keyboard.press('Enter');
+        await app.locator('.sidebar', { hasText: 'Kept apart' }).waitFor();
+        await alert.waitFor({ state: 'detached' });
+        const [mia] = await other.call('accounts');
+        same([mia.config.davUsername, mia.hasCalendar, mia.hasContacts, mia.davRefused ?? false], ['AB12345', true, true, false], 'the account');
+      } finally {
+        await app.close();
+        await other.call('account_remove', { id });
+      }
+    });
   }
 
   // ----- agents ----------------------------------------------------------------------

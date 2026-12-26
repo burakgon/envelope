@@ -157,8 +157,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         // Also for every domain whose mail is hosted there. Calendars and
-        // contacts are at sync.infomaniak.com, but want the person's
-        // Infomaniak user (AB12345) and its password, not those of the mail.
+        // contacts have a sign-in of their own: [`dav_sign_in`].
         id: "infomaniak",
         name: "Infomaniak",
         kind: AccountKind::Imap,
@@ -296,6 +295,16 @@ pub fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id == id)
 }
 
+/// Where the calendars, contacts and tasks of an account are, when they want
+/// another user name and password than its mail. An account added by hand
+/// shows by its mail server whose it is.
+pub(crate) fn dav_sign_in(provider: &str, imap: Option<&ServerConfig>) -> Option<&'static str> {
+    let host = imap.map(|imap| imap.host.to_ascii_lowercase());
+    let host = host.unwrap_or_default();
+    (provider == "infomaniak" || host.ends_with(".infomaniak.com"))
+        .then_some("https://sync.infomaniak.com/")
+}
+
 /// The provider that this mail exchanger belongs to.
 fn hosted_by(exchanger: &str) -> Option<&'static Preset> {
     let of = |domain: &str| {
@@ -315,13 +324,15 @@ fn server(s: (&str, u16, Security)) -> ServerConfig {
 }
 
 fn from_preset(email: &str, p: &Preset) -> Discovery {
+    let imap = p.imap.map(server);
     Discovery {
         email: email.to_string(),
         provider: p.id.to_string(),
         provider_name: p.name.to_string(),
         kind: p.kind,
         auth: p.auth,
-        imap: p.imap.map(server),
+        dav_sign_in: dav_sign_in(p.id, imap.as_ref()).map(str::to_string),
+        imap,
         smtp: p.smtp.map(server),
         caldav_url: p.caldav.map(str::to_string),
         carddav_url: p.carddav.map(str::to_string),
@@ -343,6 +354,7 @@ fn exchange_discovery(email: &str) -> Discovery {
         smtp: None,
         caldav_url: None,
         carddav_url: None,
+        dav_sign_in: None,
         password_hint: Some(
             "Use the password you sign in to your work computer or Outlook with.".into(),
         ),
@@ -382,6 +394,7 @@ pub async fn discover(email: &str) -> Discovery {
         provider_name: "IMAP".into(),
         kind: AccountKind::Imap,
         auth: AuthMethod::Password,
+        dav_sign_in: dav_sign_in("generic", imap.as_ref()).map(str::to_string),
         imap,
         smtp,
         caldav_url: None,
@@ -420,7 +433,9 @@ pub async fn discover(email: &str) -> Discovery {
     }
     if let Some((imap, smtp)) = autoconfigured {
         let mut d = generic(imap, smtp);
-        d.caldav_url = Some(format!("https://{domain}"));
+        if d.dav_sign_in.is_none() {
+            d.caldav_url = Some(format!("https://{domain}"));
+        }
         return d;
     }
     if exchange == crate::sync::ews::ExchangeHint::OnPremises {

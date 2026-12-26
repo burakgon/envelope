@@ -38,6 +38,8 @@
   import { tasks } from './lib/stores/tasks.svelte';
   import ScopeDialog from './lib/components/calendar/ScopeDialog.svelte';
   import QuestionDialog from './lib/components/QuestionDialog.svelte';
+  import CalendarSignIn from './lib/components/CalendarSignIn.svelte';
+  import { health } from './lib/stores/accountHealth.svelte';
   import { dialogs } from './lib/stores/dialogs.svelte';
   import { windows } from './lib/stores/windows.svelte';
   import { answer, showAgain } from './lib/stores/release.svelte';
@@ -647,6 +649,7 @@
 {#if cal.subscribing !== null}<SubscribeDialog initial={cal.subscribing} onclose={() => (cal.subscribing = null)} />{/if}
 {#if openedFiles.length}{#key openedFiles[0]}<FileViewer path={openedFiles[0]} onclose={() => (openedFiles = openedFiles.slice(1))} />{/key}{/if}
 {#if cal.scopeAsk}<ScopeDialog />{/if}
+{#if health.calendarsOf}<CalendarSignIn />{/if}
 {#if pgp.ask}<PassphraseDialog />{/if}
 {#if dialogs.current}{#key dialogs.current}<QuestionDialog />{/key}{/if}
 

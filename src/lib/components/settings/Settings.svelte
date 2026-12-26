@@ -500,10 +500,10 @@
                 {:else if a.sync.state === 'connecting' || a.sync.state === 'syncing'}
                   <span class="acct-sub">{health.doing(a)}</span>
                 {/if}
-                {#if health.mailOnly.includes(a)}
-                  <span class="acct-sub">
-                    {t('mailOnly.text', { name: accountName(a) })}
-                    <button class="inline-link" onclick={() => health.toGoogle(a)}>{t('onboarding.oauthTitle', { provider: 'Google' })}</button>
+                {#if health.lacks(a)}
+                  <span class={health.lacks(a) === 'again' ? 'acct-problem sign-in' : 'acct-sub'}>
+                    {health.lackText(a)}
+                    <button class="inline-link" onclick={() => health.fill(a)}>{health.lackButton(a)}</button>
                   </span>
                 {/if}
                 {#if health.hidesArchive(a)}<span class="acct-sub">{t('coming.hidden', { name: accountName(a) })}</span>{/if}

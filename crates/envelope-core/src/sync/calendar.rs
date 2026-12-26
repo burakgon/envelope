@@ -16,6 +16,7 @@ use envelope_ical::{EventStatus, EventTime, PartStat, ScheduleAgent};
 pub(crate) use self::moved::Moved;
 use self::scheduling::Server;
 use super::AccountTokens;
+use super::dav::{self, Dav, dav_err};
 use crate::calendar::{EditScope, EventInput, placed, to_ms};
 use crate::db::calendar::{
     self as cdb, CalendarRow, CalendarSyncState, CalendarUpsert, EventRow, EventWrite,
@@ -24,17 +25,7 @@ use crate::db::mail::{self, AccountRow};
 use crate::db::now_ms;
 use crate::engine::Engine;
 use crate::error::{Error, Result};
-use crate::model::{AccountKind, AuthMethod, EngineEvent};
-
-fn dav_err(e: envelope_dav::DavError) -> Error {
-    if e.is_transient() {
-        Error::Network(e.to_string())
-    } else if matches!(e, envelope_dav::DavError::Unauthorized) {
-        Error::Auth(e.to_string())
-    } else {
-        Error::Other(e.to_string())
-    }
-}
+use crate::model::{AccountKind, EngineEvent};
 
 pub(crate) fn google_err(e: envelope_google::Error) -> Error {
     if e.is_unauthorized() {
@@ -94,39 +85,7 @@ async fn dav_client(engine: &Engine, account: &AccountRow) -> Result<envelope_da
         .caldav_url
         .clone()
         .ok_or_else(|| Error::Invalid("no CalDAV server configured".into()))?;
-    dav_client_at(engine, account, &url).await
-}
-
-/// A DAV client for one of the account's servers (CalDAV or CardDAV), with
-/// the account's credentials.
-pub(crate) async fn dav_client_at(
-    engine: &Engine,
-    account: &AccountRow,
-    url: &str,
-) -> Result<envelope_dav::DavClient> {
-    let auth = match account.config.auth {
-        AuthMethod::Password => {
-            let user = account
-                .config
-                .imap
-                .as_ref()
-                .map(|s| s.username.clone())
-                .filter(|u| !u.is_empty())
-                .unwrap_or_else(|| account.email.clone());
-            let password = engine
-                .secrets
-                .get(&crate::secrets::password_key(account.id))
-                .await?
-                .ok_or_else(|| Error::Auth("password missing".into()))?;
-            envelope_dav::Auth::basic(user, password)
-        }
-        _ => envelope_dav::Auth::Bearer(AccountTokens::new(engine, account.id)),
-    };
-    envelope_dav::DavClient::builder(url)
-        .auth(auth)
-        .accept_invalid_certs(account.config.accept_invalid_certs)
-        .build()
-        .map_err(dav_err)
+    dav::client(engine, account, &url).await
 }
 
 /// Synchronizes all calendars of an account.
@@ -176,7 +135,12 @@ async fn sync_all(engine: &Engine) -> bool {
     let mut any = false;
     for a in accounts.into_iter().filter(|a| a.enabled) {
         any = true;
-        if let Err(e) = crate::heavy::guarded(sync_account(engine, &a)).await {
+        if dav::is_left_alone(&a, Dav::Calendars) {
+            continue;
+        }
+        let round = crate::heavy::guarded(sync_account(engine, &a)).await;
+        dav::note(engine, &a, Dav::Calendars, &round);
+        if let Err(e) = round {
             tracing::warn!(account = a.id, "calendar sync failed: {e}");
         }
     }
@@ -232,30 +196,8 @@ fn spawn_hosted(engine: &Engine) {
 
 async fn caldav_sync(engine: &Engine, account: &AccountRow) -> Result<()> {
     let client = dav_client(engine, account).await?;
-    let home = match account.state.get("caldavHome").and_then(|v| v.as_str()) {
-        Some(h) => h.to_string(),
-        None => {
-            let url = account.config.caldav_url.clone().unwrap_or_default();
-            let d = client
-                .discover_from(&url, envelope_dav::ServiceType::CalDav)
-                .await
-                .map_err(dav_err)?;
-            let home = d
-                .calendar_home_set
-                .first()
-                .cloned()
-                .ok_or_else(|| Error::Other("the server has no calendars".into()))?;
-            let mut state = account.state.clone();
-            if !state.is_object() {
-                state = serde_json::json!({});
-            }
-            state["caldavHome"] = serde_json::Value::String(home.clone());
-            engine
-                .db
-                .write(|tx| mail::set_account_state(tx, account.id, &state))?;
-            home
-        }
-    };
+    let url = account.config.caldav_url.as_deref().unwrap_or_default();
+    let home = dav::home(engine, account, &client, Dav::Calendars, url).await?;
     let remote = client.list_calendars(&home).await.map_err(dav_err)?;
     let remote: Vec<_> = remote.into_iter().filter(|c| c.components.vevent).collect();
     let upserts: Vec<CalendarUpsert> = remote
@@ -277,9 +219,10 @@ async fn caldav_sync(engine: &Engine, account: &AccountRow) -> Result<()> {
         })
         .collect();
     let account_id = account.id;
-    engine
-        .db
-        .write(|tx| cdb::sync_calendars(tx, account_id, "caldav", &upserts).map(|_| ()))?;
+    engine.db.write(|tx| {
+        dav::is_as_before(tx, account)?;
+        cdb::sync_calendars(tx, account_id, "caldav", &upserts).map(|_| ())
+    })?;
     let rows = engine.db.read(|c| cdb::account_calendars(c, account_id))?;
     let mut changed = Vec::new();
     for dav in &remote {

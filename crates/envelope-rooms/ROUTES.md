@@ -53,8 +53,8 @@ ran, also when it failed:
   and what only reads.
 - `tooMany`: not done, and to be tried again a little later. Whole messages, large bodies and long lists (drafts,
   identities and the outbox, when they are over 4 MB) while the server has no memory left; and passwords can be tried at
-  mail servers 20 times in 10 minutes (`account_add_password`, `account_add_exchange`, `account_verify`, `account_update`
-  with a new server or password), addresses looked up 60 times (`discover`). `noRoom`: no file can be made right now.
+  mail servers 20 times in 10 minutes (`account_add_password`, `account_add_exchange`, `account_verify`,
+  `account_dav_sign_in`, `account_update` with a new server or password), addresses looked up 60 times (`discover`). `noRoom`: no file can be made right now.
 - `err` with `network` can also mean that the mailbox closed meanwhile (the server stops, or it moved): ask again.
 
 `POST /api/call`, up to 100 at once, 1 MB in all:

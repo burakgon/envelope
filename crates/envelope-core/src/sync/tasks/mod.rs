@@ -40,6 +40,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use super::contacts::{Failure, backoff};
+use super::dav::{self, Dav};
 use crate::db::mail::{self, AccountRow};
 use crate::db::now_ms;
 use crate::db::tasks::{
@@ -297,7 +298,8 @@ impl Changes {
 async fn run_cycle(engine: &Engine, pull: bool) {
     let accounts = engine.db.read(mail::list_accounts).unwrap_or_default();
     let mut changes = Changes::default();
-    for account in accounts.into_iter().filter(|a| a.enabled) {
+    let accounts = accounts.into_iter().filter(|a| a.enabled);
+    for account in accounts.filter(|a| !dav::is_left_alone(a, Dav::Calendars)) {
         let service = match service(engine, &account).await {
             Ok(Some(service)) => service,
             Ok(None) => continue,
@@ -307,7 +309,9 @@ async fn run_cycle(engine: &Engine, pull: bool) {
             }
         };
         let sync = sync_account(engine, &account, service.as_ref(), pull);
-        match crate::heavy::guarded(sync).await {
+        let round = crate::heavy::guarded(sync).await;
+        dav::note(engine, &account, Dav::Calendars, &round);
+        match round {
             Ok(done) => {
                 changes.tasks.extend(done.tasks);
                 changes.lists |= done.lists;
@@ -359,9 +363,10 @@ pub(crate) async fn sync_account(
         return Ok(changes);
     }
     let lists = service.lists().await?;
-    let changed = engine
-        .db
-        .write(|tx| tdb::sync_lists(tx, account_id, service.kind(), &lists))?;
+    let changed = engine.db.write(|tx| {
+        dav::is_as_before(tx, account)?;
+        tdb::sync_lists(tx, account_id, service.kind(), &lists)
+    })?;
     changes.lists |= !changed.is_empty();
     // Pushing may have reset a list's sync state (a refused change is undone
     // by syncing it from scratch), so the lists are read again.

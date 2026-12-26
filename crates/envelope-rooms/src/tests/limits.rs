@@ -322,9 +322,23 @@ async fn nobody_guesses_passwords_from_our_address() {
     let account = files::seed_account(&server.room(&who).await.engine);
     let label = json!({ "id": account, "patch": { "label": "Work" } });
     server.ok(&who, "account_update", label).await;
-    let password = json!({ "id": account, "patch": { "p\u{61}ssword": "guess" } });
-    let refused = server.call(&who, "account_update", password).await;
-    assert_eq!(refused.unwrap_err()["kind"], "tooMany");
+    for (command, args) in [
+        (
+            "account_update",
+            json!({ "id": account, "patch": { "p\u{61}ssword": "guess" } }),
+        ),
+        (
+            "account_update",
+            json!({ "id": account, "patch": { "davPassword": "guess" } }),
+        ),
+        (
+            "account_dav_sign_in",
+            json!({ "id": account, "username": "sam", "password": "guess" }),
+        ),
+    ] {
+        let refused = server.call(&who, command, args).await;
+        assert_eq!(refused.unwrap_err()["kind"], "tooMany", "{command}");
+    }
     assert_eq!(guess(&other).await, "auth");
 }
 

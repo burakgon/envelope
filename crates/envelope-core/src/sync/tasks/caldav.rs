@@ -26,8 +26,7 @@ use crate::db::tasks::{
 };
 use crate::engine::Engine;
 use crate::error::{Error, Result};
-use crate::sync::calendar::dav_client_at;
-use crate::sync::contacts::dav_err;
+use crate::sync::dav::{self, Dav, dav_err};
 use crate::tasks::{TaskListKind, day_in};
 
 /// Objects fetched per `calendar-multiget`.
@@ -53,7 +52,7 @@ impl Caldav {
         account: &AccountRow,
         url: &str,
     ) -> Result<Caldav> {
-        let client = dav_client_at(engine, account, url).await?;
+        let client = dav::client(engine, account, url).await?;
         Ok(Caldav::new(engine, account, client, url))
     }
 
@@ -72,51 +71,10 @@ impl Caldav {
         }
     }
 
-    /// The account's calendar home, as the calendar sync found it, else
-    /// discovered (again when the CalDAV address changed) and remembered.
+    /// The account's calendar home, which it shares with the calendar sync.
     async fn home(&self) -> Result<String> {
-        let state = self
-            .engine
-            .account_row(self.account.id)
-            .map(|a| a.state)
-            .unwrap_or_else(|_| self.account.state.clone());
-        let same_url = state
-            .get("caldavUrl")
-            .and_then(|v| v.as_str())
-            .is_none_or(|url| url == self.url);
-        if let Some(home) = state
-            .get("caldavHome")
-            .and_then(|v| v.as_str())
-            .filter(|_| same_url)
-        {
-            return Ok(home.to_owned());
-        }
-        let found = self
-            .client
-            .discover_from(&self.url, envelope_dav::ServiceType::CalDav)
-            .await
-            .map_err(dav_err)?;
-        let home = found
-            .calendar_home_set
-            .first()
-            .cloned()
-            .ok_or_else(|| Error::Other("the server has no calendars".into()))?;
-        let account_id = self.account.id;
-        self.engine.db.write(|tx| {
-            crate::db::contacts::set_account_state_value(
-                tx,
-                account_id,
-                "caldavHome",
-                &home.clone().into(),
-            )?;
-            crate::db::contacts::set_account_state_value(
-                tx,
-                account_id,
-                "caldavUrl",
-                &self.url.clone().into(),
-            )
-        })?;
-        Ok(home)
+        let server = Dav::Calendars;
+        dav::home(&self.engine, &self.account, &self.client, server, &self.url).await
     }
 
     /// A collection, from the last listing or the server.

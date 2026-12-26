@@ -15,6 +15,10 @@ pub enum Error {
     MaybeSent(String),
     #[error("{0}")]
     Auth(String),
+    /// The sign-in that calendars and contacts have of their own was refused,
+    /// while the one of the mail may be fine.
+    #[error("{0}")]
+    CalendarAuth(String),
     #[error("network error: {0}")]
     Network(String),
     #[error("not found: {0}")]
@@ -124,6 +128,7 @@ impl From<Error> for CallError {
     fn from(e: Error) -> CallError {
         let kind = match &e {
             Error::Auth(_) => "auth",
+            Error::CalendarAuth(_) => "calendarAuth",
             Error::NotFound(_) => "notFound",
             // `Full`: nothing broke, and the person can do something about it.
             Error::Invalid(_) | Error::Full => "invalid",

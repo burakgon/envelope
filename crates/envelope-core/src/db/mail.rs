@@ -143,14 +143,6 @@ pub fn becomes_gmail(tx: &Transaction<'_>, id: i64) -> Result<()> {
     Ok(())
 }
 
-pub fn set_account_state(tx: &Transaction<'_>, id: i64, state: &serde_json::Value) -> Result<()> {
-    tx.execute(
-        "UPDATE accounts SET state = ? WHERE id = ?",
-        params![serde_json::to_string(state)?, id],
-    )?;
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // Folders
 

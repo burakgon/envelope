@@ -1,7 +1,7 @@
 <script lang="ts">
   // Above the message list: an account that needs a new sign-in, or keeps failing to sync. Above the
-  // calendar, the contacts and the tasks: one that brings only its mail.
-  import { accountName, health } from '../stores/accountHealth.svelte';
+  // calendar, the contacts and the tasks: one that brings only its mail, or whose calendar wants a new sign-in.
+  import { health } from '../stores/accountHealth.svelte';
   import { t } from '../i18n';
   import { AlertCircle, KeyRound, WifiOff, X } from '../icons';
 
@@ -11,13 +11,13 @@
 </script>
 
 {#if of === 'rest'}
-  {#each health.mailOnlyAlerts as a (a.id)}
+  {#each health.lacking as a (a.id)}
     <div class="alert sign-in wide">
       <span class="icon"><KeyRound size={15} /></span>
-      <span class="text">{t('mailOnly.text', { name: accountName(a) })}</span>
+      <span class="text">{health.lackText(a)}</span>
       <button class="icon-btn sm close" aria-label={t('accountAlert.dismiss')} title={t('accountAlert.dismiss')} onclick={() => health.leaveMailOnly(a)}><X size={14} /></button>
       <div class="actions">
-        <button class="btn sm primary" onclick={() => health.toGoogle(a)}>{t('onboarding.oauthTitle', { provider: 'Google' })}</button>
+        <button class="btn sm primary" onclick={() => health.fill(a)}>{health.lackButton(a)}</button>
       </div>
     </div>
   {/each}
