@@ -51,6 +51,7 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Calendars, contacts files, keys, certificates and encrypted messages made to keep Envelope busy, fill the memory or end it with a crash are read only up to limits that real ones don't reach.
 - A reply or a forward keeps the look of the message it quotes, and leaves behind what the sender hid in it: tracking pixels, hidden text, forms and scripts. The same goes for what AI agents write.
 - Envelope no longer follows a calendar or contacts server from an encrypted address to one that is not. Your password could have been read on the way.
+- The library that sends mail (lettre) is at 0.11.26, which closes five published holes. One of them let a text of nothing but short lines keep a processor busy for seconds.
 
 ## [0.6.1] — 2026-12-08
 
