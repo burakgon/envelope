@@ -323,6 +323,34 @@ await step('what only reads waits for nothing that only reads, nor for long for 
   await go('Inbox');
 });
 
+await step('what is typed after R goes into the reply, also before the server has sent that, and is no shortcut', async () => {
+  const discard = () => page.locator('.composer').getByRole('button', { name: /discard/i }).first().click();
+  await row(2).click();
+  await page.locator('.reader iframe').first().waitFor();
+  const name = await subject();
+  await quiet();
+  const { flagged } = await known(name);
+  await post('forget-requests');
+  await holdUp('compose_reply', 700);
+  await page.locator('body').press('r');
+  // E archives, S stars, # deletes.
+  await page.keyboard.type('es ist #1.', { delay: 40 });
+  await editor().waitFor();
+  await page.keyboard.type(' Bis dann', { delay: 40 });
+  same(await editor().locator('p').first().innerText(), 'es ist #1. Bis dann', 'written');
+  same((await commands()).filter((c) => /archive|move|trash|delete/.test(c)).length, 0, 'times it was moved');
+  same((await known(name)).flagged, flagged, 'starred');
+  await discard();
+  // Forwarded: it begins with whom to.
+  await holdUp('compose_reply', 700);
+  await page.locator('body').press('f');
+  await page.keyboard.type('maya', { delay: 40 });
+  const to = page.locator('.composer .chips input').first();
+  await until(async () => (await to.inputValue()) === 'maya', async () => `whom to: “${await to.inputValue()}”`);
+  await discard();
+  await quiet();
+});
+
 await step('a message closed while it is being saved is one draft, and sent it is none', async () => {
   const drafts = async (name) => (await post('call', { command: 'drafts', args: {} })).ok.filter((d) => d.data.subject === name).length;
   const write = async (name) => {

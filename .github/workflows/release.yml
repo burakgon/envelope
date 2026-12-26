@@ -1,16 +1,39 @@
 name: Release
 
+# Builds the packages into a draft, which only maintainers see. Start it by
+# hand on main, try the files, then publish the draft: that makes the tag.
+# Pushing the tag first starts it as well.
 on:
+  workflow_dispatch:
   push:
     tags: ['v*']
-  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
+  # Publishing a draft pushes its tag. The files that were tried stay then.
+  look:
+    name: Is this version out?
+    runs-on: ubuntu-24.04
+    outputs:
+      out: ${{ steps.look.outputs.out }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=v$(jq -r .version src-tauri/tauri.conf.json)
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>&1) || [ "$draft" = 'release not found' ]
+          [ "$draft" = false ] && out=yes || out=no
+          echo "$tag is out: $out"
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+
   bundle:
     name: Linux bundles
+    needs: look
+    if: needs.look.outputs.out == 'no'
     # The oldest supported runner keeps the AppImage and .deb compatible with older distributions.
     runs-on: ubuntu-22.04
     steps:
@@ -32,7 +55,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tauriScript: bun tauri
-          tagName: ${{ github.ref_name }}
+          tagName: v__VERSION__
           releaseName: Envelope __VERSION__
           releaseBody: See the assets below to download and install this version.
           releaseDraft: true

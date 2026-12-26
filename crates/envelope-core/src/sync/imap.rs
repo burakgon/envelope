@@ -57,10 +57,17 @@ const ROWS: usize = 1000;
 /// it can be any.
 const TOLD: usize = 5000;
 const FULL_BODY_LIMIT: u32 = 256 * 1024;
-const IDLE_MAX: Duration = Duration::from_secs(25 * 60);
 /// Gives the server a moment to settle bursts of updates.
 const SETTLES: Duration = Duration::from_millis(300);
-const FULL_SYNC_INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// How often all folders are looked at. In between nothing is said.
+const ROUNDS: Duration = Duration::from_secs(5 * 60);
+/// The same for a server that does not wait that long for a word: Yahoo ends a
+/// connection after five minutes, where half an hour is the rule.
+const SOONER: Duration = if cfg!(test) {
+    Duration::from_millis(250)
+} else {
+    Duration::from_secs(3 * 60)
+};
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// On so many days a text is asked for again that the server did not give.
 const CHANCES: i64 = 3;
@@ -179,6 +186,8 @@ const SOUND: Duration = Duration::from_secs(10 * 60);
 /// Runs the sync loop for an IMAP account until stopped.
 pub async fn run(engine: Engine, account_id: i64, wake: Arc<Notify>, stop: CancellationToken) {
     let mut backoff = SOON;
+    let mut every = ROUNDS;
+    let mut unnoticed = false;
     loop {
         let began = Instant::now();
         if stop.is_cancelled() {
@@ -188,14 +197,21 @@ pub async fn run(engine: Engine, account_id: i64, wake: Arc<Notify>, stop: Cance
             Ok(a) => a,
             Err(_) => return,
         };
-        engine.set_sync_state(account_id, SyncState::Connecting);
+        if !std::mem::take(&mut unnoticed) {
+            engine.set_sync_state(account_id, SyncState::Connecting);
+        }
+        let mut waited = false;
         let result = crate::heavy::guarded(async {
             let client = connect(&engine, &account).await?;
             let account = recognized(&engine, account, &client)?;
             let mut session = Session::new(engine.clone(), account, client);
-            session.run(&wake, &stop).await
+            session.every = every;
+            let result = session.run(&wake, &stop).await;
+            waited = session.waits;
+            result
         })
         .await;
+        let lasted = began.elapsed();
         match result {
             Ok(()) => return,
             // More came at once than there was room for.
@@ -217,12 +233,25 @@ pub async fn run(engine: Engine, account_id: i64, wake: Arc<Notify>, stop: Cance
                     _ = tokio::time::sleep(Duration::from_secs(30 * 60)) => {}
                 }
             }
+            // Nothing was going on. Every server ends such a connection some
+            // time, Yahoo after an hour at the latest: that is no trouble, and
+            // nobody has to hear of it. One that did it early is told
+            // something sooner from now on.
+            Err(e) if waited && e.is_transient() && (lasted >= SOUND || every > SOONER) => {
+                let seconds = lasted.as_secs();
+                tracing::info!(account_id, seconds, "connecting again: {e}");
+                if lasted < SOUND {
+                    every = SOONER;
+                }
+                backoff = SOON;
+                unnoticed = true;
+            }
             Err(e) => {
                 tracing::warn!(account_id, "sync error: {e}");
                 let state = SyncState::failed(e.to_string(), e.is_transient());
                 engine.set_sync_state(account_id, state);
                 let first = if e.is_transient() { SOON } else { LATER };
-                if began.elapsed() >= SOUND {
+                if lasted >= SOUND {
                     backoff = first;
                 }
                 backoff = backoff.max(first);
@@ -311,6 +340,10 @@ struct Session {
     older: HashMap<i64, u32>,
     /// The server asked this connection for a break.
     hurried: bool,
+    /// How often all folders are looked at.
+    every: Duration,
+    /// It waits for something to do.
+    waits: bool,
 }
 
 /// Messages of a folder that are not here yet, the oldest first. Asking for
@@ -414,6 +447,8 @@ impl Session {
             round: false,
             older: HashMap::new(),
             hurried: false,
+            every: ROUNDS,
+            waits: false,
         }
     }
 
@@ -477,9 +512,7 @@ impl Session {
         if self.engine.take_folders_changed(self.id()) {
             self.sync_folder_list().await?;
         }
-        let full_due = self
-            .last_full
-            .is_none_or(|t| t.elapsed() >= FULL_SYNC_INTERVAL);
+        let full_due = self.last_full.is_none_or(|t| t.elapsed() >= self.every);
         let mut more = false;
         if full_due {
             if self
@@ -537,7 +570,8 @@ impl Session {
     }
 
     async fn wait_for_changes(&mut self, wake: &Notify, stop: &CancellationToken) -> Result<()> {
-        let remaining = FULL_SYNC_INTERVAL
+        let remaining = self
+            .every
             .saturating_sub(self.last_full.map(|t| t.elapsed()).unwrap_or_default());
         // Changes queued with an undo window (or a retry delay) must go out when
         // they come due, even if nothing else wakes us.
@@ -573,7 +607,7 @@ impl Session {
                 tokio::time::sleep(SETTLES).await;
                 return Ok(());
             }
-            let idle_max = remaining.max(Duration::from_secs(30)).min(IDLE_MAX);
+            let idle_max = remaining.max(self.every.min(Duration::from_secs(30)));
             let max = op_due.map_or(idle_max, |d| d.min(idle_max));
             let for_ops = max < idle_max;
             let interrupt = async {
@@ -582,7 +616,9 @@ impl Session {
                     _ = stop.cancelled() => {}
                 }
             };
+            self.waits = true;
             let (end, _) = self.client.idle(max, interrupt).await?;
+            self.waits = false;
             match end {
                 IdleEnd::Changed => {
                     tokio::time::sleep(SETTLES).await;
@@ -596,7 +632,8 @@ impl Session {
                 }
             }
         } else {
-            let poll = remaining.max(Duration::from_secs(60));
+            let poll = remaining.max(self.every.min(Duration::from_secs(60)));
+            self.waits = true;
             tokio::select! {
                 _ = stop.cancelled() => {}
                 _ = wake.notified() => { self.last_full = None; }
@@ -608,6 +645,7 @@ impl Session {
             }
             // Keep the connection alive.
             self.client.noop().await?;
+            self.waits = false;
         }
         Ok(())
     }

@@ -2,7 +2,7 @@
 //! breaks off when it is told to.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, ErrorKind, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -88,6 +88,10 @@ struct Mailbox {
     hurried: usize,
     /// Connections up to this one were closed meanwhile.
     closed: usize,
+    /// It says goodbye to who says nothing for this long.
+    listens: Option<Duration>,
+    /// Why it does, to who waits for mail.
+    because: Option<&'static str>,
     connections: usize,
     /// Every command, without its tag.
     asked: Vec<String>,
@@ -268,9 +272,19 @@ fn serve(stream: TcpStream, caps: &str, inbox: &Mutex<Mailbox>) -> std::io::Resu
     let mut knows = 0;
     // Gmail: another folder than All Mail is open.
     let mut elsewhere = None;
+    stream.set_read_timeout(inbox.lock().listens)?;
     let mut lines = BufReader::new(stream).lines();
     while let Some(line) = lines.next() {
-        let line = line?;
+        let line = match line {
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                write!(out, "* BYE IMAP4rev1 Server logging out\r\n")?;
+                if let (Some(tag), Some(why)) = (&idles, inbox.lock().because) {
+                    write!(out, "{tag} NO {why}\r\n")?;
+                }
+                return out.flush();
+            }
+            line => line?,
+        };
         if let Some(tag) = idles.take() {
             assert_eq!(line, "DONE");
             write!(out, "{tag} OK done\r\n")?;
@@ -1821,6 +1835,54 @@ async fn a_break_is_kept() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert!(me.engine.breaks.left(me.account).is_none());
+}
+
+/// Yahoo ends a connection on which nothing is said for five minutes. Each new
+/// one is a sign-in, of which it takes only so many.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_does_not_wait_long_hears_from_us() {
+    let server = Server::start(YAHOO);
+    server.receive(3, "");
+    server.inbox.lock().listens = Some(Duration::from_secs(1));
+    let me = Person::new();
+    me.goes_online(&server).await;
+    // It has to do that once before we know.
+    while server.inbox.lock().connections < 2 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    assert_eq!(server.inbox.lock().connections, 2);
+    server.receive(1, "");
+    while me.list().len() < 4 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // Nobody has heard of it.
+    let said = me.states();
+    let connecting = said.iter().filter(|s| **s == SyncState::Connecting);
+    assert_eq!(connecting.count(), 1, "{said:?}");
+    let trouble = |s: &SyncState| matches!(s, SyncState::Offline { .. } | SyncState::Error { .. });
+    assert!(!said.iter().any(trouble), "{said:?}");
+}
+
+/// A goodbye can be for too many sign-ins, too: another one would be wrong.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_goodbye_says_why() {
+    let server = Server::start(YAHOO);
+    server.receive(3, "");
+    {
+        let mut inbox = server.inbox.lock();
+        inbox.listens = Some(Duration::from_millis(500));
+        inbox.because = Some("[LIMIT] IDLE Rate limit hit.");
+    }
+    let me = Person::new();
+    me.goes_online(&server).await;
+    let mut said = Vec::new();
+    while !said.iter().any(|s| matches!(s, SyncState::Offline { .. })) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        said.extend(me.states());
+    }
+    let waits = "The mail server wants a break, which can take an hour or more. Envelope goes on by itself after it.";
+    assert!(matches!(said.last(), Some(SyncState::Offline { message, .. }) if message == waits));
 }
 
 /// Envelope may start again meanwhile, for an update.

@@ -77,6 +77,13 @@
     if (text.trim()) commitText();
   }
 
+  /** Types what the person did before the field was there. */
+  export function type(more: string) {
+    if (!more) return;
+    text += more;
+    onInput();
+  }
+
   function onInput() {
     selectedChip = null;
     if (/[,;]$/.test(text) && commitText()) return;

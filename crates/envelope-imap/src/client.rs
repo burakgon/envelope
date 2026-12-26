@@ -152,6 +152,8 @@ const PER_CHANGE: usize = 16;
 const PASSED: usize = 8;
 /// How long a server may take to say that it is still there.
 const ANSWERS: Duration = Duration::from_secs(5);
+/// How long is waited for what a server says after its goodbye.
+const LAST_WORDS: Duration = Duration::from_secs(2);
 
 /// One part of a command; literals are sent with proper synchronization.
 pub enum Part<'a> {
@@ -1659,9 +1661,16 @@ impl Client {
             tokio::select! {
                 resp = self.read_resp() => {
                     match resp {
+                        // Why may come after it, as in the answer to a command.
                         Ok(Resp::Untagged(Untagged::Status { status: Status::Bye, text, .. })) => {
+                            self.bye = Some(text);
+                            deadline.as_mut().reset(tokio::time::Instant::now() + LAST_WORDS);
+                        }
+                        Ok(Resp::Tagged { tag: t, status: status @ (Status::No | Status::Bad), text, .. })
+                            if t == tag =>
+                        {
                             self.io_timeout = saved_timeout;
-                            return Err(Error::Bye(text));
+                            return Err(Self::status_error("IDLE", status, text));
                         }
                         Ok(Resp::Untagged(u)) => {
                             let interesting = matches!(
@@ -1683,7 +1692,13 @@ impl Client {
                         }
                     }
                 }
-                _ = &mut deadline => break IdleEnd::Timeout,
+                _ = &mut deadline => match self.bye.take() {
+                    Some(text) => {
+                        self.io_timeout = saved_timeout;
+                        return Err(Error::Bye(text));
+                    }
+                    None => break IdleEnd::Timeout,
+                },
                 _ = &mut interrupt => break IdleEnd::Interrupted,
             }
         };

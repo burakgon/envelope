@@ -35,9 +35,12 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - A draft or the copy of a sent message that waited for a connection reaches the server when it is back. It was dropped.
 - Yahoo and AOL: the inbox is fetched to its end and new mail arrives. Yahoo refuses to say what changed since the last time, though it seems to offer that, and Envelope left the inbox alone from then on.
 - A mail server that lets nobody sign in for a while, because there were too many sign-ins, gets the break it wants, and Envelope says so. It asked for the password again, and kept trying, which made the wait longer.
+- A mail server that ends a connection after a few minutes without a word, as Yahoo does, hears from Envelope in time. And a connection that is ended while nothing goes on is made anew without calling the server out of reach.
 - What other apps mark as read or starred shows in old messages too, not only in the newest 2,000 of a folder, with mail servers that do not say what changed.
 - An address at Infomaniak, or at a domain whose mail is there, finds its servers by itself. For other domains the search for servers takes less time.
+- Which password a provider wants, as Yahoo, iCloud and Infomaniak want one of their own, is said in your language when you add an account. It was in English where the servers had been found by themselves.
 - An inbox that the mail server does not let Envelope read is no longer shown as up to date.
+- What you type right after R, A or F goes into the reply. While the reply was still opening, the first letters were lost or taken for shortcuts: E archived the conversation. And on a busy computer the cursor could jump to the start in the middle of a word.
 - A message opens after a long pause without an error: the connection for that had been closed by the server meanwhile.
 - A Microsoft 365 series that is kept in UTC, and moved to another day, no longer shifts by the hours between UTC and where you are.
 - A message could arrive twice. When Envelope or the computer stopped in the middle of sending it, or the connection broke off before the mail server had confirmed it, Envelope sent it again. Now it looks for the message in Sent for a while, and if it isn't there, leaves it to you whether it should go again. A slow mail server is given as long as mail servers may take, rather than a minute.

@@ -81,6 +81,14 @@
     changed();
   }
 
+  /** The keyboard is in the text: what was typed on the way here comes first. */
+  function onFocused(editor: TipTap) {
+    for (const [i, text] of compose.takeAhead().split('\n').entries()) {
+      if (i) editor.commands.splitBlock();
+      if (text) editor.commands.insertContent({ type: 'text', text });
+    }
+  }
+
   async function addPaths(paths: string[]) {
     if (!paths.length) return;
     try {
@@ -232,6 +240,8 @@
   });
 
   onMount(() => {
+    // Nobody to write to yet: that field has the keyboard.
+    if (!c.focus) recipientFields[0]?.type(compose.takeAhead().replaceAll('\n', ''));
     if (!drawn) return painted(() => (drawn = true));
   });
 
@@ -334,6 +344,7 @@
             own={ui.settings.loadRemoteImages === 'always' ? undefined : (compose.signatureOf(c.data) ?? '')}
             onupdate={onBody}
             focus={c.focus}
+            onfocused={onFocused}
             showToolbar={showFormat}
             onkeysend={() => send()}
             onpastefiles={addFiles}
