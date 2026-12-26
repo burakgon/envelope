@@ -558,8 +558,6 @@ async function other(req, url, me) {
   if (!path.startsWith('/api/')) return null;
   if (!me || (me.user.gone && path.startsWith('/api/call'))) return SIGNED_OUT();
   if (NEEDS_FRESH.test(`${req.method} ${path}`) && !isFresh(me)) return AGAIN();
-  if (state.stuck && path.startsWith('/api/call')) await stuck(req, path);
-  if (state.deaf && path.startsWith('/api/call') && (await asksFor(state.deaf, req, path))) return new Promise(() => {});
   if ((m = /^\/api\/call\/(\w+)$/.exec(path))) {
     const key = req.headers.get('idempotency-key');
     if (!key && !reads.has(m[1])) problem('a change without a key');
@@ -703,8 +701,13 @@ const server = {
       if (req.method !== 'GET' && req.headers.get('sec-fetch-site') !== 'same-origin') return error(403, 'forbidden', 'This request came from another site.');
     }
     const route = `${req.method} ${url.pathname}`;
-    const no = state.refuse && url.pathname.startsWith('/api/call') && (await refused(req, url.pathname));
-    if (no) return no;
+    // Also one of several calls in a request.
+    if (url.pathname.startsWith('/api/call')) {
+      const no = state.refuse && (await refused(req, url.pathname));
+      if (no) return no;
+      if (state.stuck) await stuck(req, url.pathname);
+      if (state.deaf && (await asksFor(state.deaf, req, url.pathname))) return new Promise(() => {});
+    }
     try {
       if (routes[route]) return await routes[route](req, me);
       if (own[route]) {
