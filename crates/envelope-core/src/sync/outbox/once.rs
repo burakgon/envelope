@@ -156,6 +156,8 @@ impl Drop for Mailbox {
     fn drop(&mut self) {
         self.engine.shutdown();
         let _ = std::fs::remove_dir_all(&self.dir);
+        // The one restored from it is gone by now.
+        let _ = std::fs::remove_dir_all(&self.store.dir);
     }
 }
 

@@ -86,6 +86,15 @@ if (!remote) {
   cloud = startCloud();
 }
 
+// Stopped in the middle, it leaves no servers and no files.
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, async () => {
+    await Promise.race([Promise.all([...running].map(stop)), sleep(3_000)]);
+    rmSync(root, { recursive: true, force: true });
+    process.exit(130);
+  });
+}
+
 // ----- the test --------------------------------------------------------------------
 
 let failed = 0;

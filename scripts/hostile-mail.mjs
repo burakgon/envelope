@@ -17,6 +17,7 @@
 //   bun run test:hostile sent=/tmp/sent.json
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join } from 'node:path';
@@ -547,7 +548,9 @@ async function tryBrowser(name) {
     await browser.close();
   }
 }
-for (const name of names) await tryBrowser(name);
+// Every page has servers of its own, so the browsers can be tried beside each other where there is room for it.
+if (PORT || availableParallelism() < 12) for (const name of names) await tryBrowser(name);
+else await Promise.all(names.map(tryBrowser));
 
 console.log(`${failed ? `${failed} failed` : 'all held'} in ${((Date.now() - started) / 1000).toFixed(0)} s`);
 process.exit(failed ? 1 : 0);

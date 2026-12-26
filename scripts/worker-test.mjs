@@ -2,7 +2,7 @@
 // is anybody's mail, takes a new version when told to, and shows and answers what the server pushes.
 //
 //   bun run build:web && bun scripts/worker-test.mjs            # or: bun scripts/worker-test.mjs <folder>
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
@@ -65,7 +65,9 @@ const server = Bun.serve({
 });
 const base = `http://127.0.0.1:${server.port}`;
 
-const context = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'envelope-worker-')), {
+const profile = mkdtempSync(join(tmpdir(), 'envelope-worker-'));
+process.on('exit', () => rmSync(profile, { recursive: true, force: true }));
+const context = await chromium.launchPersistentContext(profile, {
   // The whole browser, without a window: Playwright's small one shows no notifications.
   ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: 'chromium' }),
   // Without the desktop's bus the notifications stay in the browser: nobody at this computer is bothered
@@ -256,6 +258,8 @@ check('until it is told to take over', taken && fresh.fromServiceWorker() && isN
 const caches = Object.keys(await kept()).filter((name) => name.startsWith('envelope-app-'));
 check('the version before is still there for its windows', caches.length === 2, caches.join(' '));
 
+// One of Svelte's is known: of the version made up here only the first file has another name, so what that
+// loads brings the app along a second time. A real one has other names for everything that changed.
 if (errors.length) console.log(`(page errors: ${[...new Set(errors)].join('; ').slice(0, 300)})`);
 await context.close();
 server.stop(true);

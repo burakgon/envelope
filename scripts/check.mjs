@@ -105,19 +105,38 @@ function start(name) {
       running.delete(child);
       file.end(() => {
         const said = plain(readFileSync(log, 'utf8')).split('\n').filter((line) => line.trim());
-        const last = (said.at(-1) ?? '').trim().replace(/^Summary \[ *[\d.]+s\] /, '');
-        if (code === 0) console.log(`ok   ${seconds(since)}  ${name}${run === 'true' ? '' : `  · ${last.slice(0, 90)}`}`);
+        // After nextest's summary there may be the names of slow tests.
+        const last = (said.findLast((line) => /^ *Summary \[/.test(line)) ?? said.at(-1) ?? '').trim().replace(/^Summary \[ *[\d.]+s\] /, '');
+        if (stopped) console.log(`     ${seconds(since)}  ${name}: stopped`);
+        else if (code === 0) console.log(`ok   ${seconds(since)}  ${name}${run === 'true' ? '' : `  · ${last.slice(0, 90)}`}`);
         else console.log(`FAIL ${seconds(since)}  ${name}\n${said.slice(-30).map((line) => `     ${line.slice(0, 220)}`).join('\n')}\n     (all of it: ${log})`);
         done(code === 0);
+        if (stopped && !running.size) process.exit(130);
       });
     });
   });
 }
 
+// Stopped in the middle, nothing of it stays: each may clean up, and has some seconds for it.
+let stopped = false;
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
-    for (const child of running) process.kill(-child.pid, 'SIGTERM');
-    process.exit(130);
+    if (stopped) return;
+    stopped = true;
+    const end = (how) => {
+      for (const child of running) {
+        try {
+          process.kill(-child.pid, how);
+        } catch {
+          /* it has ended */
+        }
+      }
+    };
+    end('SIGTERM');
+    setTimeout(() => {
+      end('SIGKILL');
+      process.exit(130);
+    }, 4000);
   });
 }
 
@@ -127,7 +146,7 @@ const result = (name) => {
   if (!results.has(name)) {
     results.set(name, (async () => {
       const before = await Promise.all((checks[name].after ?? []).map(result));
-      return before.every(Boolean) ? start(name) : null;
+      return before.every(Boolean) && !stopped ? start(name) : null;
     })());
   }
   return results.get(name);

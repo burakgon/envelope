@@ -3,9 +3,15 @@ name: Release
 # Builds Envelope for Linux into a draft, which only maintainers see. Start it
 # by hand on main, try the file, then publish the draft: that makes the tag,
 # and every Envelope that is an AppImage replaces itself with the new one.
-# Pushing the tag first starts it as well.
+# Pushing the tag first starts it as well. With "try" it only builds: nothing is
+# signed or uploaded, whatever version is out.
 on:
   workflow_dispatch:
+    inputs:
+      try:
+        description: Only see that it builds, and how long that takes
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
@@ -34,7 +40,7 @@ jobs:
   appimage:
     name: AppImage
     needs: look
-    if: needs.look.outputs.out == 'no'
+    if: needs.look.outputs.out == 'no' || inputs.try
     # The oldest supported runner: what is built there also runs on older distributions.
     runs-on: ubuntu-22.04
     # Has the key that installed Envelopes know new ones by, for main and version tags alone.
@@ -55,11 +61,13 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun tauri build
       - name: Sign it
+        if: ${{ !inputs.try }}
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: scripts/release.sh out
       - name: Put it into the draft
+        if: ${{ !inputs.try }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
