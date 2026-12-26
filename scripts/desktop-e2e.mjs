@@ -10,7 +10,7 @@
 // with a mailbox to try mail with ({ user, pass, imap: { host, port }, smtp: { host, port } }), and
 // is deleted too.
 //
-// It needs WebKitWebDriver, Xvfb, dbus-monitor, and what scripts/cloud-e2e.mjs does. Everything it
+// It needs WebKitWebDriver, Xvfb, xwd and ImageMagick, dbus-monitor, and what scripts/cloud-e2e.mjs does. Everything it
 // starts has directories, a display and a bus of its own. APP and ENVELOPE_SERVER_BIN name other
 // programs than the ones just built, OUT a directory for pictures of the app, REST the seconds for
 // which the app is watched at rest.
@@ -208,8 +208,9 @@ class Computer {
     await this.wire('POST', `${this.session}/element/${id}/value`, { text });
   }
 
+  /** What is on the screen. The driver is not asked for it: that of the WebKit in our AppImage never answers. */
   async shot(name) {
-    writeFileSync(join(out, `${name}.png`), Buffer.from(await this.wire('GET', `${this.session}/screenshot`), 'base64'));
+    await run('sh', ['-c', `xwd -root -display :93 -silent | magick xwd:- '${join(out, name)}.png'`]);
   }
 
   log = () => this.driver.output;
