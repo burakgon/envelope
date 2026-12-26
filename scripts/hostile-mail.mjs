@@ -395,6 +395,63 @@ async function onItsPage(browser) {
   }
 }
 
+/**
+ * Messages that never came to rest: as tall as the pane they are in, one shrunk to its width is
+ * narrower with the pane's scrollbar, so shorter, and taller again without it; others go by how tall
+ * their page is, which goes by them.
+ */
+async function atRest(browser) {
+  const words = 'Maya brings the new plans from the office, and nobody wants to miss what Alex says about them. ';
+  const wide = [`<div style="width:900px;background:#eee">${words.repeat(12)}</div>`, `<table width="900" cellpadding="8" bgcolor="#eeeeee"><tr><td>${words.repeat(12)}</td></tr></table>`];
+  const tall = [
+    `<div style="min-height:100vh;padding:9px">${words}</div>`,
+    `<style>.a{height:calc(100dvh + 9px);--b:"9vh";background:url("data:,9vh")}</style><div class="a">${words}</div>`,
+    `<style>html,body{height:100%!important}body{padding:9px}</style><p>${words}</p>`,
+    `<style>@media (max-height:300px){p{font-size:60px}}</style><p>${words}</p>`,
+  ];
+  const tab = await open(browser, { build: 'plain' }, 0);
+  try {
+    const wrong = await tab.page.evaluate(
+      async ([wide, tall]) => {
+        const { show, clear, wait } = window.stage;
+        const pane = document.getElementById('mail');
+        const place = pane.style.cssText;
+        const wrong = [];
+        for (const [i, html] of [...wide, ...tall].entries()) {
+          pane.style.cssText = 'width:640px;height:2000px;overflow-y:auto';
+          await show([{ id: i, html, remote: false }]);
+          const frame = pane.querySelector('iframe');
+          let last = performance.now();
+          let changes = 0;
+          const watch = new MutationObserver(() => ((last = performance.now()), changes++));
+          watch.observe(frame, { attributes: true, attributeFilter: ['style'] });
+          const rests = async () => {
+            for (const end = performance.now() + 4000; performance.now() < end; await wait(30)) if (performance.now() - last > 200) return true;
+            return false;
+          };
+          if (!(await rests())) wrong.push([html, 'it never rests']);
+          else if (i >= wide.length && (changes > 3 || frame.offsetHeight > innerHeight + 60)) wrong.push([html, `it rests after ${changes} changes, ${frame.offsetHeight} px tall`]);
+          const own = frame.offsetHeight;
+          if (i < wide.length)
+            for (let height = own - 5; height <= own + 1; height++) {
+              pane.style.height = `${height}px`;
+              last = performance.now();
+              if (!(await rests())) wrong.push([html, `it never rests in a pane ${height} px tall, being ${own} itself`]);
+            }
+          watch.disconnect();
+          clear();
+        }
+        pane.style.cssText = place;
+        return wrong;
+      },
+      [wide, tall],
+    );
+    return { count: wide.length + tall.length, wrong };
+  } finally {
+    await tab.close();
+  }
+}
+
 /** What becomes of a message that some later change writes into the app's own page as text. */
 async function slip(browser) {
   const tab = await open(browser, { build: 'plain' }, 0);
@@ -511,7 +568,8 @@ console.log(`built in ${((Date.now() - started) / 1000).toFixed(0)} s`);
 async function tryBrowser(name) {
   let browser;
   try {
-    browser = await playwright[name].launch();
+    // With scrollbars, as people have them.
+    browser = await playwright[name].launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
   } catch (e) {
     failed++;
     console.log(`FAIL ${name} doesn't start, so nothing is known of it: ${String(e.message).split('\n').slice(0, 4).join(' ')}`);
@@ -523,9 +581,12 @@ async function tryBrowser(name) {
     await report(`${title}, as it is`, tryAll(browser, { build: 'plain' }));
     await report(`${title}, in the editor`, tryAll(browser, { build: 'plain', how: 'edit', which: (m) => !m.remote }));
     await report(`${title}, repeated by an assistant`, tryAll(browser, { build: 'plain', how: 'answer', which: (m) => !m.remote }));
-    await report(`${title}, printed`, tryAll(browser, { build: 'plain', how: 'print', which: (m) => m.kind === 'ask' || (m.id % 7 === 0 && !m.remote) }));
-    await report(`${title}, without style sheets made by script (Safari before 16.4)`, older(browser));
-    await report(`${title}, words on the page they were written for`, onItsPage(browser));
+    await Promise.all([
+      report(`${title}, printed`, tryAll(browser, { build: 'plain', how: 'print', which: (m) => m.kind === 'ask' || (m.id % 7 === 0 && !m.remote) })),
+      report(`${title}, without style sheets made by script (Safari before 16.4)`, older(browser)),
+      report(`${title}, words on the page they were written for`, onItsPage(browser)),
+      report(`${title}, messages that go by the size of what they are in`, atRest(browser)),
+    ]);
     await report(`${title}, hostile names and texts in the whole app`, inhabit(browser));
     if (serverPolicy('').includes('require-trusted-types-for')) await slip(browser);
     if (quick) return;
