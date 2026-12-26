@@ -16,7 +16,7 @@ use crate::error::{EwsError, ResponseError, SoapFault};
 use crate::soap::{self, Parsed, SoapHeaders, SoapResponse};
 use crate::transport::{HttpRequest, HttpResponse, HttpSettings, LiveResponse, Transport};
 use crate::version::{ExchangeVersion, ServerVersionInfo};
-use crate::xml::Element;
+use crate::xml::Place;
 
 /// `User-Agent` sent unless [`EwsClientBuilder::user_agent`] overrides it.
 pub const DEFAULT_USER_AGENT: &str = concat!(
@@ -357,6 +357,9 @@ pub(crate) fn normalize_ews_url(input: &str) -> Result<Url, EwsError> {
     Ok(url)
 }
 
+/// About what a full page of a list takes: 100 folders or events.
+const PAGE: usize = 128 << 10;
+
 impl EwsClient {
     /// Starts building a client for the EWS endpoint `url`
     /// (`https://mail.example.com/EWS/Exchange.asmx`; a bare host gets the
@@ -449,9 +452,28 @@ impl EwsClient {
         Ok(text)
     }
 
-    /// Sends a request and returns the operation response element.
-    pub(crate) async fn call(&self, request: &SoapRequest) -> Result<Element, EwsError> {
-        Ok(self.call_inner(request).await?.0.body)
+    /// Sends a request and returns the operation response element. It may
+    /// hold one of the few [`Place`]s: not to be kept for longer than the
+    /// next request.
+    pub(crate) async fn call(&self, request: &SoapRequest) -> Result<SoapResponse, EwsError> {
+        Ok(self.call_inner(request).await?.0)
+    }
+
+    /// [`call`](Self::call) for one of the requests that make up a list.
+    /// `taken` counts what their answers take up together, which may be no
+    /// more than one alone: a server could go on for ever with them, also
+    /// with short ones, so each counts for a full page.
+    pub(crate) async fn call_page(
+        &self,
+        request: &SoapRequest,
+        taken: &mut usize,
+    ) -> Result<SoapResponse, EwsError> {
+        let (response, text) = self.call_inner(request).await?;
+        *taken = taken.saturating_add(text.len().max(PAGE));
+        if *taken > envelope_net::answer_limit() {
+            return Err(EwsError::InvalidResponse("the list is too long".into()));
+        }
+        Ok(response)
     }
 
     async fn call_inner(&self, request: &SoapRequest) -> Result<(SoapResponse, String), EwsError> {
@@ -509,11 +531,9 @@ impl EwsClient {
             return Ok(live);
         }
         let headers = live.response.headers().clone();
-        let body = live
-            .response
-            .bytes()
+        let body = envelope_net::read_limited(live.response, http_request.max_answer)
             .await
-            .map_err(EwsError::from_reqwest)?;
+            .map_err(EwsError::from_body)?;
         let response = HttpResponse {
             status,
             headers,
@@ -579,8 +599,9 @@ impl EwsClient {
         );
         let text = String::from_utf8_lossy(&response.body).into_owned();
         if status == StatusCode::OK || status == StatusCode::INTERNAL_SERVER_ERROR {
+            let place = Place::wait_for(text.len());
             match soap::parse_envelope(status.as_u16(), &text) {
-                Ok(Parsed::Response(parsed)) if status == StatusCode::OK => {
+                Ok(Parsed::Response(mut parsed)) if status == StatusCode::OK => {
                     if let Some(info) = &parsed.server_version {
                         *self
                             .inner
@@ -591,6 +612,7 @@ impl EwsClient {
                     if let Some(busy) = soap::all_busy(&parsed.body) {
                         return Err(Failure::busy(busy.back_off, busy));
                     }
+                    parsed.place = place;
                     return Ok((parsed, text));
                 }
                 Ok(Parsed::Fault(fault)) => return Err(Failure::from_fault(request, fault)),

@@ -10,7 +10,7 @@
 //! All functions writing timestamps (`DTSTAMP`, `LAST-MODIFIED`) have an
 //! `_at` variant taking the current time explicitly, for reproducible output.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeDelta, Utc};
 use chrono_tz::Tz;
@@ -367,13 +367,13 @@ pub(crate) fn insert_after(component: &mut Component, property: Property, anchor
 }
 
 /// Parsed text plus the index of the `VCALENDAR` to edit.
-struct Document {
+pub(crate) struct Document {
     components: Vec<Component>,
     calendar: usize,
 }
 
 impl Document {
-    fn load(existing: &str, uid: Option<&str>) -> Result<Self> {
+    pub(crate) fn load(existing: &str, uid: Option<&str>) -> Result<Self> {
         let mut components = parse_components(existing);
         if !components.iter().any(|c| c.is("VCALENDAR")) {
             let loose: Vec<Component> = components
@@ -405,17 +405,17 @@ impl Document {
         })
     }
 
-    fn calendar(&mut self) -> &mut Component {
+    pub(crate) fn calendar(&mut self) -> &mut Component {
         &mut self.components[self.calendar]
     }
 
-    fn finish(mut self) -> String {
+    pub(crate) fn finish(mut self) -> String {
         ensure_timezones(self.calendar());
         write_components(&self.components)
     }
 }
 
-fn uid_of(vevent: &Component) -> Option<&str> {
+pub(crate) fn uid_of(vevent: &Component) -> Option<&str> {
     vevent.value("UID").map(str::trim)
 }
 
@@ -503,6 +503,10 @@ fn collect_tzids(component: &Component, out: &mut BTreeMap<String, Option<NaiveD
     }
 }
 
+/// How many definitions are added to a calendar. Each takes a while to work
+/// out, and prefixes make any number of names for the same zone.
+const MAX_ADDED_ZONES: usize = 100;
+
 /// Makes the `VTIMEZONE`s of a calendar match its TZID references: adds
 /// generated definitions for referenced zones that lack one (when the TZID
 /// resolves to an IANA zone) and drops definitions nothing refers to.
@@ -524,6 +528,9 @@ pub(crate) fn ensure_timezones(calendar: &mut Component) {
     for (tzid, earliest) in referenced {
         if present.contains(&tzid) {
             continue;
+        }
+        if added.len() == MAX_ADDED_ZONES {
+            break;
         }
         let Some(tz) = resolve_tzid(&tzid) else {
             continue;
@@ -772,17 +779,19 @@ fn merge_organizer(vevent: &mut Component, organizer: Option<&Organizer>) {
 }
 
 fn merge_attendees(vevent: &mut Component, attendees: &[Attendee]) {
-    let existing: Vec<Property> = vevent.properties_named("ATTENDEE").cloned().collect();
+    let mut existing: HashMap<String, &Property> = HashMap::new();
+    for property in vevent.properties_named("ATTENDEE") {
+        if let Some(address) = cal_address(property) {
+            existing.entry(address).or_insert(property);
+        }
+    }
     let merged: Vec<Property> = attendees
         .iter()
         .map(|attendee| {
-            existing
-                .iter()
-                .find(|p| cal_address(p).as_deref() == Some(attendee.email.as_str()))
-                .map_or_else(
-                    || attendee_property(attendee),
-                    |p| update_attendee(p.clone(), attendee),
-                )
+            existing.get(attendee.email.as_str()).map_or_else(
+                || attendee_property(attendee),
+                |p| update_attendee((*p).clone(), attendee),
+            )
         })
         .collect();
     vevent.set_all("ATTENDEE", merged);

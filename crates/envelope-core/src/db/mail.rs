@@ -1,10 +1,12 @@
 //! Accounts, folders, messages and threads.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
+use super::misc::OpItem;
 use super::{now_ms, pack, unpack};
 use crate::error::{Error, Result};
 use crate::model::*;
@@ -25,6 +27,30 @@ pub struct AccountRow {
     pub state: serde_json::Value,
     pub sort_order: i64,
     pub enabled: bool,
+}
+
+impl AccountRow {
+    /// Whether it signs in at Google or Microsoft itself, or at Exchange:
+    /// calendars, contacts and tasks come with it. With a password for mail
+    /// they have to be at a server of their own (CalDAV and CardDAV).
+    pub fn has_everything(&self) -> bool {
+        match self.kind {
+            AccountKind::Gmail => self.config.auth == AuthMethod::OAuthGoogle,
+            AccountKind::Microsoft | AccountKind::Exchange => true,
+            AccountKind::Imap => false,
+        }
+    }
+
+    /// Whether its mail is at Gmail, however it was added.
+    pub fn is_at_gmail(&self) -> bool {
+        const HOSTS: [&str; 2] = ["imap.gmail.com", "imap.googlemail.com"];
+        self.kind == AccountKind::Gmail
+            || self
+                .config
+                .imap
+                .as_ref()
+                .is_some_and(|s| HOSTS.iter().any(|host| s.host.eq_ignore_ascii_case(host)))
+    }
 }
 
 fn account_from_row(r: &Row<'_>) -> rusqlite::Result<AccountRow> {
@@ -77,10 +103,12 @@ pub fn insert_account(
         [],
         |r| r.get(0),
     )?;
+    let id = super::new_id(tx, "accounts")?;
     tx.execute(
-        "INSERT INTO accounts (kind, provider, email, name, color, config, sort_order, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO accounts (id, kind, provider, email, name, color, config, sort_order, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![
+            id,
             kind.as_str(),
             provider,
             email,
@@ -91,12 +119,28 @@ pub fn insert_account(
             now_ms()
         ],
     )?;
-    let id = tx.last_insert_rowid();
     tx.execute(
-        "INSERT INTO identities (account_id, name, email, is_default) VALUES (?, ?, ?, 1)",
-        params![id, name, email],
+        "INSERT INTO identities (id, account_id, name, email, is_default) VALUES (?, ?, ?, ?, 1)",
+        params![super::new_id(tx, "identities")?, id, name, email],
     )?;
     Ok(id)
+}
+
+/// An account that was added for any server turns out to be Gmail's.
+pub fn becomes_gmail(tx: &Transaction<'_>, id: i64) -> Result<()> {
+    let changed = tx.execute(
+        "UPDATE accounts SET kind = ?1, provider = ?1 WHERE id = ?2 AND kind <> ?1",
+        params![AccountKind::Gmail.as_str(), id],
+    )?;
+    if changed > 0 {
+        // What was archived or labelled here until now never reached Gmail:
+        // where it says that mail is, there it is.
+        tx.execute(
+            "UPDATE folders SET sync_state = json_remove(sync_state, '$.labels_read') WHERE account_id = ?",
+            [id],
+        )?;
+    }
+    Ok(())
 }
 
 pub fn set_account_state(tx: &Transaction<'_>, id: i64, state: &serde_json::Value) -> Result<()> {
@@ -142,6 +186,11 @@ pub struct FolderSyncState {
     /// Delta link (Graph) or similar opaque cursor.
     pub cursor: Option<String>,
     pub message_count: Option<u32>,
+    /// Gmail: the labels of what is here were read as they are meant. Envelope
+    /// once took the escapes they come with for a part of their names, so it
+    /// found nothing that belongs into the inbox.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub labels_read: bool,
 }
 
 fn folder_from_row(r: &Row<'_>) -> rusqlite::Result<FolderRow> {
@@ -259,7 +308,8 @@ pub struct FolderUpsert {
 }
 
 /// Creates/updates folders to match the server and removes ones that vanished.
-/// Returns the ids of all folders, keyed by remote id.
+/// Returns the ids of all folders, keyed by remote id. What is as it was is
+/// not written again: servers are asked every few minutes.
 pub fn sync_folders(
     tx: &Transaction<'_>,
     account_id: i64,
@@ -268,13 +318,17 @@ pub fn sync_folders(
     let mut ids = HashMap::new();
     for f in folders {
         tx.execute(
-            "INSERT INTO folders (account_id, remote_id, name, path, role, kind, delimiter, selectable, sort_order, color)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "INSERT INTO folders (id, account_id, remote_id, name, path, role, kind, delimiter, selectable, sort_order, color)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (account_id, remote_id) DO UPDATE SET
                name = excluded.name, path = excluded.path, role = excluded.role, kind = excluded.kind,
                delimiter = excluded.delimiter, selectable = excluded.selectable, sort_order = excluded.sort_order,
-               color = coalesce(excluded.color, folders.color)",
+               color = coalesce(excluded.color, folders.color)
+             WHERE (name, path, role, kind, delimiter, selectable, sort_order, color) IS NOT
+               (excluded.name, excluded.path, excluded.role, excluded.kind, excluded.delimiter, excluded.selectable,
+                excluded.sort_order, coalesce(excluded.color, folders.color))",
             params![
+                super::new_id(tx, "folders")?,
                 account_id,
                 f.remote_id,
                 f.name,
@@ -301,7 +355,7 @@ pub fn sync_folders(
             .and_then(|p| ids.get(p))
             .copied();
         tx.execute(
-            "UPDATE folders SET parent_id = ? WHERE id = ?",
+            "UPDATE folders SET parent_id = ?1 WHERE id = ?2 AND parent_id IS NOT ?1",
             params![parent, ids[&f.remote_id]],
         )?;
     }
@@ -328,13 +382,14 @@ pub fn upsert_folder(
     parent_id: Option<i64>,
 ) -> Result<i64> {
     tx.execute(
-        "INSERT INTO folders (account_id, remote_id, name, path, parent_id, role, kind, delimiter, selectable, sort_order, color)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO folders (id, account_id, remote_id, name, path, parent_id, role, kind, delimiter, selectable, sort_order, color)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (account_id, remote_id) DO UPDATE SET
            name = excluded.name, path = excluded.path, parent_id = excluded.parent_id, kind = excluded.kind,
            delimiter = excluded.delimiter, selectable = excluded.selectable,
            color = coalesce(excluded.color, folders.color)",
         params![
+            super::new_id(tx, "folders")?,
             account_id,
             f.remote_id,
             f.name,
@@ -386,6 +441,7 @@ pub fn rehome_folder(
     parent_id: Option<i64>,
     nested_ids: bool,
 ) -> Result<()> {
+    super::use_reserve(tx)?;
     let subtree = folder_subtree(tx, folder_id)?;
     let root = &subtree[0];
     let replace = |value: &str, old: &str, new: &str| match value.strip_prefix(old) {
@@ -430,6 +486,7 @@ pub fn delete_folder_tree(tx: &Transaction<'_>, folder_id: i64) -> Result<()> {
 
 /// Deletes a folder and every message that only lived there.
 pub fn delete_folder(tx: &Transaction<'_>, folder_id: i64) -> Result<()> {
+    super::use_reserve(tx)?;
     let messages: Vec<i64> = {
         let mut st = tx.prepare("SELECT message_id FROM message_folders WHERE folder_id = ?")?;
         st.query_map([folder_id], |r| r.get(0))?
@@ -465,11 +522,11 @@ pub fn set_folder_sync_state(
 /// Recomputes unread/total thread counts for folders.
 pub fn refresh_folder_counts(tx: &Transaction<'_>, folder_ids: &BTreeSet<i64>) -> Result<()> {
     let mut st = tx.prepare_cached(
-        "UPDATE folders SET
-           total_count = (SELECT count(*) FROM thread_folders WHERE folder_id = ?1),
-           unread_count = (SELECT count(*) FROM thread_folders tf JOIN threads t ON t.id = tf.thread_id
-                           WHERE tf.folder_id = ?1 AND tf.unread > 0 AND t.snoozed_until IS NULL)
-         WHERE id = ?1",
+        "UPDATE folders SET (total_count, unread_count) = (n.total, n.unread) FROM (SELECT
+           (SELECT count(*) FROM thread_folders WHERE folder_id = ?1) AS total,
+           (SELECT count(*) FROM thread_folders tf JOIN threads t ON t.id = tf.thread_id
+            WHERE tf.folder_id = ?1 AND tf.unread > 0 AND t.snoozed_until IS NULL) AS unread) AS n
+         WHERE id = ?1 AND (total_count, unread_count) IS NOT (n.total, n.unread)",
     )?;
     for id in folder_ids {
         st.execute([id])?;
@@ -541,11 +598,12 @@ fn assign_thread(tx: &Transaction<'_>, account_id: i64, meta: &MessageMeta) -> R
         {
             return Ok(id);
         }
+        let id = super::new_id(tx, "threads")?;
         tx.execute(
-            "INSERT INTO threads (account_id, remote_thread_id, subject, last_date) VALUES (?, ?, ?, ?)",
-            params![account_id, remote, meta.subject, meta.date],
+            "INSERT INTO threads (id, account_id, remote_thread_id, subject, last_date) VALUES (?, ?, ?, ?, ?)",
+            params![id, account_id, remote, meta.subject, meta.date],
         )?;
-        return Ok(tx.last_insert_rowid());
+        return Ok(id);
     }
 
     let mut candidates: Vec<&str> = Vec::new();
@@ -594,11 +652,12 @@ fn assign_thread(tx: &Transaction<'_>, account_id: i64, meta: &MessageMeta) -> R
 
     match found.len() {
         0 => {
+            let id = super::new_id(tx, "threads")?;
             tx.execute(
-                "INSERT INTO threads (account_id, subject, last_date) VALUES (?, ?, ?)",
-                params![account_id, meta.subject, meta.date],
+                "INSERT INTO threads (id, account_id, subject, last_date) VALUES (?, ?, ?, ?)",
+                params![id, account_id, meta.subject, meta.date],
             )?;
-            Ok(tx.last_insert_rowid())
+            Ok(id)
         }
         1 => Ok(found[0]),
         _ => {
@@ -683,13 +742,15 @@ pub fn upsert_message(
         .as_ref()
         .map(|a| (a.name.clone(), Some(a.email.to_lowercase())))
         .unwrap_or((None, None));
+    let id = super::new_id(tx, "messages")?;
     tx.execute(
-        "INSERT INTO messages (account_id, thread_id, remote_id, message_id, in_reply_to, refs, subject,
+        "INSERT INTO messages (id, account_id, thread_id, remote_id, message_id, in_reply_to, refs, subject,
             from_name, from_email, to_json, cc_json, bcc_json, reply_to_json, date, snippet, flags, keywords,
             size, has_attachments, structure, list_unsubscribe, unsubscribe_post, list_id, is_auto, calendar_method,
             importance)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         params![
+            id,
             account_id,
             thread_id,
             meta.remote_id,
@@ -718,7 +779,6 @@ pub fn upsert_message(
             meta.importance,
         ],
     )?;
-    let id = tx.last_insert_rowid();
     tx.prepare_cached(
         "INSERT INTO message_folders (folder_id, message_id, uid, date, sender) VALUES (?, ?, ?, ?, ?)",
     )?
@@ -746,11 +806,12 @@ fn keywords_json(k: &[String]) -> Option<String> {
 }
 
 /// Replaces the set of labels (non-UID folder locations) of a message (Gmail).
+/// Returns whether it was another one.
 pub fn set_message_labels(
     tx: &Transaction<'_>,
     message_id: i64,
     label_folders: &[i64],
-) -> Result<()> {
+) -> Result<bool> {
     let current: Vec<i64> = {
         let mut st = tx.prepare_cached(
             "SELECT folder_id FROM message_folders WHERE message_id = ? AND uid IS NULL",
@@ -758,18 +819,20 @@ pub fn set_message_labels(
         st.query_map([message_id], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?
     };
+    let mut changed = false;
     for f in &current {
         if !label_folders.contains(f) {
             tx.execute(
                 "DELETE FROM message_folders WHERE message_id = ? AND folder_id = ?",
                 params![message_id, f],
             )?;
+            changed = true;
         }
     }
     for f in label_folders {
-        add_location(tx, *f, message_id)?;
+        changed |= add_location(tx, *f, message_id)?;
     }
-    Ok(())
+    Ok(changed)
 }
 
 /// Puts a message in a folder or label without a UID (a label, or a place it
@@ -801,6 +864,7 @@ pub fn remove_from_folder(
     folder_id: i64,
     message_id: i64,
 ) -> Result<Option<i64>> {
+    super::use_reserve(tx)?;
     tx.execute(
         "DELETE FROM message_folders WHERE folder_id = ? AND message_id = ?",
         params![folder_id, message_id],
@@ -819,6 +883,7 @@ pub fn remove_from_folder(
 /// Removes a message from every folder here, ahead of the server deleting it
 /// (a draft's replaced or discarded server copy). Returns its thread.
 pub fn forget_message(tx: &Transaction<'_>, message_id: i64) -> Result<Option<i64>> {
+    super::use_reserve(tx)?;
     let thread: Option<i64> = tx
         .query_row(
             "SELECT thread_id FROM messages WHERE id = ?",
@@ -855,14 +920,45 @@ fn delete_message_if_orphan(tx: &Transaction<'_>, message_id: i64) -> Result<Opt
     Ok(thread)
 }
 
-/// `(uid, message_id, flags)` for every message with a UID in a folder.
-pub fn folder_uids(c: &Connection, folder_id: i64) -> Result<Vec<(u32, i64, i64)>> {
+/// How many messages of a folder have a UID.
+pub fn count_uids(c: &Connection, folder_id: i64) -> Result<usize> {
     let mut st = c.prepare_cached(
-        "SELECT mf.uid, m.id, m.flags FROM message_folders mf JOIN messages m ON m.id = mf.message_id
-         WHERE mf.folder_id = ? AND mf.uid IS NOT NULL",
+        "SELECT count(*) FROM message_folders WHERE folder_id = ? AND uid IS NOT NULL",
     )?;
-    let rows = st.query_map([folder_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    Ok(st.query_row([folder_id], |r| r.get::<_, i64>(0))? as usize)
+}
+
+/// How many messages are in a folder here.
+pub fn count_messages(c: &Connection, folder_id: i64) -> Result<u64> {
+    let mut st = c.prepare_cached("SELECT count(*) FROM message_folders WHERE folder_id = ?")?;
+    Ok(st.query_row([folder_id], |r| r.get::<_, i64>(0))? as u64)
+}
+
+/// Takes up to `most` messages with a UID in `ranges`, the last range first,
+/// and leaves the ranges that may have more.
+pub fn take_uid_ranges(
+    c: &Connection,
+    folder_id: i64,
+    ranges: &mut Vec<RangeInclusive<u32>>,
+    most: usize,
+) -> Result<Vec<i64>> {
+    let mut ids = Vec::new();
+    let mut st = c.prepare_cached(
+        "SELECT message_id FROM message_folders WHERE folder_id = ? AND uid BETWEEN ? AND ? LIMIT ?",
+    )?;
+    while let Some(range) = ranges.last() {
+        let room = most - ids.len();
+        let before = ids.len();
+        let rows = params![folder_id, range.start(), range.end(), room as i64];
+        for id in st.query_map(rows, |r| r.get(0))? {
+            ids.push(id?);
+        }
+        if ids.len() - before == room {
+            break;
+        }
+        ranges.pop();
+    }
+    Ok(ids)
 }
 
 /// A message location that can be acted upon on the server.
@@ -874,9 +970,25 @@ pub struct Location {
     pub role: Option<FolderRole>,
     pub uid: Option<u32>,
     pub remote_id: Option<String>,
+    /// Its Message-ID.
+    pub name: Option<String>,
     /// The folder is a label (Gmail label, Outlook category) rather than a
     /// place the message is stored in.
     pub is_label: bool,
+}
+
+impl Location {
+    /// The message there, for a change that waits to be told to the server.
+    /// Without a number in the folder it goes by its name.
+    pub fn item(&self) -> OpItem {
+        let name = self.name.as_ref().filter(|_| self.uid.is_none());
+        OpItem {
+            message_id: self.message_id,
+            folder: self.folder_remote.clone(),
+            uid: self.uid,
+            remote_id: self.remote_id.as_ref().or(name).cloned(),
+        }
+    }
 }
 
 /// Server locations (with UIDs) of the given messages.
@@ -884,14 +996,14 @@ pub fn locations(c: &Connection, message_ids: &[i64]) -> Result<Vec<Location>> {
     if message_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let placeholders = vec!["?"; message_ids.len()].join(",");
-    let sql = format!(
-        "SELECT mf.message_id, mf.folder_id, f.remote_id, f.role, mf.uid, m.remote_id, f.kind
+    // As one value: a statement takes no more than 32,766.
+    let ids = serde_json::to_string(message_ids)?;
+    let mut st = c.prepare_cached(
+        "SELECT mf.message_id, mf.folder_id, f.remote_id, f.role, mf.uid, m.remote_id, f.kind, m.message_id
          FROM message_folders mf JOIN folders f ON f.id = mf.folder_id JOIN messages m ON m.id = mf.message_id
-         WHERE mf.message_id IN ({placeholders})"
-    );
-    let mut st = c.prepare(&sql)?;
-    let rows = st.query_map(params_from_iter(message_ids.iter()), |r| {
+         WHERE mf.message_id IN (SELECT value FROM json_each(?))",
+    )?;
+    let rows = st.query_map([ids], |r| {
         let role: Option<String> = r.get(3)?;
         let kind: String = r.get(6)?;
         Ok(Location {
@@ -901,6 +1013,7 @@ pub fn locations(c: &Connection, message_ids: &[i64]) -> Result<Vec<Location>> {
             role: role.as_deref().and_then(FolderRole::parse),
             uid: r.get(4)?,
             remote_id: r.get(5)?,
+            name: r.get(7)?,
             is_label: kind == "label",
         })
     })?;
@@ -932,13 +1045,12 @@ pub fn remote_ids(c: &Connection, message_ids: &[i64]) -> Result<Vec<(i64, Strin
     if message_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let placeholders = vec!["?"; message_ids.len()].join(",");
-    let mut st = c.prepare(&format!(
-        "SELECT id, remote_id FROM messages WHERE id IN ({placeholders}) AND remote_id IS NOT NULL"
-    ))?;
-    let rows = st.query_map(params_from_iter(message_ids.iter()), |r| {
-        Ok((r.get(0)?, r.get(1)?))
-    })?;
+    let ids = serde_json::to_string(message_ids)?;
+    let mut st = c.prepare_cached(
+        "SELECT id, remote_id FROM messages
+         WHERE id IN (SELECT value FROM json_each(?)) AND remote_id IS NOT NULL",
+    )?;
+    let rows = st.query_map([ids], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -1049,6 +1161,7 @@ pub fn detach_from_folder(
 /// messages, such as Outlook categories). Returns `(message id, thread id)`
 /// of each.
 pub fn delete_orphan_messages(tx: &Transaction<'_>, account_id: i64) -> Result<Vec<(i64, i64)>> {
+    super::use_reserve(tx)?;
     let orphans: Vec<(i64, i64)> = {
         let mut st = tx.prepare(
             "SELECT id, thread_id FROM messages m WHERE account_id = ?
@@ -1184,7 +1297,7 @@ pub fn thread_message_ids(
 // ---------------------------------------------------------------------------
 // Bodies, attachments and search index
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct AttachmentMeta {
     pub part_id: String,
     pub filename: String,
@@ -1225,22 +1338,45 @@ pub fn replace_attachments(
     message_id: i64,
     atts: &[AttachmentMeta],
 ) -> Result<()> {
-    tx.execute("DELETE FROM attachments WHERE message_id = ?", [message_id])?;
-    let mut st = tx.prepare_cached(
-        "INSERT INTO attachments (message_id, part_id, filename, mime_type, size, content_id, inline, encoding)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    )?;
-    for a in atts {
-        st.execute(params![
-            message_id,
-            a.part_id,
-            a.filename,
-            a.mime_type,
-            a.size,
-            a.content_id,
-            a.inline as i64,
-            a.encoding
-        ])?;
+    // Loaded once more, as when two ask for a message at the same time: its attachments keep the
+    // ids that they were shown with.
+    let known = {
+        let mut st = tx.prepare_cached(
+            "SELECT part_id, filename, mime_type, size, content_id, inline, encoding
+             FROM attachments WHERE message_id = ? ORDER BY id",
+        )?;
+        let rows = st.query_map([message_id], |r| {
+            Ok(AttachmentMeta {
+                part_id: r.get(0)?,
+                filename: r.get(1)?,
+                mime_type: r.get(2)?,
+                size: r.get(3)?,
+                content_id: r.get(4)?,
+                inline: r.get(5)?,
+                encoding: r.get(6)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    if known != atts {
+        tx.execute("DELETE FROM attachments WHERE message_id = ?", [message_id])?;
+        let mut st = tx.prepare_cached(
+            "INSERT INTO attachments (id, message_id, part_id, filename, mime_type, size, content_id, inline, encoding)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )?;
+        for a in atts {
+            st.execute(params![
+                super::new_id(tx, "attachments")?,
+                message_id,
+                a.part_id,
+                a.filename,
+                a.mime_type,
+                a.size,
+                a.content_id,
+                a.inline as i64,
+                a.encoding
+            ])?;
+        }
     }
     let has = atts.iter().any(|a| !a.inline);
     tx.execute(
@@ -1250,10 +1386,35 @@ pub fn replace_attachments(
     Ok(())
 }
 
+/// Downloads store what they have once it is this much, before they wait for
+/// more of it.
+pub const BODIES_AT_ONCE: usize = 16 * 1024 * 1024;
+
+/// `body_state` of a message that is more than a server of ours takes in at
+/// once: it is not asked for again.
+pub const TOO_LARGE: i64 = 3;
+
+pub fn mark_too_large(tx: &Transaction<'_>, message_id: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE messages SET body_state = ? WHERE id = ?",
+        [TOO_LARGE, message_id],
+    )?;
+    Ok(())
+}
+
 pub fn mark_body_failed(tx: &Transaction<'_>, message_id: i64) -> Result<()> {
     tx.execute(
         "UPDATE messages SET body_state = 2 WHERE id = ?",
         [message_id],
+    )?;
+    Ok(())
+}
+
+/// Bodies that failed count as missing again, those of messages since then.
+pub fn retry_failed_bodies(tx: &Transaction<'_>, account_id: i64, since: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE messages SET body_state = 0 WHERE account_id = ? AND body_state = 2 AND date >= ?",
+        [account_id, since],
     )?;
     Ok(())
 }
@@ -1483,6 +1644,40 @@ pub fn refresh_threads(tx: &Transaction<'_>, thread_ids: &BTreeSet<i64>) -> Resu
     Ok(touched_folders)
 }
 
+/// Conversations compared with their messages at a time.
+const COMPARED: i64 = 1000;
+
+/// Compares the next conversations after `after` with their messages. Returns
+/// the last one of them (`None` when there are no more) and those that say
+/// something else than their messages do, with their accounts.
+pub fn threads_out_of_step(c: &Connection, after: i64) -> Result<(Option<i64>, Vec<(i64, i64)>)> {
+    let last: Option<i64> = c.query_row(
+        "SELECT max(id) FROM (SELECT id FROM threads WHERE id > ? ORDER BY id LIMIT ?)",
+        [after, COMPARED],
+        |r| r.get(0),
+    )?;
+    let Some(last) = last else {
+        return Ok((None, Vec::new()));
+    };
+    // The date in `thread_folders` may be a later one: that of a snooze. CROSS
+    // JOIN keeps the order: SQLite would go through the whole folder for each
+    // conversation.
+    let mut st = c.prepare_cached(
+        "SELECT t.account_id, t.id FROM threads t WHERE t.id > ? AND t.id <= ? AND (
+           (t.message_count, t.last_date, t.unread_count, t.draft_count, t.flagged) IS NOT
+             (SELECT count(*), max(m.date), sum(m.flags & 9 = 0), sum(m.flags & 8 <> 0), max(m.flags & 2 <> 0)
+              FROM messages m WHERE m.thread_id = t.id)
+           OR (SELECT count(*) FROM thread_folders tf WHERE tf.thread_id = t.id) <>
+             (SELECT count(DISTINCT mf.folder_id) FROM messages m CROSS JOIN message_folders mf ON mf.message_id = m.id
+              WHERE m.thread_id = t.id)
+           OR EXISTS (SELECT 1 FROM thread_folders tf WHERE tf.thread_id = t.id AND tf.unread IS NOT
+             (SELECT sum(m.flags & 9 = 0) FROM messages m CROSS JOIN message_folders mf ON mf.message_id = m.id
+              WHERE m.thread_id = t.id AND mf.folder_id = tf.folder_id)))",
+    )?;
+    let rows = st.query_map([after, last], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok((Some(last), rows.collect::<rusqlite::Result<_>>()?))
+}
+
 /// How a sender sorts in lists by sender: the name (else the address),
 /// lowercase and without accents, so that "Émile" comes among the E's. It is
 /// `sort_key(name, email)` in SQL too (see `db::configure`).
@@ -1635,6 +1830,18 @@ pub fn classify(
     "people"
 }
 
+/// A text as a row of the message list has it: five hundred of them come at
+/// once, and whoever writes to a person can make a subject as long as they
+/// like.
+fn shown(r: &Row<'_>, column: &str) -> rusqlite::Result<String> {
+    Ok(super::beginning(r.get_ref(column)?.as_str()?).to_owned())
+}
+
+fn shown_address(address: Address) -> Address {
+    let name = address.name.map(|n| super::beginning(&n).to_owned());
+    Address::new(name, super::beginning(&address.email))
+}
+
 fn summary_from_row(r: &Row<'_>) -> rusqlite::Result<ThreadSummary> {
     let participants: String = r.get("participants")?;
     let last_sender: Option<String> = r.get("last_sender")?;
@@ -1642,16 +1849,21 @@ fn summary_from_row(r: &Row<'_>) -> rusqlite::Result<ThreadSummary> {
     Ok(ThreadSummary {
         id: r.get("id")?,
         account_id: r.get("account_id")?,
-        subject: r.get("subject")?,
-        snippet: r.get("snippet")?,
+        subject: shown(r, "subject")?,
+        snippet: shown(r, "snippet")?,
         last_date: r.get("last_date")?,
         message_count: r.get("message_count")?,
         unread_count: r.get("unread_count")?,
         flagged: r.get::<_, i64>("flagged")? != 0,
         has_attachments: r.get::<_, i64>("has_attachments")? != 0,
         draft_count: r.get("draft_count")?,
-        participants: parse_addrs(&participants),
-        last_sender: last_sender.and_then(|s| serde_json::from_str(&s).ok()),
+        participants: parse_addrs(&participants)
+            .into_iter()
+            .map(shown_address)
+            .collect(),
+        last_sender: last_sender
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .map(shown_address),
         folder_ids: folders
             .map(|f| f.split(',').filter_map(|x| x.parse().ok()).collect())
             .unwrap_or_default(),
@@ -1733,17 +1945,26 @@ impl ListSql {
         }
     }
 
-    /// A page of rows, in order (the values, then the limit and offset).
+    /// The ids of a page of rows, in order (the values, then the limit and
+    /// offset). Only the ids: where no index has the order, SQLite keeps every
+    /// row up to the end of the page in memory, with all that is asked for.
     pub fn page(&self) -> String {
-        let columns = if self.messages {
-            MESSAGE_ROW_COLUMNS
-        } else {
-            SUMMARY_COLUMNS
-        };
+        let id = if self.messages { "m.id" } else { "t.id" };
         format!(
-            "SELECT {columns} FROM {} ORDER BY {} LIMIT ? OFFSET ?",
+            "SELECT {id} FROM {} ORDER BY {} LIMIT ? OFFSET ?",
             self.from_where, self.order
         )
+    }
+
+    /// The row with an id.
+    fn row(&self) -> String {
+        if self.messages {
+            format!(
+                "SELECT {MESSAGE_ROW_COLUMNS} FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ?"
+            )
+        } else {
+            format!("SELECT {SUMMARY_COLUMNS} FROM threads t WHERE t.id = ?")
+        }
     }
 }
 
@@ -1999,13 +2220,13 @@ fn message_row_from_row(r: &Row<'_>) -> rusqlite::Result<ThreadSummary> {
     let folders: Option<String> = r.get("folder_ids")?;
     let from = r
         .get::<_, Option<String>>("from_email")?
-        .map(|e| Address::new(r.get("from_name").ok().flatten(), e));
+        .map(|e| shown_address(Address::new(r.get("from_name").ok().flatten(), e)));
     let calendar_method: Option<String> = r.get("calendar_method")?;
     Ok(ThreadSummary {
         id: r.get("id")?,
         account_id: r.get("account_id")?,
-        subject: r.get("subject")?,
-        snippet: r.get("snippet")?,
+        subject: shown(r, "subject")?,
+        snippet: shown(r, "snippet")?,
         last_date: r.get("date")?,
         message_count: 1,
         unread_count: (flags & (Flags::SEEN | Flags::DRAFT) == 0) as i64,
@@ -2045,15 +2266,19 @@ pub fn query_threads(c: &Connection, sql: &ListSql, offset: i64, limit: i64) -> 
     let mut values = sql.values.clone();
     values.push(limit.into());
     values.push(offset.into());
-    let row: fn(&Row<'_>) -> rusqlite::Result<ThreadSummary> = if sql.messages {
+    let read: fn(&Row<'_>) -> rusqlite::Result<ThreadSummary> = if sql.messages {
         message_row_from_row
     } else {
         summary_from_row
     };
-    let mut st = c.prepare_cached(&sql.page())?;
-    let items = st
-        .query_map(params_from_iter(values), row)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut page = c.prepare_cached(&sql.page())?;
+    let ids = page.query_map(params_from_iter(values), |r| r.get::<_, i64>(0))?;
+    let mut row = c.prepare_cached(&sql.row())?;
+    let mut items = Vec::new();
+    for id in ids {
+        // One that is gone was deleted a moment ago.
+        items.extend(row.query_row([id?], read).optional()?);
+    }
     Ok(ThreadPage {
         total,
         offset,
@@ -2062,25 +2287,33 @@ pub fn query_threads(c: &Connection, sql: &ListSql, offset: i64, limit: i64) -> 
 }
 
 /// Full conversation with message bodies (when downloaded).
-pub fn get_thread(c: &Connection, thread_id: i64) -> Result<ThreadDetail> {
+/// A conversation and its messages: the newest, as far as they go into one answer. Bodies come
+/// until there are `bodies` bytes of them, the newest first; the others are left `None`, like
+/// those that are not downloaded yet.
+pub fn get_thread(c: &Connection, thread_id: i64, bodies: usize) -> Result<ThreadDetail> {
     let thread = thread_summary(c, thread_id)?;
     let mut st = c.prepare_cached(
         "SELECT m.*, (SELECT group_concat(folder_id) FROM message_folders x WHERE x.message_id = m.id) AS folder_ids,
            (SELECT kind FROM message_crypto k WHERE k.message_id = m.id) AS crypto_kind
-         FROM messages m WHERE m.thread_id = ? ORDER BY m.date ASC, m.id ASC",
+         FROM messages m WHERE m.thread_id = ? ORDER BY m.date DESC, m.id DESC",
     )?;
-    let mut messages: Vec<MessageView> = st
-        .query_map([thread_id], message_from_row)?
-        .collect::<rusqlite::Result<_>>()?;
+    // Whoever writes to a person can name thousands of others in each message.
+    let mut messages: Vec<MessageView> = super::gather(st.query([thread_id])?, message_from_row)?;
+    messages.reverse();
     // The same message can exist in several folders (copies); show it once.
     let mut seen_ids: HashSet<String> = HashSet::new();
     messages.retain(|m| match &m.message_id {
         Some(mid) if !m.flags.draft => seen_ids.insert(mid.clone()),
         _ => true,
     });
-    for m in &mut messages {
+    let mut room = bodies;
+    for m in messages.iter_mut().rev() {
         m.attachments = attachments_of(c, m.id)?;
-        m.body = body_of(c, m.id)?;
+        if room > 0 {
+            m.body = body_of(c, m.id)?;
+            let parts = m.body.iter().flat_map(|b| [&b.html, &b.text]).flatten();
+            room = room.saturating_sub(parts.map(String::len).sum());
+        }
     }
     Ok(ThreadDetail {
         thread,
@@ -2157,6 +2390,7 @@ fn message_from_row(r: &Row<'_>) -> rusqlite::Result<MessageView> {
         has_attachments: r.get::<_, i64>("has_attachments")? != 0,
         attachments: Vec::new(),
         body: None,
+        too_large: r.get::<_, i64>("body_state")? == TOO_LARGE,
         unsubscribe: unsub.map(|u| crate::mime::parse_unsubscribe(&u, unsub_post != 0)),
         calendar_method: r.get("calendar_method")?,
         is_auto: r.get::<_, i64>("is_auto")? != 0,
@@ -2309,6 +2543,15 @@ pub fn set_snooze(
     }
     refresh_folder_counts(tx, &folders)?;
     Ok(folders)
+}
+
+/// When the next snooze ends (unix ms).
+pub fn next_snooze(c: &Connection) -> Result<Option<i64>> {
+    Ok(c.query_row(
+        "SELECT min(snoozed_until) FROM threads WHERE snoozed_until IS NOT NULL",
+        [],
+        |r| r.get(0),
+    )?)
 }
 
 /// Threads whose snooze time has passed.

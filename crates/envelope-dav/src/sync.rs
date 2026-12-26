@@ -41,6 +41,8 @@ struct SyncPage {
     removed: Vec<String>,
     sync_token: Option<String>,
     truncated: bool,
+    /// How large the answer was, in bytes.
+    size: usize,
 }
 
 /// Accumulates pages so that later pages win for the same href.
@@ -108,9 +110,12 @@ impl DavClient {
             .filter(|t| !t.is_empty())
             .map(str::to_owned);
         let mut accumulator = SyncAccumulator::default();
+        // All pages may be as large as one answer: they are held together.
+        let mut room = envelope_net::answer_limit();
 
         for page_number in 1..=MAX_SYNC_PAGES {
             let page = self.sync_page(&url, token.as_deref()).await?;
+            room = room.saturating_sub(page.size);
             let next_token = page.sync_token.clone();
             let truncated = page.truncated;
             accumulator.add(page);
@@ -118,15 +123,16 @@ impl DavClient {
                 return Ok(accumulator.finish(next_token.or(token), false));
             }
             match next_token {
-                Some(next) if Some(&next) != token.as_ref() => {
+                Some(next) if Some(&next) != token.as_ref() && room > 0 => {
                     debug!(collection = %url, page = page_number, "sync result truncated; continuing");
                     token = Some(next);
                 }
-                // Truncated without progress: report what we have.
+                // Truncated without progress, or too much for one go: report
+                // what we have.
                 other => return Ok(accumulator.finish(other.or(token), true)),
             }
         }
-        warn!(collection = %url, "sync still truncated after {MAX_SYNC_PAGES} pages");
+        warn!("sync still truncated after {MAX_SYNC_PAGES} pages");
         Ok(accumulator.finish(token, true))
     }
 
@@ -142,6 +148,7 @@ impl DavClient {
         if !matches!(response.status, StatusCode::MULTI_STATUS | StatusCode::OK) {
             return Err(sync_error(response, token.is_some()));
         }
+        let size = response.body.len();
         let reply = response.into_multistatus()?;
 
         let mut page = SyncPage {
@@ -149,6 +156,7 @@ impl DavClient {
             removed: Vec::new(),
             sync_token: reply.multistatus.sync_token.clone(),
             truncated: false,
+            size,
         };
         // The collection may be named by the requested URL or, after a
         // redirect, by the URL that answered.
@@ -275,7 +283,7 @@ mod tests {
             status: StatusCode::from_u16(status).unwrap(),
             headers: HeaderMap::new(),
             url: Url::parse("https://dav.example.com/cal/").unwrap(),
-            body: body.to_owned(),
+            body: body.to_owned().into(),
         }
     }
 
@@ -326,6 +334,7 @@ mod tests {
             removed: vec!["c".into()],
             sync_token: None,
             truncated: true,
+            size: 0,
         });
         acc.add(SyncPage {
             changed: vec![
@@ -341,6 +350,7 @@ mod tests {
             removed: vec!["b".into()],
             sync_token: None,
             truncated: false,
+            size: 0,
         });
         let delta = acc.finish(Some("t".into()), false);
         assert_eq!(

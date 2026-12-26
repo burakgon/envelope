@@ -61,15 +61,12 @@ impl Engine {
 fn list(c: &Connection) -> Result<Vec<Vip>> {
     let mut stmt =
         c.prepare_cached("SELECT email, name FROM vips ORDER BY lower(coalesce(name, email))")?;
-    let vips = stmt
-        .query_map([], |r| {
-            Ok(Vip {
-                email: r.get(0)?,
-                name: r.get(1)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(vips)
+    crate::db::gather(stmt.query([])?, |r| {
+        Ok(Vip {
+            email: r.get(0)?,
+            name: r.get(1)?,
+        })
+    })
 }
 
 fn is_vip(c: &Connection, email: &str) -> Result<bool> {

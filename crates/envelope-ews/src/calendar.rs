@@ -934,6 +934,7 @@ impl EwsClient {
         let mut seen: HashSet<String> = HashSet::new();
         let mut items = Vec::new();
         let mut ranges = vec![(start, end)];
+        let mut taken = 0;
         while let Some((from, to)) = ranges.pop() {
             let query = FindItemQuery {
                 shape: &shape,
@@ -949,7 +950,7 @@ impl EwsClient {
             };
             let splittable = to - from > MIN_SPLIT_RANGE;
             let page = match self
-                .find_items_with(&query, CalendarItem::from_element)
+                .find_more_items(&query, CalendarItem::from_element, &mut taken)
                 .await
             {
                 Ok(page) => page,

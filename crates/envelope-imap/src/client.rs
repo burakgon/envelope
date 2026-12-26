@@ -1,11 +1,14 @@
 //! The IMAP client: connection management, command execution and the
 //! high-level commands a mail client needs.
 
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
+use envelope_net::Room;
 use imap_proto::Response;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::timeout;
@@ -13,7 +16,8 @@ use tokio::time::timeout;
 use crate::error::{Error, Result};
 use crate::stream::{self, Security, Stream};
 use crate::types::{
-    Code, FetchItem, ListEntry, MailboxStatus, Resp, Status, Untagged, convert, uid_set_string,
+    Changes, Code, FetchItem, FlagSet, ListEntry, MailboxStatus, PER_COMMAND, Resp, Status,
+    Untagged, convert, uid_sets,
 };
 use crate::utf7;
 
@@ -83,10 +87,8 @@ pub struct Selected {
     pub flags: Vec<String>,
     pub permanent_flags: Vec<String>,
     pub read_only: bool,
-    /// UIDs reported vanished through QRESYNC.
-    pub vanished: Vec<u32>,
-    /// Flag changes reported through QRESYNC.
-    pub changed: Vec<FetchItem>,
+    /// What changed and vanished, reported through QRESYNC.
+    pub changes: Changes,
 }
 
 /// Parameters for a QRESYNC-enabled `SELECT`.
@@ -109,6 +111,46 @@ pub enum IdleEnd {
     Interrupted,
 }
 
+/// Room made at once for a literal the server announces. Larger ones grow
+/// as they arrive: a server can announce more than there is memory.
+const MAX_RESERVE: usize = 32 * 1024 * 1024;
+
+/// Room a connection keeps between responses.
+const MAX_KEPT: usize = 1024 * 1024;
+
+/// How deep a response may be nested. `imap-proto` goes down by calling
+/// itself: a few hundred levels overflow the stack, which ends the process.
+/// Servers do not look deeper into a message than this either.
+const MAX_NESTING: usize = 128;
+
+/// What a parsed response takes up beside its text, and each word in it,
+/// about: a flag of one letter becomes a string of its own.
+const PER_RESPONSE: usize = 400;
+const PER_WORD: usize = 32;
+
+/// The most words about one message, beside its text: it would have thousands
+/// of parts or recipients. To `imap-proto` each two of them can be an
+/// attribute, which takes twenty times the room of other words.
+const MAX_WORDS: usize = 100_000;
+
+/// The most of an answer that is neither messages nor lists of them, and of
+/// one that is a few lines: before signing in, and while waiting for changes.
+const MAX_OTHER: usize = 32 * 1024 * 1024;
+const MAX_LINES: usize = 1024 * 1024;
+
+/// The limit of such an answer. On a computer there is none.
+fn at_most(most: usize) -> usize {
+    match envelope_net::answer_limit() {
+        usize::MAX => usize::MAX,
+        limit => limit.min(most),
+    }
+}
+
+/// What one that is taken in as it comes leaves behind ([`Gathering`]), and
+/// the part of its text that counts: it has to come to an end, too.
+const PER_CHANGE: usize = 16;
+const PASSED: usize = 8;
+
 /// One part of a command; literals are sent with proper synchronization.
 pub enum Part<'a> {
     Text(&'a str),
@@ -123,6 +165,9 @@ pub struct Client {
     rbuf: Vec<u8>,
     rstart: usize,
     scan: usize,
+    /// How far the line at `scan` was searched for its end, so that one that
+    /// comes in many pieces is not searched from its start for each.
+    searched: usize,
     next_tag: u32,
     io_timeout: Duration,
     caps: Vec<String>,
@@ -131,6 +176,19 @@ pub struct Client {
     unsolicited: Vec<Untagged>,
     bye: Option<String>,
     host: String,
+    /// What the running command's responses take up so far, and how much
+    /// they may: a server could go on answering for ever.
+    taken: usize,
+    limit: usize,
+    /// Length of the latest response, and of the one on its way as far as it
+    /// is known.
+    length: usize,
+    coming: usize,
+    /// What the answers to the latest command take of the room all have.
+    room: Room,
+    broken: bool,
+    /// A command is under way: its answer has not been read to its end.
+    open: bool,
 }
 
 impl std::fmt::Debug for Client {
@@ -149,6 +207,10 @@ pub fn quote(s: &str) -> Option<String> {
     {
         return None;
     }
+    Some(in_quotes(s))
+}
+
+fn in_quotes(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for ch in s.chars() {
@@ -158,11 +220,13 @@ pub fn quote(s: &str) -> Option<String> {
         out.push(ch);
     }
     out.push('"');
-    Some(out)
+    out
 }
 
 fn literal_len(line: &[u8]) -> Option<usize> {
     let line = line.strip_suffix(b"}")?;
+    // No length has more digits, and the line may be long.
+    let line = &line[line.len().saturating_sub(14)..];
     let open = line.iter().rposition(|&b| b == b'{')?;
     let inner = &line[open + 1..];
     let digits = inner.strip_suffix(b"+").unwrap_or(inner);
@@ -170,6 +234,94 @@ fn literal_len(line: &[u8]) -> Option<usize> {
         return None;
     }
     std::str::from_utf8(digits).ok()?.parse().ok()
+}
+
+/// Whether the literal announced at the end of `line` is the text of a
+/// message, as in `BODY[] {123}` and `BODY[1]<0> {123}`.
+fn announces_text(line: &[u8]) -> bool {
+    let open = line.iter().rposition(|&b| b == b'{').unwrap_or(0);
+    let name = &line[..open];
+    !line.ends_with(b"+}") && (name.ends_with(b"] ") || name.ends_with(b"> "))
+}
+
+/// How deep the parentheses of a response go and how many words it has (the
+/// numbers in a set of UIDs are some too), in whichever way `imap-proto`
+/// takes it apart.
+///
+/// What it cannot read of an attribute it skips up to the next `)` or space,
+/// even one in quotes or in a literal, and what comes behind that is an
+/// attribute to it again. So a server could hide there what this finds. Only
+/// a `BODYSTRUCTURE` goes deep: each counts, wherever it stands. And words
+/// count everywhere but in the text of a message.
+fn survey(frame: &[u8]) -> (usize, usize) {
+    // The depth of the deepest way to read that is outside of quotes here,
+    // and of the deepest one inside.
+    let (mut outside, mut quoted) = (Some(0usize), None);
+    // Those that go on behind a literal, by its end.
+    let mut behind: BTreeMap<usize, usize> = BTreeMap::new();
+    // Whether there is only one way to read this up to here.
+    let mut sure = true;
+    let mut escaped = false;
+    let (mut deepest, mut words) = (0, 0);
+    let mut at = 0;
+    while let Some(&byte) = frame.get(at) {
+        if let Some(literal) = behind.first_entry()
+            && *literal.key() == at
+        {
+            outside = outside.max(Some(literal.remove()));
+        }
+        at += 1;
+        words += usize::from(matches!(byte, b' ' | b',' | b'('));
+        sure &= quoted.is_none() || !matches!(byte, b')' | b'\\' | 0);
+        match byte {
+            b'"' if escaped => quoted = quoted.max(outside.take()),
+            b'"' => std::mem::swap(&mut outside, &mut quoted),
+            b'(' => {
+                let name = &frame[at.saturating_sub(15)..at - 1];
+                if name.eq_ignore_ascii_case(b"BODYSTRUCTURE ") {
+                    outside = outside.max(Some(1));
+                }
+                outside = outside.map(|depth| depth + 1);
+                deepest = deepest.max(outside.unwrap_or(0));
+            }
+            b')' => outside = outside.map(|depth| depth.saturating_sub(1)),
+            b'\n' => {
+                quoted = None;
+                let line = frame[..at - 1].strip_suffix(b"\r").unwrap_or_default();
+                if let Some(depth) = outside
+                    && let Some(len) = literal_len(line)
+                {
+                    let end = at.saturating_add(len);
+                    if sure && depth == 1 && announces_text(line) {
+                        at = end;
+                    } else {
+                        sure = false;
+                        outside = None;
+                        let most = behind.entry(end).or_default();
+                        *most = depth.max(*most);
+                    }
+                }
+            }
+            _ => {}
+        }
+        escaped = byte == b'\\' && !escaped;
+    }
+    (deepest, words)
+}
+
+/// Whether a response is about one message: `* 12 FETCH (…)`.
+fn is_fetch(frame: &[u8]) -> bool {
+    let word = frame.split(|&b| b == b' ').nth(2);
+    word.is_some_and(|word| word.eq_ignore_ascii_case(b"FETCH"))
+}
+
+/// Reads a complete response. `imap-proto` panics on some (a code with text
+/// right behind it that begins with "é", a comment on a folder that is no
+/// UTF-8), and a panic here would end the account's synchronization.
+fn parse(frame: &[u8]) -> Resp {
+    let read = || Response::parse(frame).ok().map(|(_, r)| convert(r));
+    let read = std::panic::catch_unwind(read).ok().flatten();
+    read.unwrap_or_else(|| fallback_parse(frame))
 }
 
 /// Best-effort interpretation of a frame `imap-proto` could not parse, so a
@@ -213,6 +365,98 @@ fn fallback_parse(frame: &[u8]) -> Resp {
         status: status.unwrap_or(Status::Bad),
         code: None,
         text: rest,
+    }
+}
+
+/// Takes in what a server tells of flags, response by response, so that they
+/// are never all there as they came.
+#[derive(Default)]
+struct Gathering {
+    messages: Vec<(u32, u32)>,
+    sets: HashMap<FlagSet, u32>,
+    vanished: Vec<RangeInclusive<u32>>,
+    /// The latest message, and what its flags take up. A server may tell of
+    /// one message in several responses.
+    open: Option<(FetchItem, usize)>,
+}
+
+impl Gathering {
+    /// For [`Client::run_each`].
+    fn take(&mut self, untagged: Untagged, size: &mut usize) -> Option<Untagged> {
+        match untagged {
+            Untagged::Fetch(item) => {
+                let closed = match &mut self.open {
+                    Some((open, held)) if open.seq == item.seq => {
+                        open.uid = item.uid.or(open.uid);
+                        if item.flags.is_some() {
+                            open.flags = item.flags;
+                        }
+                        if item.gm_labels.is_some() {
+                            open.gm_labels = item.gm_labels;
+                        }
+                        *held += *size;
+                        0
+                    }
+                    _ => {
+                        let closed = self.close();
+                        let only = FetchItem {
+                            seq: item.seq,
+                            uid: item.uid,
+                            flags: item.flags,
+                            gm_labels: item.gm_labels,
+                            ..FetchItem::default()
+                        };
+                        self.open = Some((only, *size));
+                        closed
+                    }
+                };
+                *size = PER_CHANGE + closed;
+                None
+            }
+            Untagged::Vanished { uids, .. } => {
+                self.vanished.extend(uids);
+                None
+            }
+            other => Some(other),
+        }
+    }
+
+    /// Nothing more comes about the latest message. Returns what it added.
+    fn close(&mut self) -> usize {
+        let Some((
+            FetchItem {
+                uid: Some(uid),
+                flags: Some(flags),
+                gm_labels: labels,
+                ..
+            },
+            held,
+        )) = self.open.take()
+        else {
+            return 0;
+        };
+        let new = self.sets.len() as u32;
+        let place = *self.sets.entry(FlagSet { flags, labels }).or_insert(new);
+        self.messages.push((uid, place));
+        if place == new { held } else { 0 }
+    }
+
+    fn done(mut self) -> Changes {
+        self.close();
+        let mut sets = vec![FlagSet::default(); self.sets.len()];
+        for (set, place) in self.sets {
+            sets[place as usize] = set;
+        }
+        // Of a message told of twice, what came later counts.
+        let mut messages = self.messages;
+        messages.reverse();
+        messages.sort_by_key(|(uid, _)| *uid);
+        messages.dedup_by_key(|(uid, _)| *uid);
+        Changes {
+            messages,
+            sets,
+            vanished: self.vanished,
+        }
     }
 }
 
@@ -278,6 +522,7 @@ impl Client {
             rbuf: Vec::with_capacity(64 * 1024),
             rstart: 0,
             scan: 0,
+            searched: 0,
             next_tag: 0,
             io_timeout: config.timeout,
             caps: Vec::new(),
@@ -286,6 +531,13 @@ impl Client {
             unsolicited: Vec::new(),
             bye: None,
             host: config.host.clone(),
+            taken: 0,
+            limit: at_most(MAX_LINES),
+            length: 0,
+            coming: 0,
+            room: Room::new(),
+            broken: false,
+            open: false,
         };
         client.read_greeting().await?;
 
@@ -310,6 +562,7 @@ impl Client {
             client.rbuf.clear();
             client.rstart = 0;
             client.scan = 0;
+            client.searched = 0;
         }
         if client.caps.is_empty() {
             client.capability().await?;
@@ -357,7 +610,7 @@ impl Client {
         self.selected.as_deref()
     }
 
-    /// Takes untagged responses that arrived unsolicited during earlier commands
+    /// Takes untagged responses that arrived unsolicited during the last command
     /// (new mail `EXISTS`, `EXPUNGE`, flag changes from other clients, …).
     pub fn take_unsolicited(&mut self) -> Vec<Untagged> {
         std::mem::take(&mut self.unsolicited)
@@ -377,15 +630,19 @@ impl Client {
 
     // ----- low level I/O -------------------------------------------------
 
-    fn frame_end(&mut self) -> Option<usize> {
+    fn frame_end(&mut self) -> Result<Option<usize>> {
         let mut pos = self.scan.max(self.rstart);
         loop {
             let line_start = pos;
-            let Some(off) = self.rbuf[pos..].iter().position(|&b| b == b'\n') else {
+            let from = pos.max(self.searched);
+            let Some(off) = self.rbuf[from..].iter().position(|&b| b == b'\n') else {
                 self.scan = line_start;
-                return None;
+                self.searched = self.rbuf.len();
+                self.coming = self.rbuf.len() - self.rstart;
+                self.check_size(self.coming)?;
+                return Ok(None);
             };
-            let nl = pos + off;
+            let nl = from + off;
             let mut le = nl;
             if le > line_start && self.rbuf[le - 1] == b'\r' {
                 le -= 1;
@@ -394,46 +651,92 @@ impl Client {
                 let lit_end = nl + 1 + n;
                 if lit_end > self.rbuf.len() {
                     self.scan = line_start;
-                    // Make sure the buffer can take the whole literal in one go.
-                    self.rbuf.reserve(lit_end - self.rbuf.len());
-                    return None;
+                    self.searched = nl;
+                    self.coming = lit_end - self.rstart;
+                    self.check_size(self.coming)?;
+                    // Make sure the buffer can take the whole literal in one
+                    // go, unless it is so large that only seeing is believing.
+                    self.rbuf
+                        .reserve((lit_end - self.rbuf.len()).min(MAX_RESERVE));
+                    return Ok(None);
                 }
                 pos = lit_end;
                 continue;
             }
             self.scan = nl + 1;
-            return Some(nl + 1 - self.rstart);
+            return Ok(Some(nl + 1 - self.rstart));
         }
+    }
+
+    /// Whether a response of `len` bytes still fits what the command may take.
+    fn check_size(&self, len: usize) -> Result<()> {
+        if self.taken.saturating_add(len) > self.limit {
+            return Err(Error::TooLarge);
+        }
+        Ok(())
     }
 
     /// Reads one complete response from the server.
     pub async fn read_resp(&mut self) -> Result<Resp> {
+        let resp = self.next_resp().await;
+        match &resp {
+            Ok(Resp::Tagged { tag, .. }) if *tag == self.latest_tag() => self.open = false,
+            Ok(_) => {}
+            // Nothing more can be made of it.
+            Err(_) => self.hang_up(),
+        }
+        resp
+    }
+
+    async fn next_resp(&mut self) -> Result<Resp> {
+        // A long answer that is here already must not keep other tasks waiting.
+        tokio::task::coop::consume_budget().await;
         loop {
-            if let Some(len) = self.frame_end() {
+            if let Some(len) = self.frame_end()? {
                 let frame = &self.rbuf[self.rstart..self.rstart + len];
-                let resp = match Response::parse(frame) {
-                    Ok((_, r)) => convert(r),
-                    Err(_) => fallback_parse(frame),
+                let (nesting, words) = survey(frame);
+                let pass_over = nesting > MAX_NESTING || (words > MAX_WORDS && is_fetch(frame));
+                // Of one that is passed over nothing is left.
+                let words = if pass_over { 0 } else { words };
+                let size = len + PER_RESPONSE + words * PER_WORD;
+                self.check_size(size)?;
+                self.taken = self.taken.saturating_add(size);
+                self.length = len;
+                let resp = if pass_over {
+                    fallback_parse(frame)
+                } else {
+                    parse(frame)
                 };
                 self.rstart += len;
                 if self.rstart >= self.rbuf.len() {
                     self.rbuf.clear();
+                    // A connection stays open for hours: not with the room
+                    // one large message took.
+                    self.rbuf.shrink_to(MAX_KEPT);
                     self.rstart = 0;
                     self.scan = 0;
+                    self.searched = 0;
                 }
                 return Ok(resp);
             }
             if self.rstart > 0 && self.rstart >= self.rbuf.len() / 2 {
                 self.rbuf.drain(..self.rstart);
                 self.scan -= self.rstart;
+                self.searched = self.searched.saturating_sub(self.rstart);
                 self.rstart = 0;
             }
-            if self.rbuf.capacity() - self.rbuf.len() < 16 * 1024 {
-                self.rbuf.reserve(64 * 1024);
+            // Before it is read, not after.
+            self.room
+                .grow(self.taken.saturating_add(self.coming))
+                .await?;
+            // The start of an answer mostly is all of it.
+            let room = if self.rbuf.is_empty() { 4 } else { 64 } * 1024;
+            if self.rbuf.capacity() - self.rbuf.len() < room / 4 {
+                self.rbuf.reserve(room);
             }
-            let n = timeout(self.io_timeout, self.stream.read_buf(&mut self.rbuf))
-                .await
-                .map_err(|_| Error::Timeout)??;
+            let more = timeout(self.io_timeout, self.stream.read_buf(&mut self.rbuf));
+            let n = self.room.wait(more).await?.map_err(|_| Error::Timeout)??;
+            self.room.came(n);
             if n == 0 {
                 return Err(match self.bye.take() {
                     Some(text) => Error::Bye(text),
@@ -441,6 +744,23 @@ impl Client {
                 });
             }
         }
+    }
+
+    /// Gives back the room that the answers to the latest command took: they
+    /// are done with. The next command does it by itself; this is for when
+    /// none comes soon.
+    pub fn rest(&mut self) {
+        self.taken = 0;
+        self.room.clear();
+        if self.rbuf.is_empty() {
+            self.rbuf = Vec::new();
+        }
+    }
+
+    /// Whether the connection ended in the middle of an answer, by an error or
+    /// because nobody waited for the rest.
+    pub fn is_broken(&self) -> bool {
+        self.broken || self.open
     }
 
     async fn write(&mut self, data: &[u8]) -> Result<()> {
@@ -453,14 +773,55 @@ impl Client {
         Ok(())
     }
 
-    fn tag(&mut self) -> String {
+    /// Begins a command. One before it that was given up halfway has left the
+    /// rest of its answer, which this one would take for its own.
+    fn begin(&mut self) -> Result<String> {
+        if self.is_broken() {
+            self.hang_up();
+            return Err(Error::Closed);
+        }
+        self.open = true;
         self.next_tag += 1;
+        Ok(self.latest_tag())
+    }
+
+    fn latest_tag(&self) -> String {
         format!("E{}", self.next_tag)
+    }
+
+    /// The server is told at once: it may still be sending, and count this
+    /// connection when the next comes.
+    fn hang_up(&mut self) {
+        self.broken = true;
+        self.stream = Stream::Detached;
+        self.rbuf = Vec::new();
+        self.room.clear();
     }
 
     /// Runs a command made of text and literal parts and waits for completion.
     pub async fn run(&mut self, name: &str, parts: &[Part<'_>]) -> Result<Done> {
-        let tag = self.tag();
+        self.run_each(name, parts, |untagged, _| Some(untagged))
+            .await
+    }
+
+    /// Runs a command whose untagged responses `each` sees as they come. It
+    /// gives back those to keep for the end; of the others it says how much
+    /// of the memory they were counted for stays in use.
+    async fn run_each(
+        &mut self,
+        name: &str,
+        parts: &[Part<'_>],
+        each: impl FnMut(Untagged, &mut usize) -> Option<Untagged>,
+    ) -> Result<Done> {
+        self.taken = 0;
+        self.room.clear();
+        self.limit = match name {
+            "UID" | "FETCH" | "SEARCH" | "SELECT" | "EXAMINE" => envelope_net::answer_limit(),
+            "STARTTLS" | "CAPABILITY" | "LOGIN" | "ID" | "ENABLE" => at_most(MAX_LINES),
+            _ => at_most(MAX_OTHER),
+        };
+        self.unsolicited.clear();
+        let tag = self.begin()?;
         let mut untagged = Vec::new();
         let mut out: Vec<u8> = Vec::with_capacity(256);
         out.extend_from_slice(tag.as_bytes());
@@ -506,7 +867,7 @@ impl Client {
         }
         out.extend_from_slice(b"\r\n");
         self.write(&out).await?;
-        self.finish(&tag, name, untagged).await
+        self.finish(&tag, name, untagged, each).await
     }
 
     /// Convenience for commands without literals.
@@ -530,8 +891,15 @@ impl Client {
         }
     }
 
-    async fn finish(&mut self, tag: &str, name: &str, mut untagged: Vec<Untagged>) -> Result<Done> {
+    async fn finish(
+        &mut self,
+        tag: &str,
+        name: &str,
+        mut untagged: Vec<Untagged>,
+        mut each: impl FnMut(Untagged, &mut usize) -> Option<Untagged>,
+    ) -> Result<Done> {
         loop {
+            let before = self.taken;
             match self.read_resp().await? {
                 Resp::Tagged {
                     tag: t,
@@ -561,7 +929,12 @@ impl Client {
                 {
                     self.caps = c;
                 }
-                Resp::Untagged(u) => untagged.push(u),
+                Resp::Untagged(u) => {
+                    let mut size = self.taken - before;
+                    untagged.extend(each(u, &mut size));
+                    // What was read counts in any case: an answer has to end.
+                    self.taken = before.saturating_add(size.max(self.length / PASSED));
+                }
                 Resp::Continue { .. } => {}
             }
         }
@@ -667,7 +1040,7 @@ impl Client {
     }
 
     async fn sasl(&mut self, mechanism: &str, payload: &[u8]) -> Result<Done> {
-        let tag = self.tag();
+        let tag = self.begin()?;
         let encoded = B64.encode(payload);
         let ir = self.has_cap("SASL-IR");
         let cmd = if ir {
@@ -862,10 +1235,14 @@ impl Client {
             parts.push(Part::Text(" (CONDSTORE)"));
         }
         self.selected = None;
-        let done = self.run(verb, &parts).await?;
+        let mut told = Gathering::default();
+        let done = self
+            .run_each(verb, &parts, |untagged, size| told.take(untagged, size))
+            .await?;
         let mut sel = Selected {
             mailbox: mailbox.to_string(),
             read_only: matches!(done.code, Some(Code::ReadOnly)),
+            changes: told.done(),
             ..Default::default()
         };
         for u in done.untagged {
@@ -884,14 +1261,6 @@ impl Client {
                         }
                     }
                 },
-                Untagged::Vanished { uids, .. } => {
-                    for r in uids {
-                        if r.end().saturating_sub(*r.start()) < 5_000_000 {
-                            sel.vanished.extend(r);
-                        }
-                    }
-                }
-                Untagged::Fetch(f) => sel.changed.push(*f),
                 _ => {}
             }
         }
@@ -946,42 +1315,33 @@ impl Client {
         Ok(self.collect_fetch(done.untagged))
     }
 
-    /// `UID FETCH <set> (<items>) (CHANGEDSINCE <modseq> [VANISHED])`.
-    /// Returns the changed messages and, with QRESYNC, the vanished UIDs.
-    pub async fn uid_fetch_changed(
+    /// Flags, and what else `items` names of UID, FLAGS and X-GM-LABELS:
+    /// `UID FETCH <set> (<items>)`. With `since` only of messages changed after
+    /// that modification sequence, and with QRESYNC also which are gone:
+    /// `(CHANGEDSINCE <since> [VANISHED])`.
+    pub async fn uid_fetch_flags(
         &mut self,
         set: &str,
         items: &str,
-        modseq: u64,
-    ) -> Result<(Vec<FetchItem>, Vec<u32>)> {
-        let vanished = if self.is_enabled("QRESYNC") {
-            " VANISHED"
-        } else {
-            ""
-        };
-        let done = self
-            .run_text(&format!(
-                "UID FETCH {set} ({items}) (CHANGEDSINCE {modseq}{vanished})"
-            ))
-            .await?;
-        let mut gone = Vec::new();
-        let mut fetches = Vec::new();
-        for u in done.untagged {
-            match u {
-                Untagged::Fetch(f) => fetches.push(*f),
-                Untagged::Vanished { uids, .. } => {
-                    for r in uids {
-                        if r.end().saturating_sub(*r.start()) < 5_000_000 {
-                            gone.extend(r);
-                        }
-                    }
-                }
-                other => {
-                    let _ = self.stash(vec![other], |_| false);
-                }
-            }
+        since: Option<u64>,
+    ) -> Result<Changes> {
+        let mut command = format!("UID FETCH {set} ({items})");
+        if let Some(modseq) = since {
+            let vanished = if self.is_enabled("QRESYNC") {
+                " VANISHED"
+            } else {
+                ""
+            };
+            command.push_str(&format!(" (CHANGEDSINCE {modseq}{vanished})"));
         }
-        Ok((merge_fetches(fetches), gone))
+        let mut told = Gathering::default();
+        let done = self
+            .run_each("UID", &[Part::Text(&command)], |untagged, size| {
+                told.take(untagged, size)
+            })
+            .await?;
+        let _ = self.stash(done.untagged, |_| false);
+        Ok(told.done())
     }
 
     fn collect_fetch(&mut self, untagged: Vec<Untagged>) -> Vec<FetchItem> {
@@ -1002,13 +1362,20 @@ impl Client {
         let done = self
             .run_text(&format!("UID SEARCH {charset}{criteria}"))
             .await?;
+        Ok(self.found(done))
+    }
+
+    fn found(&mut self, done: Done) -> Vec<u32> {
         let mut out = Vec::new();
         for u in self.stash(done.untagged, |u| matches!(u, Untagged::Search(_))) {
-            if let Untagged::Search(v) = u {
-                out.extend(v);
+            match u {
+                // Mostly the only one, and it can name every message.
+                Untagged::Search(uids) if out.is_empty() => out = uids,
+                Untagged::Search(uids) => out.extend(uids),
+                _ => {}
             }
         }
-        Ok(out)
+        out
     }
 
     /// Gmail's server-side search (`X-GM-RAW`), using Gmail search syntax.
@@ -1024,29 +1391,27 @@ impl Client {
             None => parts.push(Part::Literal(query.as_bytes())),
         }
         let done = self.run("SEARCH", &parts).await?;
-        let mut out = Vec::new();
-        for u in self.stash(done.untagged, |u| matches!(u, Untagged::Search(_))) {
-            if let Untagged::Search(v) = u {
-                out.extend(v);
-            }
-        }
-        Ok(out)
+        Ok(self.found(done))
     }
 
     /// `UID STORE <set> <op> (<flags>)`, e.g. op = `+FLAGS.SILENT`.
     pub async fn uid_store(&mut self, uids: &[u32], op: &str, flags: &[&str]) -> Result<()> {
-        if uids.is_empty() {
-            return Ok(());
-        }
-        self.uid_store_set(&uid_set_string(uids), op, flags).await
+        let change = format!("{op} ({})", flags.join(" "));
+        self.store(uids, &change).await
     }
 
-    /// `UID STORE` on a UID set written out, such as `1:500`.
-    pub async fn uid_store_set(&mut self, set: &str, op: &str, flags: &[&str]) -> Result<()> {
-        let done = self
-            .run_text(&format!("UID STORE {set} {op} ({})", flags.join(" ")))
-            .await?;
-        let _ = self.stash(done.untagged, |_| false);
+    async fn store(&mut self, uids: &[u32], change: &str) -> Result<()> {
+        for set in uid_sets(uids) {
+            let command = format!("UID STORE {set} {change}");
+            let done = self
+                .run_each("UID", &[Part::Text(&command)], |untagged, _| {
+                    // With CONDSTORE servers tell of every message, `.SILENT`
+                    // or not. What was stored is known here.
+                    Some(untagged).filter(|u| !matches!(u, Untagged::Fetch(_)))
+                })
+                .await?;
+            let _ = self.stash(done.untagged, |_| false);
+        }
         Ok(())
     }
 
@@ -1057,47 +1422,64 @@ impl Client {
         add: bool,
         labels: &[&str],
     ) -> Result<()> {
-        if uids.is_empty() || labels.is_empty() {
+        if labels.is_empty() {
             return Ok(());
         }
-        let set = uid_set_string(uids);
         let list: Vec<String> = labels
             .iter()
-            .map(|l| {
+            .filter_map(|l| {
                 if l.starts_with('\\') {
-                    l.to_string()
+                    Some(l.to_string())
+                } else if self.is_enabled("UTF8=ACCEPT") {
+                    // Only a literal can hold these, and there is no room for one in this list.
+                    (!l.contains(['\r', '\n', '\0'])).then(|| in_quotes(l))
                 } else {
-                    let enc = if self.is_enabled("UTF8=ACCEPT") {
-                        l.to_string()
-                    } else {
-                        utf7::encode(l)
-                    };
-                    quote(&enc).unwrap_or(enc)
+                    quote(&utf7::encode(l))
                 }
             })
             .collect();
+        if list.is_empty() {
+            return Ok(());
+        }
         let op = if add {
             "+X-GM-LABELS.SILENT"
         } else {
             "-X-GM-LABELS.SILENT"
         };
-        let done = self
-            .run_text(&format!("UID STORE {set} {op} ({})", list.join(" ")))
-            .await?;
-        let _ = self.stash(done.untagged, |_| false);
-        Ok(())
+        self.store(uids, &format!("{op} ({})", list.join(" ")))
+            .await
     }
 
     /// Copies messages; returns `(source, dest)` UID pairs when the server reports COPYUID.
     pub async fn uid_copy(&mut self, uids: &[u32], dest: &str) -> Result<Vec<(u32, u32)>> {
-        let set = uid_set_string(uids);
-        let mut parts = vec![Part::Owned(format!("UID COPY {set} "))];
-        parts.extend(self.mailbox_parts(dest));
-        let done = self.run("COPY", &parts).await?;
-        Ok(Self::copyuid_pairs(&done))
+        self.copy_or_move("COPY", uids, dest).await
     }
 
-    fn copyuid_pairs(done: &Done) -> Vec<(u32, u32)> {
+    async fn copy_or_move(
+        &mut self,
+        verb: &str,
+        uids: &[u32],
+        dest: &str,
+    ) -> Result<Vec<(u32, u32)>> {
+        let mut pairs = Vec::new();
+        for set in uid_sets(uids) {
+            let mut parts = vec![Part::Owned(format!("UID {verb} {set} "))];
+            parts.extend(self.mailbox_parts(dest));
+            let done = self.run(verb, &parts).await?;
+            pairs.extend(Self::copyuid_pairs(&done, uids.len().min(PER_COMMAND)));
+            let _ = self.stash(done.untagged, |_| false);
+        }
+        Ok(pairs)
+    }
+
+    /// The pairs the server reports for the `copied` messages.
+    fn copyuid_pairs(done: &Done, copied: usize) -> Vec<(u32, u32)> {
+        let count = |set: &[RangeInclusive<u32>]| -> u64 {
+            let len = |r: &RangeInclusive<u32>| {
+                (u64::from(*r.end()) + 1).saturating_sub(u64::from(*r.start()))
+            };
+            set.iter().map(len).sum()
+        };
         let mut codes: Vec<&Code> = done.code.iter().collect();
         for u in &done.untagged {
             if let Untagged::Status { code: Some(c), .. } = u {
@@ -1106,9 +1488,11 @@ impl Client {
         }
         for c in codes {
             if let Code::CopyUid { source, dest, .. } = c
-                && source.len() == dest.len()
+                && count(source) == count(dest)
             {
-                return source.iter().copied().zip(dest.iter().copied()).collect();
+                let source = source.iter().cloned().flatten();
+                let dest = dest.iter().cloned().flatten();
+                return source.zip(dest).take(copied).collect();
             }
         }
         Vec::new()
@@ -1116,40 +1500,40 @@ impl Client {
 
     /// Moves messages (`UID MOVE`, or COPY + delete + expunge fallback).
     pub async fn uid_move(&mut self, uids: &[u32], dest: &str) -> Result<Vec<(u32, u32)>> {
-        if uids.is_empty() {
-            return Ok(Vec::new());
-        }
         if self.has_cap("MOVE") {
-            let set = uid_set_string(uids);
-            let mut parts = vec![Part::Owned(format!("UID MOVE {set} "))];
-            parts.extend(self.mailbox_parts(dest));
-            let done = self.run("MOVE", &parts).await?;
-            let pairs = Self::copyuid_pairs(&done);
-            let _ = self.stash(done.untagged, |_| false);
-            return Ok(pairs);
+            return self.copy_or_move("MOVE", uids, dest).await;
         }
-        let pairs = self.uid_copy(uids, dest).await?;
-        self.uid_store(uids, "+FLAGS.SILENT", &["\\Deleted"])
-            .await?;
-        self.uid_expunge(uids).await?;
+        let mut pairs = Vec::new();
+        for some in uids.chunks(PER_COMMAND) {
+            pairs.extend(self.uid_copy(some, dest).await?);
+            self.uid_delete(some).await?;
+        }
         Ok(pairs)
     }
 
-    /// Permanently removes messages marked `\Deleted` (only the given UIDs when
-    /// UIDPLUS is available).
-    pub async fn uid_expunge(&mut self, uids: &[u32]) -> Result<()> {
-        self.uid_expunge_set(&uid_set_string(uids)).await
+    /// Deletes messages for good: marks them `\Deleted` and expunges them.
+    pub async fn uid_delete(&mut self, uids: &[u32]) -> Result<()> {
+        for some in uids.chunks(PER_COMMAND) {
+            self.uid_store(some, "+FLAGS.SILENT", &["\\Deleted"])
+                .await?;
+            self.uid_expunge(some).await?;
+        }
+        Ok(())
     }
 
-    /// Permanently removes the messages marked `\Deleted` in a UID set written
-    /// out, such as `1:500` (all of them without UIDPLUS).
-    pub async fn uid_expunge_set(&mut self, set: &str) -> Result<()> {
-        let done = if self.has_cap("UIDPLUS") {
-            self.run_text(&format!("UID EXPUNGE {set}")).await?
+    /// Permanently removes messages marked `\Deleted` (only the given UIDs when
+    /// UIDPLUS is available, else all of them).
+    pub async fn uid_expunge(&mut self, uids: &[u32]) -> Result<()> {
+        let commands = if self.has_cap("UIDPLUS") {
+            let named = |set| format!("UID EXPUNGE {set}");
+            uid_sets(uids).into_iter().map(named).collect()
         } else {
-            self.run_text("EXPUNGE").await?
+            vec!["EXPUNGE".to_string()]
         };
-        let _ = self.stash(done.untagged, |_| false);
+        for command in commands {
+            let done = self.run_text(&command).await?;
+            let _ = self.stash(done.untagged, |_| false);
+        }
         Ok(())
     }
 
@@ -1175,9 +1559,9 @@ impl Client {
         parts.push(Part::Literal(message));
         let done = self.run("APPEND", &parts).await?;
         if let Some(Code::AppendUid { uid_validity, uids }) = &done.code
-            && let Some(uid) = uids.first()
+            && let Some(uids) = uids.first()
         {
-            return Ok(Some((*uid_validity, *uid)));
+            return Ok(Some((*uid_validity, *uids.start())));
         }
         Ok(None)
     }
@@ -1195,7 +1579,10 @@ impl Client {
         if !self.has_cap("IDLE") {
             return Err(Error::Unsupported("IDLE"));
         }
-        let tag = self.tag();
+        // It waits like this for most of its life.
+        self.rest();
+        self.limit = at_most(MAX_LINES);
+        let tag = self.begin()?;
         self.write(format!("{tag} IDLE\r\n").as_bytes()).await?;
         let mut untagged = Vec::new();
         loop {
@@ -1252,7 +1639,9 @@ impl Client {
         };
         self.io_timeout = saved_timeout;
         self.write(b"DONE\r\n").await?;
-        let done = self.finish(&tag, "IDLE", Vec::new()).await?;
+        let done = self
+            .finish(&tag, "IDLE", Vec::new(), |untagged, _| Some(untagged))
+            .await?;
         untagged.extend(done.untagged);
         Ok((end, untagged))
     }
@@ -1269,6 +1658,147 @@ mod tests {
         assert_eq!(literal_len(b"* OK done"), None);
         assert_eq!(literal_len(b"* 1 FETCH (X {})"), None);
         assert_eq!(literal_len(b"{abc}"), None);
+    }
+
+    #[test]
+    fn answers_the_parser_panics_on() {
+        let odd = parse("* OK [UIDVALIDITY 1]é\r\n".as_bytes());
+        assert!(matches!(
+            odd,
+            Resp::Untagged(Untagged::Status {
+                status: Status::Ok,
+                ..
+            })
+        ));
+        let odd = parse(b"* METADATA \"\" (/shared/comment \"\xff\")\r\n");
+        assert!(matches!(odd, Resp::Untagged(Untagged::Other)));
+        let good = parse(b"* 3 EXISTS\r\n");
+        assert!(matches!(good, Resp::Untagged(Untagged::Exists(3))));
+    }
+
+    #[test]
+    fn nesting_leaves_out_quotes_and_literals() {
+        assert_eq!(survey(b"* 1 EXISTS\r\n"), (0, 2));
+        assert_eq!(survey(b"* 1 FETCH (FLAGS (a b) X ((c) (d)))\r\n"), (3, 13));
+        assert_eq!(survey(b"* VANISHED (EARLIER) 1,3:4,5\r\n"), (1, 6));
+        let depth = |frame: &[u8]| survey(frame).0;
+        assert_eq!(depth(b"* 1 FETCH (X \"( (((\" Y \"\\\"( (\")\r\n"), 1);
+        assert_eq!(depth(b"* 1 FETCH (X \"\\\\\" Y ((a)))\r\n"), 3);
+        // Closed in a quote is not closed.
+        assert_eq!(depth(b"* 1 FETCH (\")\" (\")\" (\")\"\r\n"), 3);
+        assert_eq!(depth(b"* 1 FETCH (X {5}\r\n((((( Y (Z))\r\n"), 2);
+        assert_eq!(depth(b"* 1 FETCH (X {99999}\r\n((((("), 1);
+    }
+
+    #[test]
+    fn a_message_is_told_from_other_answers() {
+        assert!(is_fetch(b"* 1 FETCH (UID 1)\r\n"));
+        assert!(is_fetch(b"* 1 fetch (UID 1)\r\n"));
+        assert!(!is_fetch(b"* SEARCH 1 2 3\r\n"));
+        assert!(!is_fetch(b"* OK\r\n"));
+    }
+
+    #[test]
+    fn the_text_of_a_message_is_no_words() {
+        let text = "a (b, c) :( \"";
+        for before in [
+            "UID 5 BODY[]",
+            "INTERNALDATE \"25-Dec-2026 21:00:00 +0300\" BODY[1.2]<0>",
+            "BODY[HEADER.FIELDS (FROM TO)] {3}\r\n) ( BODY[TEXT]",
+        ] {
+            let empty = format!("* 1 FETCH ({before} {{0}}\r\n FLAGS (a))\r\n");
+            let full = format!(
+                "* 1 FETCH ({before} {{{}}}\r\n{text} FLAGS (a))\r\n",
+                text.len()
+            );
+            assert_eq!(
+                survey(full.as_bytes()),
+                survey(empty.as_bytes()),
+                "{before}"
+            );
+        }
+    }
+
+    /// `imap-proto` finds an attribute where others see a text.
+    #[test]
+    fn nothing_hides_from_the_survey() {
+        let deep = format!("BODYSTRUCTURE {}", "(".repeat(1_000));
+        let wide = format!("FLAGS ({})", "a ".repeat(1_000));
+        for hidden in [&deep, &wide] {
+            let len = hidden.len();
+            for frame in [
+                format!("X (\"a\\\") {hidden}\")"),
+                format!("X \"\\a {hidden}\""),
+                format!("X \"\0 {hidden}\""),
+                format!("X ({{{}}}\r\n) {hidden})", len + 2),
+                format!("X (BODY[] {{{}}}\r\n) {hidden})", len + 2),
+                format!("X a{{{}}}\r\nb {hidden}", len + 2),
+                format!("X ]{{{}}}\r\nb {hidden}", len + 2),
+                format!("BODY[] {{{}+}}\r\nb {hidden}", len + 2),
+                format!("X (\")\" BODY[] {{{}}}\r\nb {hidden}", len + 2),
+                format!("X {{9}}\r\nX {{9999}}\r\nb {hidden}"),
+            ] {
+                let (nesting, words) = survey(format!("* 1 FETCH ({frame})\r\n").as_bytes());
+                assert!(nesting > 1_000 || words > 1_000, "{:?}", &frame[..30]);
+            }
+        }
+        // As deep as the structure is, not deeper.
+        let frame = "* 1 FETCH (X (\"a)\") BODYSTRUCTURE ((\"TEXT\") \"MIXED\"))\r\n";
+        assert_eq!(survey(frame.as_bytes()).0, 3);
+    }
+
+    fn told(responses: &[&str]) -> Changes {
+        let mut told = Gathering::default();
+        for response in responses {
+            let line = format!("* {response}\r\n");
+            let (_, parsed) = Response::parse(line.as_bytes()).unwrap();
+            let Resp::Untagged(untagged) = convert(parsed) else {
+                panic!("{response}")
+            };
+            assert!(told.take(untagged, &mut 0).is_none(), "{response}");
+        }
+        told.done()
+    }
+
+    #[test]
+    fn a_set_of_flags_is_held_once() {
+        let changes = told(&[
+            r"3 FETCH (UID 30 FLAGS (\Seen))",
+            r"1 FETCH (UID 10 FLAGS () MODSEQ (7))",
+            r"VANISHED (EARLIER) 1:9,4000000000:4294967295",
+            r"2 FETCH (UID 20 FLAGS (\Seen))",
+            // One message in two responses, and one told of again.
+            r"4 FETCH (FLAGS (\Flagged))",
+            r"4 FETCH (UID 40)",
+            r"3 FETCH (UID 30 FLAGS (\Flagged))",
+            // Nobody knows which.
+            r"5 FETCH (FLAGS (\Seen))",
+            r"6 FETCH (UID 60 MODSEQ (8))",
+        ]);
+        let flags: Vec<(u32, String)> = changes
+            .messages
+            .iter()
+            .map(|(uid, set)| (*uid, changes.sets[*set as usize].flags.join(" ")))
+            .collect();
+        let expected = [
+            (10, ""),
+            (20, "\\Seen"),
+            (30, "\\Flagged"),
+            (40, "\\Flagged"),
+        ];
+        assert_eq!(flags, expected.map(|(uid, f)| (uid, f.to_string())));
+        assert_eq!(changes.sets.len(), 3);
+        assert_eq!(changes.vanished, [1..=9, 4_000_000_000..=u32::MAX]);
+
+        let changes = told(&[
+            r#"1 FETCH (UID 1 FLAGS () X-GM-LABELS (\Inbox "a b"))"#,
+            r#"2 FETCH (UID 2 FLAGS () X-GM-LABELS (\Inbox "a b"))"#,
+            r"3 FETCH (UID 3 FLAGS () X-GM-LABELS ())",
+        ]);
+        assert_eq!(changes.messages, [(1, 0), (2, 0), (3, 1)]);
+        let labels = |n: usize| changes.sets[n].labels.clone().unwrap();
+        assert_eq!(labels(0), ["\\Inbox", "a b"]);
+        assert!(labels(1).is_empty());
     }
 
     #[test]

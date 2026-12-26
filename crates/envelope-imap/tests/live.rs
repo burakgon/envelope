@@ -132,8 +132,8 @@ async fn full_session() {
         let s3 = c.select("INBOX", Some(&q)).await.expect("qresync select");
         println!(
             "qresync changed={} vanished={}",
-            s3.changed.len(),
-            s3.vanished.len()
+            s3.changes.messages.len(),
+            s3.changes.vanished.len()
         );
     }
 

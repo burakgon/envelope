@@ -34,11 +34,13 @@ impl Issuer {
         let fingerprints: Vec<String> = sig
             .issuer_fingerprint()
             .iter()
+            .take(MAX_ISSUERS)
             .map(|f| f.to_string().to_uppercase())
             .collect();
         let mut key_ids: Vec<String> = sig
             .issuer_key_id()
             .iter()
+            .take(MAX_ISSUERS)
             .map(|k| k.to_string().to_uppercase())
             .collect();
         for fp in &fingerprints {
@@ -84,6 +86,13 @@ pub struct SigResult {
     pub created: Option<i64>,
 }
 
+/// How many signatures of a message are checked. Each takes going through the
+/// whole content; mails have one, seldom two or three.
+const MAX_SIGNATURES: usize = 16;
+
+/// How many issuers a signature may name: one, as key id and as fingerprint.
+const MAX_ISSUERS: usize = 4;
+
 /// Finds certificates that may have made a signature.
 pub type Lookup<'a> = &'a dyn Fn(&Issuer) -> Vec<SignedPublicKey>;
 
@@ -100,6 +109,15 @@ impl Candidate<'_> {
             Candidate::Primary(k) => *k,
             Candidate::Subkey(k) => *k,
         }
+    }
+
+    /// Whether the signature says that this key made it, or does not say.
+    fn may_have_made(&self, issuer: &Issuer) -> bool {
+        let id = match self {
+            Candidate::Primary(k) => k.legacy_key_id(),
+            Candidate::Subkey(k) => k.key.legacy_key_id(),
+        };
+        issuer.key_ids.is_empty() || issuer.key_ids.contains(&id.to_string().to_uppercase())
     }
 
     fn verify_detached(&self, sig: &Signature, data: &[u8]) -> bool {
@@ -121,10 +139,9 @@ fn check_signature(
     let mut known = None;
     for c in &certs {
         known.get_or_insert_with(|| cert::fingerprint(c));
-        let ok = verify(Candidate::Primary(&c.primary_key))
-            || c.public_subkeys
-                .iter()
-                .any(|s| verify(Candidate::Subkey(s)));
+        let ok = std::iter::once(Candidate::Primary(&c.primary_key))
+            .chain(c.public_subkeys.iter().map(Candidate::Subkey))
+            .any(|key| key.may_have_made(&issuer) && verify(key));
         if ok {
             return SigResult {
                 status: SigStatus::Good,
@@ -164,18 +181,65 @@ fn is_armored(data: &[u8]) -> bool {
     data[start..].starts_with(b"-----BEGIN PGP")
 }
 
-/// Decrypted content larger than this is refused (a compressed message can
-/// expand enormously).
-pub const MAX_PLAINTEXT: u64 = 256 * 1024 * 1024;
-
-/// Reads a message's content to its end, at most [`MAX_PLAINTEXT`] bytes.
-fn read_limited(msg: &mut Message<'_>) -> Result<Vec<u8>> {
+/// The packets in `data`, taken out of their ASCII armor if they have one.
+/// The library reads on after a fault in the armor when it is given that,
+/// and panics.
+pub(crate) fn unarmored(data: &[u8]) -> Result<Vec<u8>> {
     use std::io::Read;
+    // Packets begin with a set bit, as text never does.
+    if data.first().is_some_and(|b| b & 0x80 != 0) {
+        return Ok(data.to_vec());
+    }
+    let mut packets = Vec::new();
+    let read = pgp::armor::Dearmor::new(Cursor::new(data)).read_to_end(&mut packets);
+    match read {
+        // What came before the fault may be all there is.
+        Err(e) if packets.is_empty() => Err(Error::Invalid(format!("Unreadable armor: {e}"))),
+        _ => Ok(packets),
+    }
+}
+
+/// Decrypted content larger than this is refused (a compressed message can
+/// expand enormously). Servers of mail take 25 to 50 MB, few up to 150 MB, a
+/// quarter of which is the encoding.
+pub const MAX_PLAINTEXT: u64 = 128 * 1024 * 1024;
+
+/// How many of a message's session keys are tried with the user's keys. Only
+/// those for hidden recipients (Bcc) can be more than one or two.
+const MAX_TRIES: usize = 500;
+
+/// More compressed packets inside each other than this are refused. Each is
+/// one more reader around the last, and a stack that runs out ends the whole
+/// process.
+const MAX_LAYERS: usize = 16;
+
+/// The message without the compression around it.
+fn unpacked(mut msg: Message<'_>) -> Result<Message<'_>> {
+    let mut layers = 0;
+    while msg.is_compressed() {
+        layers += 1;
+        if layers > MAX_LAYERS {
+            return Err(Error::Invalid("The message is too large to open".into()));
+        }
+        msg = msg.decompress()?;
+    }
+    Ok(msg)
+}
+
+/// Reads a message's content to its end, at most `most` bytes.
+fn read_limited(msg: &mut Message<'_>, most: u64) -> Result<Vec<u8>> {
+    use std::io::Read;
+    // Every one of them hashes the content while it is read.
+    if let Message::Signed { reader, .. } = &*msg
+        && reader.num_signatures().is_ok_and(|n| n > MAX_SIGNATURES)
+    {
+        return Err(Error::Invalid("The message has too many signatures".into()));
+    }
     let mut data = Vec::new();
-    msg.take(MAX_PLAINTEXT + 1)
+    msg.take(most.saturating_add(1))
         .read_to_end(&mut data)
         .map_err(|e| Error::Pgp(format!("decryption failed: {e}")))?;
-    if data.len() as u64 > MAX_PLAINTEXT {
+    if data.len() as u64 > most {
         return Err(Error::Invalid("The message is too large to open".into()));
     }
     Ok(data)
@@ -300,10 +364,10 @@ pub fn verify_detached(
     signature: &[u8],
     lookup: Lookup<'_>,
 ) -> Result<Vec<SigResult>> {
-    let (sigs, _) = DetachedSignature::from_reader_many(Cursor::new(signature.to_vec()))
+    let sigs = DetachedSignature::from_bytes_many(Cursor::new(unarmored(signature)?))
         .map_err(|e| Error::Invalid(format!("Unreadable signature: {e}")))?;
     let mut out = Vec::new();
-    for sig in sigs {
+    for sig in sigs.take(MAX_SIGNATURES) {
         let sig = sig.map_err(|e| Error::Invalid(format!("Unreadable signature: {e}")))?;
         let s = &sig.signature;
         out.push(check_signature(s, lookup, &|key| {
@@ -325,6 +389,7 @@ pub fn verify_cleartext(block: &str, lookup: Lookup<'_>) -> Result<(String, Vec<
     let results = msg
         .signatures()
         .iter()
+        .take(MAX_SIGNATURES)
         .map(|s| check_signature(s, lookup, &|key| key.verify_detached(s, signed.as_bytes())))
         .collect();
     Ok((signed.replace("\r\n", "\n"), results))
@@ -391,6 +456,16 @@ pub fn decrypt(
     keys: &[(&SignedSecretKey, Option<&str>)],
     lookup: Lookup<'_>,
 ) -> Result<Decrypted> {
+    decrypt_within(MAX_PLAINTEXT, ciphertext, keys, lookup)
+}
+
+/// [`decrypt`], but refuses content of more than `most` bytes.
+pub fn decrypt_within(
+    most: u64,
+    ciphertext: &[u8],
+    keys: &[(&SignedSecretKey, Option<&str>)],
+    lookup: Lookup<'_>,
+) -> Result<Decrypted> {
     let wanted = recipients(ciphertext)?;
     let anonymous = wanted.iter().any(|id| id == "0000000000000000");
     // The keys this message is for, by key id (any of them for anonymous
@@ -416,17 +491,45 @@ pub fn decrypt(
         let first = matching[0].0;
         return Err(Error::Locked(cert::fingerprint(&first.to_public_key())));
     }
-    let passwords: Vec<Password> = usable
+    // Unlocked once here: done by the ring, it would be once for every session
+    // key in the message, and unlocking is slow on purpose.
+    let concerns = |id: String| anonymous || wanted.contains(&id.to_uppercase());
+    let unlocked: Vec<SignedSecretKey> = usable
         .iter()
-        .filter_map(|(_, p)| p.map(Password::from))
+        .map(|(key, passphrase)| {
+            let mut key = (*key).clone();
+            let password = Password::from(passphrase.unwrap_or_default());
+            let primary = &mut key.primary_key;
+            if primary.algorithm().can_encrypt() && concerns(primary.legacy_key_id().to_string()) {
+                // One that stays locked is passed over.
+                let _ = primary.remove_password(&password);
+            }
+            for sub in &mut key.secret_subkeys {
+                if concerns(sub.key.legacy_key_id().to_string()) {
+                    let _ = sub.key.remove_password(&password);
+                }
+            }
+            key
+        })
         .collect();
     let ring = TheRing {
-        secret_keys: usable.iter().map(|(k, _)| *k).collect(),
-        key_passwords: passwords.iter().collect(),
+        secret_keys: unlocked.iter().collect(),
         ..Default::default()
     };
-    let msg = read_message(ciphertext)?;
-    let mut msg = match msg.decrypt_the_ring(ring, true) {
+    let mut msg = read_message(ciphertext)?;
+    if let Message::Encrypted { esk, .. } = &mut msg {
+        esk.retain(|e| match e {
+            Esk::PublicKeyEncryptedSessionKey(p) => unlocked.iter().any(|k| {
+                p.match_identity(k.primary_key.public_key())
+                    || k.secret_subkeys
+                        .iter()
+                        .any(|s| p.match_identity(s.key.public_key()))
+            }),
+            Esk::SymKeyEncryptedSessionKey(_) => false,
+        });
+        esk.truncate(MAX_TRIES);
+    }
+    let msg = match msg.decrypt_the_ring(ring, true) {
         Ok((m, _)) => m,
         Err(e) => {
             let had_passwords = usable
@@ -439,24 +542,19 @@ pub fn decrypt(
             });
         }
     };
-    while msg.is_compressed() {
-        msg = msg.decompress()?;
-    }
-    let data = read_limited(&mut msg)?;
+    let mut msg = unpacked(msg)?;
+    let data = read_limited(&mut msg, most)?;
     let signatures = signatures_of(&msg, lookup)?;
     Ok(Decrypted { data, signatures })
 }
 
 /// Reads a signed (not encrypted) OpenPGP message and checks it.
 pub fn verify_message(data: &[u8], lookup: Lookup<'_>) -> Result<Decrypted> {
-    let mut msg = read_message(data)?;
-    while msg.is_compressed() {
-        msg = msg.decompress()?;
-    }
+    let mut msg = unpacked(read_message(data)?)?;
     if msg.is_encrypted() {
         return Err(Error::Invalid("The message is encrypted".into()));
     }
-    let content = read_limited(&mut msg)?;
+    let content = read_limited(&mut msg, MAX_PLAINTEXT)?;
     let signatures = signatures_of(&msg, lookup)?;
     Ok(Decrypted {
         data: content,
@@ -468,6 +566,107 @@ pub fn verify_message(data: &[u8], lookup: Lookup<'_>) -> Result<Decrypted> {
 mod tests {
     use super::*;
     use crate::cert::generate;
+
+    /// "hi" in so many compressed packets, each inside the one before.
+    fn packed(layers: usize) -> Vec<u8> {
+        let literal = [0xCB, 8, b'b', 0, 0, 0, 0, 0, b'h', b'i'];
+        let mut out = Vec::new();
+        for inside in (0..layers).rev() {
+            let length = 1 + 7 * inside + literal.len();
+            out.extend([0xC8, 0xFF]);
+            out.extend((length as u32).to_be_bytes());
+            out.push(0); // not compressed after all, which is allowed
+        }
+        out.extend(literal);
+        out
+    }
+
+    #[test]
+    fn layers_of_compression_have_an_end() {
+        let nobody = |_: &Issuer| Vec::new();
+        for layers in [0, 1, MAX_LAYERS] {
+            let opened = verify_message(&packed(layers), &nobody).unwrap();
+            assert_eq!(opened.data, b"hi", "{layers}");
+        }
+        for layers in [MAX_LAYERS + 1, 50_000] {
+            let refused = verify_message(&packed(layers), &nobody).err();
+            assert!(matches!(refused, Some(Error::Invalid(_))), "{layers}");
+        }
+    }
+
+    fn dearmored(text: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut armored = pgp::armor::Dearmor::new(Cursor::new(text));
+        std::io::Read::read_to_end(&mut armored, &mut out).unwrap();
+        out
+    }
+
+    /// Where the first packet of a message ends.
+    fn first_packet(message: &[u8]) -> usize {
+        let [tag, len, next] = [0, 1, 2].map(|i| usize::from(message[i]));
+        match (tag & 0x40 != 0, tag & 3) {
+            (true, _) if len < 192 => 2 + len,
+            (true, _) => 3 + ((len - 192) << 8) + next + 192,
+            (false, 0) => 2 + len,
+            (false, _) => 3 + (len << 8) + next,
+        }
+    }
+
+    #[test]
+    fn so_many_signatures_are_checked() {
+        let alice = generate("Alice", "alice@example.com", None).unwrap();
+        let signer = Signer {
+            key: &alice,
+            passphrase: None,
+        };
+        let one = dearmored(&sign_detached(b"hi", &signer).unwrap().0);
+        let lookup = lookup_in(vec![alice.to_public_key()]);
+        let checked = verify_detached(b"hi", &one.repeat(5_000), &lookup).unwrap();
+        assert_eq!(checked.len(), MAX_SIGNATURES);
+        assert!(checked.iter().all(|s| s.status == SigStatus::Good));
+        // In front of the text they sign, each hashing it as it is read.
+        let signed = |times| [one.repeat(times), packed(0)].concat();
+        let opened = verify_message(&signed(2), &lookup).unwrap();
+        assert_eq!(opened.data, b"hi");
+        assert_eq!(opened.signatures.len(), 2);
+        assert!(
+            opened
+                .signatures
+                .iter()
+                .all(|s| s.status == SigStatus::Good)
+        );
+        let refused = verify_message(&signed(5_000), &lookup).err();
+        assert!(matches!(refused, Some(Error::Invalid(_))), "{refused:?}");
+    }
+
+    #[test]
+    fn content_has_a_largest_size() {
+        let bob = generate("Bob", "bob@example.com", None).unwrap();
+        let sealed = encrypt(&[b'a'; 1_000], &[&bob.to_public_key()], &[], None).unwrap();
+        let nobody = |_: &Issuer| Vec::new();
+        let open = |most| decrypt_within(most, sealed.as_bytes(), &[(&bob, None)], &nobody);
+        assert_eq!(open(1_000).unwrap().data.len(), 1_000);
+        let refused = open(999).err();
+        assert!(matches!(refused, Some(Error::Invalid(_))), "{refused:?}");
+    }
+
+    /// Unlocking a key is slow on purpose: done for each of ten thousand
+    /// session keys, it would take an hour.
+    #[test]
+    fn a_key_is_unlocked_once() {
+        let bob = generate("Bob", "bob@example.com", Some("secret")).unwrap();
+        let sealed = encrypt(b"hi", &[&bob.to_public_key()], &[], None).unwrap();
+        let sealed = dearmored(&sealed);
+        let (to_bob, content) = sealed.split_at(first_packet(&sealed));
+        let many = [&to_bob.repeat(10_000), content].concat();
+        let nobody = |_: &Issuer| Vec::new();
+        let begun = std::time::Instant::now();
+        let opened = decrypt(&many, &[(&bob, Some("secret"))], &nobody).unwrap();
+        assert_eq!(opened.data, b"hi");
+        let refused = decrypt(&many, &[(&bob, Some("wrong"))], &nobody).unwrap_err();
+        assert_eq!(refused, Error::BadPassphrase);
+        assert!(begun.elapsed().as_secs() < 60, "{:?}", begun.elapsed());
+    }
 
     fn lookup_in(certs: Vec<SignedPublicKey>) -> impl Fn(&Issuer) -> Vec<SignedPublicKey> {
         move |issuer: &Issuer| {

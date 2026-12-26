@@ -140,10 +140,12 @@ pub fn create_local_list(tx: &Transaction<'_>, name: &str, is_default: bool) -> 
         [],
         |r| r.get(0),
     )?;
+    let id = super::new_id(tx, "task_lists")?;
     tx.execute(
-        "INSERT INTO task_lists (account_id, kind, remote_id, name, color, is_default, sort_order)
-         VALUES (NULL, 'local', ?, ?, ?, ?, ?)",
+        "INSERT INTO task_lists (id, account_id, kind, remote_id, name, color, is_default, sort_order)
+         VALUES (?, NULL, 'local', ?, ?, ?, ?, ?)",
         params![
+            id,
             format!("local-{}", uuid::Uuid::new_v4()),
             name,
             LOCAL_COLOR,
@@ -151,7 +153,7 @@ pub fn create_local_list(tx: &Transaction<'_>, name: &str, is_default: bool) -> 
             if is_default { 0 } else { order }
         ],
     )?;
-    Ok(tx.last_insert_rowid())
+    Ok(id)
 }
 
 /// A list as reported by the server.
@@ -207,8 +209,10 @@ pub fn sync_lists(
                     changed.push(*id);
                 }
                 tx.execute(
-                    "UPDATE task_lists SET name = ?, color = ?, read_only = ?, is_default = ?, sort_order = ?,
-                       kind = ? WHERE id = ?",
+                    "UPDATE task_lists SET name = ?1, color = ?2, read_only = ?3, is_default = ?4, sort_order = ?5,
+                       kind = ?6
+                     WHERE id = ?7
+                       AND (name, color, read_only, is_default, sort_order, kind) IS NOT (?1, ?2, ?3, ?4, ?5, ?6)",
                     params![
                         list.name,
                         color,
@@ -277,11 +281,12 @@ pub fn insert_list(
     list: &ListUpsert,
 ) -> Result<i64> {
     tx.execute(
-        "INSERT INTO task_lists (account_id, kind, remote_id, name, color, read_only, is_default, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO task_lists (id, account_id, kind, remote_id, name, color, read_only, is_default, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (account_id, remote_id) DO UPDATE SET name = excluded.name, color = excluded.color,
            read_only = excluded.read_only",
         params![
+            super::new_id(tx, "task_lists")?,
             account_id,
             kind.as_str(),
             list.remote_id,
@@ -309,6 +314,7 @@ pub fn rename_list(tx: &Transaction<'_>, id: i64, name: &str) -> Result<()> {
 
 /// Deletes a list with its tasks.
 pub fn delete_list(tx: &Transaction<'_>, id: i64) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute("DELETE FROM task_lists WHERE id = ?", [id])?;
     Ok(())
 }
@@ -484,10 +490,16 @@ fn tasks_where(
     args: impl rusqlite::Params,
 ) -> Result<Vec<TaskRow>> {
     let mut st = c.prepare_cached(&format!(
-        "SELECT {TASK_COLUMNS} {TASK_FROM} WHERE {VISIBLE} AND {filter} ORDER BY {order}"
+        "SELECT t.id {TASK_FROM} WHERE {VISIBLE} AND {filter} ORDER BY {order}"
     ))?;
-    let rows = st.query_map(args, task_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let ids = st.query_map(args, |r| r.get(0))?;
+    tasks_shown(c, &ids.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// These tasks in this order, for a list to look at.
+fn tasks_shown(c: &Connection, ids: &[i64]) -> Result<Vec<TaskRow>> {
+    let one = format!("SELECT {TASK_COLUMNS} FROM tasks t WHERE t.id = ?");
+    super::gather_sorted(&mut *c.prepare_cached(&one)?, ids, task_from_row)
 }
 
 pub fn get_task(c: &Connection, id: i64) -> Result<TaskRow> {
@@ -580,24 +592,29 @@ pub fn due_between(
 
 /// Subtasks of a task, in order, completed ones included.
 pub fn children(c: &Connection, parent_id: i64) -> Result<Vec<TaskRow>> {
-    let mut st = c.prepare_cached(&format!(
-        "SELECT {TASK_COLUMNS} FROM tasks t WHERE t.parent_id = ? AND t.local_state != 3
-         ORDER BY t.position, t.created_at, t.id"
-    ))?;
-    let rows = st.query_map([parent_id], task_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    tasks_shown(c, &child_ids(c, parent_id)?)
+}
+
+/// The same subtasks, every one of them, for a change that takes them along.
+pub fn child_ids(c: &Connection, parent_id: i64) -> Result<Vec<i64>> {
+    let mut st = c.prepare_cached(
+        "SELECT id FROM tasks WHERE parent_id = ? AND local_state != 3
+         ORDER BY position, created_at, id",
+    )?;
+    let ids = st.query_map([parent_id], |r| r.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Completed top-level tasks of a list, which clearing its completed
 /// tasks deletes (with their subtasks). Completed subtasks of open tasks
 /// stay with them.
-pub fn completed_in(c: &Connection, list_id: i64) -> Result<Vec<TaskRow>> {
-    let mut st = c.prepare_cached(&format!(
-        "SELECT {TASK_COLUMNS} FROM tasks t WHERE t.list_id = ? AND t.parent_id IS NULL
-           AND t.local_state != 3 AND t.completed_at IS NOT NULL ORDER BY t.id"
-    ))?;
-    let rows = st.query_map([list_id], task_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+pub fn completed_ids(c: &Connection, list_id: i64) -> Result<Vec<i64>> {
+    let mut st = c.prepare_cached(
+        "SELECT id FROM tasks WHERE list_id = ? AND parent_id IS NULL
+           AND local_state != 3 AND completed_at IS NOT NULL ORDER BY id",
+    )?;
+    let ids = st.query_map([list_id], |r| r.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
 /// `(id, position)` of the tasks with the same parent, in order.
@@ -640,11 +657,13 @@ pub struct NewTask<'a> {
 pub fn insert_local(tx: &Transaction<'_>, task: &NewTask<'_>) -> Result<i64> {
     let f = task.fields;
     let source = task.source.map(serde_json::to_string).transpose()?;
+    let id = super::new_id(tx, "tasks")?;
     tx.execute(
-        "INSERT INTO tasks (list_id, parent_id, parent_uid, uid, remote_id, title, notes, due_date, due_at,
+        "INSERT INTO tasks (id, list_id, parent_id, parent_uid, uid, remote_id, title, notes, due_date, due_at,
            completed_at, important, position, source, data, repeats, created_at, updated_at, local_state, version)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
         params![
+            id,
             task.list_id,
             f.parent_id,
             f.parent_uid,
@@ -665,7 +684,7 @@ pub fn insert_local(tx: &Transaction<'_>, task: &NewTask<'_>) -> Result<i64> {
             task.state
         ],
     )?;
-    Ok(tx.last_insert_rowid())
+    Ok(id)
 }
 
 /// Stores a local edit of a task. A new due time is announced again.
@@ -703,6 +722,7 @@ pub fn move_local(tx: &Transaction<'_>, id: i64, list_id: i64, f: &TaskFields) -
 
 /// Marks a task deleted here; the push step deletes it on the server.
 pub fn mark_deleted(tx: &Transaction<'_>, id: i64) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute(
         "UPDATE tasks SET local_state = ?, version = version + 1, push_attempts = 0, push_after = 0,
            push_error = NULL, deleted_state = NULL, deleted_with = NULL WHERE id = ?",
@@ -716,6 +736,7 @@ pub fn mark_deleted(tx: &Transaction<'_>, id: i64) -> Result<()> {
 /// `with` is the task whose deletion takes it along (itself, or its
 /// parent).
 pub fn delete_undoably(tx: &Transaction<'_>, id: i64, with: i64, until: i64) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute(
         "UPDATE tasks SET deleted_state = local_state, deleted_with = ?1, local_state = ?2,
            version = version + 1, push_attempts = 0, push_after = ?3, push_error = NULL
@@ -729,6 +750,7 @@ pub fn delete_undoably(tx: &Transaction<'_>, id: i64, with: i64, until: i64) -> 
 /// with it, in the state they were in (with the changes the server has not
 /// heard about yet). Returns whether there are such changes.
 pub fn restore_deleted(tx: &Transaction<'_>, id: i64) -> Result<bool> {
+    super::use_reserve(tx)?;
     let pending: bool = tx.query_row(
         "SELECT count(*) > 0 FROM tasks WHERE deleted_with = ? AND local_state = ? AND deleted_state != ?",
         params![id, DELETED, SYNCED],
@@ -746,6 +768,7 @@ pub fn restore_deleted(tx: &Transaction<'_>, id: i64) -> Result<bool> {
 /// Removes the tasks deleted from lists on this computer that can't be
 /// brought back after `until`. Returns how many went.
 pub fn purge_deleted(tx: &Transaction<'_>, until: i64) -> Result<usize> {
+    super::use_reserve(tx)?;
     Ok(tx.execute(
         "DELETE FROM tasks WHERE local_state = ? AND push_after <= ?
            AND list_id IN (SELECT id FROM task_lists WHERE account_id IS NULL)",
@@ -753,7 +776,18 @@ pub fn purge_deleted(tx: &Transaction<'_>, until: i64) -> Result<usize> {
     )?)
 }
 
+/// When [`purge_deleted`] has something to remove next (unix ms).
+pub fn next_purge_at(c: &Connection) -> Result<Option<i64>> {
+    Ok(c.query_row(
+        "SELECT min(push_after) FROM tasks WHERE local_state = ?
+           AND list_id IN (SELECT id FROM task_lists WHERE account_id IS NULL)",
+        [DELETED],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn delete_row(tx: &Transaction<'_>, id: i64) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute("DELETE FROM tasks WHERE id = ?", [id])?;
     Ok(())
 }
@@ -838,12 +872,13 @@ pub fn resolve_source(c: &Connection, source: &TaskSource) -> Result<TaskSource>
 // Due notifications
 
 /// Open tasks due at a time up to `now` that were not announced yet:
-/// `(id, title, due_at)`.
+/// `(id, title, due_at)`. Some of them, when there are very many: once these
+/// are marked, the next ones come. The title as a notification shows it.
 pub fn due_unnotified(c: &Connection, now: i64) -> Result<Vec<(i64, String, i64)>> {
     let mut st = c.prepare_cached(&format!(
-        "SELECT t.id, t.title, t.due_at {TASK_FROM}
+        "SELECT t.id, substr(t.title, 1, 500), t.due_at {TASK_FROM}
          WHERE {VISIBLE} AND t.notified = 0 AND t.completed_at IS NULL AND t.due_at IS NOT NULL
-           AND t.due_at <= ? ORDER BY t.due_at, t.id"
+           AND t.due_at <= ? ORDER BY t.due_at, t.id LIMIT 1000"
     ))?;
     let rows = st.query_map([now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -992,11 +1027,13 @@ pub fn upsert_synced(tx: &Transaction<'_>, list_id: i64, task: &RemoteTask) -> R
                 }
             };
             let now = now_ms();
+            let id = super::new_id(tx, "tasks")?;
             tx.execute(
-                "INSERT INTO tasks (list_id, parent_uid, uid, remote_id, etag, title, notes, due_date, due_at,
+                "INSERT INTO tasks (id, list_id, parent_uid, uid, remote_id, etag, title, notes, due_date, due_at,
                    completed_at, important, position, data, repeats, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
+                    id,
                     list_id,
                     task.parent_uid,
                     task.uid,
@@ -1015,7 +1052,7 @@ pub fn upsert_synced(tx: &Transaction<'_>, list_id: i64, task: &RemoteTask) -> R
                     task.updated_at.unwrap_or(now)
                 ],
             )?;
-            Ok(Some(tx.last_insert_rowid()))
+            Ok(Some(id))
         }
     }
 }
@@ -1091,6 +1128,7 @@ pub fn unanswered_since(c: &Connection, list_id: i64) -> Result<Option<i64>> {
 /// Removes a task the server no longer has. Tasks changed here stay:
 /// pushing them puts them back on the server. Returns whether a row went.
 pub fn delete_synced(tx: &Transaction<'_>, list_id: i64, remote_id: &str) -> Result<bool> {
+    super::use_reserve(tx)?;
     Ok(tx.execute(
         "DELETE FROM tasks WHERE list_id = ? AND remote_id = ? AND local_state IN (?, ?)",
         params![list_id, remote_id, SYNCED, DELETED],
@@ -1099,6 +1137,7 @@ pub fn delete_synced(tx: &Transaction<'_>, list_id: i64, remote_id: &str) -> Res
 
 /// After a full listing: removes synced tasks the server did not report.
 pub fn sweep(tx: &Transaction<'_>, list_id: i64, seen: &HashSet<String>) -> Result<usize> {
+    super::use_reserve(tx)?;
     let stale: Vec<i64> = {
         let mut st = tx.prepare(
             "SELECT id, remote_id FROM tasks WHERE list_id = ? AND remote_id IS NOT NULL AND local_state IN (?, ?)",
@@ -1138,13 +1177,13 @@ pub fn resolve_parents(tx: &Transaction<'_>, list_id: i64) -> Result<()> {
 /// Tasks of a list with local changes due to be pushed, parents before
 /// their subtasks, each in list order (servers that place a task after the
 /// one before it end up in the same order as here).
-pub fn dirty_rows(c: &Connection, list_id: i64) -> Result<Vec<TaskRow>> {
-    let mut st = c.prepare_cached(&format!(
-        "SELECT {TASK_COLUMNS} FROM tasks t WHERE t.list_id = ? AND t.local_state != 0 AND t.push_after <= ?
-         ORDER BY t.parent_id IS NOT NULL, t.position, t.created_at, t.id"
-    ))?;
-    let rows = st.query_map(params![list_id, now_ms()], task_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+pub fn dirty_ids(c: &Connection, list_id: i64) -> Result<Vec<i64>> {
+    let mut st = c.prepare_cached(
+        "SELECT id FROM tasks WHERE list_id = ? AND local_state != 0 AND push_after <= ?
+         ORDER BY parent_id IS NOT NULL, position, created_at, id",
+    )?;
+    let ids = st.query_map(params![list_id, now_ms()], |r| r.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
 /// When the next upload waiting out a retry delay (or the time a deletion
@@ -1313,11 +1352,12 @@ pub fn discard_local_change(tx: &Transaction<'_>, id: i64, list_id: i64) -> Resu
 /// moving it asked.
 pub fn keep_locally(tx: &Transaction<'_>, id: i64, local_list: i64) -> Result<()> {
     tx.execute(
-        "INSERT INTO tasks (list_id, uid, remote_id, etag, title, notes, data, created_at, updated_at,
+        "INSERT INTO tasks (id, list_id, uid, remote_id, etag, title, notes, data, created_at, updated_at,
            local_state, version)
-         SELECT list_id, uid, remote_id, etag, title, notes, data, created_at, updated_at, ?, 1
+         SELECT ? + row_number() OVER (ORDER BY id) - 1, list_id, uid, remote_id, etag, title, notes, data,
+           created_at, updated_at, ?, 1
          FROM tasks WHERE parent_id = ? AND local_state IN (?, ?) AND remote_id IS NOT NULL",
-        params![DELETED, id, SYNCED, MODIFIED],
+        params![super::new_id(tx, "tasks")?, DELETED, id, SYNCED, MODIFIED],
     )?;
     move_to_local(tx, id, local_list)
 }
@@ -1589,7 +1629,7 @@ mod tests {
 
         db.write(|tx| push_failed(tx, id, "offline", now_ms() + 60_000))
             .expect("failed");
-        assert!(db.read(|c| dirty_rows(c, list)).expect("dirty").is_empty());
+        assert!(db.read(|c| dirty_ids(c, list)).expect("dirty").is_empty());
         assert!(db.read(next_push_at).expect("next").is_some());
         assert_eq!(
             db.read(|c| get_task(c, id))

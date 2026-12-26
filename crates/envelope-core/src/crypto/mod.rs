@@ -15,9 +15,9 @@
 //!   before they are stored on the server.
 
 mod incoming;
-mod keys;
+pub(crate) mod keys;
 mod outgoing;
-mod smime;
+pub(crate) mod smime;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -131,9 +131,27 @@ pub(crate) struct Opened {
     pub view: OpenedMessage,
     /// The decrypted MIME entity, for its attachments and inline images.
     pub entity: Option<Arc<Vec<u8>>>,
+    /// The entity is too large to keep: it is decrypted again when needed.
+    pub let_go: bool,
 }
 
+impl Opened {
+    /// How much memory it takes, about.
+    fn size(&self) -> usize {
+        let body = self.view.body.as_ref().map_or(0, |b| {
+            let len = |t: &Option<String>| t.as_ref().map_or(0, String::len);
+            len(&b.html) + len(&b.text)
+        });
+        body + self.entity.as_ref().map_or(0, |e| e.len())
+    }
+}
+
+/// How many opened messages are kept, and how much memory they may take
+/// together: a small message can be large inside. On a server that is for
+/// each of its many mailboxes.
 const OPENED_MAX: usize = 300;
+const OPENED_BYTES: usize = 32 << 20;
+const HOSTED_OPENED_BYTES: usize = 8 << 20;
 
 /// Session state: unlocked passphrases and decrypted messages. Nothing here
 /// is written to disk.
@@ -164,17 +182,31 @@ impl Session {
         self.opened.lock().0.get(&message_id).cloned()
     }
 
-    pub(crate) fn remember_opened(&self, message_id: i64, opened: Arc<Opened>) {
+    /// Keeps an opened message, all of them together within `most` bytes.
+    pub(crate) fn remember_opened(&self, message_id: i64, mut opened: Arc<Opened>, most: usize) {
+        if opened.size() > most {
+            opened = Arc::new(Opened {
+                view: opened.view.clone(),
+                entity: None,
+                let_go: opened.entity.is_some(),
+            });
+        }
         let mut guard = self.opened.lock();
         let (map, order) = &mut *guard;
         if map.insert(message_id, opened).is_none() {
             order.push_back(message_id);
         }
-        while order.len() > OPENED_MAX {
-            if let Some(old) = order.pop_front() {
-                map.remove(&old);
-            }
+        let mut size: usize = map.values().map(|o| o.size()).sum();
+        while order.len() > OPENED_MAX || size > most {
+            let Some(old) = order.pop_front() else { break };
+            size -= map.remove(&old).map_or(0, |old| old.size());
         }
+    }
+
+    pub(crate) fn forget_one(&self, message_id: i64) {
+        let mut guard = self.opened.lock();
+        guard.0.remove(&message_id);
+        guard.1.retain(|id| *id != message_id);
     }
 
     /// Drops decrypted messages (keys changed, or the user locked up).
@@ -213,6 +245,13 @@ impl Engine {
             self.forget_decrypted_copies()?;
         }
         Ok(())
+    }
+
+    /// Gives back the memory of what only makes answers faster, while nobody
+    /// looks at the mailbox.
+    pub fn rest(&self) {
+        self.db.rest();
+        self.crypto.forget_opened();
     }
 
     /// Forgets unlocked passphrases and decrypted messages of this session.

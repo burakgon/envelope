@@ -34,9 +34,11 @@
         "img-src": "'self' data: blob: att: http://att.localhost https: http:",
         "media-src": "'self' data: blob: att: http://att.localhost",
         "style-src": "'self' 'unsafe-inline'",
-        "font-src": "'self' data: https:",
-        "frame-src": "'self' about: blob: att: http://att.localhost",
+        "font-src": "'self' data:",
+        "frame-src": "'none'",
         "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'",
         "script-src": "'self'"
       },
       "dangerousDisableAssetCspModification": ["style-src"]

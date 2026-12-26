@@ -31,7 +31,7 @@ struct Latest {
 
 /// The latest release when it is newer than `current`.
 pub async fn newer_release(current: &str) -> Result<Option<Release>> {
-    let latest: Latest = reqwest::Client::builder()
+    let answer = envelope_net::http()
         .user_agent(concat!("Envelope/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(20))
         .build()?
@@ -39,9 +39,10 @@ pub async fn newer_release(current: &str) -> Result<Option<Release>> {
         .header("Accept", "application/vnd.github+json")
         .send()
         .await?
-        .error_for_status()?
-        .json()
-        .await?;
+        .error_for_status()?;
+    // Release notes come along; they are not that long.
+    let answer = envelope_net::read_limited(answer, 4 * 1024 * 1024).await?;
+    let latest: Latest = serde_json::from_slice(&answer)?;
     let version = latest.tag_name.trim_start_matches('v').to_string();
     Ok(
         (!latest.draft && !latest.prerelease && is_newer(&version, current)).then_some(Release {

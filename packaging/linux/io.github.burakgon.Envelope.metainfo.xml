@@ -10,8 +10,10 @@
   </developer>
   <description>
     <p>
-      Envelope is a mail and calendar app for Linux that feels instant. Everything is stored
-      locally, so opening, searching and organizing mail never waits for the network.
+      Envelope is a mail and calendar app that feels instant. You add your accounts once, to one
+      Envelope account, and have the same mailbox in this app, in every browser and on your phone.
+      A server does the syncing, so your computer doesn't have to. What you opened is kept here too,
+      and shows at once, also without a connection.
     </p>
     <ul>
       <li>Gmail, Microsoft 365, Outlook.com, Exchange, iCloud, Yahoo, Fastmail and any IMAP server</li>
@@ -21,7 +23,8 @@
       <li>Keyboard shortcuts for everything, command palette, undo send, snooze and send later</li>
       <li>Rules, templates and reminders when nobody replies</li>
       <li>Privacy first: remote images and trackers blocked by default</li>
-      <li>Optional AI assistance with your own provider (OpenRouter, OpenAI, Anthropic, Gemini, Ollama and more)</li>
+      <li>AI agents such as Claude and ChatGPT, with the rights you give each of them</li>
+      <li>Optional AI assistance with your own provider (OpenRouter, OpenAI, Anthropic, Gemini and more)</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.burakgon.Envelope.desktop</launchable>

@@ -72,6 +72,7 @@ pub fn cert_get(c: &Connection, fingerprint: &str) -> Result<Option<CertRow>> {
 }
 
 pub fn cert_delete(tx: &Transaction<'_>, fingerprint: &str) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute(
         "DELETE FROM smime_certs WHERE fingerprint = ?",
         [fingerprint],
@@ -87,9 +88,14 @@ fn query(c: &Connection, filter: &str, args: impl rusqlite::Params) -> Result<Ve
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// People's certificates (the user's own first), without authorities.
-pub fn certs_list(c: &Connection) -> Result<Vec<CertRow>> {
-    query(c, "ca = 0", [])
+/// People's certificates (the user's own first), without authorities. Only
+/// which there are: together they can be larger than the memory.
+pub fn cert_fingerprints(c: &Connection) -> Result<Vec<String>> {
+    let mut st = c.prepare_cached(
+        "SELECT fingerprint FROM smime_certs WHERE ca = 0 ORDER BY secret DESC, emails, fingerprint",
+    )?;
+    let rows = st.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Certificates for an address.
@@ -139,8 +145,7 @@ mod tests {
         db.read(|c| {
             assert_eq!(certs_for_email(c, "Bob@Example.org")?[0].fingerprint, "BB");
             assert!(certs_for_email(c, "example.org")?.is_empty());
-            assert_eq!(certs_list(c)?.len(), 2);
-            assert_eq!(certs_list(c)?[0].fingerprint, "AA", "own first");
+            assert_eq!(cert_fingerprints(c)?, ["AA", "BB"], "own first");
             assert_eq!(certs_secret(c)?.len(), 1);
             assert_eq!(certs_ca(c)?[0].fingerprint, "CA");
             Ok(())

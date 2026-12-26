@@ -300,7 +300,7 @@ async fn scenario(sam: &Engine, alex: &Engine, dav: &DavClient, calendar_href: &
         envelope_core::envelope_ical::to_utc(
             &event.start,
             &Default::default(),
-            envelope_core::calendar::local_tz()
+            envelope_core::calendar::system_time_zone()
         )
         .timestamp_millis(),
         at(11, 0)

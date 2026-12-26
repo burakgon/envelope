@@ -86,6 +86,11 @@ pub fn wrap_html(body: &str) -> String {
     )
 }
 
+/// The text beside the HTML of a message.
+pub(crate) fn text_of(html: &str) -> String {
+    crate::plain::text(html).unwrap_or_else(|| crate::mime::html_to_text(html))
+}
+
 /// Renders a MIME message.
 pub fn render(out: &Outgoing) -> Result<Rendered> {
     if out.to.is_empty() && out.cc.is_empty() && out.bcc.is_empty() && !out.allow_no_recipients {
@@ -105,10 +110,7 @@ pub fn render(out: &Outgoing) -> Result<Rendered> {
         .message_id
         .clone()
         .unwrap_or_else(|| new_message_id(&out.from.email));
-    let text = out
-        .text
-        .clone()
-        .unwrap_or_else(|| crate::mime::html_to_text(&out.html));
+    let text = out.text.clone().unwrap_or_else(|| text_of(&out.html));
 
     let mut b = MessageBuilder::new()
         .from(MbAddress::new_address(
@@ -192,7 +194,7 @@ pub fn render(out: &Outgoing) -> Result<Rendered> {
             } else {
                 let mut parts = vec![alternative];
                 parts.extend(pictures.into_iter().map(|a| {
-                    MimePart::new(a.mime_type.clone(), BodyPart::Binary(a.data.clone().into()))
+                    MimePart::new(a.mime_type.clone(), BodyPart::Binary((&a.data).into()))
                         .inline()
                         .cid(a.content_id.clone().unwrap_or_default())
                 }));
@@ -226,7 +228,7 @@ pub fn render(out: &Outgoing) -> Result<Rendered> {
 
 /// An attached file. A message (forwarded as an attachment) goes as it is, as
 /// RFC 2046 wants of `message/rfc822`, unless its lines are too long for that.
-fn file_part(a: &FilePart) -> mail_builder::mime::MimePart<'static> {
+fn file_part(a: &FilePart) -> mail_builder::mime::MimePart<'_> {
     use mail_builder::mime::{BodyPart, MimePart};
     if a.mime_type.eq_ignore_ascii_case("message/rfc822") {
         let data = crlf(&a.data);
@@ -237,7 +239,7 @@ fn file_part(a: &FilePart) -> mail_builder::mime::MimePart<'static> {
                 .transfer_encoding(encoding);
         }
     }
-    MimePart::new(a.mime_type.clone(), BodyPart::Binary(a.data.clone().into()))
+    MimePart::new(a.mime_type.clone(), BodyPart::Binary((&a.data).into()))
         .attachment(a.filename.clone())
 }
 

@@ -1,7 +1,9 @@
 //! MIME helpers: header and body extraction, part decoding, snippets.
 
+use std::sync::LazyLock;
+
 use envelope_imap::BodyPart;
-use mail_parser::{Charset, Message, MessageParser, MessagePart, PartKind};
+use mail_parser::{Charset, HeaderForm, HeaderName, Message, MessageParser, MessagePart, PartKind};
 
 use crate::db::mail::{AttachmentMeta, MessageMeta};
 use crate::model::{Address, Flags, UnsubscribeInfo};
@@ -44,6 +46,11 @@ pub fn importance(get: impl Fn(&str) -> Option<String>) -> i64 {
     }
 }
 
+/// The most that is read of a list in a message: the addresses in a header,
+/// the messages it refers to, its attachments. Mail servers let through a
+/// thousand recipients or so; a message could name millions.
+const MAX_LIST: usize = 5_000;
+
 fn addresses(list: Option<mail_parser::AddressList<'_>>) -> Vec<Address> {
     let Some(list) = list else {
         return Vec::new();
@@ -56,6 +63,7 @@ fn addresses(list: Option<mail_parser::AddressList<'_>>) -> Vec<Address> {
             }
             Some(Address::new(m.name().map(|n| n.trim().to_string()), email))
         })
+        .take(MAX_LIST)
         .collect()
 }
 
@@ -131,7 +139,11 @@ pub fn meta_from_message(msg: &Message<'_>) -> MessageMeta {
             .filter(|s| !s.is_empty()),
         references: msg
             .references()
-            .map(|l| l.iter().map(clean_id).filter(|s| !s.is_empty()).collect())
+            .map(|l| {
+                // The last is the message this one answers.
+                let ids = l.iter().skip(l.len().saturating_sub(MAX_LIST));
+                ids.map(clean_id).filter(|s| !s.is_empty()).collect()
+            })
             .unwrap_or_default(),
         subject: msg.subject().unwrap_or("").trim().to_string(),
         from,
@@ -152,9 +164,73 @@ pub fn meta_from_message(msg: &Message<'_>) -> MessageMeta {
     }
 }
 
+/// The most that is read of a message's own headers, in bytes. Mail servers
+/// take some hundred kilobytes of them.
+const HEADERS: usize = 1 << 20;
+
+/// From this size on, a message is read with less of everything.
+const LARGE: usize = 2 << 20;
+
+/// The most lines read of a large message: one of 150 MB has two million.
+const MAX_LINES: usize = 2_000_000;
+
+/// The headers of a message, without what it contains.
+pub(crate) fn headers_of(raw: &[u8]) -> Option<Message<'_>> {
+    MessageParser::new().parse_headers(&raw[..raw.len().min(HEADERS)])
+}
+
+/// Takes a message apart. What the parser makes of headers takes up to 35
+/// times their room, and a message from a stranger can contain 25 MB of
+/// nothing else. So in a large one addresses and the like stay as they are
+/// written, wherever they are: its own are in [`headers_of`].
+fn parts_of(raw: &[u8]) -> Option<Message<'_>> {
+    static PLAIN: LazyLock<MessageParser> = LazyLock::new(|| {
+        use HeaderName as H;
+        let lists = [
+            H::From,
+            H::To,
+            H::Cc,
+            H::Bcc,
+            H::ReplyTo,
+            H::Sender,
+            H::ResentTo,
+            H::ResentFrom,
+            H::ResentBcc,
+            H::ResentCc,
+            H::ResentSender,
+            H::ListArchive,
+            H::ListHelp,
+            H::ListId,
+            H::ListOwner,
+            H::ListPost,
+            H::ListSubscribe,
+            H::ListUnsubscribe,
+            H::MessageId,
+            H::References,
+            H::InReplyTo,
+            H::ReturnPath,
+            H::ResentMessageId,
+            H::Keywords,
+            H::ContentLanguage,
+            H::Received,
+        ];
+        lists
+            .into_iter()
+            .fold(MessageParser::new(), |parser, name| {
+                parser.header(name, HeaderForm::Raw)
+            })
+    });
+    if raw.len() < LARGE {
+        return MessageParser::new().parse(raw);
+    }
+    let mut lines = raw.iter().enumerate().filter(|(_, byte)| **byte == b'\n');
+    let end = lines.nth(MAX_LINES).map_or(raw.len(), |(at, _)| at);
+    PLAIN.parse(&raw[..end])
+}
+
 /// Parses a header block (as returned by `BODY[HEADER.FIELDS (…)]`).
 pub fn meta_from_headers(raw: &[u8]) -> MessageMeta {
-    let mut data = raw.to_vec();
+    let mut data = raw[..raw.len().min(HEADERS)].to_vec();
     if !data.ends_with(b"\r\n\r\n") && !data.ends_with(b"\n\n") {
         data.extend_from_slice(b"\r\n\r\n");
     }
@@ -163,6 +239,11 @@ pub fn meta_from_headers(raw: &[u8]) -> MessageMeta {
         None => MessageMeta::default(),
     }
 }
+
+/// How many keywords of a message are kept, and how long one is. They come
+/// with every list the message is in.
+const MAX_KEYWORDS: usize = 100;
+const MAX_KEYWORD: usize = 255;
 
 /// Converts IMAP system flags + keywords into our flag bits and extra keywords.
 pub fn flags_from_imap(flags: &[String]) -> (i64, Vec<String>) {
@@ -176,7 +257,10 @@ pub fn flags_from_imap(flags: &[String]) -> (i64, Vec<String>) {
             "\\draft" => bits |= Flags::DRAFT,
             "$forwarded" | "forwarded" => bits |= Flags::FORWARDED,
             "\\recent" | "\\deleted" | "$hasattachment" | "$hasnoattachment" => {}
-            _ => keywords.push(f.clone()),
+            _ if keywords.len() < MAX_KEYWORDS && f.len() <= MAX_KEYWORD => {
+                keywords.push(f.clone());
+            }
+            _ => {}
         }
     }
     (bits, keywords)
@@ -193,10 +277,55 @@ pub struct ParsedBody {
     pub calendar: Option<(String, String)>,
 }
 
+/// How much text of a message a server keeps, as HTML and as plain text each.
+/// Nobody reads that much, but every answer with the message has it, and a few
+/// kilobytes in the database can be a hundred megabytes of it.
+const MAX_TEXT: usize = 7 << 20;
+
+/// How much of a text as it was sent a server looks at for that. In
+/// quoted-printable a letter takes up to three bytes, and a line some more.
+pub(crate) const MAX_SENT: usize = 4 * MAX_TEXT;
+
+/// Cuts a text that is longer, and drops the control characters, which no
+/// browser shows and JSON writes with six bytes each.
+fn shorten(text: &mut String, html: bool) {
+    text.retain(|c| c >= ' ' || matches!(c, '\t' | '\n' | '\r' | '\u{c}'));
+    if text.len() <= MAX_TEXT {
+        return;
+    }
+    let note = "This message is too long to be shown in full. Save it to read all of it.";
+    let mut end = text.floor_char_boundary(MAX_TEXT);
+    if html {
+        // Not in the middle of a tag.
+        end = text[..end].rfind('>').map_or(end, |i| i + 1);
+    }
+    text.truncate(end);
+    text.push_str(&if html {
+        format!("<p>{note}</p>")
+    } else {
+        format!("\n\n{note}\n")
+    });
+    text.shrink_to_fit();
+}
+
+/// What a server keeps of the text of a message.
+pub(crate) fn shorten_body(html: &mut Option<String>, text: &mut Option<String>) {
+    html.iter_mut().for_each(|h| shorten(h, true));
+    text.iter_mut().for_each(|t| shorten(t, false));
+}
+
 /// Parses a complete RFC 5322 message.
 pub fn parse_full(raw: &[u8]) -> Option<(MessageMeta, ParsedBody)> {
-    let msg = MessageParser::new().parse(raw)?;
-    let mut meta = meta_from_message(&msg);
+    crate::heavy::reading(raw.len(), || read_full(raw))
+}
+
+fn read_full(raw: &[u8]) -> Option<(MessageMeta, ParsedBody)> {
+    let msg = parts_of(raw)?;
+    let mut meta = if raw.len() < LARGE {
+        meta_from_message(&msg)
+    } else {
+        meta_from_message(&headers_of(raw)?)
+    };
     let html = msg
         .html_body()
         .next()
@@ -217,6 +346,9 @@ pub fn parse_full(raw: &[u8]) -> Option<(MessageMeta, ParsedBody)> {
     let mut attachments = Vec::new();
     let mut calendar = None;
     for (index, part) in msg.parts().enumerate() {
+        if attachments.len() == MAX_LIST {
+            break;
+        }
         let ct = part.content_type();
         let mime = ct
             .as_ref()
@@ -318,13 +450,25 @@ fn part_as(part: &MessagePart<'_>, html: bool) -> Option<String> {
     }
 }
 
+/// A full message taken apart once, for getting several of its parts.
+pub(crate) struct Parts<'a>(Message<'a>);
+
+impl<'a> Parts<'a> {
+    pub fn of(raw: &'a [u8]) -> Option<Parts<'a>> {
+        parts_of(raw).map(Parts)
+    }
+
+    /// The decoded content of the part addressed by an `mp:<index>` id.
+    pub fn get(&self, part_id: &str) -> Option<Vec<u8>> {
+        let index: usize = part_id.strip_prefix("mp:")?.parse().ok()?;
+        Some(self.0.parts().nth(index)?.decoded().into_owned())
+    }
+}
+
 /// Extracts the decoded content of the part addressed by an `mp:<index>` id
 /// from a full message.
 pub fn extract_part(raw: &[u8], part_id: &str) -> Option<Vec<u8>> {
-    let index: usize = part_id.strip_prefix("mp:")?.parse().ok()?;
-    let msg = MessageParser::new().parse(raw)?;
-    let part = msg.parts().nth(index)?;
-    Some(part.decoded().into_owned())
+    Parts::of(raw)?.get(part_id)
 }
 
 fn ics_method(ics: &str) -> Option<String> {
@@ -486,24 +630,20 @@ pub fn has_protection(root: &BodyPart) -> bool {
 /// Whether a complete message is encrypted or signed with PGP/MIME or
 /// S/MIME (judged by its top-level `Content-Type`).
 pub fn is_protected_mime(raw: &[u8]) -> bool {
-    let end = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .unwrap_or(raw.len().min(64 * 1024));
-    let meta = MessageParser::new().parse_headers(&raw[..end]);
-    meta.and_then(|m| {
-        m.content_type().map(|ct| {
-            (
-                ct.ctype().to_ascii_lowercase(),
-                ct.subtype().unwrap_or_default().to_ascii_lowercase(),
-            )
+    headers_of(raw)
+        .and_then(|m| {
+            m.content_type().map(|ct| {
+                (
+                    ct.ctype().to_ascii_lowercase(),
+                    ct.subtype().unwrap_or_default().to_ascii_lowercase(),
+                )
+            })
         })
-    })
-    .is_some_and(|(ctype, subtype)| match ctype.as_str() {
-        "multipart" => subtype == "encrypted" || subtype == "signed",
-        "application" => subtype == "pkcs7-mime" || subtype == "x-pkcs7-mime",
-        _ => false,
-    })
+        .is_some_and(|(ctype, subtype)| match ctype.as_str() {
+            "multipart" => subtype == "encrypted" || subtype == "signed",
+            "application" => subtype == "pkcs7-mime" || subtype == "x-pkcs7-mime",
+            _ => false,
+        })
 }
 
 /// Picks the parts to display and lists attachments.
@@ -518,6 +658,9 @@ fn part_filename(p: &BodyPart) -> Option<String> {
 }
 
 fn walk_plan<'a>(p: &'a BodyPart, plan: &mut BodyPlan<'a>, in_attachment: bool) {
+    if plan.attachments.len() == MAX_LIST {
+        return;
+    }
     let is_attachment = p.disposition.as_deref() == Some("attachment");
     // OpenPGP and S/MIME: what an encrypted message contains is known once
     // it is decrypted, and signatures are not attachments.
@@ -753,6 +896,113 @@ mod tests {
     }
 
     #[test]
+    fn large_messages_read_like_small_ones() {
+        let message = |size: usize| {
+            format!(
+                "From: Jane <jane@example.com>\r\nTo: a@example.com, B <b@example.com>\r\n\
+                 References: <1@x> <2@x>\r\nMessage-ID: <3@x>\r\nSubject: =?UTF-8?Q?=C3=96?=\r\n\
+                 Date: Fri, 25 Dec 2026 21:00:00 +0300\r\nMIME-Version: 1.0\r\n\
+                 Content-Type: multipart/related; boundary=b\r\n\r\n\
+                 --b\r\nContent-Type: text/html\r\n\r\n<p>Hi <img src=\"cid:p@x\"></p>\r\n\
+                 --b\r\nContent-Type: image/png\r\nContent-ID: <p@x>\r\n\
+                 Content-Disposition: inline; filename=p.png\r\n\
+                 Content-Transfer-Encoding: base64\r\n\r\nQUJD\r\n\
+                 --b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; \
+                 filename=\"=?UTF-8?Q?=C3=96.txt?=\"\r\n\r\n{}\r\n--b--\r\n",
+                "A line of text.\r\n".repeat(size / 17)
+            )
+        };
+        let (small, large) = (message(100), message(3 * LARGE));
+        let (meta, body) = parse_full(small.as_bytes()).unwrap();
+        let (large_meta, mut large_body) = parse_full(large.as_bytes()).unwrap();
+        assert_eq!(format!("{meta:?}"), format!("{large_meta:?}"));
+        assert_eq!(meta.to.len(), 2);
+        assert_eq!(meta.subject, "Ö");
+        let size = large_body.attachments[1].size;
+        assert!(size > 5_000_000, "{size}");
+        large_body.attachments[1].size = body.attachments[1].size;
+        assert_eq!(format!("{body:?}"), format!("{large_body:?}"));
+        assert_eq!(body.attachments[0].content_id.as_deref(), Some("p@x"));
+        for (index, picture) in [(2, true), (3, false)] {
+            let part = extract_part(large.as_bytes(), &format!("mp:{index}")).unwrap();
+            assert_eq!(part == b"ABC", picture);
+        }
+    }
+
+    /// A message inside a message, both nothing but headers.
+    #[test]
+    fn headers_do_not_fill_the_memory() {
+        envelope_net::testing::run_alone("mime::tests::a_message_of_headers", &[]);
+    }
+
+    #[test]
+    #[ignore = "run by headers_do_not_fill_the_memory, which has the memory for itself"]
+    fn a_message_of_headers() {
+        let memory = || {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let line = status
+                .lines()
+                .find_map(|l| l.strip_prefix("VmHWM:"))
+                .unwrap();
+            line.split_whitespace()
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+                / 1024
+        };
+        for (inside, most) in [("a:\r\n", 500), ("To: a@b,c@d,e@f,g@h,i@j,k@l\r\n", 500)] {
+            let raw = format!(
+                "From: a@example.com\r\nMIME-Version: 1.0\r\n\
+                 Content-Type: message/rfc822\r\n\r\n{}\r\nHi",
+                inside.repeat(50_000_000 / inside.len())
+            );
+            let before = memory();
+            let (meta, _) = parse_full(raw.as_bytes()).unwrap();
+            assert_eq!(meta.from.unwrap().email, "a@example.com");
+            let more = memory() - before;
+            assert!(more < most, "{more} MB for {inside:?}");
+        }
+    }
+
+    /// A text of the same few letters is packed very small where it is kept.
+    #[test]
+    fn a_server_keeps_so_much_text() {
+        let long = "é\u{1}<b>x</b>\r\n".repeat(1_000_000);
+        let (mut html, mut text) = (Some(long.clone()), Some(long));
+        shorten_body(&mut html, &mut text);
+        let (html, text) = (html.unwrap(), text.unwrap());
+        for kept in [&html, &text] {
+            assert!((MAX_TEXT - 100..MAX_TEXT + 100).contains(&kept.len()));
+            assert!(kept.starts_with("é<b>x</b>\r\né"));
+        }
+        assert!(html.ends_with(
+            "</b><p>This message is too long to be shown in full. Save it to read all of it.</p>"
+        ));
+        assert!(text.ends_with("Save it to read all of it.\n"));
+        let (mut html, mut text) = (Some("<p>Hello\r\n\t</p>".to_string()), None);
+        shorten_body(&mut html, &mut text);
+        assert_eq!((html.as_deref(), text), (Some("<p>Hello\r\n\t</p>"), None));
+    }
+
+    #[test]
+    fn lists_have_an_end() {
+        let many = 20_000;
+        let raw = format!(
+            "From: a@example.com\r\nTo: {}c@example.com\r\nReferences: {}<last@example.com>\r\n\
+             MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n{}--b--\r\n",
+            "b@example.com,\r\n ".repeat(many),
+            "<c@example.com>\r\n ".repeat(many),
+            "--b\r\nContent-Disposition: attachment\r\n\r\n\r\n".repeat(many),
+        );
+        let (meta, body) = parse_full(raw.as_bytes()).unwrap();
+        assert_eq!(meta.to.len(), MAX_LIST);
+        assert_eq!(meta.references.len(), MAX_LIST);
+        assert_eq!(meta.references.last().unwrap(), "last@example.com");
+        assert_eq!(body.attachments.len(), MAX_LIST);
+    }
+
+    #[test]
     fn openpgp_parts_are_not_attachments() {
         let leaf = |id: &str, mime: &str| BodyPart {
             part_id: id.into(),
@@ -809,6 +1059,16 @@ mod tests {
             b"From: a@b.c\r\nAutocrypt: addr=a@b.c; keydata=AAAA\r\nAutocrypt: addr=a@b.c; keydata=BBBB\r\n\r\n",
         );
         assert!(m.autocrypt.is_none());
+    }
+
+    #[test]
+    fn a_message_has_so_many_keywords() {
+        let mut flags = vec!["x".repeat(10_000)];
+        flags.extend((0..50_000).map(|n| format!("k{n}")));
+        flags.push("\\Seen".into());
+        let (bits, keywords) = flags_from_imap(&flags);
+        assert_eq!((bits, keywords.len()), (Flags::SEEN, 100));
+        assert_eq!(keywords[0], "k0");
     }
 
     #[test]

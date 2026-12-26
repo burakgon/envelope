@@ -220,7 +220,7 @@ pub(crate) async fn plan_outgoing(
         match engine.ensure_own_key(&email, &name).await {
             Ok(k) => own = Some(k),
             Err(e) if encrypt || sign => return Err(e),
-            Err(e) => tracing::warn!("could not create an OpenPGP key for {email}: {e}"),
+            Err(e) => tracing::warn!("could not create an OpenPGP key: {e}"),
         }
     }
     let now = now_ms();

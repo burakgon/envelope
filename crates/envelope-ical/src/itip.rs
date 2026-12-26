@@ -12,6 +12,7 @@ use crate::events::{cal_address, parse_calendar};
 use crate::model::{Attendee, Event, EventStatus, EventTime, PartStat};
 use crate::mutate::{build_calendar, ensure_timezones, mailto, new_calendar, partstat_value};
 use crate::recur::{ExpandOptions, expand};
+use crate::scheduling::for_others;
 use crate::tz::TzContext;
 use crate::value::{format_utc, time_property};
 
@@ -222,7 +223,7 @@ pub fn build_reply_at(
         let mut out = Component::new("VEVENT");
         for name in REPLY_PROPERTIES {
             for property in vevent.properties_named(name) {
-                out.push(property.clone());
+                out.push(for_others(property.clone()));
             }
         }
         out.push(Property::new("DTSTAMP", format_utc(now)));
@@ -251,8 +252,7 @@ fn answering_attendee(vevent: &Component, email: &str, partstat: PartStat) -> Pr
         .unwrap_or_else(|| Property::new("ATTENDEE", mailto(email)));
     attendee.set_param("PARTSTAT", partstat_value(partstat));
     attendee.remove_param("RSVP");
-    attendee.remove_param("SCHEDULE-STATUS");
-    attendee
+    for_others(attendee)
 }
 
 /// Properties copied from the invitation into a `COUNTER`, besides the
@@ -324,7 +324,7 @@ pub fn build_counter_at(
     let mut out = Component::new("VEVENT");
     for name in COUNTER_PROPERTIES {
         for property in vevent.properties_named(name) {
-            out.push(property.clone());
+            out.push(for_others(property.clone()));
         }
     }
     out.push(Property::new("DTSTAMP", format_utc(now)));
@@ -413,7 +413,7 @@ pub fn build_decline_counter_at(
 /// The occurrence `rid` of the series `event` as an event of its own: the
 /// occurrence's times when the series produces it (else `rid` itself), its
 /// `RECURRENCE-ID` written like the series' start, and no recurrence.
-fn occurrence_of(event: &Event, rid: &EventTime) -> Event {
+pub fn occurrence_of(event: &Event, rid: &EventTime) -> Event {
     let ctx = TzContext::new();
     let options = ExpandOptions::default();
     let rid_utc = ctx.to_utc(rid, options.default_tz);
@@ -475,12 +475,31 @@ pub fn build_cancel_at(
     recurrence_id: Option<&EventTime>,
     now: DateTime<Utc>,
 ) -> Result<String> {
-    let mut cancelled = match recurrence_id {
+    let cancelled = match recurrence_id {
         Some(rid) => occurrence_of(event, rid),
         None => event.clone(),
     };
+    cancellation(cancelled, true, now)
+}
+
+/// Builds a `METHOD:CANCEL` for people who are no longer invited to an event
+/// that takes place without them. See [`build_uninvite_at`].
+pub fn build_uninvite(event: &Event) -> Result<String> {
+    build_uninvite_at(event, Utc::now())
+}
+
+/// Builds a `METHOD:CANCEL` for people who are no longer invited: `event` as
+/// they know it, with only them as its attendees. It has no `STATUS`, since
+/// the event itself is not cancelled (RFC 5546, 3.2.5).
+pub fn build_uninvite_at(event: &Event, now: DateTime<Utc>) -> Result<String> {
+    cancellation(event.clone(), false, now)
+}
+
+/// A `METHOD:CANCEL` for the attendees of `cancelled`; `whole` when the event
+/// does not take place, for anybody.
+fn cancellation(mut cancelled: Event, whole: bool, now: DateTime<Utc>) -> Result<String> {
     cancelled.status = EventStatus::Cancelled;
-    cancelled.sequence = event.sequence + 1;
+    cancelled.sequence += 1;
     cancelled.alarms.clear();
     let mut calendar =
         build_calendar(std::slice::from_ref(&cancelled), Some("CANCEL"), now, false)?;
@@ -495,6 +514,9 @@ pub fn build_cancel_at(
             "CONFERENCE",
         ] {
             vevent.remove_all(name);
+        }
+        if !whole {
+            vevent.remove_all("STATUS");
         }
     }
     ensure_timezones(&mut calendar);

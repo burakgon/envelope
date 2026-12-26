@@ -176,6 +176,9 @@ pub enum GraphError {
     /// A response could not be decoded into the expected shape.
     #[error("unexpected response from Microsoft Graph: {0}")]
     Decode(String),
+    /// A response is more than is taken in at once.
+    #[error("unexpected response from Microsoft Graph: {0}")]
+    TooLarge(String),
     /// The caller supplied an argument the client cannot use.
     #[error("invalid argument: {0}")]
     InvalidInput(String),

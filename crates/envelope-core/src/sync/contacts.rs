@@ -20,6 +20,7 @@ use envelope_ical::Contact;
 use envelope_ical::vcard::{
     GroupStyle, contact_to_vcard, group_to_vcard, parse_vcard_with_kind, upsert_contact,
 };
+use envelope_net::BodyError;
 use futures::StreamExt as _;
 
 use super::calendar::{dav_client_at, google_client, graph_client};
@@ -54,17 +55,13 @@ pub(crate) fn wake(engine: &Engine) {
 
 /// Whether an account has address books to sync.
 pub(crate) fn has_contacts(account: &AccountRow) -> bool {
-    match account.kind {
-        AccountKind::Gmail | AccountKind::Microsoft => true,
-        AccountKind::Imap => account.config.carddav_url.is_some(),
-        AccountKind::Exchange => true,
-    }
+    account.has_everything() || account.config.carddav_url.is_some()
 }
 
 /// Background loop: uploads local changes and pulls server changes for every
 /// account with contacts, and keeps the photo worker going.
 pub(crate) fn spawn_scheduler(engine: Engine) {
-    tokio::spawn(async move {
+    engine.clone().spawn(async move {
         // Give mail a head start when the app launches.
         tokio::select! {
             _ = engine.shutdown.cancelled() => return,
@@ -75,9 +72,9 @@ pub(crate) fn spawn_scheduler(engine: Engine) {
         let mut next_pull = Instant::now();
         loop {
             let pull = Instant::now() >= next_pull;
-            run_cycle(&engine, pull).await;
+            engine.round(Box::pin(run_cycle(&engine, pull))).await;
             if pull {
-                next_pull = Instant::now() + PULL_INTERVAL;
+                next_pull = Instant::now() + engine.pull_interval(PULL_INTERVAL);
             }
             let retry = engine
                 .db
@@ -87,12 +84,12 @@ pub(crate) fn spawn_scheduler(engine: Engine) {
                 .map(|at| Duration::from_millis((at - now_ms()).clamp(1_000, i64::MAX) as u64));
             let wait = next_pull
                 .saturating_duration_since(Instant::now())
-                .min(retry.unwrap_or(PULL_INTERVAL));
+                .min(retry.unwrap_or(super::RESTING));
             tokio::select! {
                 _ = engine.shutdown.cancelled() => return,
                 _ = engine.contacts_wake.notified() => {
                     // Let a burst of edits settle into one round.
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    engine.settle(Duration::from_millis(250)).await;
                     next_pull = Instant::now();
                 }
                 _ = tokio::time::sleep(wait) => {}
@@ -108,7 +105,7 @@ async fn run_cycle(engine: &Engine, pull: bool) {
         .into_iter()
         .filter(|a| a.enabled && has_contacts(a))
     {
-        match sync_account(engine, &account, pull).await {
+        match crate::heavy::guarded(sync_account(engine, &account, pull)).await {
             Ok(ids) => changed.extend(ids),
             Err(e) if e.is_transient() => {
                 tracing::debug!(account = account.id, "contacts sync postponed: {e}")
@@ -137,16 +134,7 @@ pub(crate) async fn sync_account(
     pull: bool,
 ) -> Result<Vec<i64>> {
     match account.kind {
-        AccountKind::Imap => {
-            let url = account
-                .config
-                .carddav_url
-                .clone()
-                .ok_or_else(|| Error::Invalid("no CardDAV server configured".into()))?;
-            let client = dav_client_at(engine, account, &url).await?;
-            carddav_sync(engine, account, &client, &url, pull).await
-        }
-        AccountKind::Gmail => {
+        AccountKind::Gmail if account.has_everything() => {
             let client = google_client(engine, account.id)?;
             let writable = engine
                 .tokens
@@ -154,6 +142,15 @@ pub(crate) async fn sync_account(
                 .await
                 .unwrap_or(false);
             google_sync(engine, account, &client, writable, pull).await
+        }
+        AccountKind::Imap | AccountKind::Gmail => {
+            let url = account
+                .config
+                .carddav_url
+                .clone()
+                .ok_or_else(|| Error::Invalid("no CardDAV server configured".into()))?;
+            let client = dav_client_at(engine, account, &url).await?;
+            carddav_sync(engine, account, &client, &url, pull).await
         }
         AccountKind::Microsoft => {
             let client = graph_client(engine, account.id)?;
@@ -396,14 +393,19 @@ where
         return Ok(false);
     }
     let book_id = book.id;
-    let rows = engine
+    let pending = engine
         .db
-        .read_async(move |c| cdb::dirty_rows(c, book_id))
+        .read_async(move |c| cdb::dirty_ids(c, book_id))
         .await?;
     let mut changed = false;
-    for row in rows {
+    for id in pending {
+        // As it is when its turn comes: the uploads before it take their time.
+        let row = match engine.db.read(|c| cdb::get_contact(c, id)) {
+            Ok(row) if row.local_state != cdb::SYNCED && row.book_id == book_id => row,
+            Ok(_) | Err(Error::NotFound(_)) => continue,
+            Err(e) => return Err(e),
+        };
         let photo = if row.photo_dirty {
-            let id = row.id;
             engine.db.read(|c| cdb::contact_photo(c, id))?
         } else {
             None
@@ -451,7 +453,7 @@ async fn carddav_sync(
             .create_addressbook(&home, &NewAddressBook::new("Contacts"))
             .await
         {
-            Ok(href) => tracing::info!(account = account_id, "created address book {href}"),
+            Ok(_) => tracing::info!(account = account_id, "created an address book"),
             Err(e) => tracing::debug!(
                 account = account_id,
                 "could not create an address book: {e}"
@@ -486,7 +488,7 @@ async fn carddav_sync(
             Ok(true) => changed.push(book.id),
             Ok(false) => {}
             Err(e) if e.is_transient() || e.is_auth() => return Err(e),
-            Err(e) => tracing::warn!("address book {} sync failed: {e}", book.name),
+            Err(e) => tracing::warn!("address book {} sync failed: {e}", book.id),
         }
     }
     Ok(changed)
@@ -619,21 +621,28 @@ async fn carddav_pull(
         last_sync: Some(now_ms()),
         ..BookSyncState::default()
     };
-    engine
-        .db
-        .write(|tx| cdb::set_book_sync_state(tx, book_id, &new_state))?;
+    if any
+        || new_state.ctag != state.ctag
+        || new_state.sync_token != state.sync_token
+        || !super::noted(state.last_sync)
+    {
+        engine
+            .db
+            .write(|tx| cdb::set_book_sync_state(tx, book_id, &new_state))?;
+    }
     Ok(any)
 }
 
 /// What sync stores for a vCard from the server (`None`: unreadable).
 fn synced_vcard(href: String, etag: Option<String>, data: String) -> Option<SyncedContact> {
-    let (mut contact, kind) = match parse_vcard_with_kind(&data) {
-        Ok(parsed) => parsed,
-        Err(e) => {
-            tracing::warn!("unreadable vCard {href}: {e}");
-            return None;
-        }
-    };
+    let (mut contact, kind) =
+        match crate::heavy::reading(data.len(), || parse_vcard_with_kind(&data)) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                tracing::warn!("unreadable vCard: {e}");
+                return None;
+            }
+        };
     let photo = match contact.photo.take() {
         Some(p) if p.starts_with("data:") => parse_data_url(&p)
             .map(PhotoChange::Data)
@@ -782,7 +791,7 @@ async fn carddav_push(
         // Changed (or deleted) on the server since we last saw it.
         match client.get(&href).await {
             Ok(server) => {
-                tracing::info!(%href, "merging a contact that also changed on the server");
+                tracing::info!("merging a contact that also changed on the server");
                 let theirs = parse_vcard_with_kind(&server.data)
                     .map(|(c, _)| c)
                     .unwrap_or_default();
@@ -858,7 +867,7 @@ async fn google_sync(
             Ok(true) => changed.push(book.id),
             Ok(false) => {}
             Err(e) if e.is_transient() || e.is_auth() => return Err(e),
-            Err(e) => tracing::warn!("contact labels of {} could not be read: {e}", book.name),
+            Err(e) => tracing::warn!("contact labels of {} could not be read: {e}", book.id),
         }
     }
     Ok(changed)
@@ -1008,9 +1017,11 @@ async fn google_pull(
             last_sync: Some(now_ms()),
             ..BookSyncState::default()
         };
-        engine
-            .db
-            .write(|tx| cdb::set_book_sync_state(tx, book_id, &state))?;
+        if any || full || !super::noted(book.sync_state.last_sync) {
+            engine
+                .db
+                .write(|tx| cdb::set_book_sync_state(tx, book_id, &state))?;
+        }
         return Ok(any);
     }
 }
@@ -1146,7 +1157,7 @@ async fn graph_sync(
             Ok(true) => changed.push(book.id),
             Ok(false) => {}
             Err(e) if e.is_transient() || e.is_auth() => return Err(e),
-            Err(e) => tracing::warn!("contact folder {} sync failed: {e}", book.name),
+            Err(e) => tracing::warn!("contact folder {} sync failed: {e}", book.id),
         }
     }
     Ok(changed)
@@ -1207,6 +1218,15 @@ async fn graph_pull(
             Err(e) => return Err(graph_err(e)),
         };
         any |= !page.items.is_empty() || !page.removed_ids.is_empty();
+        if !any
+            && !full
+            && page.next.is_done()
+            && cursor.as_ref().is_some_and(|c| c.is_done())
+            && state.folder_id == book.sync_state.folder_id
+            && super::noted(state.last_sync)
+        {
+            return Ok(false);
+        }
         if full {
             seen.extend(page.items.iter().map(|c| c.uid.clone()));
         }
@@ -1328,29 +1348,34 @@ async fn graph_push(
 
 /// Fetches remote photos and makes list thumbnails in the background.
 fn spawn_photo_worker(engine: Engine) {
-    tokio::spawn(async move {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .connect_timeout(Duration::from_secs(15))
-            .user_agent(concat!("Envelope/", env!("CARGO_PKG_VERSION")))
-            .build();
-        let http = match http {
-            Ok(http) => http,
-            Err(e) => {
-                tracing::warn!("contact photos disabled: {e}");
-                return;
-            }
-        };
+    engine.clone().spawn(async move {
         loop {
-            fetch_photos(&engine, &http, |account| {
-                graph_client(&engine, account).ok()
-            })
-            .await;
+            let waiting = engine
+                .db
+                .read_async(|c| Ok(!cdb::photos_to_fetch(c, 1)?.is_empty()))
+                .await;
+            // Between the rounds nothing needs the client.
+            if waiting.unwrap_or_default() {
+                let http = envelope_net::http()
+                    .timeout(Duration::from_secs(30))
+                    .connect_timeout(Duration::from_secs(15))
+                    .user_agent(concat!("Envelope/", env!("CARGO_PKG_VERSION")))
+                    .build();
+                match http {
+                    Ok(http) => {
+                        let graph = |account| graph_client(&engine, account).ok();
+                        engine
+                            .round(Box::pin(fetch_photos(&engine, &http, graph)))
+                            .await;
+                    }
+                    Err(e) => tracing::warn!("contact photos not fetched: {e}"),
+                }
+            }
             make_thumbnails(&engine).await;
             tokio::select! {
                 _ = engine.shutdown.cancelled() => return,
                 _ = engine.photos_wake.notified() => {}
-                _ = tokio::time::sleep(Duration::from_secs(30 * 60)) => {}
+                _ = tokio::time::sleep(engine.pull_interval(Duration::from_secs(30 * 60))) => {}
             }
         }
     });
@@ -1427,10 +1452,12 @@ async fn download_photo(
                 .trim()
                 .to_ascii_lowercase()
         });
-    let bytes = response.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.is_empty() || bytes.len() > MAX_PHOTO_BYTES {
-        return Ok(None);
-    }
+    let bytes = match envelope_net::read_limited(response, MAX_PHOTO_BYTES).await {
+        Ok(bytes) if bytes.is_empty() => return Ok(None),
+        Ok(bytes) => bytes,
+        Err(BodyError::TooLarge(_)) => return Ok(None),
+        Err(BodyError::Http(e)) => return Err(e.to_string()),
+    };
     let mime = sniff_image_mime(&bytes)
         .map(str::to_owned)
         .or(header_mime.filter(|m| m.starts_with("image/")));
@@ -1541,16 +1568,11 @@ async fn make_thumbnails(engine: &Engine) {
         if batch.is_empty() {
             break;
         }
-        let made = tokio::task::spawn_blocking(move || {
-            batch
-                .into_iter()
-                .map(|(id, book, hash, bytes)| (id, book, hash, thumbnail(&bytes)))
-                .collect::<Vec<_>>()
-        })
-        .await
-        .unwrap_or_default();
-        if made.is_empty() {
-            break;
+        let mut made = Vec::new();
+        for (id, book, hash, bytes) in batch {
+            // One by one: each may take a while.
+            let thumb = engine.heavy(|| thumbnail(&bytes)).await.ok().flatten();
+            made.push((id, book, hash, thumb));
         }
         let stored = engine.db.write(|tx| {
             for (id, _, hash, thumb) in &made {
@@ -1583,6 +1605,9 @@ const EWS_BOOK: &str = "ews:contacts";
 /// The fields read from Exchange contacts: 1 names, addresses, numbers,
 /// company and birthday; 2 also postal addresses, web site and notes.
 const EWS_FIELDS: u32 = 2;
+
+/// Pages of 500 contacts that are listed: a server could go on for ever.
+const EWS_PAGES: usize = 400;
 
 async fn ews_sync(engine: &Engine, account: &AccountRow, pull: bool) -> Result<Vec<i64>> {
     let account_id = account.id;
@@ -1624,7 +1649,8 @@ async fn ews_sync(engine: &Engine, account: &AccountRow, pull: bool) -> Result<V
     let mut seen = HashSet::new();
     let mut fetch = Vec::new();
     let mut offset = 0;
-    loop {
+    let mut whole = false;
+    for _ in 0..EWS_PAGES {
         let page = mail
             .client()
             .find_contacts(envelope_ews::DistinguishedFolder::Contacts, offset, 500)
@@ -1636,7 +1662,9 @@ async fn ews_sync(engine: &Engine, account: &AccountRow, pull: bool) -> Result<V
             let Some(id) = c.id else {
                 continue;
             };
-            seen.insert(id.id.clone());
+            if !seen.insert(id.id.clone()) {
+                continue;
+            }
             let unchanged = !read_all
                 && id.change_key.is_some()
                 && stored
@@ -1648,16 +1676,21 @@ async fn ews_sync(engine: &Engine, account: &AccountRow, pull: bool) -> Result<V
         }
         match page.next_offset {
             Some(next) if !page.includes_last_item_in_range && count > 0 => offset = next,
-            _ => break,
+            _ => {
+                whole = true;
+                break;
+            }
         }
     }
-    let mut items = Vec::new();
-    if !fetch.is_empty() {
+    let book_id = book.id;
+    let mut read_any = false;
+    for ids in fetch.chunks(super::ews::DETAILS_AT_ONCE) {
         let read = mail
             .client()
-            .get_contacts(&fetch)
+            .get_contacts(ids)
             .await
             .map_err(super::ews::ews_error)?;
+        let mut items = Vec::new();
         // One gone since it was listed is swept at the next sync.
         for c in read.into_iter().flatten() {
             let Some(id) = c.id.clone() else {
@@ -1679,24 +1712,34 @@ async fn ews_sync(engine: &Engine, account: &AccountRow, pull: bool) -> Result<V
                 is_group: c.is_group,
             });
         }
+        read_any |= !items.is_empty();
+        engine
+            .db
+            .write_async(move |tx| {
+                for item in &items {
+                    cdb::upsert_synced(tx, book_id, item)?;
+                }
+                Ok(())
+            })
+            .await?;
     }
-    let book_id = book.id;
-    let read_any = !items.is_empty();
-    let swept = engine
-        .db
-        .write_async(move |tx| {
-            for item in &items {
-                cdb::upsert_synced(tx, book_id, item)?;
-            }
-            cdb::sweep(tx, book_id, &seen)
-        })
-        .await?;
+    // Whatever a list that was cut off does not name may well be there.
+    let swept = if whole {
+        let swept = engine
+            .db
+            .write_async(move |tx| cdb::sweep(tx, book_id, &seen));
+        swept.await?
+    } else {
+        0
+    };
     let mut state = book.sync_state.clone();
-    state.last_sync = Some(now_ms());
-    state.fields = EWS_FIELDS;
-    engine
-        .db
-        .write(|tx| cdb::set_book_sync_state(tx, book_id, &state))?;
+    if swept > 0 || read_any || read_all || !super::noted(state.last_sync) {
+        state.last_sync = Some(now_ms());
+        state.fields = EWS_FIELDS;
+        engine
+            .db
+            .write(|tx| cdb::set_book_sync_state(tx, book_id, &state))?;
+    }
     if swept > 0 || read_any {
         changed.push(book_id);
     }

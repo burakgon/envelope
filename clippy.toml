@@ -1,0 +1,22 @@
+# Every connection is made by `envelope-net`, whose guard keeps a server's
+# process away from private networks (docs/CLOUD.md). These would go around it.
+disallowed-methods = [
+    { path = "reqwest::Client::new", reason = "not guarded; use envelope_net::http()" },
+    { path = "reqwest::Client::builder", reason = "not guarded; use envelope_net::http()" },
+    { path = "reqwest::ClientBuilder::new", reason = "not guarded; use envelope_net::http()" },
+    { path = "reqwest::get", reason = "not guarded; use envelope_net::http()" },
+    { path = "reqwest::ClientBuilder::dns_resolver", reason = "replaces the guard's" },
+    { path = "reqwest::ClientBuilder::resolve", reason = "goes around the guard" },
+    { path = "reqwest::ClientBuilder::resolve_to_addrs", reason = "goes around the guard" },
+    { path = "reqwest::ClientBuilder::proxy", reason = "goes around the guard" },
+    { path = "reqwest::ClientBuilder::tls_danger_accept_invalid_certs", reason = "does nothing here; use envelope_net::http_with()" },
+    { path = "reqwest::ClientBuilder::danger_accept_invalid_certs", reason = "does nothing here; use envelope_net::http_with()" },
+    { path = "reqwest::ClientBuilder::http1_only", reason = "is not enough here; use envelope_net::http_with()" },
+    { path = "std::net::TcpStream::connect", reason = "not guarded; use envelope_net::connect()" },
+    { path = "std::net::TcpStream::connect_timeout", reason = "not guarded; use envelope_net::connect()" },
+    { path = "std::net::ToSocketAddrs::to_socket_addrs", reason = "not guarded; use envelope_net::resolve()" },
+    { path = "tokio::net::TcpStream::connect", reason = "not guarded; use envelope_net::connect()" },
+    { path = "tokio::net::TcpSocket::connect", reason = "not guarded; use envelope_net::connect()" },
+    { path = "tokio::net::lookup_host", reason = "not guarded; use envelope_net::resolve()" },
+    { path = "hickory_resolver::Resolver::builder_tokio", reason = "use envelope_net::dns()" },
+]

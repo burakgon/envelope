@@ -1,5 +1,7 @@
 //! Event extraction: iCalendar text → [`Event`]s.
 
+use std::collections::HashSet;
+
 use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
 use chrono_tz::Tz;
 
@@ -13,7 +15,16 @@ use crate::model::{
 };
 use crate::parser::{decode_bytes, parse_components};
 use crate::tz::{TzContext, wall_clock, with_wall_clock};
-use crate::value::{parse_duration, property_time, property_times};
+use crate::value::{MAX_TIMES, parse_duration, property_time, property_times};
+
+/// How many reminders of an event are read. Changing an event compares all
+/// its old ones with all its new ones.
+const MAX_ALARMS: usize = 100;
+
+/// The longest repeat rule that is read. One with every day of a year is half
+/// as long, and moving a series reads its rule again for each of its days. An
+/// event with a longer one is there with its first date only.
+pub const MAX_RULE: usize = 4096;
 
 /// Options for event extraction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,26 +201,29 @@ pub fn event_from_vevent(
         .filter(|html| !html.trim().is_empty());
     event.location = non_empty(vevent.text("LOCATION"));
     event.url = non_empty(vevent.text("URL"));
-    event.rrule = vevent
-        .value("RRULE")
-        .map(|r| {
-            let r = r.trim();
-            match r.get(..6) {
-                Some(prefix) if prefix.eq_ignore_ascii_case("RRULE:") => r[6..].trim().to_owned(),
-                _ => r.to_owned(),
-            }
-        })
-        .filter(|r| !r.is_empty());
-    event.rdates = vevent
-        .properties_named("RDATE")
-        .flat_map(property_times)
-        .map(normalize)
-        .collect();
-    event.exdates = vevent
-        .properties_named("EXDATE")
-        .flat_map(property_times)
-        .map(normalize)
-        .collect();
+    event.rrule = repeat_rule(vevent);
+    let times_of = |name: &str| -> Vec<EventTime> {
+        vevent
+            .properties_named(name)
+            .flat_map(|property| {
+                // All times of a property are in one zone, which takes much
+                // longer to look up than a time to read.
+                let mut like: Option<EventTime> = None;
+                property_times(property)
+                    .into_iter()
+                    .map(move |time| match (&time, &like) {
+                        (EventTime::Zoned { local, .. }, Some(like)) => {
+                            with_wall_clock(*local, like)
+                        }
+                        (EventTime::Zoned { .. }, None) => like.insert(normalize(time)).clone(),
+                        _ => time,
+                    })
+            })
+            .take(MAX_TIMES)
+            .collect()
+    };
+    event.rdates = times_of("RDATE");
+    event.exdates = times_of("EXDATE");
     event.status = parse_status(vevent.value("STATUS"));
     event.transparency = parse_transparency(vevent);
     event.class = parse_class(vevent.value("CLASS"));
@@ -226,16 +240,14 @@ pub fn event_from_vevent(
     event.alarms = vevent
         .children("VALARM")
         .filter_map(|valarm| parse_alarm(valarm, &event.start, &event.end, &event.summary, ctx, tz))
+        .take(MAX_ALARMS)
         .collect();
-    let mut categories: Vec<String> = Vec::new();
-    for property in vevent.properties_named("CATEGORIES") {
-        for category in property.text_values() {
-            if !categories.contains(&category) {
-                categories.push(category);
-            }
-        }
-    }
-    event.categories = categories;
+    let mut seen = HashSet::new();
+    event.categories = vevent
+        .properties_named("CATEGORIES")
+        .flat_map(Property::text_values)
+        .filter(|category| seen.insert(category.clone()))
+        .collect();
     event.color = vevent.text("COLOR").and_then(|c| css_color_to_hex(&c));
     event.conference_url = detect_conference_url(vevent);
     event.sequence = vevent
@@ -245,6 +257,18 @@ pub fn event_from_vevent(
     event.created = instant_of(vevent.property("CREATED"), ctx, tz);
     event.last_modified = instant_of(vevent.property("LAST-MODIFIED"), ctx, tz);
     Some(event)
+}
+
+/// The `RRULE` of an event or a task, without the name that some write twice.
+pub(crate) fn repeat_rule(component: &Component) -> Option<String> {
+    let rule = component.value("RRULE")?.trim();
+    let rule = match rule.get(..6) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("RRULE:") => rule[6..].trim(),
+        _ => rule,
+    };
+    (1..=MAX_RULE)
+        .contains(&rule.len())
+        .then(|| rule.to_owned())
 }
 
 pub(crate) fn non_empty(text: Option<String>) -> Option<String> {

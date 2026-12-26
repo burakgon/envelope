@@ -7,6 +7,10 @@ pub enum Error {
     Imap(#[from] envelope_imap::Error),
     #[error("sending failed: {0}")]
     Smtp(String),
+    /// A message was handed to the server, but the answer got lost: it may
+    /// have gone out. Sending it again could be the second time.
+    #[error("{0}")]
+    MaybeSent(String),
     #[error("{0}")]
     Auth(String),
     #[error("network error: {0}")]
@@ -30,6 +34,16 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("file error: {0}")]
     Io(#[from] std::io::Error),
+    /// The engine was closed ([`crate::Engine::close`]) while this was asked for.
+    #[error("Envelope is closing. Try again in a moment.")]
+    Closed,
+    /// It is done here, but not yet stored where it outlives this machine
+    /// ([`crate::Durable`]).
+    #[error("{0}")]
+    NotStored(&'static str),
+    /// A mailbox on a server has reached its size ([`crate::DbOptions::max_size`]).
+    #[error("Your mailbox on the server is full. Delete some mail in Envelope to make room.")]
+    Full,
 }
 
 impl Error {
@@ -46,7 +60,7 @@ impl Error {
     pub fn is_transient(&self) -> bool {
         match self {
             Error::Imap(e) => e.is_transient(),
-            Error::Network(_) => true,
+            Error::Network(_) | Error::Closed => true,
             _ => false,
         }
     }
@@ -88,6 +102,12 @@ fn sentence(text: &str) -> String {
 
 impl From<reqwest::Error> for Error {
     fn from(e: reqwest::Error) -> Self {
+        Error::Network(e.to_string())
+    }
+}
+
+impl From<envelope_net::BodyError> for Error {
+    fn from(e: envelope_net::BodyError) -> Self {
         Error::Network(e.to_string())
     }
 }

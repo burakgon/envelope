@@ -4,7 +4,7 @@ async fn read_all(text: &[u8]) -> Vec<String> {
     let path =
         std::env::temp_dir().join(format!("envelope-mbox-{}", uuid::Uuid::new_v4().simple()));
     std::fs::write(&path, text).unwrap();
-    let mut messages = Messages::open(&path).await.unwrap();
+    let mut messages = Messages::open(&path, &path).await.unwrap();
     let mut out = Vec::new();
     while let Some(m) = messages.next().await.unwrap() {
         out.push(String::from_utf8_lossy(&m).into_owned());

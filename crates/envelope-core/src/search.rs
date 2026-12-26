@@ -8,7 +8,8 @@
 //! `label:<name>`, `before:YYYY-MM-DD`, `after:YYYY-MM-DD`, `older_than:7d`,
 //! `newer_than:2w`, `larger:5M`, `smaller:100K`.
 
-use chrono::{Duration, NaiveDate, TimeZone, Utc};
+use chrono::{Duration, NaiveDate, Utc};
+use chrono_tz::Tz;
 use rusqlite::types::Value;
 
 /// A parsed token.
@@ -27,11 +28,16 @@ enum Token {
     Or,
 }
 
+/// How much of a query counts, in characters and words: more than a pasted
+/// paragraph. Each word is one more look through all mail.
+const MAX_QUERY: usize = 2_000;
+const MAX_WORDS: usize = 100;
+
 fn tokenize(input: &str) -> Vec<Token> {
     let mut tokens = Vec::new();
-    let chars: Vec<char> = input.chars().collect();
+    let chars: Vec<char> = input.chars().take(MAX_QUERY).collect();
     let mut i = 0;
-    while i < chars.len() {
+    while i < chars.len() && tokens.len() < MAX_WORDS {
         while i < chars.len() && chars[i].is_whitespace() {
             i += 1;
         }
@@ -124,32 +130,27 @@ fn fts_phrase(text: &str, prefix: bool) -> Option<String> {
     Some(if prefix { format!("{phrase}*") } else { phrase })
 }
 
-fn parse_date(s: &str) -> Option<i64> {
+/// The start of a day in `tz`.
+fn parse_date(s: &str, tz: Tz) -> Option<i64> {
     let d = NaiveDate::parse_from_str(s, "%Y-%m-%d")
         .or_else(|_| NaiveDate::parse_from_str(s, "%Y/%m/%d"))
         .or_else(|_| NaiveDate::parse_from_str(s, "%d.%m.%Y"))
         .ok()?;
-    let dt = d.and_hms_opt(0, 0, 0)?;
-    Some(
-        chrono::Local
-            .from_local_datetime(&dt)
-            .single()?
-            .timestamp_millis(),
-    )
+    Some(crate::auto_reply::day_start(d, tz).timestamp_millis())
 }
 
 fn parse_relative(s: &str) -> Option<i64> {
     let (num, unit) = s.split_at(s.find(|c: char| !c.is_ascii_digit())?);
     let n: i64 = num.parse().ok()?;
     let d = match unit {
-        "d" => Duration::days(n),
-        "w" => Duration::weeks(n),
-        "m" => Duration::days(n * 30),
-        "y" => Duration::days(n * 365),
-        "h" => Duration::hours(n),
+        "d" => Duration::try_days(n),
+        "w" => Duration::try_weeks(n),
+        "m" => Duration::try_days(n.checked_mul(30)?),
+        "y" => Duration::try_days(n.checked_mul(365)?),
+        "h" => Duration::try_hours(n),
         _ => return None,
-    };
-    Some((Utc::now() - d).timestamp_millis())
+    }?;
+    Some(Utc::now().checked_sub_signed(d)?.timestamp_millis())
 }
 
 fn parse_size(s: &str) -> Option<i64> {
@@ -167,8 +168,57 @@ fn parse_size(s: &str) -> Option<i64> {
     Some((n * mult as f64) as i64)
 }
 
-/// The SQL condition (over `messages m`) for a query, or `None` if empty.
+const IS: &[&str] = &[
+    "unread",
+    "read",
+    "vips",
+    "starred",
+    "flagged",
+    "important",
+    "draft",
+    "replied",
+    "answered",
+    "snoozed",
+];
+const HAS: &[&str] = &[
+    "attachments",
+    "file",
+    "invite",
+    "event",
+    "calendar",
+    "unsubscribe",
+    "list",
+];
+
+/// Whether `value` can still become one that `key` knows. The app searches at
+/// every letter, and is not to find nothing until the last one is there.
+fn is_unfinished(key: &str, value: &str) -> bool {
+    let begins = |known: &[&str]| {
+        let value = value.to_ascii_lowercase();
+        known.iter().any(|k| k.starts_with(&value))
+    };
+    match key {
+        "is" => begins(IS),
+        "has" => begins(HAS),
+        // A day or an age, up to its last digit or its unit.
+        _ => {
+            value.len() < 10
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || "-/.".contains(c))
+        }
+    }
+}
+
+/// [`compile_in`] for whoever sits at this computer: days are those of its
+/// time zone.
 pub fn compile(query: &str) -> Option<(String, Vec<Value>)> {
+    compile_in(query, crate::calendar::system_time_zone())
+}
+
+/// The SQL condition (over `messages m`) for a query, or `None` if empty.
+/// Days in it are those of the person's zone, `tz`.
+pub fn compile_in(query: &str, tz: Tz) -> Option<(String, Vec<Value>)> {
     let tokens = tokenize(query);
     if tokens.is_empty() {
         return None;
@@ -284,14 +334,14 @@ pub fn compile(query: &str) -> Option<(String, Vec<Value>)> {
                             None,
                         )
                     }
-                    "before" | "older" => match parse_date(value) {
+                    "before" | "older" => match parse_date(value, tz) {
                         Some(ts) => {
                             values.push(Value::Integer(ts));
                             (Some("m.date < ?".into()), None)
                         }
                         None => (None, None),
                     },
-                    "after" | "newer" => match parse_date(value) {
+                    "after" | "newer" => match parse_date(value, tz) {
                         Some(ts) => {
                             values.push(Value::Integer(ts));
                             (Some("m.date >= ?".into()), None)
@@ -327,6 +377,18 @@ pub fn compile(query: &str) -> Option<(String, Vec<Value>)> {
                         None => (None, None),
                     },
                     _ => (None, None),
+                };
+                // What it does not know is searched as words, like a key nobody knows. Left out,
+                // it would find everything.
+                let fts = if cond.is_none()
+                    && fts.is_none()
+                    && !matches!(key.as_str(), "in" | "label")
+                    && value.chars().any(char::is_alphanumeric)
+                    && !(i + 1 == tokens.len() && is_unfinished(key, value))
+                {
+                    fts_phrase(&format!("{key} {value}"), true)
+                } else {
+                    fts
                 };
                 if let Some(c) = cond {
                     conds.push(if *negated { format!("NOT ({c})") } else { c });
@@ -369,15 +431,18 @@ mod tests {
 
     #[test]
     fn plain_words_prefix_last() {
-        let (sql, v) = compile("roadmap rev").unwrap();
+        let (sql, v) = compile_in("roadmap rev", Tz::UTC).unwrap();
         assert!(sql.contains("MATCH"));
         assert_eq!(v[0], Value::Text("\"roadmap\"* AND \"rev\"*".into()));
     }
 
     #[test]
     fn operators() {
-        let (sql, v) =
-            compile("from:maya@northwind.design has:attachment is:unread -newsletter").unwrap();
+        let (sql, v) = compile_in(
+            "from:maya@northwind.design has:attachment is:unread -newsletter",
+            Tz::UTC,
+        )
+        .unwrap();
         assert!(sql.contains("has_attachments = 1"));
         assert!(sql.contains("(m.flags & 1) = 0"));
         assert!(sql.contains("NOT IN"));
@@ -390,7 +455,7 @@ mod tests {
 
     #[test]
     fn quoted_and_or() {
-        let (_, v) = compile("\"q4 roadmap\" berlin OR istanbul").unwrap();
+        let (_, v) = compile_in("\"q4 roadmap\" berlin OR istanbul", Tz::UTC).unwrap();
         assert_eq!(
             v[0],
             Value::Text("\"q4 roadmap\" AND (\"berlin\"* OR \"istanbul\"*)".into())
@@ -399,7 +464,7 @@ mod tests {
 
     #[test]
     fn dates_and_sizes() {
-        let (sql, v) = compile("after:2026-01-01 larger:2M in:inbox").unwrap();
+        let (sql, v) = compile_in("after:2026-01-01 larger:2M in:inbox", Tz::UTC).unwrap();
         assert!(sql.contains("m.date >= ?"));
         assert!(sql.contains("m.size > ?"));
         assert!(v.contains(&Value::Integer(2 * 1024 * 1024)));
@@ -407,21 +472,94 @@ mod tests {
 
     #[test]
     fn one_account() {
-        let (sql, v) = compile("in:inbox account:Alex@Work.test").unwrap();
+        let (sql, v) = compile_in("in:inbox account:Alex@Work.test", Tz::UTC).unwrap();
         assert!(sql.contains("m.account_id IN"));
         assert!(v.contains(&Value::Text("alex@work.test".into())));
     }
 
     #[test]
     fn vips() {
-        let (sql, v) = compile("is:vip budget").unwrap();
+        let (sql, v) = compile_in("is:vip budget", Tz::UTC).unwrap();
         assert!(sql.contains(crate::vip::FROM_VIP));
         assert_eq!(v, [Value::Text("\"budget\"*".into())]);
     }
 
+    /// A million words would take SQLite, and before it this, for ever.
+    #[test]
+    fn a_query_has_an_end() {
+        for words in ["a OR ", "-a ", "in:a ", "from:a ", "a", "\"", "ğ "] {
+            let query = words.repeat(1_000_000);
+            if let Some((sql, values)) = compile_in(&query, Tz::UTC) {
+                assert!(sql.len() < 50_000, "{words}: {}", sql.len());
+                assert!(values.len() <= 3 * MAX_WORDS, "{words}");
+            }
+        }
+    }
+
+    /// Not everything, as if nothing was said.
+    #[test]
+    fn unknown_values_are_text() {
+        for (query, words) in [
+            ("is:foo", "\"is foo\"*"),
+            ("has:Pictures", "\"has Pictures\"*"),
+            ("before:yesterday", "\"before yesterday\"*"),
+            ("after:2026-13-45", "\"after 2026 13 45\"*"),
+            ("older_than:week", "\"older than week\"*"),
+            ("larger:big", "\"larger big\"*"),
+            ("is:unr maya", "\"is unr\"* AND \"maya\"*"),
+        ] {
+            let (_, v) = compile_in(query, Tz::UTC).unwrap();
+            assert_eq!(v, [Value::Text(words.into())], "{query}");
+        }
+        let (sql, _) = compile_in("-is:foo", Tz::UTC).unwrap();
+        assert!(sql.contains("NOT IN"));
+        // Somebody is still typing.
+        for query in [
+            "is:unr",
+            "has:att",
+            "before:2026-1",
+            "newer_than:7",
+            "from:@",
+            "in:anywhere",
+        ] {
+            assert_eq!(compile_in(query, Tz::UTC), None, "{query}");
+            let (_, v) = compile_in(&format!("maya {query}"), Tz::UTC).unwrap();
+            assert_eq!(v, [Value::Text("\"maya\"*".into())], "{query}");
+        }
+        // All that `is:` and `has:` know.
+        for (key, known) in [("is", IS), ("has", HAS)] {
+            for value in known {
+                let (sql, _) = compile_in(&format!("{key}:{value} "), Tz::UTC).unwrap();
+                assert!(!sql.contains("MATCH"), "{key}:{value}");
+            }
+        }
+    }
+
+    /// Clocks go over midnight there, or strike it twice.
+    #[test]
+    fn days_begin_with_their_first_moment() {
+        for (query, tz, begins) in [
+            (
+                "after:2026-04-24",
+                Tz::Africa__Cairo,
+                "2026-04-23T22:00:00Z",
+            ),
+            (
+                "after:2026-11-01",
+                Tz::America__Havana,
+                "2026-11-01T04:00:00Z",
+            ),
+        ] {
+            let at = begins.parse::<chrono::DateTime<Utc>>().unwrap();
+            let (sql, v) = compile_in(query, tz).unwrap();
+            assert_eq!(sql, "m.date >= ?");
+            assert_eq!(v, [Value::Integer(at.timestamp_millis())], "{query}");
+        }
+    }
+
     #[test]
     fn unknown_key_is_text() {
-        let (_, v) = compile("http://example.com").unwrap();
+        let (_, v) = compile_in("http://example.com", Tz::UTC).unwrap();
         assert!(matches!(&v[0], Value::Text(t) if t.contains("example")));
     }
 }

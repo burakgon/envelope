@@ -24,9 +24,16 @@ impl std::fmt::Debug for PrivateKey {
     }
 }
 
+/// Many times the size of the largest keys. Checking one multiplies and
+/// divides its numbers, which takes hours when they have millions of digits.
+const MAX_SIZE: usize = 64 << 10;
+
 impl PrivateKey {
     /// Reads an unencrypted PKCS #8 key.
     pub fn from_pkcs8_der(der: &[u8]) -> Result<PrivateKey> {
+        if der.len() > MAX_SIZE {
+            return Err(invalid("the key is too large"));
+        }
         let info = pkcs8::PrivateKeyInfo::try_from(der).map_err(unreadable)?;
         match info.algorithm.oid {
             oid::RSA_ENCRYPTION => Ok(PrivateKey::Rsa(Box::new(
@@ -53,6 +60,9 @@ impl PrivateKey {
     /// forms.
     pub fn from_pem(pem: &str) -> Result<PrivateKey> {
         use rsa::pkcs1::DecodeRsaPrivateKey;
+        if pem.len() > 2 * MAX_SIZE {
+            return Err(invalid("the key is too large"));
+        }
         if pem.contains("-----BEGIN RSA PRIVATE KEY-----") {
             return Ok(PrivateKey::Rsa(Box::new(
                 RsaPrivateKey::from_pkcs1_pem(pem).map_err(unreadable)?,

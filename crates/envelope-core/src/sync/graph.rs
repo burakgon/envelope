@@ -128,12 +128,12 @@ impl GraphMail {
 fn shared_http() -> reqwest::Client {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
     HTTP.get_or_init(|| {
-        reqwest::Client::builder()
+        envelope_net::http()
             .user_agent(concat!("Envelope/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(30))
             .read_timeout(Duration::from_secs(120))
             .build()
-            .unwrap_or_default()
+            .expect("a client with fixed settings")
     })
     .clone()
 }
@@ -319,11 +319,8 @@ fn folder_upserts(tree: &[MailFolder], categories: &[OutlookCategory]) -> Vec<Fo
     let mut paths: HashMap<&str, String> = HashMap::new();
     for f in &synced {
         let name = f.display_name.trim();
-        let path = match f.parent_id.as_deref().and_then(|p| paths.get(p)) {
-            Some(parent) => format!("{parent}/{name}"),
-            None => name.to_string(),
-        };
-        paths.insert(f.id.as_str(), path);
+        let parent = f.parent_id.as_deref().and_then(|p| paths.get(p));
+        paths.insert(f.id.as_str(), super::folder_path(parent, name));
     }
     let mut roles: Vec<Option<FolderRole>> = synced
         .iter()
@@ -457,12 +454,16 @@ async fn run_with(
         engine.set_sync_state(account_id, SyncState::Connecting);
         let started = Instant::now();
         let mut session = Session::new(engine.clone(), account, graph.clone(), stop.clone());
-        let result = session.run(&wake).await;
+        let result = crate::heavy::guarded(session.run(&wake)).await;
         if started.elapsed() > Duration::from_secs(120) {
             backoff = Duration::from_secs(2);
         }
         match result {
             Ok(()) => return,
+            // More came at once than there was room for.
+            Err(Error::Full) => {
+                super::wait_for_room(&engine, account_id, &wake, &stop, super::AFTER_FULL).await;
+            }
             Err(e) if e.is_auth() => {
                 tracing::warn!(account_id, "Microsoft sign-in failed: {e}");
                 engine.set_sync_state(
@@ -505,15 +506,13 @@ struct PendingChanges {
 
 fn pending_changes(c: &rusqlite::Connection, account_id: i64) -> Result<PendingChanges> {
     let mut out = PendingChanges::default();
-    for op in misc::queued_ops(c, account_id)? {
-        match op {
-            PendingOp::Move { items, .. } | PendingOp::Expunge { items } => {
-                out.moving.extend(items.iter().map(|i| i.message_id));
-            }
-            PendingOp::Labels { message_ids, .. } => out.labeling.extend(message_ids),
-            _ => {}
+    misc::each_queued_op(c, account_id, |op| match op {
+        PendingOp::Move { items, .. } | PendingOp::Expunge { items } => {
+            out.moving.extend(items.iter().map(|i| i.message_id));
         }
-    }
+        PendingOp::Labels { message_ids, .. } => out.labeling.extend(message_ids),
+        _ => {}
+    })?;
     Ok(out)
 }
 
@@ -534,6 +533,10 @@ struct Session {
     backfill: BTreeSet<i64>,
     /// Creating a missing archive folder was attempted.
     archive_checked: bool,
+    /// How much of the history is here, while it comes.
+    coming: super::Coming,
+    /// How many messages the server says are in each folder.
+    sizes: HashMap<String, u32>,
 }
 
 impl Session {
@@ -551,6 +554,8 @@ impl Session {
             initial_done: false,
             backfill: BTreeSet::new(),
             archive_checked: false,
+            coming: super::Coming::default(),
+            sizes: HashMap::new(),
         }
     }
 
@@ -569,6 +574,12 @@ impl Session {
                 return Ok(());
             }
             self.process_ops().await?;
+            if !super::has_room(&self.engine)? {
+                super::wait_for_room(&self.engine, self.id(), wake, &self.stop, super::AT_ONCE)
+                    .await;
+                self.last_full = None;
+                continue;
+            }
             if self.engine.take_folders_changed(self.id()) {
                 self.sync_folder_list().await?;
             }
@@ -601,7 +612,11 @@ impl Session {
             }
             more |= self.prefetch_bodies(if more { 30 } else { 100 }).await?;
             self.process_ops().await?;
-            self.engine.set_sync_state(self.id(), SyncState::Idle);
+            // Every message is in the lists. Their texts come unnoticed.
+            if self.backfill.is_empty() && self.initial_done {
+                self.coming.over(self.id());
+                self.engine.set_sync_state(self.id(), SyncState::Idle);
+            }
             if more {
                 // Keep downloading, but stay responsive to local changes.
                 tokio::select! {
@@ -688,6 +703,7 @@ impl Session {
                 }
             }
         }
+        self.sizes = tree.iter().map(|f| (f.id.clone(), f.total_count)).collect();
         let account_id = self.id();
         self.engine
             .db
@@ -755,6 +771,10 @@ impl Session {
             .cloned()
             .collect();
         list.sort_by_key(|f| folder_priority(f.role));
+        if only.is_none() {
+            self.coming
+                .count_listed(&self.engine, self.account.id, &list, &self.sizes)?;
+        }
         let total = list.len().max(1);
         let mut more = false;
         let mut clean = true;
@@ -762,15 +782,15 @@ impl Session {
             if self.stop.is_cancelled() {
                 return Ok((more, false));
             }
-            if !self.initial_done {
-                self.engine.set_sync_state(
-                    self.id(),
-                    SyncState::Syncing {
-                        folder: Some(folder.name.clone()),
-                        progress: Some(i as f32 / total as f32),
-                    },
-                );
+            // Full: the next cycle says so.
+            if !super::has_room(&self.engine)? {
+                return Ok((true, false));
             }
+            if self.coming.is_over() && !self.initial_done {
+                let state = SyncState::looking(&folder.name, i as f32 / total as f32);
+                self.engine.set_sync_state(self.id(), state);
+            }
+            self.tell(folder);
             match self.sync_folder(folder).await {
                 Ok(true) => {
                     self.backfill.insert(folder.id);
@@ -792,6 +812,26 @@ impl Session {
             self.process_ops().await?;
         }
         Ok((more, clean))
+    }
+
+    /// Says how much is here by now, unless that was said a moment ago.
+    fn tell(&mut self, folder: &FolderRow) {
+        if let Some(news) = self.coming.news(&folder.name) {
+            self.engine.set_sync_state(self.id(), news);
+        }
+    }
+
+    /// A page of a folder was stored.
+    fn page_came(&mut self, folder: &FolderRow) -> Result<()> {
+        if !self.coming.is_over() {
+            let here = self
+                .engine
+                .db
+                .read(|c| mail::count_messages(c, folder.id))?;
+            self.coming.are_here(folder.id, here);
+            self.tell(folder);
+        }
+        Ok(())
     }
 
     /// Runs (part of) a delta round for one folder. Returns true when the
@@ -818,6 +858,7 @@ impl Session {
             if delta.delta.is_none() {
                 delta.full = true;
             }
+            let caught_up = !delta.full && delta.delta.as_ref().is_some_and(DeltaCursor::is_done);
             let page = match self
                 .graph
                 .client
@@ -829,7 +870,7 @@ impl Session {
                     tracing::info!(
                         account_id = self.id(),
                         "delta link of {} expired, listing the folder again",
-                        folder.name
+                        folder.id
                     );
                     restarted = true;
                     delta = DeltaState {
@@ -842,6 +883,14 @@ impl Session {
                 Err(e) => return Err(self.err(e)),
             };
             let done = page.next.is_done();
+            if caught_up
+                && done
+                && page.items.is_empty()
+                && page.removed_ids.is_empty()
+                && super::noted(state.last_sync)
+            {
+                return Ok(false);
+            }
             // New-mail notifications only for changes, not for listings.
             let notify = inbox && !delta.full;
             delta.delta = Some(page.next);
@@ -853,6 +902,7 @@ impl Session {
             delta.store(&mut state);
             self.store_page(&folder, page.items, page.removed_ids, &state, notify)
                 .await?;
+            self.page_came(&folder)?;
             if done {
                 if delta.prune {
                     self.prune_folder(&folder).await?;
@@ -1110,12 +1160,14 @@ impl Session {
     /// Downloads bodies of recent messages without attachments (messages with
     /// attachments are fetched when opened). Returns true if more are waiting.
     async fn prefetch_bodies(&mut self, limit: i64) -> Result<bool> {
-        let since = self.account.config.bodies_since(now_ms());
+        let Some(since) = super::ahead_since(&self.engine, &self.account.config)? else {
+            return Ok(false);
+        };
         let account_id = self.id();
         let mut ids = self
             .engine
             .db
-            .read(|c| mail::messages_without_body(c, account_id, since, true, limit + 1))?;
+            .read(|c| mail::messages_without_body(c, account_id, Some(since), true, limit + 1))?;
         if ids.is_empty() {
             return Ok(false);
         }
@@ -1631,7 +1683,7 @@ pub(crate) fn source_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
     lock
 }
 
-pub(crate) async fn save_source(path: &Path, raw: &[u8]) {
+pub(crate) async fn save_source(engine: &Engine, path: &Path, raw: &[u8]) {
     let Some(dir) = path.parent() else { return };
     let tmp = dir.join(format!(".{}.part", uuid::Uuid::new_v4().simple()));
     let result = async {
@@ -1640,9 +1692,12 @@ pub(crate) async fn save_source(path: &Path, raw: &[u8]) {
         tokio::fs::rename(&tmp, path).await
     }
     .await;
-    if let Err(e) = result {
-        tracing::debug!("cannot cache message source: {e}");
-        let _ = tokio::fs::remove_file(&tmp).await;
+    match result {
+        Ok(()) => engine.cache_grew(raw.len()),
+        Err(e) => {
+            tracing::debug!("cannot cache message source: {e}");
+            let _ = tokio::fs::remove_file(&tmp).await;
+        }
     }
 }
 
@@ -1658,18 +1713,44 @@ async fn download_bodies(
     keep_source: bool,
 ) -> Result<BTreeSet<i64>> {
     let targets = engine.db.read(|c| mail::remote_ids(c, message_ids))?;
-    let fetched: Vec<(i64, std::result::Result<bytes::Bytes, GraphError>)> =
-        futures::stream::iter(targets)
-            .map(|(id, remote)| async move { (id, graph.client.get_message_mime(&remote).await) })
-            .buffer_unordered(DOWNLOADS_IN_FLIGHT)
-            .collect()
-            .await;
+    let mut downloads = futures::stream::iter(targets)
+        .map(|(id, remote)| async move {
+            let raw = graph.client.get_message_mime(&remote).await;
+            (id, raw.map(|raw| raw.to_vec()))
+        })
+        .buffer_unordered(DOWNLOADS_IN_FLIGHT);
+    let mut threads = BTreeSet::new();
+    loop {
+        let mut some = Vec::new();
+        let mut size = 0;
+        while size < mail::BODIES_AT_ONCE
+            && let Some((id, raw)) = downloads.next().await
+        {
+            size += raw.as_ref().map_or(0, Vec::len);
+            some.push((id, raw));
+        }
+        if some.is_empty() {
+            return Ok(threads);
+        }
+        threads.append(&mut store_bodies(engine, graph, account_id, some, keep_source).await?);
+    }
+}
+
+async fn store_bodies(
+    engine: &Engine,
+    graph: &GraphMail,
+    account_id: i64,
+    fetched: Vec<(i64, std::result::Result<Vec<u8>, GraphError>)>,
+    keep_source: bool,
+) -> Result<BTreeSet<i64>> {
     let mut sources = Vec::new();
     let mut failed = Vec::new();
+    let mut too_large = Vec::new();
     let mut error = None;
     for (id, result) in fetched {
         match result {
-            Ok(raw) => sources.push((id, raw.to_vec())),
+            Ok(raw) => sources.push((id, raw)),
+            Err(GraphError::TooLarge(_)) => too_large.push(id),
             Err(e) => {
                 let e = graph.err(e);
                 if e.is_transient() || e.is_auth() {
@@ -1681,6 +1762,7 @@ async fn download_bodies(
             }
         }
     }
+    let hosted = engine.is_hosted();
     let (threads, keep, encrypted) = engine
         .db
         .write_async(move |tx| {
@@ -1693,6 +1775,9 @@ async fn download_bodies(
                         let pgp = crate::crypto::on_source(tx, id, &raw, &meta, &mut body)?;
                         if pgp.is_some_and(|k| k.is_encrypted()) {
                             encrypted.push(id);
+                        }
+                        if hosted {
+                            mime::shorten_body(&mut body.html, &mut body.text);
                         }
                         mail::store_body(
                             tx,
@@ -1719,12 +1804,15 @@ async fn download_bodies(
             for id in failed {
                 mail::mark_body_failed(tx, id)?;
             }
+            for id in too_large {
+                mail::mark_too_large(tx, id)?;
+            }
             Ok((threads, keep, encrypted))
         })
         .await?;
     engine.decrypt_later(encrypted);
     for (id, raw) in keep {
-        save_source(&source_path(engine, account_id, id), &raw).await;
+        save_source(engine, &source_path(engine, account_id, id), &raw).await;
     }
     match error {
         Some(e) => Err(e),
@@ -1744,6 +1832,7 @@ pub(crate) async fn source(
     let lock = source_lock(&path);
     let _guard = lock.lock().await;
     if let Ok(raw) = tokio::fs::read(&path).await {
+        engine.cache_used(&path);
         return Ok(raw);
     }
     let (_, remote) = engine
@@ -1759,7 +1848,7 @@ pub(crate) async fn source(
         .map_err(|e| graph.err(e))?
         .to_vec();
     if keep {
-        save_source(&path, &raw).await;
+        save_source(engine, &path, &raw).await;
     }
     Ok(raw)
 }
@@ -1841,7 +1930,21 @@ async fn send_with(graph: &GraphMail, mime: &[u8], recipients: &[String]) -> Res
         .client
         .send_mime(&mime)
         .await
-        .map_err(|e| graph.err(e))
+        .map_err(|e| sending_err(graph, e))
+}
+
+/// What a failed request to send means: with a lost answer, or a server or
+/// gateway that gave up in the middle of it, the message may have gone out.
+fn sending_err(graph: &GraphMail, e: GraphError) -> Error {
+    let unclear = match &e {
+        GraphError::Transport(e) => !e.is_connect(),
+        GraphError::Decode(_) | GraphError::TooLarge(_) => true,
+        e => e.status().is_some_and(|s| s >= 500 && s != 503),
+    };
+    match graph.err(e) {
+        e if unclear => Error::MaybeSent(e.to_string()),
+        e => e,
+    }
 }
 
 /// Too big for one request: uploads the message without its files as a draft
@@ -1854,7 +1957,7 @@ async fn send_large(graph: &GraphMail, mime: &[u8]) -> Result<()> {
         .create_draft_mime(&skeleton, None)
         .await
         .map_err(|e| graph.err(e))?;
-    let sent = async {
+    let attached = async {
         for f in &files {
             let attachment = NewAttachment {
                 name: &f.filename,
@@ -1865,14 +1968,22 @@ async fn send_large(graph: &GraphMail, mime: &[u8]) -> Result<()> {
             };
             graph.client.add_attachment(&draft.id, &attachment).await?;
         }
-        graph.client.send_draft(&draft.id).await
+        Ok::<_, GraphError>(())
     }
     .await;
-    if let Err(e) = sent {
+    let sent = match attached {
+        Ok(()) => graph
+            .client
+            .send_draft(&draft.id)
+            .await
+            .map_err(|e| sending_err(graph, e)),
+        Err(e) => Err(graph.err(e)),
+    };
+    // One that may have gone out keeps its id in Sent Items: it must stay.
+    if matches!(&sent, Err(e) if !matches!(e, Error::MaybeSent(_))) {
         let _ = graph.client.delete_draft(&draft.id).await;
-        return Err(graph.err(e));
     }
-    Ok(())
+    sent
 }
 
 struct SplitFile {

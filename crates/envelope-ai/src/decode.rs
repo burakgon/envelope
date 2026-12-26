@@ -79,6 +79,11 @@ impl StreamDecoder {
         std::mem::take(&mut self.shared.out)
     }
 
+    /// Bytes of an event that is not complete yet.
+    pub(crate) fn buffered_len(&self) -> usize {
+        self.parser.buffered_len()
+    }
+
     /// Signals the end of the response body. Emits the terminal item if the
     /// provider did not send an explicit end marker.
     pub fn finish(&mut self) -> Vec<Result<ChatEvent, AiError>> {

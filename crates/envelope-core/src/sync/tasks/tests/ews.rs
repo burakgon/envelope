@@ -247,6 +247,73 @@ fn writes(requests: &[Request], op: &str, id: &str) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn exchange_tasks_are_stored_as_they_come() {
+    let fx = fixture();
+    let server = MockServer::start().await;
+    let account = exchange_account(&fx, &server);
+    let service = exchange_service(&fx, &account).await;
+    mount_folders(&server).await;
+    let all: String = (0..250).map(|n| created(&format!("T{n}"), "1")).collect();
+    on_sync(&server, "tasks-id", None, sync_page("s1", &all)).await;
+    on_sync(&server, "work-id", None, sync_page("w1", "")).await;
+    let parts = Parts::default();
+    let (log, engine) = (parts.clone(), fx.engine.clone());
+    Mock::given(method("POST"))
+        .and(path(EWS))
+        .and(body_string_contains("<m:GetItem"))
+        .respond_with(move |request: &Request| {
+            let ids = item_ids(request);
+            log.asked(&engine, ids.len());
+            let messages: Vec<String> = ids
+                .iter()
+                .map(|id| {
+                    let task = task_xml(id, "1", &open(id, ""));
+                    success("GetItem", &format!("<m:Items>{task}</m:Items>"))
+                })
+                .collect();
+            response("GetItem", &messages)
+        })
+        .mount(&server)
+        .await;
+    let changes = sync_account(&fx.engine, &account, service.as_ref(), true)
+        .await
+        .expect("sync");
+    let tasks = list_named(&fx, &account, "Tasks");
+    assert_eq!(changes.tasks, [tasks.id]);
+    parts.check(&fx.engine, 250);
+}
+
+/// A list of changes that never ends: what came is kept, and nothing is taken
+/// for deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn exchange_tasks_without_end() {
+    let fx = fixture();
+    let server = MockServer::start().await;
+    let account = exchange_account(&fx, &server);
+    let service = exchange_service(&fx, &account).await;
+    mount_folders(&server).await;
+    let items = Items::default();
+    items.put("T1", task_xml("T1", "1", &open("Water the plants", "")));
+    items.mount(&server).await;
+    let page = response(
+        "SyncFolderItems",
+        &[success(
+            "SyncFolderItems",
+            &format!(
+                "<m:SyncState>more</m:SyncState><m:IncludesLastItemInRange>false</m:IncludesLastItemInRange><m:Changes>{}</m:Changes>",
+                created("T1", "1")
+            ),
+        )],
+    );
+    on(&server, "<m:SyncFolderItems", page).await;
+    let synced = sync_account(&fx.engine, &account, service.as_ref(), true);
+    let synced = tokio::time::timeout(std::time::Duration::from_secs(60), synced).await;
+    synced.expect("it never ends").expect("sync");
+    let tasks = list_named(&fx, &account, "Tasks");
+    assert_eq!(remote_row(&fx, tasks.id, "T1").title, "Water the plants");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exchange_tasks_pull_push_and_pull_again() {
     let fx = fixture();
     let server = MockServer::start().await;
@@ -658,7 +725,7 @@ async fn exchange_creates_whose_answer_got_lost_are_not_made_twice() {
     .retry_policy(envelope_ews::RetryPolicy::none())
     .build()
     .expect("client");
-    let impatient = crate::sync::tasks::ews::Ews::new(client);
+    let impatient = crate::sync::tasks::ews::Ews::new(&fx.engine, client);
     let lost = push_list(&fx.engine, &impatient, &tasks).await;
     assert!(matches!(lost, Err(Error::Network(_))), "{lost:?}");
     assert!(fx.row(call.id).sent_at.is_some());

@@ -30,10 +30,6 @@ jobs:
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # OAuth clients for Google and Microsoft sign-in (see docs/OAUTH.md).
-          ENVELOPE_GOOGLE_CLIENT_ID: ${{ secrets.ENVELOPE_GOOGLE_CLIENT_ID }}
-          ENVELOPE_GOOGLE_CLIENT_SECRET: ${{ secrets.ENVELOPE_GOOGLE_CLIENT_SECRET }}
-          ENVELOPE_MICROSOFT_CLIENT_ID: ${{ secrets.ENVELOPE_MICROSOFT_CLIENT_ID }}
         with:
           tauriScript: bun tauri
           tagName: ${{ github.ref_name }}

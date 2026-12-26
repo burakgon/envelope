@@ -10,12 +10,13 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, TimeZone, Utc};
+use chrono_tz::Tz;
 use envelope_ical::{
     Event, EventStatus, EventTime, ExpandOptions, ItipMessage, ItipMethod, PartStat, TzContext,
 };
 use serde::Serialize;
 
-use super::{EditScope, invited_event, local_tz, to_ms};
+use super::{EditScope, invited_event, to_ms};
 use crate::db::calendar::{self as cdb, CalendarRow, EventRow};
 use crate::db::mail;
 use crate::engine::Engine;
@@ -156,7 +157,8 @@ impl Engine {
             return Ok(false);
         }
         // A Microsoft 365 meeting may not take proposals.
-        let refused = own_copy(existing, occurrence_ms(itip, event))
+        let tz = self.time_zone();
+        let refused = own_copy(existing, occurrence_ms(itip, event, tz), tz)
             .and_then(|row| row.provider_data.as_ref())
             .and_then(|p| p.get("allowNewTimeProposals"))
             .and_then(|v| v.as_bool())
@@ -221,8 +223,9 @@ impl Engine {
             .organizer
             .clone()
             .ok_or_else(|| Error::Invalid("The invitation names no organizer".into()))?;
+        let tz = self.time_zone();
         let existing = self.db.read(|c| cdb::rows_by_uid(c, &event.uid))?;
-        let copy = own_copy(&existing, occurrence_ms(&itip, event));
+        let copy = own_copy(&existing, occurrence_ms(&itip, event, tz), tz);
         let calendar = match copy {
             Some(row) => Some(self.db.read(|c| cdb::get_calendar(c, row.calendar_id))?),
             None => None,
@@ -253,8 +256,8 @@ impl Engine {
             &ics,
             &my_email,
             status,
-            &written_like(&itip, &event.start, from),
-            &written_like(&itip, &event.start, to),
+            &written_like(&itip, &event.start, from, tz),
+            &written_like(&itip, &event.start, to, tz),
             comment.as_deref(),
         )
         .map_err(|e| Error::Other(e.to_string()))?;
@@ -263,7 +266,7 @@ impl Engine {
             account_id,
             &event.summary,
             &organizer.email,
-            &span_text(start, end),
+            &span_text(start, end, self.time_zone()),
             comment.as_deref(),
             counter,
         )
@@ -350,7 +353,7 @@ impl Engine {
             proposal.account_id,
             proposal.summary(),
             &proposal.proposer,
-            &span_text(target.start, target.end),
+            &span_text(target.start, target.end, self.time_zone()),
             comment.as_deref(),
             ics,
         )
@@ -369,12 +372,13 @@ impl Engine {
             .first()
             .cloned()
             .ok_or_else(|| Error::NotFound("event".into()))?;
-        let ms = |t: &EventTime| envelope_ical::to_utc(t, &itip.tz, local_tz()).timestamp_millis();
+        let tz = self.time_zone();
+        let ms = |t: &EventTime| envelope_ical::to_utc(t, &itip.tz, tz).timestamp_millis();
         let (start, end) = (ms(&event.start), ms(&event.end));
         let target = self.proposal_target(
             &event.uid,
             event.recurrence_id.as_ref(),
-            occurrence_ms(&itip, &event),
+            occurrence_ms(&itip, &event, tz),
         )?;
         let from = self.db.read(|c| mail::get_message(c, message_id))?.from;
         let proposer = proposer(&event, target.as_ref(), from.as_ref())?;
@@ -406,6 +410,7 @@ impl Engine {
         rid: Option<&EventTime>,
         rid_ms: Option<i64>,
     ) -> Result<Option<Target>> {
+        let tz = self.time_zone();
         let rows = self.db.read(|c| cdb::rows_by_uid(c, uid))?;
         let calendars: HashMap<i64, CalendarRow> = self
             .db
@@ -438,7 +443,7 @@ impl Engine {
         // instance of a calendar that stores them one by one.
         if let Some(row) = rows
             .iter()
-            .find(|r| r.recurrence_id.as_ref().map(to_ms) == Some(rid_ms))
+            .find(|r| r.recurrence_id.as_ref().map(|t| to_ms(t, tz)) == Some(rid_ms))
         {
             if row.event.status == EventStatus::Cancelled {
                 return Ok(None);
@@ -460,7 +465,7 @@ impl Engine {
         }
         // An occurrence a stored series makes.
         for series in rows.iter().filter(|r| r.is_recurring) {
-            if let Some((recurrence_id, start, end)) = occurrence_of(&series.event, rid) {
+            if let Some((recurrence_id, start, end)) = occurrence_of(&series.event, rid, tz) {
                 return Ok(Some(Target {
                     calendar: calendar(series),
                     event_id: series.id,
@@ -478,31 +483,31 @@ impl Engine {
 
 /// When the occurrence an invitation or proposal is for starts (unix ms),
 /// as the message's own time zones read it; none for a whole event.
-fn occurrence_ms(itip: &ItipMessage, event: &Event) -> Option<i64> {
+fn occurrence_ms(itip: &ItipMessage, event: &Event, tz: Tz) -> Option<i64> {
     event
         .recurrence_id
         .as_ref()
-        .map(|rid| envelope_ical::to_utc(rid, &itip.tz, local_tz()).timestamp_millis())
+        .map(|rid| envelope_ical::to_utc(rid, &itip.tz, tz).timestamp_millis())
 }
 
 /// The user's own copy of an invited event (`rid_ms` none) or occurrence
 /// among the rows with its UID.
-fn own_copy(rows: &[EventRow], rid_ms: Option<i64>) -> Option<&EventRow> {
+fn own_copy(rows: &[EventRow], rid_ms: Option<i64>, tz: Tz) -> Option<&EventRow> {
     match rid_ms {
         None => rows.iter().find(|r| r.recurrence_id.is_none()),
         Some(ms) => rows
             .iter()
-            .find(|r| r.recurrence_id.as_ref().map(to_ms) == Some(ms)),
+            .find(|r| r.recurrence_id.as_ref().map(|t| to_ms(t, tz)) == Some(ms)),
     }
 }
 
 /// `at` written the way the invitation writes `like` (its start): on the
 /// clocks of its time zone when that is known, else in UTC.
-fn written_like(itip: &ItipMessage, like: &EventTime, at: DateTime<Utc>) -> EventTime {
+fn written_like(itip: &ItipMessage, like: &EventTime, at: DateTime<Utc>, tz: Tz) -> EventTime {
     let utc = EventTime::Utc { at };
     match like {
         EventTime::Zoned { tzid, .. } if itip.tz.resolve(tzid).is_some() => {
-            itip.tz.express_like(&utc, like, local_tz())
+            itip.tz.express_like(&utc, like, tz)
         }
         _ => utc,
     }
@@ -510,10 +515,10 @@ fn written_like(itip: &ItipMessage, like: &EventTime, at: DateTime<Utc>) -> Even
 
 /// The occurrence `rid` of `series`, if the series makes it: its
 /// `RECURRENCE-ID` as the series writes it, and its times (unix ms).
-fn occurrence_of(series: &Event, rid: &EventTime) -> Option<(EventTime, i64, i64)> {
+fn occurrence_of(series: &Event, rid: &EventTime, tz: Tz) -> Option<(EventTime, i64, i64)> {
     let ctx = TzContext::new();
     let options = ExpandOptions {
-        default_tz: local_tz(),
+        default_tz: tz,
         ..Default::default()
     };
     let at = ctx.to_utc(rid, options.default_tz);

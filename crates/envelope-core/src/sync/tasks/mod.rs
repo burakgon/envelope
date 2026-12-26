@@ -94,6 +94,9 @@ pub(crate) trait TaskService: Send + Sync {
 pub(crate) struct Pulled {
     /// Tasks added or changed on the server.
     pub changed: Vec<RemoteTask>,
+    /// Whether some that changed are stored already, see
+    /// [`Pulled::store_found`].
+    pub stored: bool,
     /// Remote ids of tasks deleted on the server.
     pub removed: Vec<String>,
     /// When the pull listed every task of the list: their remote ids (any
@@ -110,6 +113,23 @@ impl Pulled {
             state: state.clone(),
             ..Pulled::default()
         }
+    }
+
+    /// Stores the tasks found so far, before the next ones are read: a server
+    /// can answer with more than fits into memory.
+    pub async fn store_found(&mut self, engine: &Engine, list_id: i64) -> Result<()> {
+        let found = std::mem::take(&mut self.changed);
+        if !found.is_empty() {
+            let store = move |tx: &rusqlite::Transaction<'_>| {
+                let mut any = false;
+                for task in &found {
+                    any |= tdb::upsert_synced(tx, list_id, task)?.is_some();
+                }
+                Ok(any)
+            };
+            self.stored |= engine.db.write_async(store).await?;
+        }
+        Ok(())
     }
 }
 
@@ -128,19 +148,23 @@ pub(crate) async fn service(
     account: &AccountRow,
 ) -> Result<Option<Box<dyn TaskService>>> {
     Ok(match account.kind {
-        AccountKind::Imap => match &account.config.caldav_url {
+        AccountKind::Gmail if account.has_everything() => {
+            if tasks_granted(engine, account).await {
+                Some(Box::new(google::Google::connect(engine, account)?))
+            } else {
+                None
+            }
+        }
+        AccountKind::Imap | AccountKind::Gmail => match &account.config.caldav_url {
             Some(url) => Some(Box::new(
                 caldav::Caldav::connect(engine, account, url).await?,
             )),
             None => None,
         },
-        AccountKind::Gmail if tasks_granted(engine, account).await => {
-            Some(Box::new(google::Google::connect(engine, account)?))
-        }
         AccountKind::Microsoft if tasks_granted(engine, account).await => {
             Some(Box::new(graph::Graph::connect(engine, account)?))
         }
-        AccountKind::Gmail | AccountKind::Microsoft => None,
+        AccountKind::Microsoft => None,
         AccountKind::Exchange => Some(Box::new(ews::Ews::connect(engine, account).await?)),
     })
 }
@@ -172,7 +196,7 @@ pub(crate) fn spawn_scheduler(engine: Engine) {
         tracing::debug!("deleted tasks: {e}");
     }
     spawn_due_notifier(engine.clone());
-    tokio::spawn(async move {
+    engine.clone().spawn(async move {
         // Give mail a head start when the app launches.
         tokio::select! {
             _ = engine.shutdown.cancelled() => return,
@@ -182,9 +206,9 @@ pub(crate) fn spawn_scheduler(engine: Engine) {
         let mut next_pull = Instant::now();
         loop {
             let pull = Instant::now() >= next_pull;
-            run_cycle(&engine, pull).await;
+            engine.round(Box::pin(run_cycle(&engine, pull))).await;
             if pull {
-                next_pull = Instant::now() + PULL_INTERVAL;
+                next_pull = Instant::now() + engine.pull_interval(PULL_INTERVAL);
             }
             let retry = engine
                 .db
@@ -194,12 +218,12 @@ pub(crate) fn spawn_scheduler(engine: Engine) {
                 .map(|at| Duration::from_millis((at - now_ms()).clamp(1_000, i64::MAX) as u64));
             let wait = next_pull
                 .saturating_duration_since(Instant::now())
-                .min(retry.unwrap_or(PULL_INTERVAL));
+                .min(retry.unwrap_or(super::RESTING));
             tokio::select! {
                 _ = engine.shutdown.cancelled() => return,
                 _ = engine.tasks_wake.notified() => {
                     // Let a burst of edits settle into one round.
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    engine.settle(Duration::from_millis(250)).await;
                     next_pull = Instant::now();
                 }
                 _ = tokio::time::sleep(wait) => {}
@@ -212,9 +236,10 @@ pub(crate) fn spawn_scheduler(engine: Engine) {
 /// due or every half minute (edits can bring one forward). Each look also
 /// follows a change of the time zone, which moves the days of tasks due at
 /// a time of day, and removes tasks deleted on this computer that can't be
-/// brought back any more.
+/// brought back any more. A hosted engine sleeps until then, or until tasks
+/// change.
 fn spawn_due_notifier(engine: Engine) {
-    tokio::spawn(async move {
+    engine.clone().spawn(async move {
         loop {
             if let Err(e) = engine.follow_time_zone() {
                 tracing::debug!("task days: {e}");
@@ -223,17 +248,31 @@ fn spawn_due_notifier(engine: Engine) {
                 tracing::debug!("deleted tasks: {e}");
             }
             let now = now_ms();
-            let wait = match engine.notify_due_tasks(now) {
-                Ok(Some(next)) => Duration::from_millis((next - now).clamp(200, i64::MAX) as u64),
-                Ok(None) => DUE_CHECK,
-                Err(e) => {
-                    tracing::debug!("due tasks: {e}");
-                    DUE_CHECK
-                }
+            let next = engine.notify_due_tasks(now).unwrap_or_else(|e| {
+                tracing::debug!("due tasks: {e}");
+                Some(now + DUE_CHECK.as_millis() as i64)
+            });
+            let wait = if engine.hosted {
+                // One that is overdue could not be removed: not at once again.
+                let purge = engine.db.read(tdb::next_purge_at).ok().flatten();
+                let purge = purge.map(|at| at.max(now + DUE_CHECK.as_millis() as i64));
+                next.into_iter()
+                    .chain(purge)
+                    .min()
+                    .map_or(super::LONGEST, super::until)
+                    .max(Duration::from_millis(50))
+            } else {
+                next.map_or(DUE_CHECK, |next| {
+                    Duration::from_millis((next - now).clamp(200, i64::MAX) as u64)
+                })
+                .min(DUE_CHECK)
             };
             tokio::select! {
                 _ = engine.shutdown.cancelled() => return,
-                _ = tokio::time::sleep(wait.min(DUE_CHECK)) => {}
+                _ = engine.due_wake.notified(), if engine.hosted => {
+                    engine.settle(super::SETTLE).await;
+                }
+                _ = tokio::time::sleep(wait) => {}
             }
         }
     });
@@ -267,7 +306,8 @@ async fn run_cycle(engine: &Engine, pull: bool) {
                 continue;
             }
         };
-        match sync_account(engine, &account, service.as_ref(), pull).await {
+        let sync = sync_account(engine, &account, service.as_ref(), pull);
+        match crate::heavy::guarded(sync).await {
             Ok(done) => {
                 changes.tasks.extend(done.tasks);
                 changes.lists |= done.lists;
@@ -330,7 +370,7 @@ pub(crate) async fn sync_account(
             Ok(true) => changes.tasks.push(list.id),
             Ok(false) => {}
             Err(e) if e.is_transient() || e.is_auth() => return Err(e),
-            Err(e) => tracing::warn!("task list {} sync failed: {e}", list.name),
+            Err(e) => tracing::warn!("task list {} sync failed: {e}", list.id),
         }
     }
     Ok(changes)
@@ -356,7 +396,7 @@ pub(crate) async fn store_pulled(engine: &Engine, list_id: i64, pulled: Pulled) 
     engine
         .db
         .write_async(move |tx| {
-            let mut any = false;
+            let mut any = pulled.stored;
             for task in &pulled.changed {
                 any |= tdb::upsert_synced(tx, list_id, task)?.is_some();
             }
@@ -369,11 +409,25 @@ pub(crate) async fn store_pulled(engine: &Engine, list_id: i64, pulled: Pulled) 
             if any {
                 tdb::resolve_parents(tx, list_id)?;
             }
+            // Not when nothing is new and the next pull can start from where this one did. A task
+            // whose create got no answer asks when the last pull was.
+            let before = tdb::get_list(tx, list_id)?.sync_state;
             let state = ListSyncState {
-                last_sync: Some(now_ms()),
+                last_sync: before.last_sync,
                 ..pulled.state
             };
-            tdb::set_list_sync_state(tx, list_id, &state)?;
+            let as_good = state == before || (pulled.listed.is_none() && before.cursor.is_some());
+            if any
+                || !as_good
+                || !super::noted(before.last_sync)
+                || tdb::unanswered_since(tx, list_id)?.is_some()
+            {
+                let state = ListSyncState {
+                    last_sync: Some(now_ms()),
+                    ..state
+                };
+                tdb::set_list_sync_state(tx, list_id, &state)?;
+            }
             Ok(any)
         })
         .await
@@ -410,20 +464,19 @@ pub(crate) async fn push_list(
             }
             Err(e) if e.is_transient() || e.is_auth() => return Err(e),
             // Those tasks wait for the next pull.
-            Err(e) => tracing::warn!("task list {} sync failed: {e}", list.name),
+            Err(e) => tracing::warn!("task list {} sync failed: {e}", list.id),
         }
         list = engine.db.read(|c| tdb::get_list(c, list_id))?;
     }
     let list = &list;
     let pending = engine
         .db
-        .read_async(move |c| tdb::dirty_rows(c, list_id))
+        .read_async(move |c| tdb::dirty_ids(c, list_id))
         .await?;
-    for queued in pending {
+    for id in pending {
         // An earlier upload in this round may have moved or settled it (a
         // refused parent takes its new subtasks along), and a deletion that
         // can still be undone waits.
-        let id = queued.id;
         let Some(row) = engine
             .db
             .read(|c| tdb::get_task(c, id))

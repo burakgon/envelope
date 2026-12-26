@@ -10,7 +10,8 @@
 mod iter;
 pub mod rule;
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Utc};
 use chrono_tz::Tz;
@@ -25,12 +26,39 @@ pub use rule::{Frequency, RecurRule, WeekdayNum};
 /// Default for [`ExpandOptions::max_occurrences`].
 pub const DEFAULT_MAX_OCCURRENCES: usize = 5_000;
 
-/// Upper bound on instances generated internally for one series, including
-/// those before the window that are needed to honour `COUNT`.
-const MAX_GENERATED: usize = 500_000;
+/// How much work one series may take, counting those periods (years, months,
+/// weeks, days, …) and instances before the window that `COUNT` makes
+/// necessary: every day for centuries, or every hour for ten years.
+const SERIES_BUDGET: u64 = 200_000;
 
-/// Upper bound on rule periods (years, months, weeks, days, …) evaluated.
-const PERIOD_BUDGET: u64 = 2_000_000;
+/// How much work the series of a person's calendars may take together: ten
+/// thousand that are each repeated a few hundred times, or about a second.
+const TOTAL_BUDGET: u64 = 5_000_000;
+
+/// What is left of the work that expanding many series may take. A subscribed
+/// calendar can have a hundred thousand that never match or repeat every
+/// second; without a limit for all of them together, showing a month of it
+/// would take hours.
+#[derive(Debug, Clone)]
+pub struct Budget(u64);
+
+impl Budget {
+    /// Lets `work` use up to half of what is left, for one calendar of
+    /// several: those behind it find the other half.
+    pub fn share<T>(&mut self, work: impl FnOnce(&mut Budget) -> T) -> T {
+        let mut half = Budget(self.0 / 2);
+        self.0 -= half.0;
+        let done = work(&mut half);
+        self.0 += half.0;
+        done
+    }
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Budget(TOTAL_BUDGET)
+    }
+}
 
 /// Options for [`expand`] and [`expand_events`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,7 +162,57 @@ impl Span {
     }
 }
 
-fn span_of(event: &Event, ctx: &TzContext, tz: Tz) -> Span {
+/// The zones that the times of a series name, each looked up once: that takes
+/// a while, and a series has thousands of times.
+struct Zones<'a> {
+    ctx: &'a TzContext,
+    default_tz: Tz,
+    known: RefCell<HashMap<String, Zone>>,
+}
+
+impl<'a> Zones<'a> {
+    fn new(ctx: &'a TzContext, default_tz: Tz) -> Self {
+        Zones {
+            ctx,
+            default_tz,
+            known: RefCell::default(),
+        }
+    }
+
+    fn zone(&self, tzid: &str) -> Zone {
+        if let Some(zone) = self.known.borrow().get(tzid) {
+            return zone.clone();
+        }
+        let zone = self.ctx.zone_or(tzid, self.default_tz);
+        self.known
+            .borrow_mut()
+            .insert(tzid.to_owned(), zone.clone());
+        zone
+    }
+
+    /// See [`TzContext::to_utc`].
+    fn to_utc(&self, time: &EventTime) -> DateTime<Utc> {
+        match time {
+            EventTime::Zoned { local, tzid } => self.zone(tzid).to_utc(*local),
+            other => self.ctx.to_utc(other, self.default_tz),
+        }
+    }
+
+    /// `at` in the form of `like`; see [`TzContext::express_like`].
+    fn express_like(&self, at: DateTime<Utc>, like: &EventTime) -> EventTime {
+        match like {
+            EventTime::Zoned { tzid, .. } => EventTime::Zoned {
+                local: self.zone(tzid).to_local(at),
+                tzid: tzid.clone(),
+            },
+            _ => self
+                .ctx
+                .express_like(&EventTime::Utc { at }, like, self.default_tz),
+        }
+    }
+}
+
+fn span_of(event: &Event, zones: &Zones) -> Span {
     match (&event.start, &event.end) {
         (EventTime::Date { date: start }, end) => {
             Span::Days((wall_clock(end).date() - *start).num_days().max(1))
@@ -148,7 +226,7 @@ fn span_of(event: &Event, ctx: &TzContext, tz: Tz) -> Span {
             Span::Wall((*e - *s).max(TimeDelta::zero()))
         }
         (start, end) => {
-            Span::Exact((ctx.to_utc(end, tz) - ctx.to_utc(start, tz)).max(TimeDelta::zero()))
+            Span::Exact((zones.to_utc(end) - zones.to_utc(start)).max(TimeDelta::zero()))
         }
     }
 }
@@ -159,8 +237,7 @@ fn instance_end(
     start_utc: DateTime<Utc>,
     span: Span,
     template_end: &EventTime,
-    ctx: &TzContext,
-    tz: Tz,
+    zones: &Zones,
 ) -> (EventTime, DateTime<Utc>) {
     match span {
         Span::Days(days) => {
@@ -169,7 +246,7 @@ fn instance_end(
                 .checked_add_signed(TimeDelta::try_days(days).unwrap_or(TimeDelta::zero()))
                 .unwrap_or(date);
             let end_time = EventTime::Date { date: end };
-            let end_utc = ctx.to_utc(&end_time, tz);
+            let end_utc = zones.to_utc(&end_time);
             (end_time, end_utc)
         }
         Span::Wall(delta) => {
@@ -183,12 +260,12 @@ fn instance_end(
                 },
                 _ => EventTime::Floating { local },
             };
-            let end_utc = ctx.to_utc(&end_time, tz).max(start_utc);
+            let end_utc = zones.to_utc(&end_time).max(start_utc);
             (end_time, end_utc)
         }
         Span::Exact(delta) => {
             let end_utc = start_utc.checked_add_signed(delta).unwrap_or(start_utc);
-            let end_time = ctx.express_like(&EventTime::Utc { at: end_utc }, template_end, tz);
+            let end_time = zones.express_like(end_utc, template_end);
             (end_time, end_utc)
         }
     }
@@ -250,11 +327,11 @@ enum RidKey {
     Instant(DateTime<Utc>),
 }
 
-fn rid_key(time: &EventTime, all_day_series: bool, ctx: &TzContext, tz: Tz) -> RidKey {
+fn rid_key(time: &EventTime, all_day_series: bool, zones: &Zones) -> RidKey {
     if all_day_series || time.is_date() {
         RidKey::Date(wall_clock(time).date())
     } else {
-        RidKey::Instant(ctx.to_utc(time, tz))
+        RidKey::Instant(zones.to_utc(time))
     }
 }
 
@@ -263,8 +340,7 @@ fn rdate_local(
     rdate: &EventTime,
     master_start: &EventTime,
     zone: &Zone,
-    ctx: &TzContext,
-    tz: Tz,
+    zones: &Zones,
 ) -> NaiveDateTime {
     let start_wall = wall_clock(master_start);
     match (rdate, master_start) {
@@ -274,7 +350,7 @@ fn rdate_local(
         (EventTime::Zoned { local, tzid }, EventTime::Zoned { tzid: own, .. }) if tzid == own => {
             *local
         }
-        _ => zone.to_local(ctx.to_utc(rdate, tz)),
+        _ => zone.to_local(zones.to_utc(rdate)),
     }
 }
 
@@ -292,58 +368,51 @@ fn overlaps(
 }
 
 /// Bounds for [`local_instances`].
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct InstanceBounds {
+#[derive(Debug)]
+pub(crate) struct InstanceBounds<'a> {
     /// Skip instances before this date (ignored when the rule has `COUNT`).
     pub from: Option<NaiveDate>,
     /// No instance after this date is needed.
     pub until: Option<NaiveDate>,
     /// Maximum number of instances.
     pub max: usize,
-    /// Maximum number of rule periods evaluated.
-    pub budget: u64,
+    /// Work that may still be done (see [`RuleIter::new`]).
+    pub budget: &'a mut u64,
 }
 
 /// Instances of `rule` in wall-clock time with RFC 5545 semantics: `DTSTART`
 /// is always the first instance and counts towards `COUNT`. Generation stops
-/// when `beyond` returns true or a bound is reached; the flag is true if a
-/// limit (not the rule) ended generation.
+/// when `beyond` returns true or a bound is reached.
 pub(crate) fn local_instances(
     rule: &RecurRule,
     dtstart: NaiveDateTime,
     mut beyond: impl FnMut(&NaiveDateTime) -> bool,
-    bounds: InstanceBounds,
-) -> (Vec<NaiveDateTime>, bool) {
+    bounds: InstanceBounds<'_>,
+) -> Vec<NaiveDateTime> {
     let mut out = vec![dtstart];
-    let limit = rule.count.map_or(usize::MAX, |c| c as usize);
-    let max = bounds.max;
-    if out.len() >= limit {
-        return (out, false);
-    }
-    let mut iter = RuleIter::new(rule, dtstart, bounds.budget);
+    let limit = rule
+        .count
+        .map_or(bounds.max, |c| bounds.max.min(c as usize));
+    let mut iter = RuleIter::new(rule, dtstart, *bounds.budget);
     if let (Some(from), None) = (bounds.from, rule.count) {
         iter.skip_to(from);
     }
     if let Some(until) = bounds.until {
         iter.stop_after(until);
     }
-    for instance in iter.by_ref() {
+    while out.len() < limit
+        && let Some(instance) = iter.next()
+    {
         if instance <= dtstart {
             continue;
         }
         if beyond(&instance) {
-            return (out, false);
+            break;
         }
         out.push(instance);
-        if out.len() >= limit {
-            return (out, false);
-        }
-        if out.len() >= max {
-            return (out, true);
-        }
     }
-    let exhausted = iter.exhausted();
-    (out, exhausted)
+    *bounds.budget = iter.budget();
+    out
 }
 
 /// Instances of `rule` after `start`, its first instance (the `DTSTART`), in
@@ -360,7 +429,7 @@ pub(crate) fn instances_after<'a>(
     let remaining = rule
         .count
         .map_or(usize::MAX, |c| (c as usize).saturating_sub(1));
-    RuleIter::new(rule, dtstart, PERIOD_BUDGET)
+    RuleIter::new(rule, dtstart, SERIES_BUDGET)
         .filter(move |instance| *instance > dtstart)
         .take_while(move |instance| !until.excludes(*instance, zone.to_utc(*instance)))
         .take(remaining)
@@ -401,6 +470,8 @@ pub fn next_instance(
 /// by other clients) are ignored, unless the series' `RRULE` could not be
 /// parsed at all. `EXDATE` wins over overrides. Non-recurring events yield
 /// at most one occurrence.
+///
+/// For all series of a calendar, see [`expand_within`].
 pub fn expand(
     master: &Event,
     overrides: &[Event],
@@ -409,15 +480,38 @@ pub fn expand(
     ctx: &TzContext,
     options: &ExpandOptions,
 ) -> Expansion {
+    expand_within(
+        &mut Budget::default(),
+        master,
+        overrides,
+        window_start,
+        window_end,
+        ctx,
+        options,
+    )
+}
+
+/// [`expand`] for one of the series of a calendar, which share a budget: once
+/// it is used up, the rest only have their first occurrence.
+pub fn expand_within(
+    budget: &mut Budget,
+    master: &Event,
+    overrides: &[Event],
+    window_start: DateTime<Utc>,
+    window_end: DateTime<Utc>,
+    ctx: &TzContext,
+    options: &ExpandOptions,
+) -> Expansion {
     let tz = options.default_tz;
+    let zones = Zones::new(ctx, tz);
     let mut expansion = Expansion::default();
     if window_end <= window_start {
         return expansion;
     }
 
     if !master.is_recurring() {
-        let start = ctx.to_utc(&master.start, tz);
-        let end = ctx.to_utc(&master.end, tz).max(start);
+        let start = zones.to_utc(&master.start);
+        let end = zones.to_utc(&master.end).max(start);
         if overlaps(start, end, window_start, window_end) {
             expansion.occurrences.push(Occurrence {
                 start,
@@ -434,7 +528,7 @@ pub fn expand(
     let all_day = master.start.is_date();
     let zone = ctx.zone_of(&master.start, tz);
     let dtstart = wall_clock(&master.start);
-    let span = span_of(master, ctx, tz);
+    let span = span_of(master, &zones);
 
     // Overrides by recurrence id; the highest SEQUENCE wins among duplicates.
     let mut by_rid: HashMap<RidKey, usize> = HashMap::new();
@@ -444,10 +538,10 @@ pub fn expand(
         let Some(rid) = &ov.recurrence_id else {
             continue;
         };
-        let rid_utc = ctx.to_utc(rid, tz);
+        let rid_utc = zones.to_utc(rid);
         latest_rid = latest_rid.max(Some(rid_utc));
         earliest_rid = Some(earliest_rid.map_or(rid_utc, |e| e.min(rid_utc)));
-        let key = rid_key(rid, all_day, ctx, tz);
+        let key = rid_key(rid, all_day, &zones);
         match by_rid.get(&key) {
             Some(&existing) if overrides[existing].sequence > ov.sequence => {}
             _ => {
@@ -473,7 +567,8 @@ pub fn expand(
     let mut locals: Vec<NaiveDateTime> = vec![dtstart];
     if let Some(rule) = &rule {
         let until = UntilBound::new(rule, &master.start);
-        let mut iter = RuleIter::new(rule, dtstart, PERIOD_BUDGET);
+        let allowance = budget.0.min(SERIES_BUDGET);
+        let mut iter = RuleIter::new(rule, dtstart, allowance);
         if rule.count.is_none() {
             iter.skip_to(skip_target.date_naive());
         }
@@ -523,7 +618,7 @@ pub fn expand(
                 // still need to be validated.
                 let saturated =
                     in_window >= enough && latest_rid.is_none_or(|rid| instance_utc > rid);
-                if saturated || locals.len() >= MAX_GENERATED {
+                if saturated {
                     expansion.truncated = true;
                     break;
                 }
@@ -532,17 +627,18 @@ pub fn expand(
                 expansion.truncated = true;
             }
         }
+        budget.0 -= allowance - iter.budget();
     }
     for rdate in &master.rdates {
-        locals.push(rdate_local(rdate, &master.start, &zone, ctx, tz));
+        locals.push(rdate_local(rdate, &master.start, &zone, &zones));
     }
     locals.sort_unstable();
     locals.dedup();
 
-    let exdates: Vec<RidKey> = master
+    let exdates: HashSet<RidKey> = master
         .exdates
         .iter()
-        .map(|ex| rid_key(ex, all_day, ctx, tz))
+        .map(|ex| rid_key(ex, all_day, &zones))
         .collect();
 
     let mut matched = vec![false; overrides.len()];
@@ -568,8 +664,8 @@ pub fn expand(
             if ov.status == EventStatus::Cancelled {
                 continue;
             }
-            let start = ctx.to_utc(&ov.start, tz);
-            let end = ctx.to_utc(&ov.end, tz).max(start);
+            let start = zones.to_utc(&ov.start);
+            let end = zones.to_utc(&ov.end).max(start);
             if overlaps(start, end, window_start, window_end) {
                 expansion.occurrences.push(Occurrence {
                     start,
@@ -582,7 +678,7 @@ pub fn expand(
             }
             continue;
         }
-        let (end_time, end_utc) = instance_end(&rid, start_utc, span, &master.end, ctx, tz);
+        let (end_time, end_utc) = instance_end(&rid, start_utc, span, &master.end, &zones);
         if overlaps(start_utc, end_utc, window_start, window_end) {
             expansion.occurrences.push(Occurrence {
                 start: start_utc,
@@ -604,11 +700,11 @@ pub fn expand(
             let Some(rid) = &ov.recurrence_id else {
                 continue;
             };
-            if exdates.contains(&rid_key(rid, all_day, ctx, tz)) {
+            if exdates.contains(&rid_key(rid, all_day, &zones)) {
                 continue;
             }
-            let start = ctx.to_utc(&ov.start, tz);
-            let end = ctx.to_utc(&ov.end, tz).max(start);
+            let start = zones.to_utc(&ov.start);
+            let end = zones.to_utc(&ov.end).max(start);
             if overlaps(start, end, window_start, window_end) {
                 expansion.occurrences.push(Occurrence {
                     start,
@@ -646,6 +742,7 @@ pub fn expand_events(
     options: &ExpandOptions,
 ) -> EventsExpansion {
     let mut result = EventsExpansion::default();
+    let mut budget = Budget::default();
     let mut order: Vec<&str> = Vec::new();
     let mut groups: HashMap<&str, (Option<usize>, Vec<usize>)> = HashMap::new();
     for (index, event) in events.iter().enumerate() {
@@ -672,7 +769,8 @@ pub fn expand_events(
                     .iter()
                     .map(|&i| events[i].clone())
                     .collect();
-                let expansion = expand(
+                let expansion = expand_within(
+                    &mut budget,
                     &events[*master_index],
                     &overrides,
                     window_start,

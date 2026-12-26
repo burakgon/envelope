@@ -322,19 +322,27 @@ fn exchange_discovery(email: &str) -> Discovery {
     }
 }
 
+/// The longest address there is (RFC 5321), in bytes. The settings of a
+/// domain can name it many thousand times.
+const MAX_ADDRESS: usize = 320;
+
 fn domain_of(email: &str) -> Option<String> {
-    email
+    Some(email)
+        .filter(|e| e.len() <= MAX_ADDRESS)?
         .rsplit_once('@')
         .map(|(_, d)| d.trim().to_ascii_lowercase())
         .filter(|d| d.contains('.'))
 }
 
+/// The largest answer taken for settings, in bytes; they are a few kilobytes.
+const MAX_AUTOCONFIG: usize = 1024 * 1024;
+
 fn http() -> reqwest::Client {
-    reqwest::Client::builder()
+    envelope_net::http()
         .timeout(Duration::from_secs(6))
         .user_agent(concat!("Envelope/", env!("CARGO_PKG_VERSION")))
         .build()
-        .unwrap_or_default()
+        .expect("a client with fixed settings")
 }
 
 /// Detects provider and server settings for an address.
@@ -415,15 +423,8 @@ pub async fn discover(email: &str) -> Discovery {
     generic(imap, smtp)
 }
 
-async fn resolver() -> Option<hickory_resolver::TokioResolver> {
-    hickory_resolver::TokioResolver::builder_tokio()
-        .ok()?
-        .build()
-        .ok()
-}
-
 async fn mx_lookup(domain: &str) -> Vec<String> {
-    let Some(r) = resolver().await else {
+    let Ok(r) = envelope_net::dns() else {
         return Vec::new();
     };
     let Ok(Ok(lookup)) = tokio::time::timeout(Duration::from_secs(4), r.mx_lookup(domain)).await
@@ -449,7 +450,7 @@ async fn mx_lookup(domain: &str) -> Vec<String> {
 }
 
 async fn srv_lookup(domain: &str) -> Option<(Option<ServerConfig>, Option<ServerConfig>)> {
-    let r = resolver().await?;
+    let r = envelope_net::dns().ok()?;
     let srv = |name: String| {
         let r = r.clone();
         async move {
@@ -535,7 +536,7 @@ async fn autoconfig(
             if !resp.status().is_success() {
                 return None;
             }
-            let text = resp.text().await.ok()?;
+            let text = envelope_net::read_text(resp, MAX_AUTOCONFIG).await.ok()?;
             parse_autoconfig(&text, email)
         }
     });
@@ -643,6 +644,12 @@ mod tests {
         let smtp = smtp.unwrap();
         assert_eq!(smtp.security, Security::StartTls);
         assert_eq!(smtp.username, "");
+    }
+
+    #[test]
+    fn addresses_have_a_length() {
+        assert_eq!(domain_of("jo@Example.com").as_deref(), Some("example.com"));
+        assert_eq!(domain_of(&format!("{}@example.com", "a".repeat(400))), None);
     }
 
     #[tokio::test]

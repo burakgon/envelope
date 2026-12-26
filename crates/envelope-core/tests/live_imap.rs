@@ -292,7 +292,7 @@ async fn sync_read_archive_send() {
     draft.to = vec![Address::new(Some("Alex".into()), "alex@envelope.test")];
     let marker = uuid::Uuid::new_v4().to_string();
     draft.html = format!("<p>Looks great! {marker}</p>{}", draft.html);
-    let outbox = engine.send(None, &draft, 0, None).await.unwrap();
+    let outbox = engine.send(None, &draft, 0, None, None).await.unwrap();
     println!("queued outbox {outbox}");
     let arrived = wait_for(|| search(&format!("\"{marker}\"")).total >= 1, 30).await;
     assert!(arrived, "sent message arrived in inbox");

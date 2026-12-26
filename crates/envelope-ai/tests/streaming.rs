@@ -217,7 +217,8 @@ async fn openrouter_gets_attribution_headers_and_keepalive_comments_are_ignored(
         vec![Reply::sse(OPENROUTER_STREAM).chunked(9)],
     );
     // Resolve openrouter.ai to the mock server so host-based detection kicks in.
-    let http = reqwest::Client::builder()
+    #[allow(clippy::disallowed_methods)]
+    let http = envelope_net::http()
         .no_proxy()
         .resolve("openrouter.ai", server.addr)
         .build()
@@ -865,4 +866,24 @@ async fn redirects_are_only_followed_within_the_same_host() {
         other_host.requests().is_empty(),
         "the key never reaches another host"
     );
+}
+
+/// A server that goes on for ever would fill the memory of everybody with
+/// the answer for one.
+#[tokio::test]
+async fn an_answer_has_an_end() {
+    let server = MockServer::start().await;
+    let delta = json!({"choices": [{"index": 0, "delta": {"content": "a".repeat(1 << 20)}}]});
+    let stream = format!("data: {delta}\n\n").repeat(6);
+    server.route("POST", "/v1/chat/completions", vec![Reply::sse(&stream)]);
+    let client = client(
+        ProviderKind::OpenAiCompatible,
+        server.url("/v1"),
+        Some("test-key"),
+        "test-model",
+    );
+    let items = collect(&client, hello()).await;
+    let error = items.last().unwrap().as_ref().unwrap_err();
+    assert!(error.to_string().contains("does not end"), "{error}");
+    assert!(text(&items).len() <= 5 << 20);
 }

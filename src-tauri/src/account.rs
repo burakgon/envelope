@@ -1,0 +1,137 @@
+//! Commands about the Envelope account.
+
+use envelope_client::{Failure, Server};
+use serde_json::value::RawValue;
+use serde_json::{Value, json};
+use tauri::ipc::Response;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::cloud::Cloud;
+use crate::state::AppState;
+use crate::{desktop, main_window, windows};
+
+pub type R<T> = Result<T, Failure>;
+
+pub fn failed(e: impl ToString) -> Failure {
+    Failure::new("error", e.to_string())
+}
+
+/// Who is signed in, and on which server.
+#[tauri::command]
+pub async fn account_state(state: State<'_, AppState>) -> R<Value> {
+    let cloud = state.cloud();
+    let mut answer = cloud.state().await?;
+    let server = cloud.server();
+    answer["server"] = json!(server.as_str());
+    // Somebody's own.
+    answer["ownServer"] = json!(*server != Server::default());
+    Ok(answer)
+}
+
+/// Signs in to an Envelope account in the browser, on another `server` than
+/// the one used last if one is named. Answers with who it is.
+#[tauri::command]
+pub async fn account_sign_in(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server: Option<String>,
+) -> R<Box<RawValue>> {
+    let cloud = state.cloud();
+    let other = match server {
+        Some(address) => Some(Server::parse(&address)?).filter(|s| s != cloud.server()),
+        None => None,
+    };
+    let Some(server) = other else {
+        return in_browser(&app, &state, &cloud).await;
+    };
+    let cloud = Cloud::open(&app, server, &state.paths, state.computer.clone())?;
+    let session = in_browser(&app, &state, &cloud).await?;
+    state.computer.set_server(cloud.server()).map_err(failed)?;
+    cloud.listen();
+    state.switch(cloud).await;
+    Ok(session)
+}
+
+/// Signs in to `cloud` in the browser, until that is given up.
+async fn in_browser(app: &AppHandle, state: &AppState, cloud: &Cloud) -> R<Box<RawValue>> {
+    let sign_in = cloud.sign_in(|page| desktop::open_link(app, page));
+    let session = state.in_browser(sign_in).await?;
+    bring_back(app);
+    Ok(session)
+}
+
+/// Brings Envelope back to the front after the browser round trip.
+pub fn bring_back(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_focus();
+    }
+}
+
+/// Gives up signing in, or connecting a mailbox, in the browser.
+#[tauri::command]
+pub fn account_sign_in_cancel(state: State<'_, AppState>) {
+    state.leave_browser();
+}
+
+/// Signs out. False when the server could not be told: this computer stays in
+/// its list of devices.
+#[tauri::command]
+pub async fn account_sign_out(app: AppHandle, state: State<'_, AppState>) -> R<bool> {
+    windows::close_others(&app).await;
+    state.cloud().sign_out().await
+}
+
+/// Something about the account itself, on the server's routes for it
+/// (crates/envelope-accounts/ROUTES.md).
+#[tauri::command]
+pub async fn account_request(
+    state: State<'_, AppState>,
+    method: String,
+    path: String,
+    body: Option<Value>,
+) -> R<Response> {
+    let body = body.map(|b| b.to_string());
+    let cloud = state.cloud();
+    let answer = cloud.request(&method, &path, body.as_deref()).await?;
+    Ok(Response::new(answer))
+}
+
+/// Keeps a setting that belongs to this computer, and tells every window.
+/// False for one that belongs to the person: that goes to the server.
+#[tauri::command]
+pub fn setting_here(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    key: String,
+    value: Value,
+) -> R<bool> {
+    let here = state.cloud().set_here(&key, &value)?;
+    if here {
+        let _ = app.emit("setting", json!({ "key": key, "value": value }));
+    }
+    Ok(here)
+}
+
+/// Gives up a file on its way to the server.
+#[tauri::command]
+pub fn upload_cancel(state: State<'_, AppState>, path: String) {
+    state.cloud().give_up(path);
+}
+
+/// The page to sign in shows, where there is no interface yet.
+#[tauri::command]
+pub fn page_shown(app: AppHandle, window: tauri::WebviewWindow) {
+    if window.label() == "main" {
+        main_window::page_shown(&app);
+    } else {
+        // Nobody is signed in any more to show it something.
+        let _ = window.destroy();
+    }
+}
+
+/// Loads the main window's interface anew: somebody else is signed in, or
+/// nobody any more.
+#[tauri::command]
+pub fn page_reload(app: AppHandle) {
+    main_window::reload(&app);
+}

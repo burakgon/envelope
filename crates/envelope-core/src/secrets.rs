@@ -9,9 +9,31 @@ use tokio::sync::OnceCell;
 
 use crate::error::{Error, Result};
 
+mod sealed;
+
 const APP_ATTR: &str = "envelope";
 
+/// Where an engine keeps passwords, tokens and private keys.
+#[derive(Clone)]
+pub enum SecretsAt {
+    /// The desktop keyring of the person at this computer.
+    Keyring,
+    /// The engine's own database, each value sealed with this key.
+    Sealed([u8; 32]),
+}
+
+impl std::fmt::Debug for SecretsAt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            SecretsAt::Keyring => "Keyring",
+            SecretsAt::Sealed(_) => "Sealed",
+        })
+    }
+}
+
 pub struct Secrets {
+    /// Set on a server: secrets are kept in the database, sealed.
+    sealed: Option<sealed::Sealed>,
     keyring: OnceCell<Option<oo7::Keyring>>,
     fallback: PathBuf,
     cache: Mutex<HashMap<String, String>>,
@@ -19,8 +41,20 @@ pub struct Secrets {
 }
 
 impl Secrets {
+    /// Secrets in the engine's own database, sealed with `key`.
+    pub fn sealed(db: crate::db::Db, key: [u8; 32]) -> Secrets {
+        Secrets {
+            sealed: Some(sealed::Sealed::new(db, &key)),
+            keyring: OnceCell::new(),
+            fallback: PathBuf::new(),
+            cache: Mutex::new(HashMap::new()),
+            force_file: false,
+        }
+    }
+
     pub fn new(fallback: PathBuf) -> Secrets {
         Secrets {
+            sealed: None,
             keyring: OnceCell::new(),
             fallback,
             cache: Mutex::new(HashMap::new()),
@@ -59,12 +93,18 @@ impl Secrets {
 
     /// Whether secrets end up in the plain fallback file.
     pub async fn is_insecure(&self) -> bool {
+        if self.sealed.is_some() {
+            return false;
+        }
         self.keyring().await.is_none()
     }
 
     pub async fn get(&self, key: &str) -> Result<Option<String>> {
         if let Some(v) = self.cache.lock().get(key) {
             return Ok(Some(v.clone()));
+        }
+        if let Some(sealed) = &self.sealed {
+            return sealed.get(key);
         }
         let value = match self.keyring().await {
             Some(k) => {
@@ -99,6 +139,9 @@ impl Secrets {
     }
 
     pub async fn set(&self, key: &str, value: &str) -> Result<()> {
+        if let Some(sealed) = &self.sealed {
+            return sealed.set(key, value);
+        }
         match self.keyring().await {
             Some(k) => {
                 k.create_item(
@@ -122,6 +165,9 @@ impl Secrets {
 
     pub async fn delete(&self, key: &str) -> Result<()> {
         self.cache.lock().remove(key);
+        if let Some(sealed) = &self.sealed {
+            return sealed.delete(key);
+        }
         if let Some(k) = self.keyring().await {
             let _ = k.delete(&[("application", APP_ATTR), ("key", key)]).await;
         }
@@ -134,6 +180,10 @@ impl Secrets {
 
     /// Deletes every secret whose key starts with `prefix`.
     pub async fn delete_prefix(&self, prefix: &str) -> Result<()> {
+        if let Some(sealed) = &self.sealed {
+            self.cache.lock().retain(|k, _| !k.starts_with(prefix));
+            return sealed.delete_prefix(prefix);
+        }
         let keys: Vec<String> = self
             .cache
             .lock()

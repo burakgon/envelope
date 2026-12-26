@@ -254,7 +254,8 @@ fn base_offset(tz: Tz) -> Option<i32> {
 
 fn resolve_display(tzid: &str) -> Option<Tz> {
     let (offset, cities) = normalize_display(tzid);
-    if cities.is_empty() {
+    // The longest display names have seven parts.
+    if cities.is_empty() || cities.len() > 16 {
         return None;
     }
     let key = display_key(offset, &cities);

@@ -227,6 +227,93 @@ async fn opens_a_draft_written_on_another_computer() {
     assert!(f.engine.drafts().unwrap().is_empty());
 }
 
+/// One draft, open on a laptop and on a phone, and changed by an agent.
+#[tokio::test]
+async fn a_draft_written_in_two_places_loses_no_words() {
+    let f = Fixture::new();
+    let by = |writer: Option<&str>, seen: Option<i64>, html: &str| DraftInput {
+        account_id: f.account,
+        subject: "Notes".into(),
+        html: html.into(),
+        writer: writer.map(Into::into),
+        seen,
+        ..Default::default()
+    };
+    let save = |id: Option<i64>, data: &DraftInput| f.engine.save_draft(id, data, false).unwrap();
+    let text = |id: i64| f.engine.draft(id).unwrap().data.html;
+
+    // The laptop writes, and writes on: it needs to know nothing for that.
+    let id = save(None, &by(Some("laptop"), Some(0), "One"));
+    assert_eq!(save(Some(id), &by(Some("laptop"), Some(0), "One two")), id);
+    // The phone opens it there and goes on.
+    let seen = f.engine.draft(id).unwrap().updated_at;
+    let phone = |html: &str| by(Some("phone"), Some(seen), html);
+    assert_eq!(save(Some(id), &phone("One two three")), id);
+    assert_eq!(save(Some(id), &phone("One two three four")), id);
+
+    // The laptop took that over, and is closed without another word: it stays the phone's, which
+    // may be out of reach and write on from where it was.
+    let now = f.engine.draft(id).unwrap();
+    assert_eq!(now.data.writer.as_deref(), Some("phone"));
+    for seen in [now.updated_at, 0] {
+        let same = by(Some("laptop"), Some(seen), "One two three four");
+        assert_eq!(save(Some(id), &same), id);
+        let after = f.engine.draft(id).unwrap();
+        assert_eq!((after.updated_at, &after.data), (now.updated_at, &now.data));
+    }
+    // With other words than the phone's both are there.
+    assert_eq!(save(Some(id), &phone("One two three four five")), id);
+    let own = save(Some(id), &by(Some("laptop"), Some(0), "One two and a half"));
+    assert_ne!(own, id);
+    assert_eq!(text(id), "One two three four five");
+    assert_eq!(text(own), "One two and a half");
+    assert_eq!(
+        save(Some(own), &by(Some("laptop"), Some(0), "One and a half")),
+        own
+    );
+
+    // An agent says nothing of itself: whoever has the draft open is told apart from it.
+    let now = f.engine.draft(id).unwrap();
+    let agent = DraftInput {
+        writer: None,
+        html: "The agent's".into(),
+        ..now.data
+    };
+    assert_eq!(save(Some(id), &agent), id);
+    let more = save(Some(id), &phone("One two three four five six"));
+    assert_ne!(more, id);
+    assert_eq!(text(id), "The agent's");
+
+    // Sent with older words than those that are there now: those stay a draft.
+    let mut older = by(Some("phone"), Some(seen), "Older words");
+    older.to = vec![Address {
+        name: None,
+        email: "sam@example.com".into(),
+    }];
+    f.engine
+        .send(Some(id), &older, 60_000, None, None)
+        .await
+        .unwrap();
+    assert_eq!(text(id), "The agent's");
+    assert!(f.engine.drafts().unwrap().iter().any(|d| d.id == id));
+
+    // An older app, which says neither, writes over it as it always did.
+    assert_eq!(save(Some(id), &by(None, None, "The last word")), id);
+    // What a device started from is nothing to keep.
+    let kept: i64 = f
+        .engine
+        .db
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM drafts WHERE data LIKE '%\"seen\"%'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(kept, 0);
+}
+
 #[tokio::test]
 async fn lists_drafts_that_are_only_on_this_computer() {
     let f = Fixture::new();
@@ -304,6 +391,7 @@ async fn lists_drafts_that_are_only_on_this_computer() {
                 ..data.clone()
             },
             60_000,
+            None,
             None,
         )
         .await
@@ -446,6 +534,143 @@ async fn quotes_in_the_interface_language() {
     };
     let reply = f.engine.compose_reply(m, "reply", &odd).unwrap();
     assert!(reply.html.contains("&lt;b&gt;Elif"), "{}", reply.html);
+}
+
+/// The HTML a message arrives with after it was sent.
+async fn sent(f: &Fixture, draft: &DraftInput) -> String {
+    let rendered = crate::sync::render_draft(&f.engine, draft, true)
+        .await
+        .unwrap();
+    let (_, body) = crate::mime::parse_full(&rendered.mime).unwrap();
+    body.html.unwrap()
+}
+
+#[tokio::test]
+async fn what_a_stranger_wrote_goes_out_harmless() {
+    let f = Fixture::new();
+    let hostile = "<html><body><p onclick=\"x()\">Merhaba</p><script>x()</script></div></blockquote></div>\
+                   <img src=\"https://shop.test/o.gif\" width=\"1\" height=\"1\">\
+                   <img src=\"https://shop.test/hero.png\" width=\"600\">";
+    let raw = |id: &str| {
+        let out = mime("elif@example.com", "alex@example.com", "Plan", hostile, id);
+        crate::compose::render(&out).unwrap().mime
+    };
+    let m = f.store(f.inbox, 1, &raw("a@example.com"), false);
+    let left = "<p>Merhaba</p><img src=\"https://shop.test/hero.png\" width=\"600\">";
+    for (mode, end) in [("reply", "</blockquote></div>"), ("forward", "</div>")] {
+        let draft = f
+            .engine
+            .compose_reply(m, mode, &QuoteText::default())
+            .unwrap();
+        assert!(
+            draft.html.ends_with(&format!("{left}{end}")),
+            "{}",
+            draft.html
+        );
+        assert!(sent(&f, &draft).await.contains(&draft.html));
+    }
+    let draft = f.store(f.drafts, 2, &raw("b@example.com"), true);
+    let opened = f.engine.draft_for_message(draft).await.unwrap();
+    assert_eq!(opened.data.html, left);
+    // One that was kept from before replies were cleaned.
+    let kept = DraftInput {
+        account_id: f.account,
+        html: format!("<p>Tamam</p><div class=\"envelope-quote\">{hostile}</div>"),
+        ..Default::default()
+    };
+    let html = sent(&f, &kept).await;
+    assert!(
+        html.contains("<p>Tamam</p>") && !html.contains("x()"),
+        "{html}"
+    );
+}
+
+/// Some people and programs read nothing but the text.
+#[tokio::test]
+async fn the_text_beside_a_message_reads_as_it_does() {
+    let f = Fixture::new();
+    let draft = DraftInput {
+        account_id: f.account,
+        html: "<p>Two things:</p><ul><li><p>one</p></li><li><p>two</p></li></ul><p>Alex</p>".into(),
+        ..Default::default()
+    };
+    let rendered = crate::sync::render_draft(&f.engine, &draft, true)
+        .await
+        .unwrap();
+    let (_, body) = crate::mime::parse_full(&rendered.mime).unwrap();
+    let text = body.text.unwrap().replace("\r\n", "\n");
+    assert_eq!(text.trim_end(), "Two things:\n\n- one\n- two\n\nAlex");
+}
+
+/// Too much to be read with care: the text is quoted, without its looks.
+#[tokio::test]
+async fn a_message_too_large_is_quoted_as_text() {
+    let f = Fixture::new();
+    let html = format!("{}<p>5 &lt; 6</p>", "<div onclick=\"x()\">".repeat(2_000));
+    let out = mime(
+        "elif@example.com",
+        "alex@example.com",
+        "Plan",
+        &html,
+        "a@example.com",
+    );
+    let m = f.store(
+        f.inbox,
+        1,
+        &crate::compose::render(&out).unwrap().mime,
+        false,
+    );
+    let reply = f
+        .engine
+        .compose_reply(m, "reply", &QuoteText::default())
+        .unwrap();
+    assert!(
+        reply.html.contains("5 &lt; 6") && !reply.html.contains("x()"),
+        "{}",
+        reply.html
+    );
+}
+
+/// Answers and passes on the messages of `scripts/hostile/corpus.mjs`, for
+/// `bun run test:hostile sent=<file>` to show what goes out in a browser.
+#[tokio::test]
+#[ignore = "one half of a test, started as scripts/hostile-mail.mjs says"]
+async fn hostile_mail_is_answered() {
+    let path = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    let messages = std::fs::read(path("ENVELOPE_HOSTILE_IN")).unwrap();
+    let messages: Vec<serde_json::Value> = serde_json::from_slice(&messages).unwrap();
+    let f = Fixture::new();
+    let mut out = Vec::new();
+    for (n, m) in messages.iter().enumerate() {
+        let (id, html) = (&m["id"], m["html"].as_str().unwrap());
+        let raw = mime(
+            "elif@example.com",
+            "alex@example.com",
+            "Plan",
+            html,
+            &format!("{id}@example.com"),
+        );
+        let raw = crate::compose::render(&raw).unwrap().mime;
+        let stored = f.store(f.inbox, n as u32 + 1, &raw, false);
+        for mode in ["reply", "forward"] {
+            let draft = f
+                .engine
+                .compose_reply(stored, mode, &QuoteText::default())
+                .unwrap();
+            // Nothing is left for the last look before sending to find.
+            assert_eq!(
+                crate::quoted::settled(draft.html.clone()),
+                draft.html,
+                "{id}"
+            );
+            out.push(serde_json::json!({ "id": id, "mode": mode, "html": sent(&f, &draft).await }));
+        }
+    }
+    std::fs::write(
+        path("ENVELOPE_HOSTILE_OUT"),
+        serde_json::to_vec(&out).unwrap(),
+    )
+    .unwrap();
 }
 
 #[tokio::test]
@@ -641,5 +866,93 @@ async fn importance_goes_out_in_the_headers_and_comes_back_in() {
     assert!(
         !normal.contains("Importance:") && !normal.contains("X-Priority:"),
         "{normal}"
+    );
+}
+
+/// As text and as JSON a message takes up to ten times its size.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_does_not_show_the_source_of_a_very_large_message() {
+    let dir = std::env::temp_dir().join(format!("envelope-source-{}", uuid::Uuid::new_v4()));
+    let engine = crate::calendar::tests::engine(&dir);
+    let store = |size: i64| {
+        let store = |tx: &rusqlite::Transaction<'_>| {
+            let account = mail::insert_account(
+                tx,
+                AccountKind::Imap,
+                "generic",
+                &format!("{size}@example.com"),
+                "Alex",
+                "#000",
+                &AccountConfig::default(),
+            )?;
+            let folders = mail::sync_folders(tx, account, &[folder("INBOX", FolderRole::Inbox)])?;
+            let meta = mail::MessageMeta {
+                size,
+                ..Default::default()
+            };
+            let stored = mail::upsert_message(tx, account, folders["INBOX"], None, &meta)?;
+            Ok(stored.message_id)
+        };
+        engine.db.write(store).unwrap()
+    };
+    let (large, small) = (store(26 << 20), store(1_000));
+    let refused = engine.message_source(large).await.unwrap_err().to_string();
+    assert!(refused.contains("too large to be shown"), "{refused}");
+    // That one would come from the mail server, which there is not here.
+    let refused = engine.message_source(small).await.unwrap_err().to_string();
+    assert!(refused.contains("not on the server"), "{refused}");
+    engine.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A request of two kilobytes named one file so often that it took gigabytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_sends_no_more_than_mail_servers_take() {
+    let dir = std::env::temp_dir().join(format!("envelope-carry-{}", uuid::Uuid::new_v4()));
+    let engine = crate::calendar::tests::engine(&dir);
+    let account = |tx: &rusqlite::Transaction<'_>| {
+        let config = AccountConfig::default();
+        let (kind, me) = (AccountKind::Imap, "alex@example.com");
+        mail::insert_account(tx, kind, "generic", me, "Alex", "#000", &config)
+    };
+    let account_id = engine.db.write(account).unwrap();
+    let (file, target) = engine.new_file("film.mp4").unwrap();
+    std::fs::write(&target, vec![0u8; 3 << 20]).unwrap();
+    let film = DraftAttachment {
+        filename: "film.mp4".into(),
+        mime_type: "video/mp4".into(),
+        size: 0,
+        path: Some(format!("upload:{file}")),
+        attachment_id: None,
+        message_id: None,
+        content_id: None,
+        inline: false,
+    };
+    let mut draft = DraftInput {
+        account_id,
+        to: vec![Address::new(None, "b@example.com")],
+        html: "<p>Hello</p>".into(),
+        attachments: vec![film; 14],
+        ..Default::default()
+    };
+    let refused = crate::sync::render_draft(&engine, &draft, false).await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("too large to be sent"), "{refused}");
+    draft.attachments.truncate(2);
+    let sent = crate::sync::render_draft(&engine, &draft, false)
+        .await
+        .unwrap();
+    assert!(sent.mime.len() > 8 << 20);
+    engine.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What an answer takes, not what the message has.
+#[test]
+fn texts_are_measured_as_json() {
+    let text = "a\"\\\n\r\t\u{8}\u{c}\u{1}\u{1f}\u{7f}é\u{2028}";
+    assert_eq!(
+        super::in_json(text) + 2,
+        serde_json::to_string(text).unwrap().len()
     );
 }
