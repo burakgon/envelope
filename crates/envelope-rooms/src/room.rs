@@ -695,6 +695,9 @@ impl Room {
         let devices = &mut *self.devices.lock();
         if let Some(s) = devices.streams.iter_mut().find(|s| s.id == stream) {
             s.in_front_until = focused.then(|| now + IN_FRONT);
+            if focused {
+                self.engine.seen();
+            }
             // It speaks for itself again.
             let device = s.device;
             devices.just_left.retain(|l| l.device != device);

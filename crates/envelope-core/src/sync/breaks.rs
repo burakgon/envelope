@@ -55,6 +55,11 @@ impl Breaks {
         Some(ends.saturating_duration_since(Instant::now())).filter(|left| !left.is_zero())
     }
 
+    /// The first one is short, and mostly the only one.
+    pub(crate) fn is_first(&self, account_id: i64) -> bool {
+        self.0.lock().get(&account_id).is_some_and(|b| b.nth == 0)
+    }
+
     fn begin(&self, account_id: i64) -> usize {
         let mut all = self.0.lock();
         let before = all.get(&account_id);

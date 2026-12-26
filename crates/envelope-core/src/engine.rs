@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
@@ -135,6 +135,8 @@ pub struct Inner {
     /// Connections used for user-initiated fetches (bodies, attachments).
     pub(crate) interactive: Mutex<HashMap<i64, ImapSlot>>,
     pub(crate) breaks: crate::sync::Breaks,
+    /// When the person last looked at Envelope ([`Engine::seen`]).
+    seen: tokio::sync::watch::Sender<Option<Instant>>,
     /// Per account: held while the folder list is read from the server or
     /// changed by the user, so neither undoes the other.
     folder_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
@@ -205,6 +207,9 @@ const EVENTS_ZONE_KEY: &str = "calendar.timeZone";
 /// How much the settings of one person may take on a server, all together.
 /// Templates with pictures are the largest.
 const SETTINGS_SIZE: usize = 16 << 20;
+
+/// For so long it holds that the person looks at Envelope ([`Engine::seen`]).
+const LOOKS: Duration = Duration::from_secs(150);
 
 /// How long [`Engine::close`] lets work under way come to its end (a token
 /// being renewed) before it is dropped.
@@ -325,6 +330,7 @@ impl Engine {
                 sync_failures: Mutex::new(HashMap::new()),
                 interactive: Mutex::new(HashMap::new()),
                 breaks: Default::default(),
+                seen: Default::default(),
                 folder_locks: Mutex::new(HashMap::new()),
                 folders_dirty: Mutex::new(Default::default()),
                 outbox_wake: Notify::new(),
@@ -843,6 +849,17 @@ impl Engine {
     }
 
     /// Wakes an account worker (new local changes or a manual refresh).
+    /// The person looks at Envelope. To be said again every minute while they do.
+    pub fn seen(&self) {
+        self.seen.send_replace(Some(Instant::now()));
+    }
+
+    /// Waits until the person looks at Envelope; not at all when they do.
+    pub async fn somebody_looks(&self) {
+        let looks = |at: &Option<Instant>| at.is_some_and(|at| at.elapsed() < LOOKS);
+        let _ = self.seen.subscribe().wait_for(looks).await;
+    }
+
     pub fn wake(&self, account_id: i64) {
         if let Some(w) = self.workers.lock().get(&account_id) {
             w.wake.notify_one();

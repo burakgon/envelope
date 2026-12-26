@@ -33,7 +33,7 @@ Each account runs its own worker (`sync::run_account`), chosen by kind:
 
 | Kind | Mail | Notes |
 | --- | --- | --- |
-| IMAP (including Gmail) | `sync/imap.rs` over `envelope-imap` | IDLE for push, CONDSTORE/QRESYNC for cheap resyncs, Gmail labels and thread ids when available |
+| IMAP (including Gmail) | `sync/imap.rs` over `envelope-imap` | IDLE for push, CONDSTORE/QRESYNC for cheap resyncs, Gmail labels and thread ids when available. A server that lets nobody stay (Yahoo ends every connection after five minutes) is visited every quarter of an hour, and at once when the person looks at Envelope or changes something |
 | Microsoft 365 / Outlook.com | `sync/graph.rs` over `envelope-graph` | Delta queries per folder |
 | Exchange (on-premises) | `sync/ews.rs` over `envelope-ews` | `SyncFolderItems`, with streaming notifications for push |
 

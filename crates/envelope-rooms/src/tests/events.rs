@@ -404,9 +404,15 @@ async fn windows_say_whether_they_are_in_front() {
     let mut two = server.listen(&who).await;
     let (first, second) = (one.expect("hello").await, two.expect("hello").await);
     let (first, second) = (&first.data["stream"], &second.data["stream"]);
-    assert!(!room.in_front());
+    let engine_knows = async || {
+        let looks = room.engine.somebody_looks();
+        tokio::time::timeout(Duration::from_millis(50), looks)
+            .await
+            .is_ok()
+    };
+    assert!(!room.in_front() && !engine_knows().await);
     assert_eq!(presence(first, true).await.status(), StatusCode::NO_CONTENT);
-    assert!(room.in_front());
+    assert!(room.in_front() && engine_knows().await);
     assert_eq!(
         presence(first, false).await.status(),
         StatusCode::NO_CONTENT

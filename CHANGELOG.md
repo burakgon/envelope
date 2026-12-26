@@ -35,7 +35,7 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - A draft or the copy of a sent message that waited for a connection reaches the server when it is back. It was dropped.
 - Yahoo and AOL: the inbox is fetched to its end and new mail arrives. Yahoo refuses to say what changed since the last time, though it seems to offer that, and Envelope left the inbox alone from then on.
 - A mail server that lets nobody sign in for a while, because there were too many sign-ins, gets the break it wants, and Envelope says so. It asked for the password again, and kept trying, which made the wait longer.
-- A mail server that ends a connection after a few minutes without a word, as Yahoo does, hears from Envelope in time. And a connection that is ended while nothing goes on is made anew without calling the server out of reach.
+- Yahoo and AOL end every connection after five minutes, and let nobody in who comes back too often. Envelope comes back every quarter of an hour, and at once when you look at it or change something, without calling the server out of reach.
 - What other apps mark as read or starred shows in old messages too, not only in the newest 2,000 of a folder, with mail servers that do not say what changed.
 - An address at Infomaniak, or at a domain whose mail is there, finds its servers by itself. For other domains the search for servers takes less time.
 - Which password a provider wants, as Yahoo, iCloud and Infomaniak want one of their own, is said in your language when you add an account. It was in English where the servers had been found by themselves.
