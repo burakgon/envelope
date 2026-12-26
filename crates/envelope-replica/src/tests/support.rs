@@ -109,6 +109,9 @@ impl Default for Setup {
 
 /// Opens a connection the way the engine does on a server.
 pub fn connect(path: &Path, setup: &Setup) -> Connection {
+    // SQLite says that it is ready a moment before SQLCipher is. The engine starts it alone, too.
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| drop(Connection::open_in_memory()));
     let conn = Connection::open(path).unwrap();
     if let Some(key) = setup.key {
         let key = format!("x'{}'", format!("{key:02x}").repeat(32));
