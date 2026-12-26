@@ -11,15 +11,11 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use envelope_api::{CallError, FileInfo};
-use envelope_client::{Cached, Client, Event, Failure, Keep, Page, Pages, Server, Setup};
-use envelope_core::Paths;
-use envelope_core::import::FoundAccount;
-use envelope_core::model::{
-    Account, EngineEvent, Folder, FolderRole, NotifyMode, ThreadPage, ThreadSummary,
+use envelope_client::{Cached, Client, Event, Failure, Keep, Keyring, Page, Pages, Server, Setup};
+use envelope_model::{
+    Account, CallError, EngineEvent, FileInfo, Folder, FolderRole, NotifyMode, ThreadPage,
+    ThreadSummary,
 };
-use envelope_core::oauth::Provider;
-use envelope_core::secrets::Secrets;
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -28,7 +24,8 @@ use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{broadcast, oneshot};
 
-use crate::here::{self, Computer};
+use crate::elsewhere::{self, FoundAccount};
+use crate::here::{self, Computer, Paths};
 use crate::{badge, notify, strings};
 
 type Result<T, E = Failure> = std::result::Result<T, E>;
@@ -50,6 +47,14 @@ const TOGETHER: Duration = Duration::from_millis(1500);
 const OVER: i64 = 10 * 60_000;
 /// The server lets a sign-in with a provider take this long.
 const CONNECT: Duration = Duration::from_secs(10 * 60 + 30);
+
+/// Where a mailbox can be connected by signing in there.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Provider {
+    Google,
+    Microsoft,
+}
 
 /// The account's mailbox. Cheap to clone.
 #[derive(Clone)]
@@ -155,9 +160,9 @@ impl Cloud {
             .unwrap_or_default();
         let known = kept.session.is_some();
         let in_keyring = Arc::new(AtomicBool::new(kept.in_keyring));
-        let keyring = Keyring {
+        let keyring = AtLogin {
             file: paths.data.join("secrets.json"),
-            secrets: tokio::sync::Mutex::new(None),
+            keyring: tokio::sync::Mutex::new(None),
             known,
             expected: AtomicBool::new(kept.in_keyring && known && !kept.ended),
             in_keyring: in_keyring.clone(),
@@ -443,7 +448,7 @@ impl Cloud {
                 .map(PathBuf::from)
                 .filter(|dir| dir.is_absolute())
                 .unwrap_or_else(|| home.join(".config"));
-            let mut found = envelope_core::import::find(&home, &config);
+            let mut found = elsewhere::find(&home, &config);
             found.retain(|account| !added.contains(&account.email.to_lowercase()));
             found
         })
@@ -1010,10 +1015,10 @@ fn new_of(
 /// The session's place in the desktop's keyring. After a login it may be
 /// there later than Envelope: a session known to be in it is waited for, and
 /// nobody is signed out for it.
-struct Keyring {
+struct AtLogin {
     /// Without a keyring, a file.
     file: PathBuf,
-    secrets: tokio::sync::Mutex<Option<Arc<Secrets>>>,
+    keyring: tokio::sync::Mutex<Option<Arc<Keyring>>>,
     /// Somebody was signed in at the last start. Else there is nothing to
     /// look for, and nobody has to unlock a keyring for it.
     known: bool,
@@ -1022,43 +1027,43 @@ struct Keyring {
     in_keyring: Arc<AtomicBool>,
 }
 
-impl Keyring {
-    async fn secrets(&self) -> Arc<Secrets> {
-        self.secrets
+impl AtLogin {
+    async fn keyring(&self) -> Arc<Keyring> {
+        self.keyring
             .lock()
             .await
-            .get_or_insert_with(|| Arc::new(Secrets::new(self.file.clone())))
+            .get_or_insert_with(|| Arc::new(Keyring::new(self.file.clone())))
             .clone()
     }
 }
 
 #[async_trait]
-impl Keep for Keyring {
+impl Keep for AtLogin {
     async fn load(&self) -> Result<Option<String>, String> {
         if !self.known {
             return Ok(None);
         }
-        let secrets = self.secrets().await;
-        let session = secrets.load().await?;
-        if session.is_none() && self.expected.load(Ordering::SeqCst) && secrets.is_insecure().await
+        let keyring = self.keyring().await;
+        let session = keyring.load().await?;
+        if session.is_none() && self.expected.load(Ordering::SeqCst) && keyring.is_insecure().await
         {
             // It is looked for once: the next try begins anew.
-            *self.secrets.lock().await = None;
+            *self.keyring.lock().await = None;
             return Err("the keyring is not there yet".into());
         }
         Ok(session)
     }
 
     async fn save(&self, session: &str) -> Result<(), String> {
-        let secrets = self.secrets().await;
-        secrets.save(session).await?;
+        let keyring = self.keyring().await;
+        keyring.save(session).await?;
         self.in_keyring
-            .store(!secrets.is_insecure().await, Ordering::SeqCst);
+            .store(!keyring.is_insecure().await, Ordering::SeqCst);
         Ok(())
     }
 
     async fn clear(&self) -> Result<(), String> {
         self.expected.store(false, Ordering::SeqCst);
-        self.secrets().await.clear().await
+        self.keyring().await.clear().await
     }
 }

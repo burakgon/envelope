@@ -5,7 +5,7 @@ export type Call = <T>(command: string, args?: Record<string, unknown>) => Promi
 
 /** What a shell adds to the engine's commands: files, windows, links and events. */
 type ShellKey =
-  | 'isDemo' | 'platform' | 'cloud' | 'ready' | 'info' | 'newerRelease' | 'busy' | 'main' | 'autostart'
+  | 'isDemo' | 'platform' | 'cloud' | 'ready' | 'info' | 'newerRelease' | 'installRelease' | 'restart' | 'busy' | 'main' | 'autostart'
   | 'accountsElsewhere' | 'addOAuthAccount' | 'pickFiles' | 'pickSavePath' | 'pickFolder' | 'pickFile' | 'stashFile'
   | 'attachmentOpen' | 'revealPath' | 'attachmentUrl' | 'inlineUrl' | 'setSetting' | 'setDecorations' | 'setNativeStrings' | 'openUrl'
   | 'onEvent' | 'onMailto' | 'onWebcal' | 'onOpenFile' | 'onOpenThread' | 'onOpenTask' | 'onOpenEvent'

@@ -7,7 +7,7 @@ use envelope_core::model::{
 };
 use envelope_core::sieve::{self, Login};
 use envelope_core::smtp::{self, SmtpAuth};
-use envelope_core::{Engine, EventSink, Options, Paths, SecretsAt};
+use envelope_core::{Engine, EventSink, Options, Paths, SecretsKey};
 use envelope_net::testing::{Trap, redirect, run_alone};
 use envelope_net::{NOT_PUBLIC, Reach, set_reach};
 
@@ -36,7 +36,7 @@ async fn before_the_reach_is_said() {
     let dir = std::env::temp_dir().join(format!("envelope-unsaid-{}", std::process::id()));
     let options = |hosted| Options {
         hosted,
-        secrets: SecretsAt::Sealed([7; 32]),
+        secrets: SecretsKey::new([7; 32]),
         ..Options::local(Paths {
             data: dir.join("d"),
             cache: dir.join("c"),
@@ -108,7 +108,7 @@ async fn accounts_calendars_and_unsubscribing() {
     let _ = std::fs::remove_dir_all(&dir);
     let options = Options {
         hosted: true,
-        secrets: SecretsAt::Sealed([7; 32]),
+        secrets: SecretsKey::new([7; 32]),
         ..Options::local(Paths {
             data: dir.join("d"),
             cache: dir.join("c"),

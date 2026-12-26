@@ -45,6 +45,7 @@ did, with the engine in its own process.) [ARCHITECTURE.md](ARCHITECTURE.md) goe
 | `envelope-net` | Outgoing connections: shared HTTP clients and TLS, and on a server the guard that keeps mail, calendar and feed addresses people type in away from private networks |
 | `envelope-core` | The engine. `Engine::start_with(Options, sink)` runs one for somebody elsewhere: keyed database, sealed secrets, their time zone, no access to files outside its own |
 | `envelope-api` | The engine's commands by name (`call(engine, "threads", args)`), as the interface calls them on every device |
+| `envelope-model` | What the server and its apps say to each other: accounts, mail, events, errors, and which commands only read. The app for Linux needs no more of the engine than this |
 | `envelope-replica` | Continuous replication of SQLite databases to object storage, and restore |
 | `envelope-accounts` | People, sign-in, passkeys, devices, OAuth clients, grants and tokens, in PostgreSQL or Aurora DSQL |
 | `envelope-rooms` | The mailboxes: one engine per person, its events, files, push and replica |

@@ -1,7 +1,7 @@
 //! One person's request must not take a server's memory from everybody else.
 
 use envelope_core::model::EngineEvent;
-use envelope_core::{Engine, Error, EventSink, Options, Paths, SecretsAt};
+use envelope_core::{Engine, Error, EventSink, Options, Paths, SecretsKey};
 use serde_json::json;
 use serde_json::value::RawValue;
 
@@ -21,7 +21,7 @@ impl Mailbox {
         envelope_core::set_reach(envelope_core::Reach::Anywhere);
         let dir = std::env::temp_dir().join(format!("envelope-limits-{}", uuid::Uuid::new_v4()));
         let options = Options {
-            secrets: SecretsAt::Sealed([7; 32]),
+            secrets: SecretsKey::new([7; 32]),
             hosted,
             ..Options::local(Paths {
                 data: dir.join("data"),

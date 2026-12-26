@@ -7,14 +7,14 @@ use std::time::Duration;
 
 use envelope_core::ai::AiTask;
 use envelope_core::model::EngineEvent;
-use envelope_core::{Durable, Engine, EventSink, Options, Paths, SecretsAt};
+use envelope_core::{Durable, Engine, EventSink, Options, Paths, SecretsKey};
 use serde_json::{Map, Value, json};
 
 use crate::args::camel_case;
-use crate::commands::{COMMANDS, find};
+use crate::commands::{COMMANDS, Command, find};
 use crate::{
     CallError, FILES, Reply, Steps, ai_run, call, check_new_account, ends_when_dropped,
-    files_taken, only_reads,
+    files_taken, is_quick, only_reads,
 };
 
 // Several of these run with a few threads, as the app and the server do; the
@@ -62,7 +62,7 @@ fn mailbox(hosted: bool) -> Mailbox {
 fn mailbox_in(hosted: bool, store: Durable) -> Mailbox {
     let dir = std::env::temp_dir().join(format!("envelope-api-{}", uuid::Uuid::new_v4()));
     let options = Options {
-        secrets: SecretsAt::Sealed([7; 32]),
+        secrets: SecretsKey::new([7; 32]),
         hosted,
         ..Options::local(Paths {
             data: dir.join("data"),
@@ -276,6 +276,21 @@ fn reads_the_calls_of_a_file() {
 fn names_are_there_once() {
     let names: BTreeSet<&str> = COMMANDS.iter().map(|c| c.name).collect();
     assert_eq!(names.len(), COMMANDS.len());
+}
+
+/// The desktop app has the names without the table.
+#[test]
+fn what_the_apps_know_of_the_commands_is_so() {
+    let names = |which: fn(&&Command) -> bool| -> Vec<&str> {
+        let mut names: Vec<&str> = COMMANDS.iter().filter(which).map(|c| c.name).collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(names(|c| c.reads), envelope_model::READS);
+    assert_eq!(
+        names(|c| !c.reads && is_quick(c.name)),
+        envelope_model::TAKE_TURNS
+    );
 }
 
 #[test]

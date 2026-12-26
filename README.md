@@ -163,7 +163,7 @@ Your browser then opens a page of Envelope's where you tick what the agent may d
 
 **Sending is a permission of its own, and off unless you tick it.** Mail is written by strangers, and what they write can mislead an agent. With drafts alone, you see what it wrote before anybody else does. If you do allow sending, each message waits a minute in the Outbox, where you can stop it.
 
-Settings → Agents shows what each one did, and takes its access back. [docs/AGENTS.md](docs/AGENTS.md) has the steps for Claude, ChatGPT, Cursor and others, tokens for scripts, and the list of tools.
+Settings → Agents shows what each one did, and takes its access back. [docs/AGENTS.md](docs/AGENTS.md) has the steps for Claude, ChatGPT, Cursor, Hermes and others, tokens for scripts, and the list of tools.
 
 ## Performance
 
@@ -207,8 +207,16 @@ A mailbox on the server can take up to 2 GB; attachments you only read don't cou
 > Envelope is young — expect rough edges, and please [report them](https://github.com/burakgon/envelope/issues).
 
 - **In the browser and on your phone:** open [envelope.bgnresearch.com](https://envelope.bgnresearch.com). To create an account you need an invite code for now.
-- **Debian / Ubuntu, Fedora / openSUSE, AppImage:** download the `.deb`, `.rpm` or `.AppImage` from the [latest release](https://github.com/burakgon/envelope/releases/latest).
-- **Arch Linux:** build from the [PKGBUILD](packaging/aur/PKGBUILD) (`makepkg -si`), or from [the development one](packaging/aur/envelope-mail-git/PKGBUILD) for the newest commit on `main`; an AUR package is planned.
+- **On Linux:** the app is one file for every distribution (glibc 2.35 or newer, so from Ubuntu 22.04, Debian 12 and Fedora 36 on). Put it where it can stay:
+
+  ```sh
+  mkdir -p ~/Applications && cd ~/Applications
+  curl -LO https://github.com/burakgon/envelope/releases/latest/download/Envelope-x86_64.AppImage
+  chmod +x Envelope-x86_64.AppImage && ./Envelope-x86_64.AppImage
+  ```
+
+  From then on it is in your menu, and keeps itself up to date: it takes only versions signed by this project, and you can turn that off in Settings → About. To remove Envelope, delete the file.
+- **Arch Linux:** or build a package from the [PKGBUILD](packaging/aur/PKGBUILD) (`makepkg -si`), or from [the development one](packaging/aur/envelope-mail-git/PKGBUILD) for the newest commit on `main`; an AUR package is planned.
 
 Everywhere you sign in to the same account. The app for Linux opens your browser for it.
 
@@ -227,7 +235,7 @@ sudo pacman -S --needed webkit2gtk-4.1 gtk3 libappindicator-gtk3 librsvg base-de
 
 git clone https://github.com/burakgon/envelope && cd envelope
 bun install
-bun run tauri build      # bundles land in target/release/bundle/
+bun run tauri build      # an AppImage, in target/release/bundle/appimage/; the program alone is target/release/envelope
 bun run tauri dev        # or run in development mode with hot reload
 ```
 
@@ -281,6 +289,7 @@ What runs on your devices:
 | [`src`](src) | The Svelte 5 + TypeScript interface, for the desktop and the web |
 | [`src-tauri`](src-tauri) | The app for Linux: windows, the tray, files, notifications |
 | [`envelope-client`](crates/envelope-client) | Its way to the server: sign-in through the browser, calls, events, attachments |
+| [`envelope-model`](crates/envelope-model) | What the server and the app say to each other: mail, events, errors |
 
 And the server around the engines:
 

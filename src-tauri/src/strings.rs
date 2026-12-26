@@ -40,7 +40,7 @@ pub fn known() -> bool {
 
 /// Where the translations are kept between starts.
 fn file() -> PathBuf {
-    envelope_core::Paths::standard()
+    crate::here::Paths::standard()
         .cache
         .join("native-strings.json")
 }

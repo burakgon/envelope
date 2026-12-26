@@ -234,6 +234,8 @@ export async function createWebApi(): Promise<Api> {
       return { version: session.version, googleConfigured: connect.google, microsoftConfigured: connect.microsoft, trayAvailable: false };
     },
     newerRelease: async () => null,
+    installRelease: () => Promise.reject(new Error('the browser has the newest one')),
+    restart: async () => location.reload(),
     busy: calls.busy,
     main: { restored: async () => null, onRelease: () => () => {}, release: async () => false },
     autostart: { get: async () => false, set: async () => {} },

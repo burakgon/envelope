@@ -51,6 +51,8 @@ export function shellApi(command: Call): Shell {
     platform: 'desktop',
     ready: () => invoke('app_ready'),
     newerRelease: (look = 'kept') => invoke('newer_release', { look }),
+    installRelease: (asked) => invoke('release_install', { asked }),
+    restart: () => invoke('restart'),
     busy: () => calls,
     main: {
       restored: () => invoke('main_restored'),

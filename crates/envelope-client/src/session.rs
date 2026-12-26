@@ -11,7 +11,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use envelope_core::secrets::Secrets;
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared, ready};
 use parking_lot::Mutex;
@@ -35,24 +34,6 @@ pub trait Keep: Send + Sync + 'static {
     async fn save(&self, session: &str) -> Result<(), String>;
     async fn clear(&self) -> Result<(), String>;
 }
-
-/// The desktop's keyring, beside the passwords of an engine on this computer.
-#[async_trait]
-impl Keep for Secrets {
-    async fn load(&self) -> Result<Option<String>, String> {
-        self.get(KEY).await.map_err(|e| e.to_string())
-    }
-
-    async fn save(&self, session: &str) -> Result<(), String> {
-        self.set(KEY, session).await.map_err(|e| e.to_string())
-    }
-
-    async fn clear(&self) -> Result<(), String> {
-        self.delete(KEY).await.map_err(|e| e.to_string())
-    }
-}
-
-const KEY: &str = "cloud:session";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

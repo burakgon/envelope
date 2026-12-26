@@ -1,7 +1,6 @@
 //! The desktop app's side of Envelope Cloud (docs/CLOUD.md). It signs in to an
-//! Envelope account through the browser, and then asks the server what the
-//! engine on the computer is asked otherwise: the same commands with the same
-//! answers. It hears what happens in the mailbox over one connection, and
+//! Envelope account through the browser, and then asks the engine there, by
+//! the names of its commands. It hears what happens in the mailbox over one connection, and
 //! fetches and sends files.
 //!
 //! Nothing here runs at intervals. The server speaks when there is something
@@ -15,6 +14,7 @@ mod commands;
 mod error;
 mod events;
 mod files;
+mod keyring;
 mod server;
 mod session;
 mod sign_in;
@@ -33,10 +33,12 @@ use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
 pub use cache::Cached;
+pub use call::Reply;
 pub use commands::Progress;
 pub use error::{Failure, Result};
 pub use events::{Event, Hello};
 pub use files::{LARGEST_FILE, Uploaded};
+pub use keyring::Keyring;
 pub use server::Server;
 pub use session::Keep;
 pub use sign_in::{Page, Pages, SignIn};
@@ -48,7 +50,7 @@ use wire::{Pace, Wire};
 /// What a client needs to know.
 pub struct Setup {
     pub server: Server,
-    /// Where the session is kept: the keyring (`envelope_core::secrets`).
+    /// Where the session is kept: the [`Keyring`].
     pub keep: Arc<dyn Keep>,
     /// A folder of its own for attachments and pictures that were looked at,
     /// and how many bytes of them it keeps.

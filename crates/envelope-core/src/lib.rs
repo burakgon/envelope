@@ -24,7 +24,6 @@ mod heavy;
 pub mod import;
 pub mod mail_api;
 pub mod mime;
-pub mod model;
 pub mod oauth;
 pub(crate) mod plain;
 pub mod providers;
@@ -37,7 +36,6 @@ pub mod smtp;
 pub mod subscriptions;
 pub mod sync;
 pub mod tasks;
-pub mod updates;
 pub mod uploads;
 pub mod vip;
 
@@ -45,8 +43,9 @@ pub use db::{Checkpoint, DbKey, DbOptions};
 pub use engine::{AccountPatch, Durable, Engine, EventSink, Options, Paths};
 pub use error::{Error, Result};
 pub use mail_api::UndoToken;
-pub use secrets::SecretsAt;
+pub use secrets::SecretsKey;
 pub use sync::set_fetch_ahead;
 
 pub use envelope_ical;
+pub use envelope_model as model;
 pub use envelope_net::{Reach, set_reach};

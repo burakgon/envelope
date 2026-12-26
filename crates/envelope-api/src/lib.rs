@@ -8,7 +8,6 @@
 
 mod args;
 mod commands;
-mod error;
 mod files;
 mod hosted;
 mod zip;
@@ -26,8 +25,8 @@ use serde::Serialize;
 use args::Given;
 use commands::{Command, Run};
 
-pub use error::CallError;
-pub use files::{FILES, FileInfo, file_name, files_taken, mime_of};
+pub use envelope_model::{CallError, FileInfo, file_name, mime_of};
+pub use files::{FILES, files_taken};
 pub use hosted::check_new_account;
 
 /// What a command answered.
@@ -152,9 +151,7 @@ pub fn only_reads(command: &str) -> bool {
     commands::find(command).is_some_and(|c| c.reads)
 }
 
-/// Whether a command only asks the mailbox's storage, and so answers soon: a
-/// shell can have those take turns, so that changes are made in the order
-/// they were asked for.
+/// Whether a command only asks the mailbox's storage, and so answers soon.
 pub fn is_quick(command: &str) -> bool {
     commands::find(command).is_some_and(|c| matches!(c.run, Run::Storage(_)))
 }

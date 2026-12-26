@@ -273,8 +273,7 @@ async fn say(stream: &mut TcpStream, status: &str, page: &str) -> io::Result<()>
     stream.shutdown().await
 }
 
-/// The page, looking like the one at the end of Google's and Microsoft's
-/// sign-ins (`envelope_core::oauth`).
+/// The page the browser ends at.
 fn html(page: &Page, done: bool) -> String {
     let escape = |text: &str| {
         text.replace('&', "&amp;")

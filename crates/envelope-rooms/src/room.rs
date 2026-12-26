@@ -9,7 +9,7 @@ use std::time::Duration;
 use envelope_cloud::{Directory, Error, Result};
 use envelope_core::db::{Db, misc, now_ms};
 use envelope_core::model::EngineEvent;
-use envelope_core::{DbOptions, Durable, Engine, EventSink, Options, Paths, SecretsAt};
+use envelope_core::{DbOptions, Durable, Engine, EventSink, Options, Paths, SecretsKey};
 use envelope_replica::Error::Fenced;
 use object_store::{ObjectStoreExt, PutPayload};
 use parking_lot::Mutex;
@@ -351,12 +351,12 @@ impl Room {
         deleted: &CancellationToken,
     ) -> Result<Option<Arc<Room>>> {
         let options = Options {
+            paths: place.paths(),
             db: DbOptions::hosted(keys.database),
-            secrets: SecretsAt::Sealed(keys.secrets),
+            secrets: SecretsKey::new(keys.secrets),
             hosted: true,
             // Until a device says where the person is.
             time_zone: Some(chrono_tz::UTC),
-            ..Options::local(place.paths())
         };
         let database = place.database();
         let writer = blocking({

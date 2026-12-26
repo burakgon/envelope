@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use envelope_api::{CallError, Reply};
+use envelope_model::CallError;
 use futures::FutureExt;
 use futures::future::{BoxFuture, ready};
 use rand::RngExt;
@@ -15,6 +15,16 @@ use tokio::time::Instant;
 
 use crate::wire::Line;
 use crate::{Client, Failure, Result};
+
+/// What a command answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    /// JSON, as the interface gets it.
+    pub json: String,
+    /// The file it wrote, `<id>/<name>`, when it was asked for one
+    /// ([`Client::download`]).
+    pub download: Option<String>,
+}
 
 /// Whether a request may go out a second time when nobody knows what became
 /// of the first.
@@ -37,7 +47,7 @@ const KEY: &str = "idempotency-key";
 const SLOW: u64 = 16 * 1024;
 
 impl Client {
-    /// Runs a command of the engine (`envelope_api`) on the server, with its
+    /// Runs a command of the engine on the server, with its
     /// arguments as a JSON object. What it answered is passed on as it came.
     ///
     /// The server does a change once, however often it is asked for it. So
@@ -62,7 +72,7 @@ impl Client {
             args => args,
         };
         let (again, key) = match key {
-            _ if envelope_api::only_reads(command) => (Again::Always, None),
+            _ if envelope_model::only_reads(command) => (Again::Always, None),
             Some(key) => (Again::Always, Some(key.to_owned())),
             None => (Again::UntilKnown, Some(new_key())),
         };

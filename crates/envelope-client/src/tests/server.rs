@@ -370,7 +370,7 @@ async fn call(
         .get("idempotency-key")
         .map(|v| v.to_str().unwrap().to_owned());
     // Everything that changes something can be asked for again.
-    assert_eq!(key.is_none(), envelope_api::only_reads(&command));
+    assert_eq!(key.is_none(), envelope_model::only_reads(&command));
     let known = key
         .as_ref()
         .and_then(|key| at.done.lock().get(key).cloned());

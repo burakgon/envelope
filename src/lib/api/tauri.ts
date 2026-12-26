@@ -267,7 +267,7 @@ export async function createTauriApi(): Promise<Api> {
     ...shell,
     cloud,
     info: async () => {
-      const [info, now] = await Promise.all([invoke<Pick<T.AppInfo, 'version' | 'trayAvailable'>>('app_info'), accountState()]);
+      const [info, now] = await Promise.all([invoke<Pick<T.AppInfo, 'version' | 'trayAvailable' | 'updatesItself'>>('app_info'), accountState()]);
       const { google, microsoft } = (now.session ?? session).connect;
       return { ...info, googleConfigured: google, microsoftConfigured: microsoft };
     },

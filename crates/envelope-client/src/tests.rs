@@ -10,13 +10,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use envelope_api::Reply;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::wire::Pace;
-use crate::{Client, Event, Failure, Keep, Pages, Server, Setup};
+use crate::{Client, Event, Failure, Keep, Pages, Reply, Server, Setup};
 use server::{Stand, Turn};
 
 /// A keyring that writes down when it is used, and can be locked.

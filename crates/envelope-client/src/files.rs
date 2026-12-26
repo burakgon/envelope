@@ -427,7 +427,7 @@ fn name(disposition: &str) -> Option<String> {
         Some(name.into_owned())
     });
     let name = extended.or_else(|| parameter("filename"))?;
-    Some(envelope_api::file_name(&name))
+    Some(envelope_model::file_name(&name))
 }
 
 #[cfg(test)]

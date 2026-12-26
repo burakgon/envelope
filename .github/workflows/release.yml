@@ -1,7 +1,8 @@
 name: Release
 
-# Builds the packages into a draft, which only maintainers see. Start it by
-# hand on main, try the files, then publish the draft: that makes the tag.
+# Builds Envelope for Linux into a draft, which only maintainers see. Start it
+# by hand on main, try the file, then publish the draft: that makes the tag,
+# and every Envelope that is an AppImage replaces itself with the new one.
 # Pushing the tag first starts it as well.
 on:
   workflow_dispatch:
@@ -12,7 +13,7 @@ permissions:
   contents: write
 
 jobs:
-  # Publishing a draft pushes its tag. The files that were tried stay then.
+  # Publishing a draft pushes its tag. The file that was tried stays then.
   look:
     name: Is this version out?
     runs-on: ubuntu-24.04
@@ -30,12 +31,14 @@ jobs:
           echo "$tag is out: $out"
           echo "out=$out" >> "$GITHUB_OUTPUT"
 
-  bundle:
-    name: Linux bundles
+  appimage:
+    name: AppImage
     needs: look
     if: needs.look.outputs.out == 'no'
-    # The oldest supported runner keeps the AppImage and .deb compatible with older distributions.
+    # The oldest supported runner: what is built there also runs on older distributions.
     runs-on: ubuntu-22.04
+    # Has the key that installed Envelopes know new ones by, for main and version tags alone.
+    environment: release
     steps:
       - uses: actions/checkout@v7
       - name: System libraries
@@ -43,20 +46,29 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev \
-            patchelf rpm file
+            patchelf file
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - uses: tauri-apps/tauri-action@v1
+      - run: bun tauri build
+      - name: Sign it
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tauriScript: bun tauri
-          tagName: v__VERSION__
-          releaseName: Envelope __VERSION__
-          releaseBody: See the assets below to download and install this version.
-          releaseDraft: true
-          prerelease: false
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: scripts/release.sh out
+      - name: Put it into the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version out/latest.json)
+          # What the changelog says, until somebody writes something shorter.
+          awk -v v="## [$version]" 'index($0, "## [") == 1 { on = index($0, v) == 1; next } on' CHANGELOG.md > notes.md
+          if gh release view "v$version" > /dev/null 2>&1; then
+            gh release edit "v$version" --target "$GITHUB_SHA"
+          else
+            gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Envelope $version" --notes-file notes.md
+          fi
+          gh release upload "v$version" out/* --clobber

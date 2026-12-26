@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use envelope_client::Failure;
-use envelope_core::Paths;
 use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
 use serde_json::value::RawValue;
@@ -15,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{oneshot, watch};
 
 use crate::cloud::Cloud;
-use crate::here::Computer;
+use crate::here::{Computer, Paths};
 use crate::{badge, signals, windows};
 
 pub struct AppState {
@@ -111,8 +110,7 @@ impl AppState {
         // Only the next change waits for one: over what is read, the interface
         // lays the changes it made (src/lib/api/cache.ts). And what may take
         // long, nothing waits for.
-        let changes = envelope_api::is_quick(&command) && !envelope_api::only_reads(&command);
-        let turn = changes.then(|| self.turns.next(true));
+        let turn = envelope_model::takes_turns(&command).then(|| self.turns.next(true));
         async move {
             let _done = match turn {
                 Some(turn) => turn.come().await,

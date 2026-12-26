@@ -8,14 +8,14 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-envelope-api = { path = "../envelope-api" }
-envelope-core = { path = "../envelope-core" }
+envelope-model = { path = "../envelope-model" }
 envelope-net = { path = "../envelope-net" }
 async-trait = { workspace = true }
 base64 = { workspace = true }
 bytes = { workspace = true }
 futures = { workspace = true }
 iana-time-zone = "0.1.65"
+oo7 = { version = "0.7.3", default-features = false, features = ["tokio", "native_crypto"] }
 parking_lot = "0.13.0"
 percent-encoding = "2.3.2"
 rand = "0.10.3"

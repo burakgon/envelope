@@ -686,8 +686,8 @@ async fn a_message_that_was_stopped_is_stopped_on_every_machine() {
     assert_eq!(next.ok(&who, "outbox", json!({})).await, json!([]));
 }
 
-/// Queues mail, each for a time of its own; their numbers.
-async fn queue<const N: usize>(server: &Server, who: &Who, due: [i64; N]) -> [i64; N] {
+/// Queues mail for much later; their numbers.
+async fn queue<const N: usize>(server: &Server, who: &Who) -> [i64; N] {
     let room = server.room(who).await;
     let account = files::seed_account(&room.engine);
     let mut sent = [0; N];
@@ -701,14 +701,20 @@ async fn queue<const N: usize>(server: &Server, who: &Who, due: [i64; N]) -> [i6
         let send = json!({ "draftId": null, "data": data, "delayMs": 600_000, "sendAt": null });
         *id = server.ok(who, "send", send).await.as_i64().unwrap();
     }
-    let set = room.engine.db.write(|tx| {
-        for (id, due) in sent.iter().zip(due) {
-            tx.execute("UPDATE outbox SET send_at = ? WHERE id = ?", (due, id))?;
-        }
-        Ok(())
-    });
-    set.unwrap();
     sent
+}
+
+/// Leaves queued mail behind, each due at a time of its own. The work in the
+/// mailbox has ended by then: else what is due could still go out from there.
+async fn leave<const N: usize>(room: &Use, sent: [i64; N], due: [i64; N]) {
+    room.engine.close().await;
+    room.engine.db.with_writer(|c| {
+        for (id, due) in sent.iter().zip(due) {
+            let set = "UPDATE outbox SET send_at = ? WHERE id = ?";
+            c.execute(set, (due, id)).unwrap();
+        }
+    });
+    room.flush().await.unwrap();
 }
 
 /// Writes down that an agent sent these, as envelope-mcp does.
@@ -735,7 +741,7 @@ async fn agents_mail_waits_a_moment_after_opening() {
     let server = Server::new();
     let who = server.people.join();
     let next_week = now_ms() + 7 * 24 * 3_600_000;
-    let [own, noted, keyed, later] = queue(&server, &who, [1, 1, 1, next_week]).await;
+    let sent @ [own, noted, keyed, later] = queue(&server, &who).await;
     let room = server.room(&who).await;
     of_an_agent(&room, &[noted, later]);
     // A moment before there is a note there is only the key.
@@ -745,7 +751,7 @@ async fn agents_mail_waits_a_moment_after_opening() {
         Ok(())
     });
     kept.unwrap();
-    room.flush().await.unwrap();
+    leave(&room, sent, [1, 1, 1, next_week]).await;
 
     let next = server.another();
     let before = now_ms();
@@ -775,10 +781,10 @@ async fn agents_mail_waits_for_the_directory() {
         ..Setup::default()
     });
     let who = server.people.join();
-    let [sent] = queue(&server, &who, [1]).await;
+    let [sent] = queue(&server, &who).await;
     let room = server.room(&who).await;
     of_an_agent(&room, &[sent]);
-    room.flush().await.unwrap();
+    leave(&room, [sent], [1]).await;
 
     server.people.to_stop.lock().insert(who.user);
     let next = server.another();
@@ -805,10 +811,10 @@ async fn agents_mail_goes_out_in_the_end() {
         ..Setup::default()
     });
     let who = server.people.join();
-    let [sent] = queue(&server, &who, [1]).await;
+    let [sent] = queue(&server, &who).await;
     let room = server.room(&who).await;
     of_an_agent(&room, &[sent]);
-    room.flush().await.unwrap();
+    leave(&room, [sent], [1]).await;
 
     server.people.to_stop.lock().insert(who.user);
     let next = server.another();

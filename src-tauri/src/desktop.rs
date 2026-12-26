@@ -119,12 +119,7 @@ fn xdg_open(uri: &str) -> std::io::Result<()> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    for (name, value) in own_environment(std::env::vars()) {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        };
-    }
+    outside(&mut command);
     let mut child = command.spawn()?;
     // xdg-open returns once the handler has started; wait for it elsewhere
     // so that it does not linger as a zombie.
@@ -132,11 +127,23 @@ fn xdg_open(uri: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Has a program start as if Envelope had not started it.
+pub fn outside(command: &mut std::process::Command) {
+    command.current_dir(crate::appimage::started_in());
+    for (name, value) in own_environment(std::env::vars()) {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+}
+
 /// What the apps Envelope starts should not inherit from it. An AppImage
 /// points variables into its own folder (libraries, GTK modules, schemas,
 /// data folders): an app started with them would load Envelope's copies, from
 /// a folder that disappears when Envelope quits. Lists lose those entries, the
-/// rest are unset. Outside an AppImage nothing changes.
+/// rest are unset, and so is the look it gives GTK, which is for its own copy.
+/// Outside an AppImage nothing changes.
 fn own_environment(vars: impl Iterator<Item = (String, String)>) -> Vec<(String, Option<String>)> {
     let vars: Vec<(String, String)> = vars.collect();
     let Some(appdir) = vars
@@ -151,7 +158,10 @@ fn own_environment(vars: impl Iterator<Item = (String, String)>) -> Vec<(String,
     let inside = |entry: &str| entry == appdir || entry.starts_with(&prefix);
     let mut out = Vec::new();
     for (name, value) in vars {
-        if matches!(name.as_str(), "APPDIR" | "APPIMAGE" | "ARGV0" | "OWD") {
+        if matches!(
+            name.as_str(),
+            "APPDIR" | "APPIMAGE" | "ARGV0" | "OWD" | "GTK_THEME"
+        ) {
             out.push((name, None));
         } else if value.split(':').any(&inside) {
             let kept: Vec<&str> = value
@@ -211,6 +221,7 @@ mod tests {
             ("APPDIR", "/tmp/.mount_abc/"),
             ("APPIMAGE", "/home/u/Envelope.AppImage"),
             ("OWD", "/home/u"),
+            ("GTK_THEME", "Adwaita:light"),
             ("PATH", "/usr/bin:/bin"),
             (
                 "XDG_DATA_DIRS",
@@ -234,6 +245,7 @@ mod tests {
                 expect("APPIMAGE", None),
                 expect("GDK_PIXBUF_MODULE_FILE", None),
                 expect("GTK_PATH", None),
+                expect("GTK_THEME", None),
                 expect("LD_LIBRARY_PATH", None),
                 expect("OWD", None),
                 expect("XDG_DATA_DIRS", Some("/usr/share:/usr/local/share")),

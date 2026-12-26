@@ -107,6 +107,7 @@ export { default as Languages } from '@lucide/svelte/icons/languages';
 export { default as Smile } from '@lucide/svelte/icons/smile';
 export { default as Flag } from '@lucide/svelte/icons/flag';
 export { default as RotateCcw } from '@lucide/svelte/icons/rotate-ccw';
+export { default as RotateCw } from '@lucide/svelte/icons/rotate-cw';
 export { default as Newspaper } from '@lucide/svelte/icons/newspaper';
 export { default as ShareUp } from '@lucide/svelte/icons/share';
 export { default as SquarePlus } from '@lucide/svelte/icons/square-plus';
