@@ -783,9 +783,9 @@ impl Client {
     }
 
     /// Whether the connection ended in the middle of an answer, by an error or
-    /// because nobody waited for the rest.
+    /// because nobody waited for the rest. Or the server said goodbye.
     pub fn is_broken(&self) -> bool {
-        self.broken || self.open
+        self.broken || self.open || self.bye.is_some()
     }
 
     /// Whether the server can be asked something, after a pause of this length

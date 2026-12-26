@@ -1931,7 +1931,8 @@ async fn a_server_that_lets_nobody_stay_is_visited() {
     assert!(!said.iter().any(trouble), "{said:?}");
 }
 
-/// A goodbye can be for too many sign-ins, too: another one would be wrong.
+/// A goodbye can be for too many sign-ins, too: another one would be wrong. A
+/// short break goes unnoticed, for all is here.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_goodbye_says_why() {
     let server = Server::start(YAHOO);
@@ -1940,6 +1941,7 @@ async fn a_goodbye_says_why() {
         let mut inbox = server.inbox.lock();
         inbox.listens = Some(Duration::from_millis(500));
         inbox.because = Some("[LIMIT] IDLE Rate limit hit.");
+        inbox.lets_in = Some(1);
     }
     let me = Person::new();
     me.goes_online(&server).await;
@@ -1950,6 +1952,10 @@ async fn a_goodbye_says_why() {
     }
     let waits = "The mail server wants a break, which can take an hour or more. Envelope goes on by itself after it.";
     assert!(matches!(said.last(), Some(SyncState::Offline { message, .. }) if message == waits));
+    let connecting = said.iter().filter(|s| **s == SyncState::Connecting);
+    assert_eq!(connecting.count(), 1, "{said:?}");
+    // One before the break, and one after it.
+    assert_eq!(server.inbox.lock().connections, 2);
 }
 
 /// Envelope may start again meanwhile, for an update.
