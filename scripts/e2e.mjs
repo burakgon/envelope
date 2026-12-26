@@ -1085,19 +1085,52 @@ await step('Subscriptions: unsubscribe, archive what a list left in the inbox, d
   }
 });
 
-await step('a newer version is announced in the sidebar, and the notice can be put away', async () => {
-  const p = await fresh({ 'envelope.demo.release': '1' });
+await step('a newer version that Envelope cannot install is announced in the sidebar, and the notice can be put away', async () => {
+  const p = await fresh({ 'envelope.demo.release': 'page' });
   try {
     await p.keyboard.press('Control+,');
     await p.locator('.window .tab', { hasText: 'About' }).click();
     await p.locator('.window button', { hasText: 'Check now' }).click();
     await toast(p, 'Envelope 0.9.0 is available');
-    await p.locator('.window .newer', { hasText: 'Envelope 0.9.0 is available' }).waitFor({ timeout: 5000 });
+    await p.locator('.window .newer', { hasText: 'Envelope 0.9.0 is available' }).locator('button', { hasText: 'Download' }).waitFor({ timeout: 5000 });
     await p.keyboard.press('Escape');
     const banner = p.locator('.sidebar .banner', { hasText: 'Envelope 0.9.0 is available' });
-    await banner.waitFor({ timeout: 5000 });
+    await banner.getByText('See what’s new').waitFor({ timeout: 5000 });
     await banner.locator('button[aria-label="Dismiss"]').click();
     await banner.waitFor({ state: 'detached', timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+});
+
+await step('a newer version is fetched, and a restart from the sidebar brings it', async () => {
+  // By itself. Over a phone's connection, or turned off, when the person says so.
+  for (const kind of ['any', 'metered']) {
+    const p = await fresh({ 'envelope.demo.release': kind });
+    try {
+      await p.keyboard.press('Control+,');
+      await p.locator('.window .tab', { hasText: 'About' }).click();
+      await p.locator('.window .row', { hasText: 'Keep Envelope up to date' }).waitFor({ timeout: 5000 });
+      await p.locator('.window button', { hasText: 'Check now' }).click();
+      const about = p.locator('.window .newer');
+      if (kind === 'metered') await about.locator('button', { hasText: 'Update' }).click();
+      await about.getByText('Envelope 0.9.0 is ready').waitFor({ timeout: 5000 });
+      await p.keyboard.press('Escape');
+      await p.locator('.sidebar .banner', { hasText: 'Envelope 0.9.0 is ready' }).locator('button', { hasText: 'Restart Envelope' }).click();
+      await p.waitForFunction(() => sessionStorage.getItem('envelope.demo.release') === 'restarted', null, { timeout: 5000 });
+    } finally {
+      await p.close();
+    }
+  }
+  const p = await fresh({ 'envelope.demo.release': 'fails' });
+  try {
+    await p.keyboard.press('Control+,');
+    await p.locator('.window .tab', { hasText: 'About' }).click();
+    await p.locator('.window button', { hasText: 'Check now' }).click();
+    // What fails by itself says nothing, and waits for the next time or for the person.
+    await p.locator('.window .newer button', { hasText: 'Update' }).click();
+    await toast(p, 'Couldn’t update Envelope: the connection broke off');
+    if ((await p.evaluate(() => sessionStorage.getItem('envelope.demo.release'))) !== 'fails') throw new Error('something was installed');
   } finally {
     await p.close();
   }

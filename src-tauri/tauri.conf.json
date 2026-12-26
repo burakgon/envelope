@@ -46,7 +46,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "rpm", "appimage"],
+    "targets": ["appimage"],
     "category": "Productivity",
     "shortDescription": "A fast, beautiful mail and calendar client",
     "longDescription": "Envelope is a fast, keyboard-friendly mail and calendar app for Linux. It works with an Envelope account: you add your mail accounts and calendars once (Gmail, Microsoft 365, Outlook.com, iCloud, Yahoo, Fastmail or any IMAP server), a server keeps them in step, and the same mailbox is in this app, in every browser and on your phone. AI assistance with your own provider is optional.",
@@ -62,24 +62,13 @@
     ],
     "linux": {
       "deb": {
-        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0"],
-        "recommends": ["libayatana-appindicator3-1"],
-        "section": "mail",
-        "files": {
-          "/usr/share/metainfo/io.github.burakgon.Envelope.metainfo.xml": "../packaging/linux/io.github.burakgon.Envelope.metainfo.xml"
-        },
-        "desktopTemplate": "../packaging/linux/envelope.desktop.hbs"
-      },
-      "rpm": {
-        "depends": ["webkit2gtk4.1", "gtk3"],
-        "recommends": ["libayatana-appindicator-gtk3"],
-        "files": {
-          "/usr/share/metainfo/io.github.burakgon.Envelope.metainfo.xml": "../packaging/linux/io.github.burakgon.Envelope.metainfo.xml"
-        },
         "desktopTemplate": "../packaging/linux/envelope.desktop.hbs"
       },
       "appimage": {
-        "bundleMediaFramework": false
+        "bundleMediaFramework": false,
+        "files": {
+          "/usr/share/metainfo/io.github.burakgon.Envelope.metainfo.xml": "../packaging/linux/io.github.burakgon.Envelope.metainfo.xml"
+        }
       }
     }
   }

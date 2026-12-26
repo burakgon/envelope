@@ -17,7 +17,7 @@ use crate::db::{DbKey, DbOptions, mail, misc, now_ms};
 use crate::engine::{Durable, Engine, EventSink, Options, Paths};
 use crate::error::{Error, Result};
 use crate::model::*;
-use crate::secrets::SecretsAt;
+use crate::secrets::SecretsKey;
 
 /// What happens the moment a message has arrived.
 type OnArrival = Arc<dyn Fn() + Send + Sync>;
@@ -177,7 +177,7 @@ impl Mailbox {
                 cache: dir.join("cache"),
             },
             db,
-            secrets: SecretsAt::Sealed([2; 32]),
+            secrets: SecretsKey::new([2; 32]),
             hosted: true,
             time_zone: Some(chrono_tz::UTC),
         };

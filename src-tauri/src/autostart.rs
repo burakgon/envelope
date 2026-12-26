@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use crate::appimage;
+
 const ENTRY: &str = "io.github.burakgon.Envelope.desktop";
 
 fn entry_path() -> Option<PathBuf> {
@@ -15,16 +17,39 @@ fn entry_path() -> Option<PathBuf> {
 /// How to launch this copy of Envelope: the AppImage file or the running
 /// executable.
 fn launch_command() -> String {
-    let exe = std::env::var("APPIMAGE")
-        .map(PathBuf::from)
-        .or_else(|_| std::env::current_exe())
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "envelope".into());
-    if exe.contains([' ', '"', '\\']) {
-        format!("\"{}\"", exe.replace('\\', "\\\\").replace('"', "\\\""))
-    } else {
-        exe
+    let exe = appimage::file().or_else(|| std::env::current_exe().ok());
+    exe.map_or_else(
+        || "envelope".into(),
+        |exe| appimage::word(&exe.to_string_lossy()),
+    )
+}
+
+/// An AppImage may have been moved since the last start.
+pub fn refresh() {
+    let (Some(_), Some(path)) = (appimage::file(), entry_path()) else {
+        return;
+    };
+    let Ok(entry) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let moved = with_command(&entry, &launch_command());
+    if moved != entry {
+        let _ = std::fs::write(path, moved);
     }
+}
+
+/// The entry for another file. What the desktop or the person has added to it
+/// stays.
+fn with_command(entry: &str, command: &str) -> String {
+    let mut out = String::with_capacity(entry.len());
+    for line in entry.lines() {
+        match line.starts_with("Exec=") {
+            true => out += &format!("Exec={command} --minimized"),
+            false => out += line,
+        }
+        out.push('\n');
+    }
+    out
 }
 
 pub fn is_enabled() -> bool {
@@ -63,19 +88,22 @@ mod tests {
     #[test]
     fn writes_and_removes_the_entry() {
         let dir = std::env::temp_dir().join(format!("envelope-autostart-{}", std::process::id()));
-        // SAFETY: this test is the only code in the crate's tests that reads these variables.
-        unsafe {
-            std::env::set_var("XDG_CONFIG_HOME", &dir);
-            std::env::set_var("APPIMAGE", "/home/me/Apps/Envelope 0.1.0.AppImage");
-        }
+        // SAFETY: this test is the only code in the crate's tests that reads this variable.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", &dir) };
         assert!(!is_enabled());
         set(true).unwrap();
         assert!(is_enabled());
         let entry = std::fs::read_to_string(dir.join("autostart").join(ENTRY)).unwrap();
-        assert!(
-            entry.contains("Exec=\"/home/me/Apps/Envelope 0.1.0.AppImage\" --minimized"),
-            "{entry}"
-        );
+        let exe = std::env::current_exe().unwrap();
+        let line = format!("Exec=\"{}\" --minimized", exe.display());
+        assert!(entry.lines().any(|l| l == line), "{line} is not in {entry}");
+
+        let command = format!("\"{}\"", exe.display());
+        assert_eq!(with_command(&entry, &command), entry);
+        let off = entry.replace("enabled=true", "enabled=false");
+        let moved = with_command(&off, "\"/apps/Envelope.AppImage\"");
+        assert_eq!(moved, off.replace(&command, "\"/apps/Envelope.AppImage\""));
+
         set(false).unwrap();
         assert!(!is_enabled());
         set(false).unwrap();

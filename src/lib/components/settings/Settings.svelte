@@ -24,7 +24,7 @@
   import Logo from '../Logo.svelte';
   import { modal } from '../../actions/modal';
   import { ArrowLeft, ChevronRight,
-    Away, Bell, Calendar, FileText, Filter, Info, Keyboard, Mail, Palette, Pen, Settings as Gear, ShieldCheck, Sparkles, Users, X, Plus, Trash, Moon, Sun, Lock, ExternalLink, Download, Bot, Laptop, UserRound,
+    Away, Bell, Calendar, FileText, Filter, Info, Keyboard, Mail, Palette, Pen, Settings as Gear, ShieldCheck, Sparkles, Users, X, Plus, Trash, Moon, Sun, Lock, ExternalLink, Download, RotateCw, Spinner, Bot, Laptop, UserRound,
   } from '../../icons';
   import { cal, calendarName } from '../../stores/calendar.svelte';
   import TimeZonePicker from '../calendar/TimeZonePicker.svelte';
@@ -657,7 +657,13 @@
           <p class="desc">{t('settings.about.desc')}</p>
           {#if updates.available}
             {@const release = updates.available}
-            <p class="desc newer">{t('updates.available', { version: release.version })} <button class="btn sm primary" onclick={() => api.openUrl(release.url)}><Download size={14} />{t('updates.download')}</button></p>
+            <p class="desc newer">
+              {t(release.installed ? 'updates.ready' : 'updates.available', { version: release.version })}
+              <button class="btn sm primary" disabled={!!updates.fetching} onclick={() => updates.act(release)}>
+                {#if updates.fetching}<span class="spin"><Spinner size={14} /></span>{:else if release.installed}<RotateCw size={14} />{:else}<Download size={14} />{/if}
+                {t(updates.fetching ? 'updates.fetching' : release.installed ? 'updates.restart' : release.installs ? 'updates.install' : 'updates.download')}
+              </button>
+            </p>
           {/if}
           <div class="btns center">
             <button class="btn" onclick={() => api.openUrl('https://github.com/burakgon/envelope')}><ExternalLink size={14} />GitHub</button>
@@ -667,9 +673,9 @@
         {#if api.platform !== 'web'}
           <div class="group">
             <div class="row">
-              <div class="txt"><b>{t('updates.check')}</b><span>{t('updates.checkDesc')}</span></div>
+              <div class="txt"><b>{t(info?.updatesItself ? 'updates.keep' : 'updates.check')}</b><span>{t(info?.updatesItself ? 'updates.keepDesc' : 'updates.checkDesc')}</span></div>
               <button class="btn sm" disabled={updates.checking} onclick={() => updates.check(true)}>{t('updates.checkNow')}</button>
-              <Toggle label={t('updates.check')} checked={ui.settings.checkUpdates} onchange={(v) => ui.set('checkUpdates', v)} />
+              <Toggle label={t(info?.updatesItself ? 'updates.keep' : 'updates.check')} checked={ui.settings.checkUpdates} onchange={(v) => ui.set('checkUpdates', v)} />
             </div>
           </div>
         {/if}
@@ -995,6 +1001,10 @@
     gap: 10px;
     color: var(--text);
     font-weight: 600;
+  }
+  .spin {
+    display: inline-grid;
+    animation: spin 0.9s linear infinite;
   }
   .about + .group {
     margin-top: 28px;

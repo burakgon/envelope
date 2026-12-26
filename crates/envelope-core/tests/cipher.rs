@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use envelope_core::db::Db;
-use envelope_core::{Checkpoint, DbKey, DbOptions, Engine, EventSink, Options, Paths, SecretsAt};
+use envelope_core::{Checkpoint, DbKey, DbOptions, Engine, EventSink, Options, Paths, SecretsKey};
 
 struct Quiet;
 impl EventSink for Quiet {
@@ -85,7 +85,7 @@ fn a_database_opens_with_its_key_alone_and_hides_what_is_in_it() {
 #[test]
 fn the_key_is_never_shown() {
     let options = DbOptions::hosted(DbKey::new([0xab; 32]));
-    let shown = format!("{options:?} {:?}", SecretsAt::Sealed([0xab; 32]));
+    let shown = format!("{options:?} {:?}", SecretsKey::new([0xab; 32]));
     assert!(
         !shown.contains("171") && !shown.to_lowercase().contains("abab"),
         "{shown}"
@@ -102,7 +102,7 @@ async fn a_hosted_engine_keeps_its_secrets_and_zone_in_the_database() {
             cache: dir.join("cache"),
         },
         db: DbOptions::hosted(DbKey::new([1; 32])),
-        secrets: SecretsAt::Sealed([2; 32]),
+        secrets: SecretsKey::new([2; 32]),
         hosted: true,
         time_zone: Some(chrono_tz::Europe::Istanbul),
     };
@@ -116,7 +116,6 @@ async fn a_hosted_engine_keeps_its_secrets_and_zone_in_the_database() {
             .await
             .unwrap();
         engine.set_time_zone(chrono_tz::America::New_York).unwrap();
-        assert!(!engine.secrets.is_insecure().await);
         engine.close().await;
     }
     assert!(!dir.join("data/secrets.json").exists());

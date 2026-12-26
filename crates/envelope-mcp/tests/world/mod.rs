@@ -22,7 +22,7 @@ use envelope_core::db::mail::{self, FolderUpsert};
 use envelope_core::model::{
     AccountConfig, AccountKind, EngineEvent, FolderRole, Security, ServerConfig,
 };
-use envelope_core::{DbKey, DbOptions, Durable, Engine, EventSink, Options, Paths, SecretsAt};
+use envelope_core::{DbKey, DbOptions, Durable, Engine, EventSink, Options, Paths, SecretsKey};
 use url::Url;
 use uuid::Uuid;
 
@@ -183,7 +183,7 @@ impl World {
                     cache: dir.join("cache"),
                 },
                 db: DbOptions::hosted(DbKey::new([7; 32])),
-                secrets: SecretsAt::Sealed([8; 32]),
+                secrets: SecretsKey::new([8; 32]),
                 hosted: true,
                 time_zone: Some(tz),
             },

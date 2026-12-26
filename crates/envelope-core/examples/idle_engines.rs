@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use envelope_core::model::EngineEvent;
-use envelope_core::{DbKey, DbOptions, Engine, EventSink, Options, Paths, SecretsAt};
+use envelope_core::{DbKey, DbOptions, Engine, EventSink, Options, Paths, SecretsKey};
 
 struct Quiet;
 
@@ -63,7 +63,7 @@ async fn main() {
                 cache: dir.join(format!("{n}/cache")),
             },
             db,
-            secrets: SecretsAt::Sealed(key),
+            secrets: SecretsKey::new(key),
             hosted: true,
             time_zone: Some(chrono_tz::Tz::UTC),
         };

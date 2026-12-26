@@ -3,16 +3,17 @@
 
 use std::path::{Path, PathBuf};
 
-use envelope_api::{CallError, FileInfo};
 use envelope_client::Failure;
-use envelope_core::import::FoundAccount;
-use envelope_core::oauth::Provider;
+use envelope_model::{CallError, FileInfo};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use tauri::ipc::{Channel, Invoke, InvokeBody, InvokeError, Response};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::cloud::Provider;
+use crate::elsewhere::FoundAccount;
 use crate::state::AppState;
+use crate::updates::{self, Look, Release};
 
 type R<T> = Result<T, Failure>;
 
@@ -107,39 +108,26 @@ pub fn app_info() -> serde_json::Value {
     serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
         "trayAvailable": crate::tray::available(),
+        "updatesItself": updates::by_itself(),
     })
 }
 
-/// How to answer for the latest release.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Look {
-    /// Ask GitHub now (the person asked).
-    Now,
-    /// What was found within the last half day, else ask: a main window made anew looks as it
-    /// starts, which needs no new answer.
-    Kept,
-    /// Only what was found, without asking.
-    Known,
+/// The latest version, when it is newer than this one.
+#[tauri::command]
+pub async fn newer_release(look: Look) -> R<Option<Release>> {
+    updates::look(look).await.map_err(failed)
 }
 
-/// The latest release when it is newer than this build.
+/// Puts it in the place of this one, from the next start on.
 #[tauri::command]
-pub async fn newer_release(look: Look) -> R<Option<envelope_core::updates::Release>> {
-    type Found = Option<(std::time::Instant, Option<envelope_core::updates::Release>)>;
-    static FOUND: parking_lot::Mutex<Found> = parking_lot::Mutex::new(None);
-    const KEPT: std::time::Duration = std::time::Duration::from_secs(12 * 60 * 60);
-    match (&*FOUND.lock(), look) {
-        (Some((_, release)), Look::Known) => return Ok(release.clone()),
-        (None, Look::Known) => return Ok(None),
-        (Some((at, release)), Look::Kept) if at.elapsed() < KEPT => return Ok(release.clone()),
-        _ => {}
-    }
-    let release = envelope_core::updates::newer_release(env!("CARGO_PKG_VERSION"))
-        .await
-        .map_err(failed)?;
-    *FOUND.lock() = Some((std::time::Instant::now(), release.clone()));
-    Ok(release)
+pub async fn release_install(asked: bool) -> R<Release> {
+    updates::install(asked).await.map_err(failed)
+}
+
+/// Quits Envelope and starts it again.
+#[tauri::command]
+pub fn restart(app: AppHandle) {
+    updates::restart(&app);
 }
 
 /// Accounts set up in other mail programs on this computer, not added yet.

@@ -9,6 +9,7 @@ authors.workspace = true
 
 [dependencies]
 envelope-core = { path = "../envelope-core" }
+envelope-model = { path = "../envelope-model" }
 envelope-net = { path = "../envelope-net" }
 chrono = { workspace = true }
 crc32fast = "1.5"

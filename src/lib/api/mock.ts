@@ -20,6 +20,11 @@ export function createMockApi(): Api {
   const threads = data.threads;
   const messages = data.messages;
   let autostart = false;
+  const release = () => {
+    const kind = sessionStorage.getItem('envelope.demo.release');
+    if (!kind || kind === 'restarted') return null;
+    return { version: '0.9.0', url: 'https://github.com/burakgon/envelope/releases', installs: kind !== 'page', installed: kind === 'installed' };
+  };
   const autoReplies = new Map<number, T.AutoReply>();
   let outboxSeq = 1;
   let sentSeq = 30_000;
@@ -391,9 +396,18 @@ export function createMockApi(): Api {
         return true;
       },
     },
-    info: async () => ({ version: '0.7.0', googleConfigured: true, microsoftConfigured: true, trayAvailable: true }),
-    // Up to date, unless a test asks for a newer release.
-    newerRelease: async () => (sessionStorage.getItem('envelope.demo.release') ? { version: '0.9.0', url: 'https://github.com/burakgon/envelope/releases' } : null),
+    info: async () => ({ version: '0.7.0', googleConfigured: true, microsoftConfigured: true, trayAvailable: true, updatesItself: true }),
+    // Up to date, unless a test asks for a newer release: `page` has it only on its page, `metered`
+    // when the person asks for it, `fails` never arrives.
+    newerRelease: async () => release(),
+    installRelease: async (asked) => {
+      const kind = sessionStorage.getItem('envelope.demo.release');
+      await delay(null);
+      if (kind === 'fails') throw new Error('the connection broke off');
+      if (kind !== 'metered' || asked) sessionStorage.setItem('envelope.demo.release', 'installed');
+      return release()!;
+    },
+    restart: async () => sessionStorage.setItem('envelope.demo.release', 'restarted'),
     autostart: {
       get: async () => autostart,
       set: async (enabled) => {

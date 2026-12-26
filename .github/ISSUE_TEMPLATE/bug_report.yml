@@ -53,8 +53,6 @@ body:
     attributes:
       label: How did you install the app for Linux?
       options:
-        - .deb
-        - .rpm
         - AppImage
         - Arch (PKGBUILD / AUR)
         - Built from source
@@ -62,5 +60,5 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: For the app for Linux, start it from a terminal with `ENVELOPE_LOG=info envelope` and paste the relevant lines. In the web app, the day and the time it happened help. Remove anything private.
+      description: For the app for Linux, start it from a terminal with `ENVELOPE_LOG=info` before its name (`ENVELOPE_LOG=info ~/Applications/Envelope-x86_64.AppImage`) and paste the relevant lines. In the web app, the day and the time it happened help. Remove anything private.
       render: text

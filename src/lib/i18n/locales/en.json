@@ -239,6 +239,13 @@
   "updates.check": "Check for new versions",
   "updates.checkDesc": "Once a day, Envelope asks GitHub whether a newer version is out. Nothing about you or your mail is sent.",
   "updates.checkNow": "Check now",
+  "updates.ready": "Envelope {version} is ready",
+  "updates.restart": "Restart Envelope",
+  "updates.install": "Update",
+  "updates.fetching": "Downloading…",
+  "updates.installFailed": "Couldn’t update Envelope: {error}",
+  "updates.keep": "Keep Envelope up to date",
+  "updates.keepDesc": "Once a day, Envelope asks GitHub for a newer version and downloads it. It runs from the next start on. Nothing about you or your mail is sent.",
 
   "importance.high": "High importance",
   "importance.low": "Low importance",

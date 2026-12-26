@@ -19,7 +19,6 @@ bytes = "1.12.1"
 chrono = { version = "0.4.45", features = ["serde"] }
 chrono-tz = "0.10.4"
 cssparser = "0.38"
-dirs = "7.0.0"
 ego-tree = "0.11"
 envelope-ai = { path = "../envelope-ai" }
 envelope-dav = { path = "../envelope-dav" }
@@ -28,6 +27,7 @@ envelope-google = { path = "../envelope-google" }
 envelope-graph = { path = "../envelope-graph" }
 envelope-ical = { path = "../envelope-ical" }
 envelope-imap = { path = "../envelope-imap" }
+envelope-model = { path = "../envelope-model" }
 envelope-net = { path = "../envelope-net" }
 envelope-pgp = { path = "../envelope-pgp" }
 envelope-smime = { path = "../envelope-smime" }
@@ -42,7 +42,6 @@ lettre = { version = "0.11.26", default-features = false, features = ["tokio1", 
 mail-builder = "2.0.0"
 mail-parser = "1.0.0"
 mime_guess = "2.0.5"
-oo7 = { version = "0.7.3", default-features = false, features = ["tokio", "native_crypto"] }
 parking_lot = "0.13.0"
 percent-encoding = "2.3.2"
 quick-xml = "0.42.0"

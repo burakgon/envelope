@@ -13,7 +13,7 @@ use super::*;
 use crate::contacts::ContactInput;
 use crate::db::{DbKey, DbOptions};
 use crate::tasks::{TaskInput, TaskView};
-use crate::{EventSink, Options, Paths, SecretsAt};
+use crate::{EventSink, Options, Paths, SecretsKey};
 
 /// The titles of tasks that were announced.
 #[derive(Clone, Default)]
@@ -55,7 +55,7 @@ fn person(hosted: bool, max_size: Option<u64>) -> Person {
             cache: dir.join("cache"),
         },
         db,
-        secrets: SecretsAt::Sealed([7; 32]),
+        secrets: SecretsKey::new([7; 32]),
         hosted,
         time_zone: None,
     };

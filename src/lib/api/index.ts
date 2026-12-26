@@ -24,6 +24,13 @@ export interface Api {
    * within the last half day (`kept`, the default), or only what was found, without asking (`known`).
    */
   newerRelease(look?: 'now' | 'kept' | 'known'): Promise<T.Release | null>;
+  /**
+   * Fetches that release and puts it in the place of this one. Unless the person `asked` for it, nothing
+   * is fetched over a connection that is paid by what goes over it.
+   */
+  installRelease(asked: boolean): Promise<T.Release>;
+  /** Quits Envelope and starts it again. */
+  restart(): Promise<void>;
   /** Calls to the backend not answered yet. */
   busy(): number;
   /**

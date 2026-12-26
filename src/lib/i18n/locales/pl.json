@@ -239,6 +239,13 @@
   "updates.check": "Sprawdzaj nowe wersje",
   "updates.checkDesc": "Raz dziennie Envelope pyta GitHub, czy jest nowsza wersja. Nic o tobie ani o twojej poczcie nie jest wysyłane.",
   "updates.checkNow": "Sprawdź teraz",
+  "updates.ready": "Envelope {version} jest gotowy",
+  "updates.restart": "Uruchom Envelope ponownie",
+  "updates.install": "Zaktualizuj",
+  "updates.fetching": "Pobieranie…",
+  "updates.installFailed": "Nie udało się zaktualizować Envelope: {error}",
+  "updates.keep": "Aktualizuj Envelope automatycznie",
+  "updates.keepDesc": "Raz dziennie Envelope szuka nowszej wersji w serwisie GitHub i ją pobiera. Działa ona od następnego uruchomienia. Nie są wysyłane żadne informacje o Tobie ani Twojej poczcie.",
 
   "importance.high": "Wysoka ważność",
   "importance.low": "Niska ważność",

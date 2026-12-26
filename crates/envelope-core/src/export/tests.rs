@@ -1,7 +1,7 @@
 use chrono::TimeZone;
 
 use super::*;
-use crate::import::mailbox::Messages;
+use crate::import::Messages;
 
 #[test]
 fn the_from_line_has_the_sender_and_the_time_as_asctime_writes_it() {

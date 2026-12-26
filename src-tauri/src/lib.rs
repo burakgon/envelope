@@ -2,11 +2,13 @@
 //! account, to the web UI, and both to the desktop.
 
 mod account;
+mod appimage;
 mod autostart;
 mod badge;
 mod cloud;
 mod commands;
 mod desktop;
+mod elsewhere;
 mod here;
 mod main_window;
 mod notify;
@@ -16,6 +18,7 @@ mod single_instance;
 mod state;
 mod strings;
 mod tray;
+mod updates;
 mod windows;
 
 use state::AppState;
@@ -64,6 +67,8 @@ fn shell_commands(invoke: Invoke) -> bool {
         commands::main_release,
         commands::app_info,
         commands::newer_release,
+        commands::release_install,
+        commands::restart,
         commands::autostart_get,
         commands::autostart_set,
         commands::set_native_strings,
@@ -97,9 +102,10 @@ pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("ENVELOPE_LOG")
-                .unwrap_or_else(|_| "warn,envelope_core=info,envelope=info".into()),
+                .unwrap_or_else(|_| "warn,envelope_client=info,envelope=info".into()),
         )
         .init();
+    tracing::info!("Envelope {}", env!("CARGO_PKG_VERSION"));
 
     // WebKitGTK's DMA-BUF renderer is broken on the NVIDIA proprietary driver.
     if std::path::Path::new("/proc/driver/nvidia/version").exists()
@@ -146,8 +152,7 @@ pub fn run() {
             strings::load();
             main_window::start(app.handle(), in_tray)?;
             let args: Vec<String> = std::env::args().collect();
-            let cwd = std::env::current_dir().unwrap_or_default();
-            handle_args(app.handle(), &args, &cwd);
+            handle_args(app.handle(), &args, &appimage::started_in());
             if let single_instance::Instance::First { bus, mut launches } = instance {
                 badge::set_bus(bus.clone());
                 let app = app.handle().clone();
@@ -167,6 +172,10 @@ pub fn run() {
                 tracing::warn!("could not create the tray icon: {e}");
             }
             badge::start(app.handle());
+            tauri::async_runtime::spawn_blocking(|| {
+                appimage::join_menu();
+                autostart::refresh();
+            });
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -210,6 +219,7 @@ pub fn run() {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.close();
                 }
+                updates::start_again();
             }
             _ => {}
         }),

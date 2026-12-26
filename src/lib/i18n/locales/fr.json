@@ -239,6 +239,13 @@
   "updates.check": "Rechercher les nouvelles versions",
   "updates.checkDesc": "Une fois par jour, Envelope demande à GitHub si une version plus récente est sortie. Rien sur vous ni sur vos messages n’est envoyé.",
   "updates.checkNow": "Rechercher maintenant",
+  "updates.ready": "Envelope {version} est prête",
+  "updates.restart": "Redémarrer Envelope",
+  "updates.install": "Mettre à jour",
+  "updates.fetching": "Téléchargement…",
+  "updates.installFailed": "Impossible de mettre à jour Envelope : {error}",
+  "updates.keep": "Garder Envelope à jour",
+  "updates.keepDesc": "Une fois par jour, Envelope cherche une version plus récente sur GitHub et la télécharge. Elle sert dès le prochain démarrage. Rien sur vous ni sur vos messages n’est envoyé.",
 
   "importance.high": "Importance haute",
   "importance.low": "Importance faible",

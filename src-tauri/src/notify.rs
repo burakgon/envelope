@@ -1,6 +1,6 @@
 //! Desktop notifications (freedesktop.org) with click-to-open.
 
-use envelope_core::model::ThreadSummary;
+use envelope_model::ThreadSummary;
 use serde_json::json;
 use tauri::{AppHandle, Manager};
 

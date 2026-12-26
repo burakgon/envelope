@@ -661,8 +661,12 @@ export type OAuthProvider = 'google' | 'microsoft';
 /** A version of Envelope newer than the one running. */
 export interface Release {
   version: string;
-  /** Its page, with the notes and the downloads. */
+  /** Its page, with the notes and the download. */
   url: string;
+  /** Envelope can put it in the place of this one by itself (an AppImage in a folder it may write to). */
+  installs: boolean;
+  /** It is there, and runs from the next start on. */
+  installed: boolean;
 }
 
 export interface AppInfo {
@@ -672,6 +676,8 @@ export interface AppInfo {
   microsoftConfigured: boolean;
   /** A tray icon can be shown (Linux needs an AppIndicator library). */
   trayAvailable?: boolean;
+  /** Envelope can put newer versions in its place by itself. */
+  updatesItself?: boolean;
 }
 
 export type EngineEvent =

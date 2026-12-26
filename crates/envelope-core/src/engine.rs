@@ -22,20 +22,21 @@ use crate::db::{Db, DbOptions};
 use crate::error::{Error, Result};
 use crate::model::*;
 use crate::oauth::TokenManager;
-use crate::secrets::{self, Secrets, SecretsAt};
+use crate::secrets::{self, Secrets, SecretsKey};
 
 /// Receives engine events (implemented by the UI shell).
 pub trait EventSink: Send + Sync + 'static {
     fn emit(&self, event: EngineEvent);
 }
 
-/// How an engine is set up: on the computer of the person it is for, or on a
-/// server for somebody elsewhere (see docs/CLOUD.md).
+/// How an engine is set up: on a server for somebody elsewhere (see
+/// docs/CLOUD.md), or to try things out with.
 #[derive(Debug, Clone)]
 pub struct Options {
     pub paths: Paths,
     pub db: DbOptions,
-    pub secrets: SecretsAt,
+    /// Seals passwords, tokens and private keys.
+    pub secrets: SecretsKey,
     /// Runs on a server, for somebody elsewhere: files outside its own are
     /// out of reach, and nothing is looked for on this computer. Where the
     /// process may connect to has to be said first ([`crate::set_reach`]).
@@ -46,12 +47,14 @@ pub struct Options {
 }
 
 impl Options {
-    /// An engine for the person at this computer.
+    /// An engine for tests, examples and measurements: on the computer of
+    /// whoever tries it, with nothing encrypted that they could not read. The
+    /// key of its secrets is this one.
     pub fn local(paths: Paths) -> Options {
         Options {
             paths,
             db: DbOptions::default(),
-            secrets: SecretsAt::Keyring,
+            secrets: SecretsKey::new([0; 32]),
             hosted: false,
             time_zone: None,
         }
@@ -94,21 +97,6 @@ pub struct Paths {
     pub data: PathBuf,
     /// Downloaded attachments and other disposable files.
     pub cache: PathBuf,
-}
-
-impl Paths {
-    /// Standard XDG locations (`~/.local/share/envelope`, `~/.cache/envelope`).
-    pub fn standard() -> Paths {
-        let data = std::env::var_os("ENVELOPE_DATA_DIR")
-            .map(PathBuf::from)
-            .or_else(|| dirs::data_dir().map(|d| d.join("envelope")))
-            .unwrap_or_else(|| PathBuf::from(".envelope"));
-        let cache = std::env::var_os("ENVELOPE_CACHE_DIR")
-            .map(PathBuf::from)
-            .or_else(|| dirs::cache_dir().map(|d| d.join("envelope")))
-            .unwrap_or_else(|| data.join("cache"));
-        Paths { data, cache }
-    }
 }
 
 pub(crate) struct Worker {
@@ -257,8 +245,7 @@ impl std::ops::Deref for Engine {
 }
 
 impl Engine {
-    /// Opens storage and starts background work for all enabled accounts, for
-    /// the person at this computer.
+    /// [`Engine::start_with`] to try things out ([`Options::local`]).
     pub fn start(paths: Paths, events: impl EventSink) -> Result<Engine> {
         Engine::start_with(Options::local(paths), events)
     }
@@ -310,10 +297,7 @@ impl Engine {
         let _ = std::fs::remove_dir_all(paths.cache.join("decrypted"));
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let db = Db::open_with(&paths.data.join("envelope.db"), &db_options)?;
-        let secrets = Arc::new(match secrets {
-            SecretsAt::Keyring => Secrets::new(paths.data.join("secrets.json")),
-            SecretsAt::Sealed(key) => Secrets::sealed(db.clone(), key),
-        });
+        let secrets = Arc::new(Secrets::new(db.clone(), &secrets));
         let kept: Option<String> = db.read(|c| crate::db::misc::kv_get(c, TIME_ZONE_KEY))?;
         let time_zone = kept.and_then(|name| name.parse().ok()).or(time_zone);
         let engine = Engine {

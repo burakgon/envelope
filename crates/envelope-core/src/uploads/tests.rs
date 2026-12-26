@@ -5,7 +5,7 @@ use super::*;
 use crate::db::{DbKey, DbOptions, mail};
 use crate::engine::{EventSink, Options, Paths};
 use crate::model::*;
-use crate::secrets::SecretsAt;
+use crate::secrets::SecretsKey;
 
 struct Quiet;
 
@@ -38,7 +38,7 @@ fn options(dir: &Path) -> Options {
             cache: dir.join("cache"),
         },
         db,
-        secrets: SecretsAt::Sealed([7; 32]),
+        secrets: SecretsKey::new([7; 32]),
         hosted: true,
         time_zone: None,
     }

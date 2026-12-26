@@ -1,0 +1,230 @@
+// Acceptance test of the AppImage: it puts itself into the menu, replaces itself with a newer version,
+// and starts again as that one.
+//
+//   bun tauri signer generate --ci -p test -w /tmp/test.key
+//   ENVELOPE_UPDATE_KEY=$(base64 -d /tmp/test.key.pub | tail -1) bun run tauri build
+//   KEY=/tmp/test.key dbus-run-session -- bun scripts/update-e2e.mjs
+//
+// The key is one for tests, with the password `test`: what is signed here must never pass for a
+// release. The newer version is the same AppImage with another number in it. APP names another
+// AppImage than the one just built, OUT a directory for pictures. It needs WebKitWebDriver, Xvfb,
+// xwd and ImageMagick, and mksquashfs, in the PATH or as MKSQUASHFS.
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const repo = new URL('..', import.meta.url).pathname;
+const { version } = JSON.parse(readFileSync(join(repo, 'src-tauri/tauri.conf.json'), 'utf8'));
+const target = process.env.CARGO_TARGET_DIR ?? join(repo, 'target');
+const APP = process.env.APP ?? join(target, `release/bundle/appimage/Envelope_${version}_amd64.AppImage`);
+const KEY = process.env.KEY;
+const PORT = Number(process.env.PORT ?? 19300);
+if (!KEY) throw new Error('KEY: the key for tests that the AppImage was built for');
+// As long as the other, so that it fits into its place in the program.
+const newer = `${version.slice(0, -1)}${version.endsWith('9') ? 'x' : 9}`;
+const root = mkdtempSync(join(tmpdir(), 'envelope-update-e2e-'));
+const out = process.env.OUT ?? join(root, 'out');
+mkdirSync(out, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const env = { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PATH: KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'test' };
+
+async function until(check, what, seconds = 30) {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(100)) {
+    const value = await check();
+    if (value) return value;
+  }
+  throw new Error(`${typeof what === 'function' ? what() : what} (after ${seconds} s)`);
+}
+let failed = 0;
+async function step(name, run) {
+  try {
+    await run();
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}\n     ${e.message}`);
+  }
+}
+const equal = (a, b, what) => {
+  if (a !== b) throw new Error(`${what}: ${a}, not ${b}`);
+};
+
+// ----- the newer version -----------------------------------------------------------
+
+const home = join(root, 'home');
+const share = join(home, '.local/share');
+// Wherever people put it, with whatever is in the path.
+const file = join(home, 'My $Apps', 'Envelope 100%.AppImage');
+mkdirSync(join(home, 'My $Apps'), { recursive: true });
+copyFileSync(APP, file);
+chmodSync(file, 0o755);
+
+const next = join(root, 'Envelope-x86_64.AppImage');
+{
+  execFileSync(APP, ['--appimage-extract'], { cwd: root, stdio: 'ignore' });
+  const program = join(root, 'squashfs-root/usr/bin/envelope');
+  const bytes = readFileSync(program);
+  // Where it is text by itself. What the compiler has put into its code stays: `app_info` says the old one.
+  for (let at = -1; (at = bytes.indexOf(version, at + 1, 'latin1')) >= 0; ) bytes.write(newer, at, 'latin1');
+  writeFileSync(program, bytes);
+  const squashfs = join(root, 'squashfs');
+  execFileSync(process.env.MKSQUASHFS ?? 'mksquashfs', [join(root, 'squashfs-root'), squashfs, '-comp', 'zstd', '-Xcompression-level', '1', '-root-owned', '-noappend', '-quiet', '-no-progress'], { stdio: 'ignore' });
+  const runtime = Number(execFileSync(APP, ['--appimage-offset'], { encoding: 'utf8' }));
+  writeFileSync(next, Buffer.concat([readFileSync(APP).subarray(0, runtime), readFileSync(squashfs)]), { mode: 0o755 });
+  rmSync(join(root, 'squashfs-root'), { recursive: true });
+  rmSync(squashfs);
+}
+/** Signs a file as a version. */
+const sign = (version) => {
+  execFileSync('bun', ['tauri', 'signer', 'sign', '--app-version', version, next], { cwd: repo, env, stdio: 'ignore' });
+  return Buffer.from(readFileSync(`${next}.sig`, 'utf8'), 'base64').toString();
+};
+const honest = { version: newer, size: statSync(next).size, signature: sign(newer) };
+let latest = honest;
+let fetched = 0;
+const releases = createServer((ask, answer) => {
+  if (ask.url === '/latest/download/latest.json') return void answer.end(JSON.stringify(latest));
+  if (ask.url === `/download/v${latest.version}/Envelope-x86_64.AppImage`) return void (fetched++, answer.end(readFileSync(next)));
+  answer.statusCode = 404;
+  answer.end();
+}).listen(PORT, '127.0.0.1');
+
+// ----- the app ---------------------------------------------------------------------
+
+const display = spawn('Xvfb', [':94', '-screen', '0', '1300x850x24', '-nolisten', 'tcp'], { stdio: 'ignore' });
+await until(() => existsSync('/tmp/.X11-unix/X94'), 'no display');
+mkdirSync(join(root, 'runtime'), { mode: 0o700 });
+const theirs = {
+  ...process.env,
+  HOME: home, XDG_DATA_HOME: share, XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_STATE_HOME: join(home, '.state'), XDG_RUNTIME_DIR: join(root, 'runtime'),
+  ENVELOPE_SECRETS: 'file', ENVELOPE_RELEASES: `http://127.0.0.1:${PORT}`,
+  // Nobody signs in here.
+  ENVELOPE_SERVER: `http://localhost:${PORT + 1}`,
+  DISPLAY: ':94', GDK_BACKEND: 'x11', LIBGL_ALWAYS_SOFTWARE: '1', NO_AT_BRIDGE: '1', GSETTINGS_BACKEND: 'memory', LANG: 'en_US.UTF-8',
+  ENVELOPE_LOG: 'info', TAURI_AUTOMATION: 'true', TAURI_WEBVIEW_AUTOMATION: 'true',
+};
+/** The programs that run from the file: which one, and since when. */
+const running = () =>
+  readdirSync('/proc').filter((pid) => /^\d+$/.test(pid)).flatMap((pid) => {
+    try {
+      if (!readlinkSync(`/proc/${pid}/exe`).endsWith('/usr/bin/envelope')) return [];
+      return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`APPIMAGE=${file}`) ? [Number(pid)] : [];
+    } catch {
+      return [];
+    }
+  });
+const drivers = [];
+class App {
+  async open() {
+    const port = PORT + 2 + drivers.length;
+    this.log = '';
+    this.driver = spawn('WebKitWebDriver', [`--port=${port}`, '--host=127.0.0.1'], { env: theirs, stdio: ['ignore', 'pipe', 'pipe'] });
+    drivers.push(this.driver);
+    for (const stream of [this.driver.stdout, this.driver.stderr]) stream.on('data', (d) => (this.log += d));
+    this.url = `http://127.0.0.1:${port}`;
+    await until(async () => (await fetch(`${this.url}/status`).catch(() => null))?.ok, () => `no WebDriver\n${this.log}`);
+    const browser = { 'webkitgtk:browserOptions': { binary: file, args: [] } };
+    const { sessionId } = await this.wire('POST', '/session', { capabilities: { alwaysMatch: browser } });
+    this.session = `/session/${sessionId}`;
+    await this.wire('POST', `${this.session}/timeouts`, { script: 60_000 });
+  }
+
+  async wire(method, path, body) {
+    const r = await fetch(this.url + path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+    const { value } = await r.json();
+    if (!r.ok) throw new Error(`WebDriver: ${value.error}: ${value.message}\n${this.log.slice(-1500)}`);
+    return value;
+  }
+
+  async invoke(command, args = {}) {
+    const script = 'const done = arguments[2]; window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1]).then((ok) => done({ ok }), (e) => done({ err: String(e?.message ?? e) }));';
+    const value = await this.wire('POST', `${this.session}/execute/async`, { script, args: [command, args] });
+    if (value?.err) throw new Error(value.err);
+    return value?.ok;
+  }
+}
+const picture = (name) => spawnSync('sh', ['-c', `xwd -root -display :94 -silent | magick xwd:- '${join(out, name)}.png'`]);
+const content = () => execFileSync('sha256sum', [file], { encoding: 'utf8' }).split(' ')[0].replace('\\', '');
+const expected = execFileSync('sha256sum', [next], { encoding: 'utf8' }).split(' ')[0];
+
+const app = new App();
+try {
+  await step('an AppImage starts, and is in the menu', async () => {
+    await app.open();
+    equal((await app.invoke('app_info')).version, version, 'the version');
+    const entry = join(share, 'applications/io.github.burakgon.Envelope.desktop');
+    const text = await until(() => existsSync(entry) && readFileSync(entry, 'utf8'), () => `no entry\n${app.log}`, 10);
+    const check = spawnSync('desktop-file-validate', [entry], { encoding: 'utf8' });
+    if (/error|warning/i.test(check.stdout)) throw new Error(check.stdout);
+    // As a desktop starts it.
+    const parsed = spawnSync('python3', ['-c', 'import gi,sys\ngi.require_version("Gio","2.0")\nfrom gi.repository import Gio\ntry:\n from gi.repository import GioUnix\n I=GioUnix.DesktopAppInfo\nexcept Exception: I=Gio.DesktopAppInfo\na=I.new_from_filename(sys.argv[1]); print(a.get_executable() if a else None)', entry], { encoding: 'utf8' });
+    if (parsed.status === 0) equal(parsed.stdout.trim(), file, 'what the entry starts');
+    if (!text.includes('Name=Envelope\n')) throw new Error(text);
+    picture('before');
+  });
+
+  await step('what is not signed as what it is said to be does not replace it', async () => {
+    const before = content();
+    for (const [what, release] of [
+      ['an older version passed off as a newer one', { ...honest, version: '9.0.0' }],
+      ['a signature of something else', { ...honest, signature: honest.signature.replace(/^RU../m, 'RUQA') }],
+      ['another length', { ...honest, size: honest.size - 1 }],
+    ]) {
+      latest = release;
+      equal((await app.invoke('newer_release', { look: 'now' })).installs, true, 'it can be replaced');
+      const error = await app.invoke('release_install', { asked: true }).then(() => null, (e) => e.message);
+      if (!error) throw new Error(`${what} was installed`);
+      equal(content(), before, what);
+    }
+    latest = honest;
+    equal(readdirSync(join(home, 'My $Apps')).length, 1, 'files beside it');
+  });
+
+  let old;
+  await step('a newer version takes its place while it runs', async () => {
+    const release = await app.invoke('newer_release', { look: 'now' });
+    equal(JSON.stringify([release.version, release.installs, release.installed]), JSON.stringify([newer, true, false]), 'what is found');
+    fetched = 0;
+    equal((await app.invoke('release_install', { asked: false })).installed, true, 'it is there');
+    equal(content(), expected, 'the file');
+    equal(statSync(file).mode & 0o777, 0o755, 'who may run it');
+    // Nothing is fetched twice, and the one that runs goes on.
+    await app.invoke('release_install', { asked: true });
+    equal(fetched, 1, 'times it was fetched');
+    equal((await app.invoke('app_info')).version, version, 'the one that runs');
+    old = running();
+    equal(old.length, 1, 'programs that run');
+  });
+
+  await step('a restart brings it', async () => {
+    await app.invoke('restart').catch(() => {});
+    const [now] = await until(() => {
+      const pids = running();
+      return pids.length === 1 && pids[0] !== old[0] && pids;
+    }, () => `it did not start again: ${running()}\n${app.log.slice(-3000)}`, 20);
+    await until(() => app.log.includes(`Envelope ${newer}`), () => `the log does not say so\n${app.log.slice(-3000)}`, 10);
+    if (/already running|does not start|error retrieving/i.test(app.log)) throw new Error(app.log.slice(-3000));
+    await sleep(2500);
+    equal(String(running()), String(now), 'it keeps running');
+    picture('after');
+    process.kill(now);
+    await until(() => !running().length, 'it did not end');
+  });
+
+  await step('and so it is from then on', async () => {
+    const again = new App();
+    await again.open();
+    if (!again.log.includes(`Envelope ${newer}`)) throw new Error(`not the newer one\n${again.log}`);
+    equal(await again.invoke('newer_release', { look: 'now' }), null, 'anything newer');
+  });
+} finally {
+  for (const pid of running()) process.kill(pid, 'SIGKILL');
+  for (const driver of drivers) driver.kill();
+  display.kill();
+  releases.close();
+  if (!failed) rmSync(root, { recursive: true, force: true });
+}
+console.log(failed ? `${failed} failed; see ${root}` : 'all steps passed');
+process.exit(failed ? 1 : 0);

@@ -24,7 +24,7 @@ pub(crate) fn engine(dir: &std::path::Path) -> Engine {
             cache: dir.join("cache"),
         },
         db,
-        secrets: crate::secrets::SecretsAt::Sealed([1; 32]),
+        secrets: crate::secrets::SecretsKey::new([1; 32]),
         hosted: true,
         time_zone: Some(Tz::Europe__Istanbul),
     };

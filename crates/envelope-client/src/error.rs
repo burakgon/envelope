@@ -1,7 +1,7 @@
 use std::error::Error as _;
 use std::time::Duration;
 
-use envelope_api::CallError;
+use envelope_model::CallError;
 use reqwest::header::RETRY_AFTER;
 use reqwest::{Response, StatusCode};
 use serde::Deserialize;

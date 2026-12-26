@@ -81,7 +81,7 @@ impl Person {
                 cache: dir.join("cache"),
             },
             db,
-            secrets: SecretsAt::Sealed([number; 32]),
+            secrets: SecretsKey::new([number; 32]),
             hosted: true,
             time_zone: Some(time_zone),
         };

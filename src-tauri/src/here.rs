@@ -6,7 +6,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use envelope_client::Server;
-use envelope_core::Paths;
 use parking_lot::Mutex;
 use serde_json::{Map, Value};
 
@@ -28,6 +27,29 @@ const SERVER: &str = "server";
 
 pub fn is_of_this_computer(key: &str) -> bool {
     OF_THIS_COMPUTER.contains(&key) || key.starts_with("windowSize.")
+}
+
+/// Where Envelope keeps its files.
+#[derive(Debug, Clone)]
+pub struct Paths {
+    /// What it knows of this computer and its account.
+    pub data: PathBuf,
+    /// What it can fetch again.
+    pub cache: PathBuf,
+}
+
+impl Paths {
+    /// Standard XDG locations (`~/.local/share/envelope`, `~/.cache/envelope`).
+    pub fn standard() -> Paths {
+        let given = |name| std::env::var_os(name).map(PathBuf::from);
+        let data = given("ENVELOPE_DATA_DIR")
+            .or_else(|| dirs::data_dir().map(|d| d.join("envelope")))
+            .unwrap_or_else(|| PathBuf::from(".envelope"));
+        let cache = given("ENVELOPE_CACHE_DIR")
+            .or_else(|| dirs::cache_dir().map(|d| d.join("envelope")))
+            .unwrap_or_else(|| data.join("cache"));
+        Paths { data, cache }
+    }
 }
 
 pub struct Computer {

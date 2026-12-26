@@ -41,7 +41,7 @@ Calendars (`sync/calendar.rs`: CalDAV, Google, Graph, EWS), contacts (`sync/cont
 
 New mail runs through the user's rules (`rules.rs`) before anything is notified; replies in muted conversations skip the inbox there too. Each account then decides what notifies — all new mail, people only, VIPs only (`vip.rs`) or nothing — before the shell shows it.
 
-A few views are queries over what is already stored rather than synced data of their own: the VIPs mailbox and `is:vip` (`vip.rs`), the senders of list mail in Subscriptions (`subscriptions.rs`), and the birthdays of the address books for the calendar (`birthdays.rs`). The app for Linux talks to the server of the account, and besides that only asks once a day whether there is a newer release (`updates.rs`), which can be turned off.
+A few views are queries over what is already stored rather than synced data of their own: the VIPs mailbox and `is:vip` (`vip.rs`), the senders of list mail in Subscriptions (`subscriptions.rs`), and the birthdays of the address books for the calendar (`birthdays.rs`). The app for Linux talks to the server of the account, and besides that only asks GitHub once a day whether there is a newer release ([below](#the-app-for-linux)), which can be turned off.
 
 ## Nothing waits
 
@@ -69,6 +69,17 @@ Remote content is blocked until the user allows it, and tracking pixels are remo
 ## Secrets
 
 Passwords, OAuth tokens, AI API keys, OpenPGP secret keys and S/MIME private keys are in the person's own database, each sealed with a key made from the person's (`secrets/sealed.rs`). The app for Linux has one secret, its sign-in at the server. It goes to the system keyring through [oo7](https://github.com/bilelmoussaoui/oo7), and only when there is none to a file readable by the user alone. Decrypted OpenPGP and S/MIME messages stay in memory unless the user asks for them to be kept for search (see [ENCRYPTION.md](ENCRYPTION.md)).
+
+## The app for Linux
+
+`src-tauri` has the windows, the tray, files, links and notifications, and `envelope-client` its way to the server: the sign-in, calls, events and what is kept for the times without a connection. With the engine they share only `envelope-model`, the words both sides use, so nothing of the engine is compiled for the app.
+
+It is released as one file, an AppImage, that nobody installs. What a package would do, it does itself:
+
+- **The menu** (`appimage.rs`): at each start it makes sure that its entry and icons are in the person's own data folder and point to where the file is now. Unless a package or another program has put Envelope there already.
+- **Newer versions** (`updates.rs`): it reads `latest.json` of the latest release on GitHub, downloads the new file beside itself, checks it and renames it into its own place. The one that runs goes on until the next start, which the interface offers. A release is signed with [minisign](https://jedisct1.github.io/minisign/), and the version is part of what is signed, so neither a stranger's program nor an older Envelope is taken. In a folder it may not write to, Envelope only says that there is a newer version.
+
+`.github/workflows/release.yml` builds, signs and drafts a release, and `scripts/update-e2e.mjs` has an AppImage replace itself.
 
 ## On a server
 

@@ -20,6 +20,7 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - A Gmail account that was added with an app password brings its mail only. The calendar, the contacts, the tasks and Settings → Accounts say so, and offer Google’s own sign-in, which brings the rest. The mail that is here stays.
 
 ### Changed
+- The app for Linux is one file, an AppImage that runs on every distribution. The first time you start it, it puts itself into your menu, and from then on it keeps itself up to date: it fetches newer versions, takes only those signed by this project, and offers to restart. Settings → About turns that off. There are no `.deb` and `.rpm` packages any more. If you have one, remove it (`sudo apt remove envelope`, `sudo dnf remove envelope`) after downloading the file.
 - The app for Linux signs in to an Envelope account, through your browser, and has no mailbox of its own any more. It no longer syncs on your computer, and uses no battery for that. A mailbox that an earlier version kept there is not moved: it stays where it is, in `~/.local/share/envelope`, and is not used. What was only in it (tasks and contacts that belong to no account, rules, templates, signatures) has to be made again.
 - When the pictures of a message are shown, all of them load at once. Before, each loaded as you came to it, which told the sender how far you had read.
 - Fonts and style sheets from the web are not loaded any more, also when pictures are shown. In a draft that was begun in another app, pictures from the web wait for a click.

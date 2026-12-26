@@ -4,7 +4,7 @@
 
 use envelope_api::{CallError, call};
 use envelope_core::model::EngineEvent;
-use envelope_core::{Engine, EventSink, Options, Paths, SecretsAt};
+use envelope_core::{Engine, EventSink, Options, Paths, SecretsKey};
 use serde_json::{Value, json};
 
 struct Nobody;
@@ -23,7 +23,7 @@ async fn uses_what_runs_in_its_own_network() {
     envelope_net::set_reach(envelope_net::Reach::Anywhere);
     let dir = std::env::temp_dir().join(format!("envelope-api-{}", uuid::Uuid::new_v4()));
     let options = Options {
-        secrets: SecretsAt::Sealed([7; 32]),
+        secrets: SecretsKey::new([7; 32]),
         hosted: true,
         ..Options::local(Paths {
             data: dir.join("data"),

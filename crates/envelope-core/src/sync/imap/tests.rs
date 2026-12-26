@@ -651,6 +651,8 @@ impl Person {
                 Ok(id)
             })
             .unwrap();
+        let key = crate::secrets::password_key(account);
+        engine.secrets.preload(&key, "made up");
         Person {
             engine,
             told,
@@ -664,7 +666,7 @@ impl Person {
             data: dir.join("data"),
             cache: dir.join("cache"),
         });
-        options.secrets = crate::SecretsAt::Sealed([7; 32]);
+        options.secrets = crate::SecretsKey::new([7; 32]);
         options
     }
 
@@ -731,8 +733,6 @@ impl Person {
             security: Security::None,
             username: "me".into(),
         };
-        let key = crate::secrets::password_key(self.account);
-        self.engine.secrets.preload(&key, "made up");
         let mut account = self.engine.account_row(self.account)?;
         account.config.imap = Some(at);
         let client = connect(&self.engine, &account).await?;
