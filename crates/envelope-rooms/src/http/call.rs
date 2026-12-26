@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -102,6 +103,21 @@ impl Call {
     /// Runs the command, or finds out what came of it when it was asked for
     /// before. None when `nobody` waits for that any more.
     async fn run(
+        self,
+        room: &Use,
+        id: Option<&RawValue>,
+        nobody: impl Future<Output = ()>,
+    ) -> Option<Written> {
+        let (command, began) = (self.command.clone(), Instant::now());
+        let written = self.answer(room, id, nobody).await;
+        let ms = began.elapsed().as_millis() as u64;
+        if ms > SLOW {
+            tracing::warn!(command, ms, "slow call");
+        }
+        written
+    }
+
+    async fn answer(
         mut self,
         room: &Use,
         id: Option<&RawValue>,
@@ -369,6 +385,8 @@ fn unreachable() -> CallError {
 }
 
 const TOO_MANY: &str = "tooMany";
+/// How long a call takes, in milliseconds, before the log says which it was.
+const SLOW: u64 = 5_000;
 
 /// `{"ok":…}` or `{"err":…}` around what a command answered, which is JSON
 /// already; a line of its own with the `id` of a call among several.

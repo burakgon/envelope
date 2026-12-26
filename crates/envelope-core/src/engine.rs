@@ -134,6 +134,7 @@ pub struct Inner {
     sync_failures: Mutex<HashMap<i64, u32>>,
     /// Connections used for user-initiated fetches (bodies, attachments).
     pub(crate) interactive: Mutex<HashMap<i64, ImapSlot>>,
+    pub(crate) breaks: crate::sync::Breaks,
     /// Per account: held while the folder list is read from the server or
     /// changed by the user, so neither undoes the other.
     folder_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
@@ -323,6 +324,7 @@ impl Engine {
                 sync_states: Mutex::new(HashMap::new()),
                 sync_failures: Mutex::new(HashMap::new()),
                 interactive: Mutex::new(HashMap::new()),
+                breaks: Default::default(),
                 folder_locks: Mutex::new(HashMap::new()),
                 folders_dirty: Mutex::new(Default::default()),
                 outbox_wake: Notify::new(),
@@ -362,6 +364,7 @@ impl Engine {
             crate::uploads::spawn(&engine);
         }
         for account in engine.db.read(mail::list_accounts)? {
+            engine.breaks.resume(account.id, &account.state);
             if account.enabled {
                 engine.start_worker_at(account.id, engine.next_start());
             }
@@ -814,6 +817,8 @@ impl Engine {
             w.stop.cancel();
         }
         self.interactive.lock().remove(&account_id);
+        // Whatever starts again does so with another password or server.
+        self.end_break(account_id);
     }
 
     /// The lock that keeps folder changes and folder listings of an account apart.
@@ -1395,6 +1400,11 @@ fn explain_setup_error(server: &str, host: &str, port: u16, e: Error) -> Error {
     if e.is_auth() {
         return Error::Auth(format!(
             "The {server} server rejected the e-mail and password. Check them, or use an app password if your provider requires one."
+        ));
+    }
+    if e.is_not_now() {
+        return Error::Invalid(format!(
+            "{host} lets nobody sign in for now: there were too many attempts. It can take an hour or more until it does again."
         ));
     }
     let detail = e.to_string();

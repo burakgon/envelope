@@ -628,9 +628,10 @@ pub(crate) const PER_COMMAND: usize = 10_000;
 /// bytes (RFC 2683, RFC 7162), and the rest of the command needs some.
 const SET_LENGTH: usize = 7000;
 
-/// UIDs as sets for one command each, however many there are.
-pub fn uid_sets(uids: &[u32]) -> Vec<String> {
-    sets(uids, PER_COMMAND, SET_LENGTH)
+/// UIDs as sets of up to `most` for one command each
+/// ([`Client::sets`](crate::Client::sets)).
+pub(crate) fn sets_of(uids: &[u32], most: usize) -> Vec<String> {
+    sets(uids, most.min(PER_COMMAND), SET_LENGTH)
 }
 
 fn sets(uids: &[u32], most: usize, longest: usize) -> Vec<String> {
@@ -692,6 +693,7 @@ mod tests {
 
     #[test]
     fn many_uids_become_several_commands() {
+        let uid_sets = |uids: &[u32]| sets_of(uids, PER_COMMAND);
         assert!(uid_sets(&[]).is_empty());
         assert_eq!(uid_sets(&[3, 2, 2, 1, 9]), ["1:3,9"]);
         // One after the other: as many as one command is about.
@@ -699,6 +701,12 @@ mod tests {
         assert_eq!(uid_sets(&all), ["1:10000", "10001:20000", "20001:25000"]);
         assert_eq!(uid_sets(&all[..10_000]), ["1:10000"]);
         assert_eq!(uid_set_string(&all), "1:25000");
+        // As many as the server is content with.
+        assert_eq!(
+            sets_of(&all[..2500], 1000),
+            ["1:1000", "1001:2000", "2001:2500"]
+        );
+        assert_eq!(sets_of(&all, 50_000), uid_sets(&all));
         // Far apart: as many as fit into a line, none lost and none twice.
         let apart: Vec<u32> = (0..5000).map(|n| u32::MAX - 2 * n).rev().collect();
         let sets = uid_sets(&apart);

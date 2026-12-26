@@ -33,6 +33,12 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Gmail with “Show in IMAP” turned off for All Mail works: its labels are folders then, and Envelope says why archived mail is missing. No mail was fetched before.
 - Mail that is moved, marked or deleted right after it was moved ends up where you put it, also with mail servers that do not say what became of the first move. The second one was lost.
 - A draft or the copy of a sent message that waited for a connection reaches the server when it is back. It was dropped.
+- Yahoo and AOL: the inbox is fetched to its end and new mail arrives. Yahoo refuses to say what changed since the last time, though it seems to offer that, and Envelope left the inbox alone from then on.
+- A mail server that lets nobody sign in for a while, because there were too many sign-ins, gets the break it wants, and Envelope says so. It asked for the password again, and kept trying, which made the wait longer.
+- What other apps mark as read or starred shows in old messages too, not only in the newest 2,000 of a folder, with mail servers that do not say what changed.
+- An address at Infomaniak, or at a domain whose mail is there, finds its servers by itself. For other domains the search for servers takes less time.
+- An inbox that the mail server does not let Envelope read is no longer shown as up to date.
+- A message opens after a long pause without an error: the connection for that had been closed by the server meanwhile.
 - A Microsoft 365 series that is kept in UTC, and moved to another day, no longer shifts by the hours between UTC and where you are.
 - A message could arrive twice. When Envelope or the computer stopped in the middle of sending it, or the connection broke off before the mail server had confirmed it, Envelope sent it again. Now it looks for the message in Sent for a while, and if it isn't there, leaves it to you whether it should go again. A slow mail server is given as long as mail servers may take, rather than a minute.
 - Deleting one day of a series on a Microsoft 365 calendar deletes that day only. The whole series was deleted there, for everybody invited to it.

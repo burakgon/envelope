@@ -49,9 +49,9 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
 const problems = [];
-/** A window of the demo, its problems reported; `clock` sets the time it starts at, `timezoneId` the computer's zone. */
-async function open(clock, { timezoneId } = {}) {
-  const p = await browser.newPage({ viewport: { width: 1440, height: 900 }, timezoneId });
+/** A window of the demo, its problems reported; `clock` sets the time it starts at, the others the computer's zone and language. */
+async function open(clock, { timezoneId, locale } = {}) {
+  const p = await browser.newPage({ viewport: { width: 1440, height: 900 }, timezoneId, locale });
   p.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
   p.on('console', (m) => m.type() === 'error' && problems.push(`console error: ${m.text()}`));
   // The app asks in dialogs of its own; the browser's are bare windows in WebKitGTK.
@@ -1264,6 +1264,25 @@ await step('mail that is still coming is counted, and its absence is never calle
   try {
     const none = await added(JSON.stringify({ 1: { state: 'authError', message: 'Invalid credentials' } }));
     await none.filter({ hasText: 'Your mail isn’t here yet' }).waitFor({ timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+});
+
+await step('which password a provider wants is said in the person’s language', async () => {
+  const p = await open(null, { locale: 'tr-TR' });
+  try {
+    await p.goto(url);
+    await p.locator('.row').first().waitFor();
+    await p.keyboard.press('Control+,');
+    await p.locator('.window .tab', { hasText: 'Hesaplar' }).click();
+    await p.locator('.window').getByRole('button', { name: 'Hesap ekle' }).click();
+    for (const [address, words] of [['someone@ik.me', 'bir cihaz parolası ister'], ['someone@yahoo.com', 'bir uygulama parolası gerekir']]) {
+      await p.locator('.detect input').fill(address);
+      await p.keyboard.press('Enter');
+      await p.locator('.note', { hasText: words }).waitFor({ timeout: 5000 });
+      await p.locator('.card .back').click();
+    }
   } finally {
     await p.close();
   }

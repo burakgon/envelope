@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::ops::RangeInclusive;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -17,7 +17,7 @@ use crate::error::{Error, Result};
 use crate::stream::{self, Security, Stream};
 use crate::types::{
     Changes, Code, FetchItem, FlagSet, ListEntry, MailboxStatus, PER_COMMAND, Resp, Status,
-    Untagged, convert, uid_sets,
+    Untagged, convert, sets_of,
 };
 use crate::utf7;
 
@@ -150,6 +150,8 @@ fn at_most(most: usize) -> usize {
 /// the part of its text that counts: it has to come to an end, too.
 const PER_CHANGE: usize = 16;
 const PASSED: usize = 8;
+/// How long a server may take to say that it is still there.
+const ANSWERS: Duration = Duration::from_secs(5);
 
 /// One part of a command; literals are sent with proper synchronization.
 pub enum Part<'a> {
@@ -189,6 +191,8 @@ pub struct Client {
     broken: bool,
     /// A command is under way: its answer has not been read to its end.
     open: bool,
+    /// When it was last asked something.
+    used: Instant,
 }
 
 impl std::fmt::Debug for Client {
@@ -538,6 +542,7 @@ impl Client {
             room: Room::new(),
             broken: false,
             open: false,
+            used: Instant::now(),
         };
         client.read_greeting().await?;
 
@@ -599,6 +604,24 @@ impl Client {
     /// Whether an extension was turned on with `ENABLE`.
     pub fn is_enabled(&self, cap: &str) -> bool {
         self.enabled.iter().any(|c| c.eq_ignore_ascii_case(cap))
+    }
+
+    /// Whether the server can be asked what changed since a modification
+    /// sequence. Yahoo says how far it is without offering that, and refuses.
+    pub fn tells_changes(&self) -> bool {
+        self.has_cap("CONDSTORE") || self.has_cap("QRESYNC")
+    }
+
+    /// How many messages the server deals with in one command, if it says so
+    /// (`MESSAGELIMIT=1000`, RFC 9738). It leaves out the oldest of more.
+    pub fn message_limit(&self) -> Option<usize> {
+        let limit = |c: &String| c.strip_prefix("MESSAGELIMIT=")?.parse().ok();
+        self.caps.iter().find_map(limit).filter(|n| *n > 0)
+    }
+
+    /// UIDs as sets for one command each, however many there are.
+    pub fn sets(&self, uids: &[u32]) -> Vec<String> {
+        sets_of(uids, self.message_limit().unwrap_or(PER_COMMAND))
     }
 
     /// Whether this is a Gmail server (X-GM-EXT-1).
@@ -763,6 +786,15 @@ impl Client {
         self.broken || self.open
     }
 
+    /// Whether the server can be asked something, after a pause of this length
+    /// or more: they close connections that nobody uses, and say so only then.
+    pub async fn answers(&mut self, pause: Duration) -> bool {
+        if self.is_broken() || self.used.elapsed() < pause {
+            return !self.is_broken();
+        }
+        matches!(timeout(ANSWERS, self.noop()).await, Ok(Ok(_)))
+    }
+
     async fn write(&mut self, data: &[u8]) -> Result<()> {
         timeout(self.io_timeout, async {
             self.stream.write_all(data).await?;
@@ -781,6 +813,7 @@ impl Client {
             return Err(Error::Closed);
         }
         self.open = true;
+        self.used = Instant::now();
         self.next_tag += 1;
         Ok(self.latest_tag())
     }
@@ -878,10 +911,7 @@ impl Client {
 
     fn status_error(name: &str, status: Status, text: String) -> Error {
         match status {
-            Status::No => Error::No {
-                command: name.to_string(),
-                text,
-            },
+            Status::No => Error::no(name, text),
             Status::Bad => Error::Bad {
                 command: name.to_string(),
                 text,
@@ -1011,8 +1041,8 @@ impl Client {
                 }
                 Ok(())
             }
-            Err(Error::No { text, .. }) | Err(Error::Bad { text, .. }) => {
-                Err(Error::AuthFailed(text))
+            Err(Error::No { command, text } | Error::Bad { command, text }) => {
+                Err(Error::no_entry(&command, text))
             }
             Err(e) => Err(e),
         }
@@ -1365,6 +1395,26 @@ impl Client {
         Ok(self.found(done))
     }
 
+    /// The UIDs of all messages in the selected folder, in no order. A server
+    /// with a limit per command names the newest: then those before them are
+    /// asked for.
+    pub async fn uid_search_all(&mut self) -> Result<Vec<u32>> {
+        let mut all = self.uid_search("ALL").await?;
+        let Some(limit) = self.message_limit() else {
+            return Ok(all);
+        };
+        let mut last = all.len();
+        let mut lowest = all.iter().copied().min().unwrap_or(1);
+        while last >= limit && lowest > 1 {
+            let mut older = self.uid_search(&format!("UID 1:{}", lowest - 1)).await?;
+            older.retain(|uid| *uid < lowest);
+            last = older.len();
+            lowest = older.iter().copied().min().unwrap_or(1);
+            all.extend(older);
+        }
+        Ok(all)
+    }
+
     fn found(&mut self, done: Done) -> Vec<u32> {
         let mut out = Vec::new();
         for u in self.stash(done.untagged, |u| matches!(u, Untagged::Search(_))) {
@@ -1401,7 +1451,7 @@ impl Client {
     }
 
     async fn store(&mut self, uids: &[u32], change: &str) -> Result<()> {
-        for set in uid_sets(uids) {
+        for set in self.sets(uids) {
             let command = format!("UID STORE {set} {change}");
             let done = self
                 .run_each("UID", &[Part::Text(&command)], |untagged, _| {
@@ -1462,7 +1512,7 @@ impl Client {
         dest: &str,
     ) -> Result<Vec<(u32, u32)>> {
         let mut pairs = Vec::new();
-        for set in uid_sets(uids) {
+        for set in self.sets(uids) {
             let mut parts = vec![Part::Owned(format!("UID {verb} {set} "))];
             parts.extend(self.mailbox_parts(dest));
             let done = self.run(verb, &parts).await?;
@@ -1526,7 +1576,7 @@ impl Client {
     pub async fn uid_expunge(&mut self, uids: &[u32]) -> Result<()> {
         let commands = if self.has_cap("UIDPLUS") {
             let named = |set| format!("UID EXPUNGE {set}");
-            uid_sets(uids).into_iter().map(named).collect()
+            self.sets(uids).into_iter().map(named).collect()
         } else {
             vec!["EXPUNGE".to_string()]
         };

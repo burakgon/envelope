@@ -315,20 +315,28 @@
   /** The server settings open above it, and on a phone it would stand below the screen. */
   const seen = (node: HTMLElement) => void tick().then(() => node.scrollIntoView({ block: 'nearest' }));
 
-  // Where to get an app password, for providers that need one when discovery brings no hint.
+  // Which password a provider wants. Of any other the engine may say something, in English.
   const providerHints: Record<string, MessageKey> = {
     icloud: 'onboarding.hintIcloud',
     yahoo: 'onboarding.hintYahoo',
     fastmail: 'onboarding.hintFastmail',
+    infomaniak: 'onboarding.hintInfomaniak',
+    aol: 'onboarding.hintAppPassword',
+    yandex: 'onboarding.hintAppPassword',
+    mailru: 'onboarding.hintAppPassword',
+    zoho: 'onboarding.hintTwoFactor',
+    gmx: 'onboarding.hintImapFirst',
+    webde: 'onboarding.hintImapFirst',
+    qq: 'onboarding.hintAuthCode',
+    netease: 'onboarding.hintAuthCode',
   };
+  const providerName = $derived(providers.find((p) => p.id === provider)?.name ?? discovery?.providerName ?? 'IMAP');
   const hint = $derived.by(() => {
     // Without Google's page it is the only way; what the engine says of it speaks of another one.
     if (googleAppPassword || (discovery?.provider === 'gmail' && !info?.googleConfigured)) return t('onboarding.hintGoogleAppPassword');
-    if (discovery?.passwordHint != null) return discovery.passwordHint;
-    const key: MessageKey | undefined = providerHints[provider];
-    return key ? t(key) : null;
+    const key: MessageKey | undefined = providerHints[discovery?.provider ?? provider];
+    return key ? t(key, { provider: providerName }) : (discovery?.passwordHint ?? null);
   });
-  const providerName = $derived(providers.find((p) => p.id === provider)?.name ?? discovery?.providerName ?? 'IMAP');
   const oauthConfigured = $derived(oauthProvider === 'google' ? info?.googleConfigured : info?.microsoftConfigured);
 </script>
 

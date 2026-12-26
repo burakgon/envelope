@@ -241,9 +241,9 @@ impl Engine {
         let mut sizes: Vec<(u32, u64)> = self
             .with_imap(account.id, async |_, c| {
                 c.select(mailbox, None).await?;
-                let uids = c.uid_search("ALL").await?;
+                let uids = c.uid_search_all().await?;
                 let mut sizes = Vec::with_capacity(uids.len());
-                for set in envelope_imap::uid_sets(&uids) {
+                for set in c.sets(&uids) {
                     let items = c.uid_fetch(&set, "UID RFC822.SIZE").await?;
                     let size = |i: FetchItem| Some((i.uid?, u64::from(i.size.unwrap_or(0))));
                     sizes.extend(items.into_iter().filter_map(size));
@@ -330,7 +330,7 @@ impl Engine {
                 })
                 .await;
             match result {
-                Err(e) if e.is_transient() && tries < 2 => continue,
+                Err(e) if e.is_transient() && !e.is_not_now() && tries < 2 => continue,
                 other => return other,
             }
         }

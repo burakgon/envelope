@@ -120,6 +120,10 @@ fn main() -> ExitCode {
 
 /// Lines of JSON for the journal; plain text in a terminal.
 fn start_log(filter: &str) {
+    // Servers of people's domains are looked for by names that are only
+    // likely: that one of them has another certificate is no error, and the
+    // name is nobody's business.
+    let filter = format!("{filter},rustls_platform_verifier=off");
     let builder = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(log::Masked(std::io::stdout));

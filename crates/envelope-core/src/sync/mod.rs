@@ -1,5 +1,6 @@
 //! Background synchronization: per-account workers and schedulers.
 
+mod breaks;
 pub mod calendar;
 pub mod contacts;
 pub mod ews;
@@ -24,6 +25,8 @@ use crate::db::misc;
 use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::model::*;
+
+pub(crate) use breaks::Breaks;
 
 /// Runs the right sync implementation for an account.
 pub(crate) async fn run_account(

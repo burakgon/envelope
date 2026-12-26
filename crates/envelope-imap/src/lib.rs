@@ -16,5 +16,5 @@ pub use error::{Error, Result};
 pub use stream::Security;
 pub use types::{
     BodyPart, Changes, Code, FetchItem, FlagSet, ListEntry, MailboxStatus, Status, Untagged,
-    uid_set_string, uid_sets,
+    uid_set_string,
 };
