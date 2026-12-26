@@ -71,10 +71,7 @@ impl Person {
     fn new(number: u8, time_zone: Tz) -> Person {
         envelope_net::set_reach(envelope_net::Reach::Anywhere);
         let dir = std::env::temp_dir().join(format!("envelope-hosted-{}", uuid::Uuid::new_v4()));
-        let mut db = DbOptions::hosted(DbKey::new([number; 32]));
-        if !cfg!(feature = "cipher") {
-            db.key = None;
-        }
+        let db = DbOptions::hosted(DbKey::new([number; 32]));
         let options = Options {
             paths: Paths {
                 data: dir.join("data"),

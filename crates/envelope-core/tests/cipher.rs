@@ -1,5 +1,4 @@
-//! Encrypted databases (feature `cipher`), as an engine on a server has them.
-#![cfg(feature = "cipher")]
+//! Encrypted databases, as an engine on a server has them.
 
 use std::path::PathBuf;
 

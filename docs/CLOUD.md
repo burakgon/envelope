@@ -64,7 +64,7 @@ pub struct Options {
     pub time_zone: Option<Tz>,        // None: the computer's
 }
 pub struct DbOptions {
-    pub key: Option<DbKey>,           // 32 bytes, SQLCipher raw key; needs the `cipher` feature
+    pub key: Option<DbKey>,           // 32 bytes, SQLCipher raw key
     pub cache_kib: u32,               // per connection (desktop 32768, server 2048)
     pub mmap_bytes: u64,              // desktop 256 MiB, server 0
     pub max_readers: usize,           // desktop 6, server 3

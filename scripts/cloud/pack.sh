@@ -46,5 +46,5 @@ find "$work/web" "$work/machine" -type f ! -perm -u+x -exec chmod 644 {} +
 
 mkdir -p "$(dirname "$package")"
 tar --create --directory "$work" --sort=name --format=gnu --owner=0 --group=0 --numeric-owner \
-  --mtime=@0 . | gzip --no-name --best >"$package"
+  --mtime=@0 . | gzip --no-name >"$package"
 (cd "$(dirname "$package")" && sha256sum "$(basename "$package")" >"$(basename "$package").sha256")

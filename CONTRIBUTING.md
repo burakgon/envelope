@@ -4,7 +4,7 @@ Thanks for helping! Bug reports, design feedback, translations and code are all 
 
 ## Getting set up
 
-Requirements: a recent stable Rust toolchain, [Bun](https://bun.sh) 1.4 or newer, and the WebKitGTK 4.1 / GTK 3 development packages (see the README for distribution-specific commands).
+Requirements: Rust with [rustup](https://rustup.rs), which fetches the version named in `rust-toolchain.toml` by itself, [Bun](https://bun.sh) 1.4 or newer, and the WebKitGTK 4.1 / GTK 3 development packages (see the README for distribution-specific commands).
 
 ```sh
 bun install
@@ -70,9 +70,16 @@ ENVELOPE_SERVER=http://localhost:8080 ENVELOPE_DATA_DIR=/tmp/envelope-dev/data \
 ## Tests and checks
 
 ```sh
-cargo fmt --all
+bun run check:all                   # everything below but the desktop app, at once: about a minute
+bun run check:all rust types        # only what has one of these words in its name
+```
+
+It says how long each check took, and of one that failed, why. What is not installed here (PostgreSQL, a mail server, WebKit) it names and leaves out; GitHub runs the most of it again on every pull request. For the minute it takes a computer with many processors and [cargo-nextest](https://nexte.st), which runs the tests of all crates together where `cargo test` takes one program after the other (15 seconds instead of two minutes). While you work on something, one of these is quicker still:
+
+```sh
+cargo nextest run --workspace -E 'package(envelope-core) & test(outbox)'   # or: cargo test -p envelope-core outbox
 cargo clippy --workspace --all-targets
-cargo test --workspace
+cargo fmt --all
 bun run check                       # svelte-check / TypeScript
 bun run i18n:check                  # translation catalogs
 bun run build:demo && bun run e2e   # walks through the main screens of the demo in Chromium
@@ -81,7 +88,9 @@ bun run build:demo && bun run e2e   # walks through the main screens of the demo
 ENVELOPE_TEST_IMAP=1 cargo test -p envelope-core --test live_imap --test live_calendar --test live_pgp
 ```
 
-`cargo test --workspace` has the server's crates too. Of those of `envelope-accounts`, most need PostgreSQL's programs; without them they say `SKIPPED` and pass, so look for that.
+Name crates with `-E 'package(…)'` rather than with `-p`: with `-p` cargo builds what they need with other features, and that is a minute of building the same crates once more.
+
+Of the tests of `envelope-accounts`, most need PostgreSQL's programs; without them they say `SKIPPED` and pass.
 
 For the web app and for the whole of it there are more. Run those that your change is about:
 
@@ -108,7 +117,7 @@ gh release download v1.2.3 --dir /tmp/draft && RELEASE=/tmp/draft dbus-run-sessi
 
 The last two need what the two development servers need, and the one of the desktop app WebKit's `WebKitWebDriver`, `Xvfb`, `xdotool`, `xwininfo` and `dbus-monitor` besides. Everything it starts has directories, a screen and a session bus of its own, so it leaves your Envelope alone. The browser tests use Playwright's Chromium (`bunx playwright install chromium`, and `webkit` for `test:hostile`).
 
-Please make sure that the first list passes before opening a pull request, and what your change is about from the second. New protocol code should come with tests — the crates use recorded server responses and `wiremock` so they run offline.
+Please make sure that `bun run check:all` passes before opening a pull request, and for a change of the desktop app its own tests. New protocol code should come with tests — the crates use recorded server responses and `wiremock` so they run offline.
 
 ## Translations
 

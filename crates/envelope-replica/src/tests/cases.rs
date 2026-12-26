@@ -911,13 +911,9 @@ async fn what_sqlite_gave_up_does_not_come_back() {
     // transaction can be missing while later ones are there, and SQLite stops
     // at the gap. Then it writes the same transaction once more, as whatever
     // happens on opening tends to be the same, and the later ones fit again.
-    let keys = match cfg!(feature = "cipher") {
-        true => &[Some(7), None][..],
-        false => &[None],
-    };
-    for key in keys {
+    for key in [Some(7), None] {
         let setup = Setup {
-            key: *key,
+            key,
             ..Setup::default()
         };
         let (store, folder) = (flaky(), Folder::new("gap"));
@@ -1103,7 +1099,6 @@ async fn a_database_in_use_is_not_replaced() {
     assert!(restore(&store, &prefix(), &path).await.unwrap());
 }
 
-#[cfg(feature = "cipher")]
 #[tokio::test(start_paused = true)]
 async fn an_encrypted_database_stays_so() {
     let (store, folder) = (flaky(), Folder::new("cipher"));

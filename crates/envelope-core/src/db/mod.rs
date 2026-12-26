@@ -145,7 +145,7 @@ pub enum Checkpoint {
 /// How a database is opened.
 #[derive(Debug, Clone)]
 pub struct DbOptions {
-    /// Encrypts the database (SQLCipher; needs the `cipher` feature).
+    /// Encrypts the database (SQLCipher).
     pub key: Option<DbKey>,
     /// Page cache of each connection.
     pub cache_kib: u32,
@@ -382,7 +382,6 @@ fn configure(conn: &Connection, options: &DbOptions) -> Result<()> {
 }
 
 /// Gives SQLCipher its key, and makes sure the database opens with it.
-#[cfg(feature = "cipher")]
 fn unlock(conn: &Connection, key: &[u8; 32]) -> Result<()> {
     use std::fmt::Write;
     let mut literal = String::with_capacity(67);
@@ -394,14 +393,6 @@ fn unlock(conn: &Connection, key: &[u8; 32]) -> Result<()> {
     conn.pragma_update(None, "key", &literal)?;
     conn.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))
         .map_err(|_| Error::Other("the mailbox does not open with its key".into()))
-}
-
-/// Never an unencrypted database where an encrypted one was asked for.
-#[cfg(not(feature = "cipher"))]
-fn unlock(_: &Connection, _: &[u8; 32]) -> Result<()> {
-    Err(Error::Other(
-        "this build of Envelope cannot encrypt databases (feature `cipher`)".into(),
-    ))
 }
 
 impl Db {

@@ -134,9 +134,14 @@ async fn a_new_mailbox_that_cannot_be_stored_is_not_there() {
     let store = Arc::new(Troubled::new(InMemory::new()));
     let mut refused = 0;
     for n in 0..8 {
+        let pause = Duration::from_millis(100);
         let server = Server::with(Setup {
             people: people.clone(),
             store: store.clone(),
+            timing: Timing {
+                pause,
+                ..Timing::default()
+            },
             ..Setup::default()
         });
         let who = people.join();
@@ -151,7 +156,7 @@ async fn a_new_mailbox_that_cannot_be_stored_is_not_there() {
         assert!(!database.exists(), "failing at {n} left a mailbox");
         assert!(!people.kept.lock().contains(&who.user));
         // The next try begins from nothing, here and elsewhere.
-        tokio::time::sleep(Duration::from_millis(2050)).await;
+        tokio::time::sleep(pause).await;
         server.leave_a_mark(&who, "new").await;
         server.rooms.close().await;
         assert_eq!(server.another().mark(&who).await, "new");
@@ -773,13 +778,7 @@ async fn agents_mail_waits_a_moment_after_opening() {
 /// It waits on while an agent is still to be stopped, or nobody can say so.
 #[tokio::test(flavor = "multi_thread")]
 async fn agents_mail_waits_for_the_directory() {
-    let server = Server::with(Setup {
-        timing: Timing {
-            agents_wait: Duration::from_millis(2400),
-            ..Timing::default()
-        },
-        ..Setup::default()
-    });
+    let server = Server::new();
     let who = server.people.join();
     let [sent] = queue(&server, &who).await;
     let room = server.room(&who).await;
@@ -787,13 +786,16 @@ async fn agents_mail_waits_for_the_directory() {
     leave(&room, [sent], [1]).await;
 
     server.people.to_stop.lock().insert(who.user);
-    let next = server.another();
+    let next = server.another_with(Timing {
+        agents_wait: Duration::from_millis(600),
+        ..Timing::default()
+    });
     let room = next.room(&who).await;
-    tokio::time::sleep(Duration::from_millis(3600)).await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
     assert_eq!(in_outbox(&room, sent).state, "queued");
     server.people.down.store(true, Ordering::SeqCst);
     server.people.to_stop.lock().clear();
-    tokio::time::sleep(Duration::from_millis(3600)).await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
     assert_eq!(in_outbox(&room, sent).state, "queued");
     server.people.down.store(false, Ordering::SeqCst);
     until("it is sent", || in_outbox(&room, sent).state != "queued").await;
@@ -979,7 +981,8 @@ async fn what_the_store_did_not_take_goes_there_as_soon_as_it_works() {
 /// now. This disk has the only copy of what somebody was told is done.
 #[tokio::test(flavor = "multi_thread")]
 async fn copying_that_breaks_loses_nothing() {
-    for (let_go, stops) in [(true, false), (false, true), (false, false)] {
+    let ways = [(true, false), (false, true), (false, false)];
+    join_all(ways.map(|(let_go, stops)| async move {
         let server = Server::with(Setup {
             timing: Timing {
                 let_go: Duration::from_millis(if let_go { 50 } else { 600_000 }),
@@ -1030,7 +1033,8 @@ async fn copying_that_breaks_loses_nothing() {
         waking.abort();
         let next = server.another();
         assert_eq!(next.mark(&who).await, "only here", "{let_go} {stops}");
-    }
+    }))
+    .await;
 }
 
 /// What a person or an agent changes is in the store within seconds, and what
@@ -1048,8 +1052,20 @@ async fn changes_do_not_wait_long_for_their_copy() {
     engine.set_setting("mark", &json!("new")).unwrap();
     server.rooms.touched(agent.user);
     drop(engine);
+    let behind = async |who| server.room(who).await.behind();
     // Two minutes is what is not urgent may take.
-    tokio::time::sleep(Duration::from_secs(8)).await;
+    let stored = tokio::time::timeout(Duration::from_secs(8), async {
+        for waits in [true, false] {
+            for who in [&person, &agent] {
+                while (behind(who).await > Duration::ZERO) != waits {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        }
+    });
+    stored
+        .await
+        .expect("both wait for the store, and are stored");
     let next = server.another();
     for who in [&person, &agent] {
         assert_eq!(next.mark(who).await, "new");

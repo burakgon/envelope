@@ -3,30 +3,17 @@
 // Usage: bun run build:demo && bun run e2e   (CHROMIUM=/path/to/chromium to use a system browser,
 // DIST=/another/folder with the build, JOBS=1 for one browser after the other instead of several at
 // once, ONLY="part of a name" for the steps called that, which works for those with a window of their own)
-import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { extname, join, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { inParts } from './parts.mjs';
 
 // The steps are dealt out to several of this script, each with a browser: PART=2/6 is one of them.
 const jobs = Number(process.env.JOBS) || Math.max(1, Math.min(6, Math.floor(availableParallelism() / 4)));
 if (!process.env.PART && !process.env.ONLY && jobs > 1) {
-  const parts = Array.from({ length: jobs }, (_, i) => new Promise((done) => {
-    const part = spawn(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, PART: `${i + 1}/${jobs}` }, stdio: ['ignore', 'pipe', 'inherit'] });
-    let said = '';
-    part.stdout.on('data', (text) => (said += text));
-    part.on('close', (code) => {
-      process.stdout.write(said);
-      done({ code, steps: said.split('\n').filter((line) => /^(ok  |FAIL) /.test(line)).length });
-    });
-  }));
-  const ended = await Promise.all(parts);
-  const bad = ended.filter((part) => part.code !== 0).length;
-  console.log(`\n${ended.reduce((sum, part) => sum + part.steps, 0)} steps in ${jobs} parts${bad ? `, ${bad} of them failed` : ''}`);
-  process.exit(bad ? 1 : 0);
+  await inParts(import.meta.url, Array.from({ length: jobs }, (_, i) => `${i + 1}/${jobs}`), jobs);
 }
 const [part, of] = (process.env.PART ?? '1/1').split('/').map(Number);
 

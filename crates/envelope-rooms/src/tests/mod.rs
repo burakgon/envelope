@@ -36,6 +36,7 @@ use object_store::memory::InMemory;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -192,8 +193,9 @@ impl Directory for People {
 /// The real commands, and some that no engine has: `test_slow` {ms} reads and
 /// `test_slow_change` {ms} changes, `test_late` {ms} looks into the database
 /// after a while and `test_late_change` {ms} writes into it, `test_thread` {ms}
-/// reads on a thread, `test_file` {name}, `test_large` {mb}, `test_panic`. The
-/// source of a message is as large as asked for {mb}. No password is ever right.
+/// reads on a thread until then or `let_go`, `test_file` {name}, `test_large`
+/// {mb}, `test_panic`. The source of a message is as large as asked for {mb}.
+/// No password is ever right.
 #[derive(Default)]
 pub(crate) struct Slow {
     /// Slow commands that ran to their end.
@@ -202,6 +204,8 @@ pub(crate) struct Slow {
     /// Threads that are busy, and the most there were at once.
     pub threads: Arc<AtomicUsize>,
     pub most_threads: Arc<AtomicUsize>,
+    /// Ends those of `test_slow` and `test_thread` that are under way.
+    pub let_go: CancellationToken,
 }
 
 #[async_trait]
@@ -215,8 +219,8 @@ impl Commands for Slow {
         match command {
             "test_slow" | "test_slow_change" => {
                 self.begun.fetch_add(1, Ordering::SeqCst);
-                let ms = args_value["ms"].as_u64().unwrap_or(0);
-                tokio::time::sleep(Duration::from_millis(ms)).await;
+                let ms = Duration::from_millis(args_value["ms"].as_u64().unwrap_or(0));
+                let _ = tokio::time::timeout(ms, self.let_go.cancelled()).await;
                 self.ended.fetch_add(1, Ordering::SeqCst);
                 Ok(json("\"done\""))
             }
@@ -230,10 +234,14 @@ impl Commands for Slow {
             "test_thread" => {
                 self.begun.fetch_add(1, Ordering::SeqCst);
                 let (threads, most) = (self.threads.clone(), self.most_threads.clone());
+                let let_go = self.let_go.clone();
                 let ms = args_value["ms"].as_u64().unwrap_or(0);
                 let work = tokio::task::spawn_blocking(move || {
                     most.fetch_max(threads.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
-                    std::thread::sleep(Duration::from_millis(ms));
+                    let start = std::time::Instant::now();
+                    while start.elapsed().as_millis() < ms.into() && !let_go.is_cancelled() {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
                     threads.fetch_sub(1, Ordering::SeqCst);
                 });
                 work.await.unwrap();
@@ -415,10 +423,14 @@ impl Server {
 
     /// Another machine with the same people and store.
     pub fn another(&self) -> Server {
+        self.another_with(self.rooms.inner.timing.clone())
+    }
+
+    pub fn another_with(&self, timing: Timing) -> Server {
         Server::with(Setup {
             people: self.people.clone(),
             store: self.store.clone(),
-            timing: self.rooms.inner.timing.clone(),
+            timing,
             ..Setup::default()
         })
     }

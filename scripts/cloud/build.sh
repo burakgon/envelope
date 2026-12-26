@@ -126,9 +126,10 @@ echo "== $version, from $TREE"
 [[ $* != --freeze ]] || exit 0
 cd "$TREE"
 
+# Beside the server, which takes longer.
 echo "== web app"
-bun install --frozen-lockfile
-bun run build:web --outDir "$OUT/web" --emptyOutDir
+(bun install --frozen-lockfile && bun run build:web --outDir "$OUT/web" --emptyOutDir) >"$work/web.log" 2>&1 &
+web=$!
 
 if [[ -n $server ]]; then
   echo "== server, built already: $server, of $(date --reference="$server" '+%F %T')"
@@ -144,6 +145,12 @@ else
   server=$CARGO_TARGET_DIR/$TARGET/release/envelope-server
   check "$server"
 fi
+
+wait "$web" || {
+  cat "$work/web.log" >&2
+  echo "build.sh: the web app was not built" >&2
+  exit 1
+}
 
 echo "== cloudflared $CLOUDFLARED"
 cloudflared=$OUT/cloudflared-$CLOUDFLARED-arm64

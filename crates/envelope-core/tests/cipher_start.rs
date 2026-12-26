@@ -1,7 +1,6 @@
 //! Many encrypted databases that open at once, as the first thing a process does: a server that
 //! starts while everybody's devices connect again. In a file of its own, because only the first
 //! databases of a process can show it.
-#![cfg(feature = "cipher")]
 
 use std::sync::Barrier;
 

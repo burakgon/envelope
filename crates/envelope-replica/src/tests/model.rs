@@ -100,15 +100,11 @@ type Crashes = Arc<Mutex<BTreeMap<&'static str, u64>>>;
 impl World {
     fn new(seed: u64, talk: bool, said: Arc<Mutex<Vec<String>>>, crashes: Crashes) -> World {
         let mut dice = Dice::new(seed);
-        let page_size = dice.pick(&[512, 1024, 4096, 4096, 4096, 8192, 65536]);
         let setup = Setup {
-            page_size: match cfg!(feature = "cipher") {
-                true => page_size.max(1024),
-                false => page_size,
-            },
+            page_size: dice.pick(&[1024, 1024, 4096, 4096, 4096, 8192, 65536]),
             auto_vacuum: dice.pick(&[0, 0, 1, 2]),
             cache: dice.pick(&[2000, 2000, 10]),
-            key: (cfg!(feature = "cipher") && !dice.one_in(3)).then(|| dice.next() as u8),
+            key: (!dice.one_in(3)).then(|| dice.next() as u8),
         };
         let unit = u64::from(setup.page_size);
         let config = Config {
@@ -815,8 +811,13 @@ fn whatever_happens_what_comes_back_was_committed() {
         run(seed, true, &crashes).unwrap_or_else(|e| panic!("{e}"));
         return;
     }
-    let time = Duration::from_secs(setting("ENVELOPE_REPLICA_SECONDS").unwrap_or(20));
-    let threads = setting("ENVELOPE_REPLICA_THREADS").unwrap_or(4);
+    // As many rounds as four threads do in twenty seconds, or for as long as asked.
+    let time = setting("ENVELOPE_REPLICA_SECONDS").map(Duration::from_secs);
+    let threads = setting("ENVELOPE_REPLICA_THREADS").unwrap_or_else(|| {
+        // Each of them waits half of the time.
+        let processors = std::thread::available_parallelism().map_or(4, |n| n.get() as u64);
+        (processors * 2).clamp(8, 16)
+    });
     // Other ones each time; a failure says which it was.
     let first = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -829,8 +830,12 @@ fn whatever_happens_what_comes_back_was_committed() {
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
-                while start.elapsed() < time && failed.lock().unwrap().is_empty() {
-                    let seed = first + next.fetch_add(1, Ordering::Relaxed);
+                while failed.lock().unwrap().is_empty() {
+                    let round = next.fetch_add(1, Ordering::Relaxed);
+                    if time.map_or(round >= 450, |time| start.elapsed() >= time) {
+                        break;
+                    }
+                    let seed = first + round;
                     if let Err(e) = run(seed, false, &crashes) {
                         failed.lock().unwrap().push(e);
                     }
@@ -838,7 +843,8 @@ fn whatever_happens_what_comes_back_was_committed() {
             });
         }
     });
-    let rounds = next.load(Ordering::Relaxed);
+    // Each thread took one more, and left it.
+    let rounds = next.load(Ordering::Relaxed).saturating_sub(threads);
     eprintln!("{rounds} rounds, stopped at {:#?}", crashes.lock().unwrap());
     let failed = failed.into_inner().unwrap();
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));

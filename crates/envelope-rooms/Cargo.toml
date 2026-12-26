@@ -10,7 +10,7 @@ authors.workspace = true
 [dependencies]
 envelope-api = { path = "../envelope-api" }
 envelope-cloud = { path = "../envelope-cloud" }
-envelope-core = { path = "../envelope-core", features = ["cipher"] }
+envelope-core = { path = "../envelope-core" }
 envelope-net = { path = "../envelope-net" }
 envelope-replica = { path = "../envelope-replica" }
 async-trait = { workspace = true }

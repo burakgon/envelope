@@ -167,10 +167,7 @@ impl Mailbox {
     /// Opens what is in `dir`, on a server.
     fn open(dir: PathBuf, account: i64) -> Mailbox {
         envelope_net::set_reach(envelope_net::Reach::Anywhere);
-        let mut db = DbOptions::hosted(DbKey::new([1; 32]));
-        if !cfg!(feature = "cipher") {
-            db.key = None;
-        }
+        let db = DbOptions::hosted(DbKey::new([1; 32]));
         let options = Options {
             paths: Paths {
                 data: dir.join("data"),
