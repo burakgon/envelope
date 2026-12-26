@@ -10,6 +10,7 @@ use envelope_core::db::mail as mdb;
 use envelope_core::model::{
     FlagChange, FolderRole, ListFilter, Mailbox, MessageView, MoveTarget, SortOrder, ThreadSummary,
 };
+use rusqlite::params_from_iter;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -37,13 +38,14 @@ const FETCHED: usize = 12;
 const AT_ONCE: usize = 50;
 const HALF_A_DAY: i64 = 43_200_000;
 
-const SEARCH: &str = "Finds conversations, newest first. `query` takes words (all must match), \
+const SEARCH: &str = "Finds conversations. `query` takes words (all must match), \
 \"exact phrases\", -excluded words, a OR b, (groups), and: from: to: cc: subject: filename: (a name or part of an address; \
 `me` is the person), has:attachment, has:invite, is:unread, is:read, is:starred, is:replied, is:vip, label:\"Name\", \
 before:2026-12-01 after:2026-11-01 (days in the person's time zone), newer_than:7d older_than:2w (h, d, w, m, y), \
 larger:5M smaller:100K. Leave `query` empty to list a mailbox. By default everything is searched except Trash and Junk; \
-set `mailbox` for one of them. A conversation is found when one message in it matches; its `date` is that of the newest one, \
-so look at it before you tidy up by age. Returns ids for `read_conversation`, a snippet of each, and `next_cursor` when there is more.";
+set `mailbox` for one of them. One matching message is enough: `match` is the newest that does, with who wrote it and when, \
+and the newest match comes first. `from`, `date` and `snippet` are those of the conversation's newest message, which somebody \
+else may have written since: tidy up by that `date`. Returns ids for `read_conversation`, and `next_cursor` when there is more.";
 
 const READ: &str = "Reads a conversation (conv_…) or one message (msg_…) as text, newest message first. \
 Quoted earlier messages are folded into one line (they are messages of the same conversation; `quoted: true` shows them), \
@@ -187,11 +189,19 @@ pub struct Wanted {
     pub account: Option<i64>,
 }
 
-/// A page of conversations: those on it, how many more there are, and the
-/// cursor for them.
-pub type Page = (Vec<ThreadSummary>, i64, Option<String>);
+/// The newest message in a conversation that a search found.
+pub struct Match {
+    pub message: ThreadSummary,
+    /// How many older ones in there it found as well.
+    pub older: i64,
+}
 
-/// A page of a list of conversations, of the accounts the grant covers.
+/// A page of conversations, with what was found in them: those on it, how
+/// many more there are, and the cursor for them.
+pub type Page = (Vec<(ThreadSummary, Option<Match>)>, i64, Option<String>);
+
+/// A page of a list of conversations, of the accounts the grant covers: the
+/// newest first, or the one with the newest message that a search found.
 pub fn page(access: &Access, wanted: Wanted, cursor: Option<&str>, limit: i64) -> Result<Page> {
     let Wanted {
         list,
@@ -203,41 +213,80 @@ pub fn page(access: &Access, wanted: Wanted, cursor: Option<&str>, limit: i64) -
     let by_date = !matches!(list, Mailbox::Snoozed);
     let only = access.only("t.account_id");
     let page = access.engine().db.read(|c| {
-        let mut sql = mdb::list_sql(c, &list, &filter, search, SortOrder::Newest, false)?;
-        sql.count_from_where = None;
-        sql.from_where.push_str(&only);
+        let searched = search.is_some();
+        let (sql, date, found) = if let Some(search) = search {
+            let sql = mdb::found_sql(c, &list, &filter, search)?;
+            (sql, "found.date", "found.message, found.older")
+        } else {
+            let sql = mdb::list_sql(c, &list, &filter, None, SortOrder::Newest, false)?;
+            (sql, "t.last_date", "NULL, 0")
+        };
+        let (mut from, mut values) = (sql.from_where, sql.values);
+        from.push_str(&only);
         if let Some(account) = account {
-            sql.from_where
-                .push_str(&format!(" AND t.account_id = {account}"));
+            from.push_str(&format!(" AND t.account_id = {account}"));
         }
         let mut offset = 0;
         match start {
             // New mail above does not shift this page.
-            Some(Start::After(date, id)) if by_date => sql.from_where.push_str(&format!(
-                " AND (t.last_date < {date} OR (t.last_date = {date} AND t.id < {id}))"
+            Some(Start::After(at, id)) if by_date => from.push_str(&format!(
+                " AND ({date} < {at} OR ({date} = {at} AND t.id < {id}))"
             )),
             Some(Start::At(at)) if !by_date => offset = at,
             _ => {}
         }
-        if by_date {
-            sql.order.push_str(", t.id DESC");
-        }
-        mdb::query_threads(c, &sql, offset, limit)
-    })?;
-    let shown = page.items.len() as i64;
-    let more = (page.total - page.offset - shown).max(0);
-    let next = (more > 0)
-        .then(|| {
+        let order = if by_date {
+            format!("{date} DESC, t.id DESC")
+        } else {
+            sql.order
+        };
+        // A search has come by them all, whereas a list ends with the page:
+        // there they are counted on their own.
+        let total = if searched {
+            "count(*) OVER ()".to_string()
+        } else {
+            values.extend_from_within(..);
+            format!("(SELECT count(*) FROM {from})")
+        };
+        let mut rows = c.prepare(&format!(
+            "SELECT t.id, {date}, {found}, {total} FROM {from}
+             ORDER BY {order} LIMIT {limit} OFFSET {offset}"
+        ))?;
+        let rows = rows.query_map(params_from_iter(values), |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
+        let rows: Vec<(i64, i64, Option<i64>, i64, i64)> = rows.collect::<rusqlite::Result<_>>()?;
+        let shown = offset + rows.len() as i64;
+        let more = rows.last().map_or(0, |r| (r.4 - shown).max(0));
+        let next = rows.last().filter(|_| more > 0).map(|(id, date, ..)| {
             if by_date {
-                page.items
-                    .last()
-                    .map(|t| format!("c{}.{}", t.last_date, t.id))
+                format!("c{date}.{id}")
             } else {
-                Some(format!("p{}", page.offset + shown))
+                format!("p{shown}")
             }
-        })
-        .flatten();
-    Ok((page.items, more, next))
+        });
+        let mut items = Vec::with_capacity(rows.len());
+        for (id, _, message, older, _) in rows {
+            let Some(thread) = still_there(mdb::thread_summary(c, id))? else {
+                continue;
+            };
+            let message = match message {
+                Some(id) => still_there(mdb::message_summary(c, id))?,
+                None => None,
+            };
+            items.push((thread, message.map(|message| Match { message, older })));
+        }
+        Ok((items, more, next))
+    })?;
+    Ok(page)
+}
+
+/// Nothing for what is gone: it was deleted a moment ago.
+fn still_there<T>(row: envelope_core::Result<T>) -> envelope_core::Result<Option<T>> {
+    match row {
+        Err(envelope_core::Error::NotFound(_)) => Ok(None),
+        row => row.map(Some),
+    }
 }
 
 async fn search(cx: Arc<Cx>, args: SearchArgs) -> Result<Found> {
