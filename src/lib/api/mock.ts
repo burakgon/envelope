@@ -404,7 +404,7 @@ export function createMockApi(): Api {
     accounts: () => delay(data.accounts),
     discover: async (email) => {
       const domain = email.split('@')[1] ?? '';
-      const provider = /gmail/.test(domain) ? 'gmail' : /(outlook|hotmail|live)/.test(domain) ? 'outlook' : /icloud|me\.com/.test(domain) ? 'icloud' : /yahoo/.test(domain) ? 'yahoo' : 'generic';
+      const provider = /gmail/.test(domain) ? 'gmail' : /(outlook|hotmail|live)/.test(domain) ? 'outlook' : /icloud|me\.com/.test(domain) ? 'icloud' : /yahoo/.test(domain) ? 'yahoo' : /^(ik|ikmail|etik)\./.test(domain) ? 'infomaniak' : 'generic';
       return delay({
         email, provider, providerName: provider === 'generic' ? 'IMAP' : provider[0].toUpperCase() + provider.slice(1),
         kind: provider === 'gmail' ? 'gmail' : provider === 'outlook' ? 'microsoft' : 'imap',
