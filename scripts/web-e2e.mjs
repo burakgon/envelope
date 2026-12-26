@@ -2,12 +2,27 @@
 // (scripts/web-server.mjs), in Chromium: accounts, passkeys, reading, writing, being offline,
 // two tabs, agents that ask, and hostile mail. At the end it says how long things took.
 // Usage: bun run build:web && bun run e2e:web   (CHROMIUM=/path/to/chromium, DIST=another folder,
-// SHOTS=folder for pictures, ONLY="part of a name" for some of the steps)
+// SHOTS=folder for pictures, ONLY="part of a name" for some of the steps, JOBS=1 for all of them one after the
+// other instead of several groups at once, PART=2 for the second group alone)
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { chromium } from 'playwright';
+import { inParts } from './parts.mjs';
 
 const PORT = Number(process.env.PORT ?? 18620);
+
+// The steps are in groups that can do without each other. Each needs the first few, which sign in and add a
+// mailbox, and has a server and a browser of its own.
+const GROUPS = 7;
+const jobs = Number(process.env.JOBS) || Math.max(2, Math.floor(availableParallelism() / 3));
+if (!process.env.PART && !process.env.ONLY && jobs > 1) {
+  await inParts(import.meta.url, Array.from({ length: GROUPS }, (_, i) => i + 1), jobs, (i) => ({ PORT: String(PORT + 1 + i) }));
+}
+const part = Number(process.env.PART ?? 0);
+/** Which group the next steps are in. The first ones are in every one. */
+let group = 0;
+
 const url = `http://localhost:${PORT}`;
 const server = spawn('bun', [new URL('./web-server.mjs', import.meta.url).pathname], { env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'inherit'] });
 await new Promise((ready, no) => {
@@ -59,15 +74,17 @@ async function person(options = {}) {
 let failed = 0;
 let done = 0;
 async function step(name, run) {
-  if (process.env.ONLY && !process.env.ONLY.split('|').some((part) => name.includes(part))) return;
+  if (process.env.ONLY && !process.env.ONLY.split('|').some((some) => name.includes(some))) return;
+  if (part && group && part !== group) return;
   const before = problems.length;
+  const began = performance.now();
   try {
     let limit;
     await Promise.race([run(), new Promise((_, no) => (limit = setTimeout(() => no(new Error('it does not end')), 100_000)))]);
     clearTimeout(limit);
     if (problems.length > before) throw new Error(problems.slice(before).join('; '));
     done++;
-    console.log(`ok   ${name}`);
+    console.log(`ok   ${name}  (${Math.round(performance.now() - began)} ms)`);
   } catch (e) {
     failed++;
     console.log(`FAIL ${name}\n     ${String(e.message ?? e).split('\n').slice(0, 3).join('\n     ')}`);
@@ -204,6 +221,7 @@ await step('… and is added through it, though the provider cuts the window off
 });
 
 // ----- reading ----------------------------------------------------------------------------------
+group = 1;
 
 await step('conversations open, and those next to them without asking the server', async () => {
   await quiet();
@@ -351,6 +369,7 @@ await step('what is typed after R goes into the reply, also before the server ha
   await quiet();
 });
 
+group = 2;
 await step('a message closed while it is being saved is one draft, and sent it is none', async () => {
   const drafts = async (name) => (await post('call', { command: 'drafts', args: {} })).ok.filter((d) => d.data.subject === name).length;
   const write = async (name) => {
@@ -482,6 +501,7 @@ await step('Send while the server is away: it says so, goes out once, and its te
   same((await drafts('Lost in the tunnel')).length, 1, 'drafts of it');
 });
 
+group = 3;
 await step('sent while the server is known to be away, and the page closed at once: the draft is there, also where Drafts was never opened', async () => {
   expected = /502|ERR_|Failed to load/;
   const { page: p, context } = await person();
@@ -630,6 +650,7 @@ await step('a draft is written, saved and there after loading the page again', a
   await page.locator('.sidebar button', { hasText: 'Inbox' }).first().click();
 });
 
+group = 4;
 await step('last words that did not get through as the page went: the next page saves them, once, and over nothing newer', async () => {
   const name = 'Written on the way out';
   const all = async () => (await post('call', { command: 'drafts', args: {} })).ok;
@@ -772,6 +793,7 @@ await step('the server starts anew: everything is asked again, and events go on'
 });
 
 // ----- two tabs ----------------------------------------------------------------------------------------------
+group = 5;
 
 await step('a server that takes its time: what is kept here shows at once, and a new device is told what it waits for', async () => {
   await quiet();
@@ -924,6 +946,7 @@ await step('under a finger it is this tab, too; saying no there is no error', as
   await context.close();
 });
 
+group = 6;
 await step('the word of the other window is lost: coming back here finds out', async () => {
   await post('no-mail');
   await post('state', { mute: true });
@@ -1021,8 +1044,11 @@ await step('an agent asks: who, where to, and nothing allowed in a hurry or by d
   for (const [width, height] of [[390, 844], [1280, 640], [320, 480]]) {
     await p.setViewportSize({ width, height });
     await p.locator('h1').focus();
-    await p.keyboard.press('Home');
-    await until(() => p.evaluate(() => scrollY === 0), 'the page does not go to its beginning');
+    // The way down may still be going on, and end after a single press.
+    await until(async () => {
+      await p.keyboard.press('Home');
+      return p.evaluate(() => scrollY === 0);
+    }, 'the page does not go to its beginning');
     await until(async () => {
       await p.keyboard.press('End');
       return p.evaluate(() => [...document.querySelectorAll('.actions button')].every((b) => b.getBoundingClientRect().bottom <= innerHeight && b.getBoundingClientRect().top >= 0));
@@ -1160,6 +1186,7 @@ await step('Settings: name, passkeys, devices and notifications', async () => {
   await page.keyboard.press('Escape');
 });
 
+group = 7;
 await step('notifications: the browser is asked for nothing before a yes; on, on for the next session as well, off, and gone with signing out', async () => {
   const { page: p, context } = await person();
   // The browser's part, which the browser of a test has not: what it remembers is in a cookie, which signing out leaves alone.
@@ -1249,6 +1276,7 @@ await step('notifications: the browser is asked for nothing before a yes; on, on
   await context.close();
 });
 
+group = 6;
 await step('signed in a while ago: a new recovery code, by Google in a window; and the code itself does', async () => {
   expected = /403/;
   await page.keyboard.press('Control+,');
@@ -1281,6 +1309,7 @@ await step('signed in a while ago: a new recovery code, by Google in a window; a
 });
 
 // ----- how long things take ----------------------------------------------------------------------------------------------------
+group = 7;
 
 const times = {};
 /** From a press of the mouse until what it opens is on the screen, as the page itself sees it. */

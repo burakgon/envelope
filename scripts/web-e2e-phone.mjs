@@ -4,15 +4,22 @@
 //
 // Usage: bun run build:web && bun scripts/web-e2e-phone.mjs
 //   DIST=folder of the build   SHOTS=folder for pictures   LANGUAGE=tr   THEME=dark   SIZE=360x740
+//   JOBS=1   one after the other instead of the settings beside the rest
 //   BASE=address of a server that runs already, with MAIL='{"imap":…,"smtp":…,"caldav":…}': ports of a mail
 //   server on this computer (scripts/devserver), whose mailbox is added by hand.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { small, wide } from './fingers.mjs';
+import { inParts } from './parts.mjs';
 
 const PORT = Number(process.env.PORT ?? 18730);
 const real = process.env.BASE;
+// The settings have many pages to look at. Both parts sign in and add a mailbox first.
+if (!real && !process.env.PART && process.env.JOBS !== '1') {
+  await inParts(import.meta.url, ['rest', 'settings'], 2, (i) => ({ PORT: String(PORT + i) }));
+}
+const part = process.env.PART;
 const base = real ?? `http://localhost:${PORT}`;
 const language = process.env.LANGUAGE ?? 'en';
 const theme = process.env.THEME ?? 'light';
@@ -86,7 +93,8 @@ async function look(what) {
   if (missed.length) problems.push(`${what}: too small for a finger: ${missed.join(', ')}`);
 }
 let failed = 0;
-async function step(what, run) {
+async function step(what, run, only) {
+  if (part && only && part !== only) return;
   problems.length = 0;
   const from = performance.now();
   try {
@@ -174,7 +182,7 @@ await step('reading, and back', async () => {
   await look('conversation');
   await back();
   await gone('.screen');
-});
+}, 'rest');
 
 await step('answering', async () => {
   await rows.nth(1).tap();
@@ -192,7 +200,7 @@ await step('answering', async () => {
   if (await $('.toast.error').count()) throw new Error(await $('.toast.error').innerText());
   await back();
   await gone('.screen');
-});
+}, 'rest');
 
 await step('the calendar, with something new in it', async () => {
   await $('.tabbar button').nth(1).tap();
@@ -208,7 +216,7 @@ await step('the calendar, with something new in it', async () => {
   await look('calendar-after');
   await back();
   await shown('.tab:not(.away) .row');
-});
+}, 'rest');
 
 await step('the settings of the account', async () => {
   await $('.tab:not(.away) header .icon-btn').first().tap();
@@ -227,7 +235,7 @@ await step('the settings of the account', async () => {
   if (tabs.length < names.length) throw new Error(`only ${tabs.join(', ')}`);
   await back();
   await gone('.window');
-});
+}, 'settings');
 
 // ----- as an app of its own ---------------------------------------------------------------------------
 
@@ -240,7 +248,7 @@ await step('it can be installed', async () => {
   // A context of a test keeps nothing, as a private window: that is the only thing that may be in the way.
   const other = installabilityErrors.filter((e) => e.errorId !== 'in-incognito');
   if (other.length) throw new Error(JSON.stringify(other));
-});
+}, 'rest');
 
 await step('it opens again, and without a network too', async () => {
   await page.reload();
@@ -260,7 +268,7 @@ await step('it opens again, and without a network too', async () => {
   await gone('.screen');
   await context.setOffline(false);
   await wait(600);
-});
+}, 'rest');
 
 const drawer = async () => {
   await $('.tab:not(.away) header .icon-btn').first().tap();
@@ -285,7 +293,7 @@ await step('the keyboard does not cover the field it is for', async () => {
   await page.setViewportSize({ width, height });
   await page.goto(base);
   await rows.nth(2).waitFor();
-});
+}, 'rest');
 
 await step('an address of another app opens a message to it', async () => {
   await page.goto(`${base}/?mailto=${encodeURIComponent('mailto:maya@example.com?subject=Hello')}`);
@@ -294,7 +302,7 @@ await step('an address of another app opens a message to it', async () => {
   await look('mailto');
   await back();
   await gone('.screen.writing');
-});
+}, 'rest');
 
 await step('the drawer offers to install it', async () => {
   await page.evaluate(() => {
@@ -311,7 +319,7 @@ await step('the drawer offers to install it', async () => {
   if (await page.locator('.drawer footer .item', { hasText: say('phone.install') }).count()) throw new Error('an offer that was taken is still there');
   await back();
   await gone('.drawer');
-});
+}, 'rest');
 
 await step('on an iPhone it says how', async () => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: false }));
@@ -323,7 +331,7 @@ await step('on an iPhone it says how', async () => {
   await look('install');
   await back();
   await gone('.sheet-layer');
-});
+}, 'rest');
 
 await step('an installed app stays when back would lead to the page of a provider', async () => {
   await page.addInitScript(() => {
@@ -351,7 +359,7 @@ await step('an installed app stays when back would lead to the page of a provide
   await shown('.screen .reader .card');
   await back();
   await gone('.screen');
-});
+}, 'rest');
 
 await browser.close();
 server?.kill();

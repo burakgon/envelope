@@ -6,6 +6,7 @@
 //   SHOTS=folder   keeps a picture of every screen      ALL=1   every size with every theme and language
 //   DEMO=folder    another build of the demo            CHROMIUM=/path/to/chromium   a system browser
 import { mkdirSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { chromium } from 'playwright';
 import { small, wide } from './fingers.mjs';
 
@@ -415,9 +416,11 @@ async function walk({ size: [width, height], theme, lang }) {
 }
 
 const only = process.argv[2];
+// They wait more than they work.
+const jobs = Number(process.env.JOBS) || Math.max(3, Math.min(6, Math.floor(availableParallelism() / 3)));
 const queue = runs.filter(({ size, theme, lang }) => !only || `${size.join('x')}-${theme}-${lang}`.includes(only));
 await Promise.all(
-  Array.from({ length: Number(process.env.JOBS ?? 3) }, async () => {
+  Array.from({ length: jobs }, async () => {
     for (let run = queue.shift(); run; run = queue.shift()) await walk(run);
   }),
 );

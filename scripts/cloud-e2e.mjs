@@ -6,7 +6,8 @@
 //
 // The second form makes an account on a running server, checks what needs no mail server, and
 // deletes the account again. Needs dovecot, radicale, python3 with aiosmtpd and PostgreSQL's
-// programs; CHROMIUM=/path/to/chromium uses a system browser.
+// programs; CHROMIUM=/path/to/chromium uses a system browser. JOBS=1 does everything one after
+// the other, PART=2 only the second half.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
@@ -14,10 +15,19 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, webkit } from 'playwright';
+import { inParts } from './parts.mjs';
 
 const repo = new URL('..', import.meta.url).pathname;
 const remote = process.env.ENVELOPE_URL?.replace(/\/$/, '') ?? null;
 const PORT = Number(process.env.PORT ?? 18900);
+
+// Mail of agents waits for a while, and machines die meanwhile: that is the first half. The second is all the
+// rest. They run at once, each with servers of its own.
+const [WAITING, REST] = [1, 2];
+if (!remote && !process.env.PART && process.env.JOBS !== '1') {
+  await inParts(import.meta.url, [WAITING, REST], 2, (i) => ({ PORT: String(PORT + i * 200) }));
+}
+const part = Number(process.env.PART ?? 0);
 const base = remote ?? `http://localhost:${PORT}`;
 const invite = process.env.ENVELOPE_INVITE ?? 'dev';
 const ports = { IMAP_PORT: PORT + 10, IMAPS_PORT: PORT + 11, SMTP_PORT: PORT + 12, DAV_PORT: PORT + 13, SIEVE_PORT: PORT + 14 };
@@ -46,6 +56,8 @@ const startCloud = () =>
     ENVELOPE_SERVER_BIN: process.env.ENVELOPE_SERVER_BIN ?? join(process.env.CARGO_TARGET_DIR ?? join(repo, 'target'), 'debug/envelope-server'),
     // Attempts from one address are limited; this test makes many.
     ENVELOPE_LOG: process.env.ENVELOPE_LOG ?? 'info',
+    // Instead of a minute. Only a server built for tests listens to it.
+    ENVELOPE_TEST_AGENTS_MAIL_WAITS: '20',
     // Made up: enough to see where a sign-in would go, and that the secret stays here.
     ENVELOPE_GOOGLE_CLIENT_ID: 'test-client',
     ENVELOPE_GOOGLE_CLIENT_SECRET: 'test-secret',
@@ -78,7 +90,8 @@ if (!remote) {
 
 let failed = 0;
 const times = {};
-async function step(name, run) {
+async function step(name, run, half) {
+  if (part && half && part !== half) return;
   const began = performance.now();
   try {
     await run();
@@ -284,7 +297,7 @@ try {
     );
     const told = [json, (await first.ask('POST', '/api/call/oauth_client_get', { provider: 'google' })).json];
     truth(!JSON.stringify(told).includes('test-secret'), `the secret is told: ${JSON.stringify(told)}`);
-  });
+  }, REST);
 
   await step('the server does not reach into private networks', async () => {
     if (!remote) return; // here it may, for the mail server on this computer
@@ -379,7 +392,7 @@ try {
       const drafts = (await first.call('drafts')).filter((d) => d.data.subject === 'Two hands');
       same(drafts.map((d) => [d.id, d.data.html]).sort(), [[id, '<p>From the phone</p>'], [own, '<p>From the laptop, too</p>']].sort(), 'drafts');
       for (const d of drafts) await first.call('delete_draft', { id: d.id });
-    });
+    }, REST);
 
     await step('mail with a file is written, sent and received', async () => {
       const file = await first.page.evaluate(async () => {
@@ -402,7 +415,7 @@ try {
       }, message.attachments[0].id);
       same(got.text, 'the plan', 'content');
       same(got.sniff, 'nosniff', 'sniffing');
-    });
+    }, REST);
 
     // The app itself, whose pages have rules of their own (web.rs): what they stop is an error in here.
     for (const [name, start] of [['Chromium', async () => browser], ['WebKit', async () => webkit.launch()]]) {
@@ -446,7 +459,7 @@ try {
           if (engine !== browser) await engine.close();
         }
         same(said, [], 'what the browser complained about');
-      });
+      }, REST);
     }
 
     await step("the server's own files are out of reach", async () => {
@@ -458,7 +471,7 @@ try {
         await first.call('folder_export', { id: 1, path: '/tmp/envelope-escape.mbox' }).catch(() => {});
         truth(!existsSync('/tmp/envelope-escape.mbox'), 'a file was written outside');
       }
-    });
+    }, REST);
 
     await step('somebody else reaches nothing of it', async () => {
       other = await device();
@@ -472,7 +485,7 @@ try {
       if (attachment) same((await other.ask('GET', `/api/attachments/${attachment.id}`)).status, 404, 'an attachment by its id');
       const { json: devices } = await first.ask('GET', '/api/devices');
       same((await other.ask('DELETE', `/api/devices/${devices[0].id}`)).status, 404, "somebody else's device");
-    });
+    }, REST);
 
     await step('a calendar with a sign-in of its own is connected in the app, where it is missing', async () => {
       const dav = `http://127.0.0.1:${ports.DAV_PORT}/`;
@@ -506,7 +519,7 @@ try {
         await app.close();
         await other.call('account_remove', { id });
       }
-    });
+    }, REST);
   }
 
   // ----- agents ----------------------------------------------------------------------
@@ -538,7 +551,7 @@ try {
     const server = await (await fetch(`${resource.authorization_servers[0].replace(/\/$/, '')}/.well-known/oauth-authorization-server`)).json();
     truth(server.client_id_metadata_document_supported && server.registration_endpoint, 'no way to register');
     same(server.code_challenge_methods_supported, ['S256'], 'PKCE');
-  });
+  }, REST);
 
   let agent;
   await step('an agent signs in with OAuth and is held to what was allowed', async () => {
@@ -572,7 +585,7 @@ try {
     const renewed = await token({ grant_type: 'refresh_token', refresh_token: got.json.refresh_token });
     same(renewed.status, 200, 'refresh');
     agent = renewed.json.access_token;
-  });
+  }, REST);
 
   await step('an agent finds mail, its work is listed, and removing it ends it', async () => {
     const { tools } = (await mcp(agent, 'tools/list')).json.result;
@@ -586,18 +599,18 @@ try {
     same(agents.length, 1, 'agents');
     same((await first.ask('DELETE', `/api/agents/${agents[0].id}`)).status, 204, 'removing it');
     same((await mcp(agent, 'tools/list')).status, 401, 'a removed agent');
-  });
+  }, REST);
 
   await step('a token made by hand works for an agent', async () => {
     const made = (await first.ask('POST', '/api/agents/tokens', { name: 'Script', scopes: ['mail.read'], accounts: null, expiresInDays: 1 })).json;
     truth(made.token.startsWith('env_'), 'token');
     same((await mcp(made.token, 'tools/list')).status, 200, 'status');
-  });
+  }, REST);
 
-  // Sent by agents, one of which the person removes. What became of it is asked at the end: it takes a minute.
+  // Sent by agents, one of which the person removes. What became of it is asked at the end: it takes a while.
   const [ofRemoved, ofCut, ofOther] = ['Of an agent that was removed', 'Of an agent cut off as the server died', 'Of an agent that stays'];
   let cut;
-  let queued = 0;
+  let due = 0;
   if (!remote) {
     await step('removing an agent stops what it left to be sent', async () => {
       const tool = async (token, name, args) => {
@@ -611,14 +624,14 @@ try {
         await tool(made.token, 'send_draft', { draft: draft.id, version: draft.version, to: draft.to, subject: draft.subject });
         if (subject === ofCut) cut = made.token;
       }
-      queued = Date.now();
+      due = Math.max(...(await first.call('outbox')).map((m) => m.sendAt));
       const waiting = async () => (await first.call('outbox')).map((m) => m.subject).sort();
       same(await waiting(), [ofCut, ofOther, ofRemoved].sort(), 'the outbox');
       const agents = (await first.ask('GET', '/api/agents')).json;
       same((await first.ask('DELETE', `/api/agents/${agents.find((a) => a.name === ofRemoved).id}`)).status, 204, 'removing it');
       same(await waiting(), [ofCut, ofOther].sort(), 'the outbox after that');
       same((await first.call('drafts')).filter((d) => d.data.subject === ofRemoved).length, 1, 'drafts of it');
-    });
+    }, WAITING);
   }
 
   if (!remote) {
@@ -645,7 +658,7 @@ try {
         await until(async () => !(await waits()), `${subject}: still in the outbox`, 10);
         same((await first.call('drafts')).filter((d) => d.data.subject === subject).length, 1, 'drafts of it');
       }
-    });
+    }, WAITING);
   }
 
   // ----- a new machine ---------------------------------------------------------------
@@ -669,7 +682,7 @@ try {
       same((await first.call('accounts')).length, 1, 'accounts');
       // Still signed in at the mail server: a change goes through.
       await first.call('sync_now', { accountId: account.id });
-    });
+    }, WAITING);
 
     await step('a server that dies loses nothing, and sends nothing twice or after it was stopped', async () => {
       await first.call('settings_set', { key: 'density', value: 'comfortable' });
@@ -693,7 +706,7 @@ try {
       over();
       rmSync(join(root, 'cloud', 'data'), { recursive: true, force: true });
       // The next machine takes longer than agents' mail waits, so all of it is due as the mailbox opens.
-      await sleep(Math.max(0, queued + 62_000 - Date.now()));
+      await sleep(Math.max(0, due + 2_000 - Date.now()));
       cloud = startCloud();
       await up();
       same((await first.call('settings_get')).density, 'comfortable', 'the setting');
@@ -701,7 +714,7 @@ try {
       same((await first.call('accounts')).length, 1, 'accounts');
       await sleep(Math.max(3_000, began + 16_000 - Date.now()));
       same([delivered(once), delivered(never)], [1, 0], 'how often Sam got the message that was sent, and the one that was stopped');
-    });
+    }, WAITING);
 
     await step('nothing readable is in the store', async () => {
       const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]));
@@ -712,7 +725,7 @@ try {
         const text = Buffer.from(bytes).toString('latin1');
         for (const word of ['SQLite format', 'alex@envelope.test', 'Not finished', 'password']) truth(!text.includes(word), `${file} contains "${word}"`);
       }
-    });
+    }, WAITING);
   }
 
   await step('signing out ends a session, and only that one', async () => {
@@ -730,7 +743,7 @@ try {
       await until(async () => (await first.heard('setting')).some((e) => e.data.key === 'density' && e.data.value === 'compact'), 'the other device hears nothing any more', 5);
       same((await second.heard('setting')).length, before, 'settings heard after signing out');
     } else truth(device2, 'no device');
-  });
+  }, REST);
 
   /** Somebody new, with something in their mailbox. */
   const newcomer = async (name) => {
@@ -797,7 +810,7 @@ try {
       cloud = startCloud();
       await up();
     });
-  });
+  }, REST);
 
   if (!remote) {
     await step('whoever a dying server was deleting is gone, and soon nothing is left of them', async () => {
@@ -827,7 +840,7 @@ try {
         await back.context.close();
         await nothingLeft(who, who.name);
       }
-    });
+    }, REST);
   }
 
   if (!remote) {
@@ -857,12 +870,12 @@ try {
       same((await who.at.ask('GET', '/api/session')).status, 401, 'the session');
       await nothingLeft(who, who.name);
       await who.at.context.close();
-    });
-    await step('mail of an agent goes out after its minute, and never once the agent was removed', async () => {
+    }, REST);
+    await step('mail of an agent goes out after its time, and never once the agent was removed', async () => {
       await until(() => delivered(ofOther) > 0, 'that of the other agent did not go out', 90);
       same([ofOther, ofRemoved, ofCut].map(delivered), [1, 0, 0], 'what Sam has of the three');
       same((await first.call('drafts')).map((d) => d.data.subject).filter((subject) => [ofRemoved, ofCut].includes(subject)).sort(), [ofRemoved, ofCut].sort(), 'drafts of the two');
-    });
+    }, WAITING);
   }
 
   await step('the account is deleted with everything in it', async () => {

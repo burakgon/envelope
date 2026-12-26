@@ -108,7 +108,7 @@ It is built three times from the same source: for the desktop, for the web (`vit
 
 ## Testing
 
-- `cargo test --workspace` runs unit tests and integration tests against mock servers (wiremock) and temporary databases.
+- `cargo nextest run --workspace` (or `cargo test --workspace`) runs unit tests and integration tests against mock servers (wiremock) and temporary databases. `bun run check:all` runs them with every other check there is, at once.
 - `scripts/devserver/run.sh` starts a local Dovecot (IMAP, ManageSieve), an SMTP sink and Radicale (CalDAV/CardDAV) with seeded data; the `live_*` tests in `crates/envelope-core/tests` run against it with `ENVELOPE_TEST_IMAP=1`.
 - `bun run check` type-checks the interface.
 - `scripts/devserver/cloud.sh` runs the server on this computer, and `scripts/cloud-e2e.mjs` goes through it as a person and an agent would. [CONTRIBUTING.md](../CONTRIBUTING.md#the-server-and-the-web-app) lists the other tests of the server and the web app.
