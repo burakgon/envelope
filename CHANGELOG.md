@@ -13,6 +13,7 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ### Fixed
 - A search finds a conversation of which you deleted a message. Before, the messages that were still there were hidden as well.
+- “You’re all caught up” no longer shows for a moment while the first mail of a new account is on its way.
 - A calendar server whose address you change in the settings of an account is used at once. Before, Envelope went on with the calendars of the old one. Those of a server you take out go away.
 
 ## [0.7.0] — 2026-12-26

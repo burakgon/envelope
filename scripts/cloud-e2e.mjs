@@ -306,14 +306,21 @@ try {
   if (!remote) {
     await step('a mail account is added and its mail arrives', async () => {
       const server = (port, security) => ({ host: '127.0.0.1', port, security, username: '' });
-      // The app is open meanwhile, and does not say that everything is read before anything is there.
+      // The app is open meanwhile, and does not say that everything is read before anything is there,
+      // though what it asks for is answered late, the list last.
       const app = await first.context.newPage();
+      await app.route('**/api/call**', async (route) => {
+        const asked = `${route.request().url()} ${route.request().postData()}`;
+        const response = await route.fetch();
+        await sleep(/\bthreads\b/.test(asked) ? 700 : /\baccounts\b/.test(asked) ? 400 : 0);
+        await route.fulfill({ response });
+      });
       await app.addInitScript(() => {
         window.saidNone = 0;
         new MutationObserver(() => (window.saidNone += document.body?.innerText.includes('all caught up') ? 1 : 0)).observe(document, { subtree: true, childList: true, characterData: true });
       });
       await app.goto(`${base}/`);
-      await app.getByText('Add').first().waitFor();
+      await app.locator('.list .empty', { hasText: 'Add' }).waitFor();
       const began = performance.now();
       account = await first.call('account_add_password', {
         input: {
@@ -331,6 +338,7 @@ try {
       await until(async () => (await first.call('calendars')).length > 0, 'no calendars');
       await app.locator('.list .row').first().waitFor();
       same(await app.evaluate(() => window.saidNone), 0, 'times it said that there is nothing to read');
+      await app.unrouteAll({ behavior: 'ignoreErrors' });
       await app.close();
     });
 

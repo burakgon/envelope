@@ -16,7 +16,7 @@
     if (mail.away) return 'away';
     if (mail.ready && !mail.accounts.length) return 'none';
     if (mail.search) return 'search';
-    if (mail.fetching) return 'coming';
+    if (mail.fetching || !mail.certain) return 'coming';
     if (waiting) return 'waiting';
     if (hiding) return 'hidden';
     if (mail.isInboxView) return 'zero';
