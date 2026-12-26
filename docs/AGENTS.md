@@ -59,6 +59,18 @@ Cursor became Grok Build in November 2026; its files kept their names. Add this 
 
 **Customize** in the sidebar lists the servers, and turns them on and off. ([Its instructions](https://docs.grok.com/build/agents-window/mcp))
 
+### Hermes
+
+[Hermes](https://hermes-agent.nousresearch.com) runs on your computer or on a server of yours:
+
+```sh
+hermes mcp add envelope --url https://envelope.bgnresearch.com/mcp --auth oauth
+```
+
+Your browser opens Envelope's page. After that Hermes asks which of the tools it should have, and has them at once.
+
+If Hermes runs on another computer than your browser, open the address it prints. When you have pressed **Allow**, your browser ends at a page it can't show: copy its address, and paste it where Hermes waits. `hermes mcp login envelope` signs in again, `hermes mcp configure envelope` changes the tools. ([Hermes' instructions](https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp))
+
 ### Any other client
 
 It works with any client that speaks MCP over Streamable HTTP and can sign in with OAuth. Give it the address and leave fields for a client id and secret empty: it introduces itself, and sends you to Envelope's page. It gets access for an hour at a time and renews it by itself. (For those who write one: OAuth 2.1 with PKCE, public clients, client ID metadata documents or dynamic registration; see [CLOUD.md](CLOUD.md#tokens).)

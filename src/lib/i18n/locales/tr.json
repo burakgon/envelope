@@ -1990,6 +1990,7 @@
   "cloud.agents.chatgpt": "Tarayıcıda ChatGPT’de “Plugins” sayfasını açın, artı düğmesine basın ve “Add custom MCP server” seçeneğini seçin. Bir ad verin, bu adresi girin ve OAuth’u seçin. ChatGPT ardından oturum açmanız için sizi buraya yönlendirir. Ekleyip ekleyemeyeceğiniz planınıza bağlıdır.",
   "cloud.agents.claudeCode": "Bunu bir terminalde çalıştırın, sonra oturum açmak için Claude Code’da /mcp yazın.",
   "cloud.agents.cursor": "Bunu ~/.cursor/mcp.json dosyasına ekleyin. Cursor ardından oturum açmak için tarayıcınızı açar.",
+  "cloud.agents.hermes": "Bunu bir terminalde çalıştırın. Hermes oturum açmak için tarayıcınızı açar, sonra hangi araçların açılacağını sorar.",
   "cloud.agents.other": "Diğer ajanlar",
   "cloud.agents.otherText": "HTTP üzerinden MCP konuşan her ajan bu adresle çalışır ve izin sormak için sizi buraya gönderir. Tarayıcı açamayan bir program, her istekle gönderdiği bir belirteç kullanır:",
   "cloud.agents.connected": "Bağlı ajanlar",

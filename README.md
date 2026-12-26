@@ -163,7 +163,7 @@ Your browser then opens a page of Envelope's where you tick what the agent may d
 
 **Sending is a permission of its own, and off unless you tick it.** Mail is written by strangers, and what they write can mislead an agent. With drafts alone, you see what it wrote before anybody else does. If you do allow sending, each message waits a minute in the Outbox, where you can stop it.
 
-Settings → Agents shows what each one did, and takes its access back. [docs/AGENTS.md](docs/AGENTS.md) has the steps for Claude, ChatGPT, Cursor and others, tokens for scripts, and the list of tools.
+Settings → Agents shows what each one did, and takes its access back. [docs/AGENTS.md](docs/AGENTS.md) has the steps for Claude, ChatGPT, Cursor, Hermes and others, tokens for scripts, and the list of tools.
 
 ## Performance
 

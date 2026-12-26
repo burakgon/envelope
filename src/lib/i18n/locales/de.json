@@ -1990,6 +1990,7 @@
   "cloud.agents.chatgpt": "Öffnen Sie in ChatGPT im Browser „Plugins“, klicken Sie auf das Plus und wählen Sie „Add custom MCP server“. Vergeben Sie einen Namen, geben Sie diese Adresse ein und wählen Sie OAuth. ChatGPT schickt Sie dann zum Anmelden hierher. Ob das geht, hängt von Ihrem Tarif ab.",
   "cloud.agents.claudeCode": "Führen Sie das in einem Terminal aus und geben Sie dann in Claude Code /mcp ein, um sich anzumelden.",
   "cloud.agents.cursor": "Fügen Sie das in ~/.cursor/mcp.json ein. Cursor öffnet dann Ihren Browser zur Anmeldung.",
+  "cloud.agents.hermes": "Führen Sie das in einem Terminal aus. Hermes öffnet Ihren Browser zur Anmeldung und fragt dann, welche Werkzeuge es nutzen soll.",
   "cloud.agents.other": "Andere Agenten",
   "cloud.agents.otherText": "Jeder Agent, der MCP über HTTP spricht, funktioniert mit dieser Adresse und schickt Sie zum Fragen hierher. Ein Programm, das keinen Browser öffnen kann, verwendet ein Token, das es mit jeder Anfrage sendet:",
   "cloud.agents.connected": "Verbundene Agenten",

@@ -34,6 +34,7 @@
     { name: 'ChatGPT', text: t('cloud.agents.chatgpt') },
     { name: 'Claude Code', text: t('cloud.agents.claudeCode'), code: `claude mcp add --transport http envelope ${address}` },
     { name: 'Cursor', text: t('cloud.agents.cursor'), code: JSON.stringify({ mcpServers: { envelope: { url: address } } }, null, 2) },
+    { name: 'Hermes', text: t('cloud.agents.hermes'), code: `hermes mcp add envelope --url ${address} --auth oauth` },
     { name: t('cloud.agents.other'), text: t('cloud.agents.otherText'), code: 'Authorization: Bearer env_…' },
   ]);
 

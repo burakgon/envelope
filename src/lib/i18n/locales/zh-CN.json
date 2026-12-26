@@ -1990,6 +1990,7 @@
   "cloud.agents.chatgpt": "在浏览器中打开 ChatGPT 的“Plugins”，点按加号按钮，选择“Add custom MCP server”。为它命名，输入此地址，并选择 OAuth。随后 ChatGPT 会带你到这里登录。能否添加取决于你的套餐。",
   "cloud.agents.claudeCode": "在终端中运行此命令，然后在 Claude Code 中输入 /mcp 登录。",
   "cloud.agents.cursor": "将此内容添加到 ~/.cursor/mcp.json。随后 Cursor 会打开浏览器供你登录。",
+  "cloud.agents.hermes": "在终端中运行此命令。Hermes 会打开浏览器供你登录，然后询问要启用哪些工具。",
   "cloud.agents.other": "其他智能体",
   "cloud.agents.otherText": "任何支持基于 HTTP 的 MCP 的智能体都可使用此地址，并会将你带到这里征求许可。无法打开浏览器的程序则使用令牌，随每个请求发送：",
   "cloud.agents.connected": "已连接的智能体",
