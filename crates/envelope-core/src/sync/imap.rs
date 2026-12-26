@@ -61,12 +61,26 @@ const FULL_BODY_LIMIT: u32 = 256 * 1024;
 const SETTLES: Duration = Duration::from_millis(300);
 /// How often all folders are looked at. In between nothing is said.
 const ROUNDS: Duration = Duration::from_secs(5 * 60);
-/// The same for a server that does not wait that long for a word: Yahoo ends a
-/// connection after five minutes, where half an hour is the rule.
+/// The same for a server that may have ended a connection because nothing was
+/// said for so long.
 const SOONER: Duration = if cfg!(test) {
     Duration::from_millis(250)
 } else {
     Duration::from_secs(3 * 60)
+};
+/// From one sign-in to the next at a server that lets nobody stay: Yahoo ends
+/// a connection after five minutes, whatever is said meanwhile, and lets
+/// nobody in who comes too often.
+const VISITS: Duration = if cfg!(test) {
+    Duration::from_millis(1500)
+} else {
+    Duration::from_secs(15 * 60)
+};
+/// The same while somebody looks at Envelope.
+const WHILE_SEEN: Duration = if cfg!(test) {
+    Duration::from_millis(600)
+} else {
+    Duration::from_secs(4 * 60)
 };
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// On so many days a text is asked for again that the server did not give.
@@ -187,6 +201,8 @@ const SOUND: Duration = Duration::from_secs(10 * 60);
 pub async fn run(engine: Engine, account_id: i64, wake: Arc<Notify>, stop: CancellationToken) {
     let mut backoff = SOON;
     let mut every = ROUNDS;
+    // So many times in a row the server ended the wait early.
+    let mut early = 0;
     let mut unnoticed = false;
     loop {
         let began = Instant::now();
@@ -234,17 +250,22 @@ pub async fn run(engine: Engine, account_id: i64, wake: Arc<Notify>, stop: Cance
                 }
             }
             // Nothing was going on. Every server ends such a connection some
-            // time, Yahoo after an hour at the latest: that is no trouble, and
-            // nobody has to hear of it. One that did it early is told
-            // something sooner from now on.
-            Err(e) if waited && e.is_transient() && (lasted >= SOUND || every > SOONER) => {
+            // time: that is no trouble, and nobody has to hear of it.
+            Err(e) if waited && e.is_transient() => {
+                early = if lasted < SOUND { early + 1 } else { 0 };
                 let seconds = lasted.as_secs();
-                tracing::info!(account_id, seconds, "connecting again: {e}");
-                if lasted < SOUND {
-                    every = SOONER;
-                }
+                tracing::info!(account_id, seconds, early, "the server ended the wait: {e}");
                 backoff = SOON;
                 unnoticed = true;
+                match early {
+                    0 => {}
+                    1 => every = SOONER,
+                    // It was not for the silence.
+                    _ => {
+                        every = ROUNDS;
+                        until_next_visit(&engine, account_id, began, &wake, &stop).await;
+                    }
+                }
             }
             Err(e) => {
                 tracing::warn!(account_id, "sync error: {e}");
@@ -273,6 +294,30 @@ pub async fn run(engine: Engine, account_id: i64, wake: Arc<Notify>, stop: Cance
                 backoff = (backoff * 2).min(LATEST);
             }
         }
+    }
+}
+
+/// Waits until it is time to sign in again at a server that lets nobody stay,
+/// somebody looks, or there is something to do.
+async fn until_next_visit(
+    engine: &Engine,
+    account_id: i64,
+    last: Instant,
+    wake: &Notify,
+    stop: &CancellationToken,
+) {
+    let due = engine.db.read(|c| misc::next_op_time(c, account_id));
+    let due = due.unwrap_or_default().map(|at| at - now_ms());
+    let due = due.map_or(VISITS, |ms| Duration::from_millis(ms.max(0) as u64));
+    let seen = async {
+        engine.somebody_looks().await;
+        tokio::time::sleep(WHILE_SEEN.saturating_sub(last.elapsed())).await;
+    };
+    tokio::select! {
+        _ = stop.cancelled() => {}
+        _ = wake.notified() => {}
+        _ = seen => {}
+        _ = tokio::time::sleep(VISITS.saturating_sub(last.elapsed()).min(due)) => {}
     }
 }
 

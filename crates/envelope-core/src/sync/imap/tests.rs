@@ -90,9 +90,13 @@ struct Mailbox {
     closed: usize,
     /// It says goodbye to who says nothing for this long.
     listens: Option<Duration>,
+    /// It says goodbye to everybody after this long.
+    lets_stay: Option<Duration>,
     /// Why it does, to who waits for mail.
     because: Option<&'static str>,
     connections: usize,
+    /// When each connection was made.
+    came: Vec<Instant>,
     /// Every command, without its tag.
     asked: Vec<String>,
 }
@@ -260,9 +264,11 @@ impl Server {
 /// Answers one connection until it ends, or until patience does.
 fn serve(stream: TcpStream, caps: &str, inbox: &Mutex<Mailbox>) -> std::io::Result<()> {
     let mut out = BufWriter::new(stream.try_clone()?);
+    let (began, patience) = (Instant::now(), stream.try_clone()?);
     let this = {
         let mut inbox = inbox.lock();
         inbox.connections += 1;
+        inbox.came.push(began);
         inbox.connections
     };
     write!(out, "* OK [CAPABILITY {caps}] ready\r\n")?;
@@ -272,9 +278,17 @@ fn serve(stream: TcpStream, caps: &str, inbox: &Mutex<Mailbox>) -> std::io::Resu
     let mut knows = 0;
     // Gmail: another folder than All Mail is open.
     let mut elsewhere = None;
-    stream.set_read_timeout(inbox.lock().listens)?;
     let mut lines = BufReader::new(stream).lines();
-    while let Some(line) = lines.next() {
+    loop {
+        {
+            let inbox = inbox.lock();
+            let left = |stay: Duration| stay.saturating_sub(began.elapsed());
+            let left = inbox
+                .lets_stay
+                .map(|stay| left(stay).max(Duration::from_millis(1)));
+            patience.set_read_timeout(inbox.listens.into_iter().chain(left).min())?;
+        }
+        let Some(line) = lines.next() else { break };
         let line = match line {
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 write!(out, "* BYE IMAP4rev1 Server logging out\r\n")?;
@@ -1837,8 +1851,7 @@ async fn a_break_is_kept() {
     assert!(me.engine.breaks.left(me.account).is_none());
 }
 
-/// Yahoo ends a connection on which nothing is said for five minutes. Each new
-/// one is a sign-in, of which it takes only so many.
+/// Some servers end a connection on which nothing is said for a few minutes.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_does_not_wait_long_hears_from_us() {
     let server = Server::start(YAHOO);
@@ -1856,6 +1869,60 @@ async fn a_server_that_does_not_wait_long_hears_from_us() {
     while me.list().len() < 4 {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+    // Nobody has heard of it.
+    let said = me.states();
+    let connecting = said.iter().filter(|s| **s == SyncState::Connecting);
+    assert_eq!(connecting.count(), 1, "{said:?}");
+    let trouble = |s: &SyncState| matches!(s, SyncState::Offline { .. } | SyncState::Error { .. });
+    assert!(!said.iter().any(trouble), "{said:?}");
+}
+
+/// Yahoo ends every connection after five minutes, whatever is said meanwhile.
+/// Each new one is a sign-in, and who comes too often is not let in at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_lets_nobody_stay_is_visited() {
+    let server = Server::start(YAHOO);
+    server.receive(3, "");
+    server.inbox.lock().lets_stay = Some(Duration::from_millis(400));
+    let me = Person::new();
+    me.goes_online(&server).await;
+    let visits = async |count: usize| {
+        while server.inbox.lock().connections < count {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let came = server.inbox.lock().came.clone();
+        came[count - 1] - came[count - 2]
+    };
+    // The first time it could be for the silence.
+    assert!(visits(2).await < WHILE_SEEN);
+    server.receive(1, "");
+    let nearly = Duration::from_millis(20);
+    assert!(visits(3).await + nearly > VISITS);
+    while me.list().len() < 4 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(visits(4).await + nearly > VISITS);
+
+    // There is something to do.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let star = FlagChange {
+        flagged: Some(true),
+        ..FlagChange::default()
+    };
+    me.engine.set_flags(&[], &[me.letter(2).1], &star).unwrap();
+    assert!(visits(5).await < VISITS / 2);
+
+    // Somebody looks.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    me.engine.seen();
+    let apart = [visits(6).await, visits(7).await];
+    assert!(
+        apart
+            .iter()
+            .all(|a| *a + nearly > WHILE_SEEN && *a < VISITS / 2),
+        "{apart:?}"
+    );
+
     // Nobody has heard of it.
     let said = me.states();
     let connecting = said.iter().filter(|s| **s == SyncState::Connecting);
