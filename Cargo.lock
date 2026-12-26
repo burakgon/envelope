@@ -2511,7 +2511,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "envelope"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "envelope-api",
@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-accounts"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -2569,7 +2569,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-ai"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "bytes",
  "chrono",
@@ -2585,7 +2585,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-api"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "crc32fast",
@@ -2601,7 +2601,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-client"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2626,7 +2626,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-cloud"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2641,7 +2641,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-core"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -2702,7 +2702,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-dav"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2724,7 +2724,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-ews"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2754,7 +2754,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-google"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2776,7 +2776,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-graph"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2799,7 +2799,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-ical"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -2812,7 +2812,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-imap"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -2829,7 +2829,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-mcp"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2856,7 +2856,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-net"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "bytes",
  "envelope-net",
@@ -2880,7 +2880,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-pgp"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2894,7 +2894,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-replica"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2914,7 +2914,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-rooms"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -2954,7 +2954,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-server"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2991,7 +2991,7 @@ dependencies = [
 
 [[package]]
 name = "envelope-smime"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",

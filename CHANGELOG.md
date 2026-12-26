@@ -4,6 +4,8 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-26
+
 Envelope becomes one account with the same mailbox on every device. The app for Linux needs one now too, and begins with an empty mailbox: add your mail accounts to it once more.
 
 ### Added
@@ -274,7 +276,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/burakgon/envelope/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/burakgon/envelope/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/burakgon/envelope/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/burakgon/envelope/compare/v0.4.0...v0.5.0

@@ -97,6 +97,20 @@
     <color type="primary" scheme_preference="dark">#16304d</color>
   </branding>
   <releases>
+    <release version="0.7.0" date="2026-12-26">
+      <description>
+        <p>One Envelope account, with the same mailbox on every device. A server syncs, searches and sends, also while your devices are off. The app needs an account now, and begins with an empty mailbox: add your mail accounts to it once more.</p>
+        <ul>
+          <li>Sign in with a passkey, Google or Microsoft, and add your mail accounts and calendars once: they are in this app, in every browser and on your phone</li>
+          <li>Nothing syncs on this computer any more. What you opened shows at once, also without a connection, and what you do meanwhile is done when you are back</li>
+          <li>Claude, ChatGPT and other AI agents can work with your mailbox, each with the rights you give it. Sending is off unless you allow it</li>
+          <li>While the history of a mailbox is fetched, a line above the list says how much of it is here</li>
+          <li>Gmail’s inbox and labels show their mail, and app passwords make way for Google’s own sign-in, which brings the calendar too</li>
+          <li>Changing or deleting one day of a repeating event no longer touches the rest of the series</li>
+          <li>Four layers, each enough by itself, keep a message from running a script</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.1" date="2026-12-08">
       <description>
         <p>Envelope takes far less memory while it waits in the tray, and its unread count reaches the docks of KDE Plasma and GNOME.</p>
