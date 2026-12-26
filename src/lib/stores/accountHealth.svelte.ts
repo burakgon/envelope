@@ -15,6 +15,7 @@ import { formatCount, t } from '../i18n';
 const UNREACHABLE_AFTER = 3;
 
 export type Problem = 'signIn' | 'error' | 'unreachable' | 'full' | 'waits';
+type Lack = 'google' | 'signIn' | 'again';
 
 /** What the interface calls an account. */
 export const accountName = (a: Account) => a.label ?? a.email;
@@ -69,9 +70,45 @@ class AccountHealth {
   /** An app password opens mail and nothing else: calendar, contacts and tasks stay with Google. */
   isMailOnly = (a: Account) => a.enabled && a.kind === 'gmail' && a.config.auth === 'password';
 
-  /** Accounts like that, for whom the calendar, the contacts and the tasks say why they show nothing. */
-  mailOnly = $derived(this.google ? mail.accounts.filter((a) => this.isMailOnly(a)) : []);
-  mailOnlyAlerts = $derived(this.mailOnly.filter((a) => !ui.settings.mailOnlyAccounts.includes(a.id)));
+  /** The account whose calendars and contacts somebody signs in to (`CalendarSignIn.svelte`). */
+  calendarsOf = $state.raw<Account | null>(null);
+
+  /** What its calendar, contacts and tasks wait for: Google's sign-in, one of their own, or that one again. */
+  lacks(a: Account): Lack | null {
+    if (!a.enabled) return null;
+    if (a.davSignIn) return 'signIn';
+    // Signed in with those of the mail, a new password for that brings them back.
+    if (a.davRefused && (a.config.davUsername || a.sync.state !== 'authError')) return 'again';
+    return this.google && this.isMailOnly(a) ? 'google' : null;
+  }
+
+  lackText(a: Account): string {
+    const name = accountName(a);
+    const lack = this.lacks(a);
+    if (lack === 'google') return t('mailOnly.text', { name });
+    return t(lack === 'again' ? 'calendarSignIn.refused' : 'calendarSignIn.missing', { name });
+  }
+
+  /** What the button beside it says. */
+  lackButton(a: Account): string {
+    const lack = this.lacks(a);
+    if (lack === 'google') return t('onboarding.oauthTitle', { provider: 'Google' });
+    return t(lack === 'again' ? 'accountAlert.signInButton' : 'calendarSignIn.connect');
+  }
+
+  fill(a: Account) {
+    if (this.lacks(a) === 'google') this.toGoogle(a);
+    else this.calendarsOf = a;
+  }
+
+  /** Refused sign-ins that were put away: said again in the next session. */
+  private later = $state<number[]>([]);
+
+  /** Accounts for whom the calendar, the contacts and the tasks say why they show nothing, or nothing new. */
+  lacking = $derived(mail.accounts.filter((a) => {
+    const lack = this.lacks(a);
+    return lack && !(lack === 'again' ? this.later : ui.settings.mailOnlyAccounts).includes(a.id);
+  }));
 
   /** Finds out what to offer, once it matters to someone. */
   look() {
@@ -85,7 +122,8 @@ class AccountHealth {
 
   /** The person wants only the mail of this account. */
   leaveMailOnly(a: Account) {
-    ui.set('mailOnlyAccounts', [...ui.settings.mailOnlyAccounts.filter((id) => mail.accountById.has(id)), a.id]);
+    if (this.lacks(a) === 'again') this.later = [...this.later, a.id];
+    else ui.set('mailOnlyAccounts', [...ui.settings.mailOnlyAccounts.filter((id) => mail.accountById.has(id)), a.id]);
   }
 
   /** Google's own sign-in in place of the app password. The mail that is here stays. */

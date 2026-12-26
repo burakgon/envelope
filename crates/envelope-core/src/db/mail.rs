@@ -143,14 +143,6 @@ pub fn becomes_gmail(tx: &Transaction<'_>, id: i64) -> Result<()> {
     Ok(())
 }
 
-pub fn set_account_state(tx: &Transaction<'_>, id: i64, state: &serde_json::Value) -> Result<()> {
-    tx.execute(
-        "UPDATE accounts SET state = ? WHERE id = ?",
-        params![serde_json::to_string(state)?, id],
-    )?;
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // Folders
 
@@ -1882,11 +1874,10 @@ const SUMMARY_COLUMNS: &str = "t.id, t.account_id, t.subject, t.snippet, t.last_
     EXISTS (SELECT 1 FROM messages i WHERE i.thread_id = t.id AND i.importance > 0) AS important";
 
 pub fn thread_summary(c: &Connection, thread_id: i64) -> Result<ThreadSummary> {
-    c.query_row(
-        &format!("SELECT {SUMMARY_COLUMNS} FROM threads t WHERE t.id = ?"),
-        [thread_id],
-        summary_from_row,
-    )
+    c.prepare_cached(&format!(
+        "SELECT {SUMMARY_COLUMNS} FROM threads t WHERE t.id = ?"
+    ))?
+    .query_row([thread_id], summary_from_row)
     .optional()?
     .ok_or_else(|| Error::NotFound(format!("thread {thread_id}")))
 }
@@ -1968,15 +1959,50 @@ impl ListSql {
     }
 }
 
+/// A condition on the messages `m`, and its values.
+pub type Condition = (String, Vec<rusqlite::types::Value>);
+
 /// Builds the SQL for listing threads in a mailbox, or with `messages` the
 /// messages one by one.
 pub fn list_sql(
     c: &Connection,
     mailbox: &Mailbox,
     filter: &ListFilter,
-    search: Option<(String, Vec<rusqlite::types::Value>)>,
+    search: Option<Condition>,
     sort: SortOrder,
     messages: bool,
+) -> Result<ListSql> {
+    build_list(c, mailbox, filter, search, sort, messages, false)
+}
+
+/// The threads of a mailbox in which a search finds something, and what:
+/// `found.message` is the newest message that matches, `found.date` its date,
+/// and `found.older` how many others match.
+pub fn found_sql(
+    c: &Connection,
+    mailbox: &Mailbox,
+    filter: &ListFilter,
+    search: Condition,
+) -> Result<ListSql> {
+    build_list(
+        c,
+        mailbox,
+        filter,
+        Some(search),
+        SortOrder::Newest,
+        false,
+        true,
+    )
+}
+
+fn build_list(
+    c: &Connection,
+    mailbox: &Mailbox,
+    filter: &ListFilter,
+    search: Option<Condition>,
+    sort: SortOrder,
+    messages: bool,
+    found: bool,
 ) -> Result<ListSql> {
     let mut wheres: Vec<String> = Vec::new();
     let mut values: Vec<rusqlite::types::Value> = Vec::new();
@@ -2121,14 +2147,11 @@ pub fn list_sql(
                 SortOrder::Sender => format!("{sender}, t.snoozed_until ASC"),
             };
         }
-        Mailbox::Everything => wheres.push(
-            if messages {
-                NOT_TRASH_MESSAGE
-            } else {
-                NOT_TRASH
-            }
-            .into(),
-        ),
+        Mailbox::Everything if messages => wheres.push(NOT_TRASH_MESSAGE.into()),
+        // A search looks at the messages, below: one that was deleted doesn't
+        // hide the others of its conversation.
+        Mailbox::Everything if search.is_some() => {}
+        Mailbox::Everything => wheres.push(NOT_TRASH.into()),
     }
     if filter.unread {
         match &folders {
@@ -2177,13 +2200,31 @@ pub fn list_sql(
         values.push(cat.clone().into());
         folder_only = false;
     }
-    if let Some((cond, vals)) = search {
-        // Applies to the folder row's thread or message, so it works for counting too.
-        wheres.push(format!(
-            "{key} IN (SELECT {} FROM messages m WHERE {cond})",
-            if messages { "m.id" } else { "m.thread_id" }
-        ));
-        values.extend(vals);
+    let mut matches = String::new();
+    if let Some((mut cond, vals)) = search {
+        if !messages && matches!(mailbox, Mailbox::Everything) {
+            cond = format!("({cond}) AND {NOT_TRASH_MESSAGE}");
+        }
+        if found {
+            // SQLite takes the id from the row with the latest date. A copy in
+            // another folder is no other message. CROSS has it begin with what
+            // was found, however much there is in the mailbox.
+            matches = format!(
+                "(SELECT m.thread_id AS thread, m.id AS message, max(m.date) AS date,
+                         count(DISTINCT coalesce(m.message_id, m.id)) - 1 AS older
+                  FROM messages m WHERE {cond} GROUP BY m.thread_id) found CROSS JOIN "
+            );
+            wheres.push(format!("found.thread = {key}"));
+            values.splice(0..0, vals);
+            folder_only = false;
+        } else {
+            // Applies to the folder row's thread or message, so it works for counting too.
+            wheres.push(format!(
+                "{key} IN (SELECT {} FROM messages m WHERE {cond})",
+                if messages { "m.id" } else { "m.thread_id" }
+            ));
+            values.extend(vals);
+        }
     }
     let conditions = if wheres.is_empty() {
         String::new()
@@ -2197,7 +2238,7 @@ pub fn list_sql(
     };
     Ok(ListSql {
         count_from_where: folder_only.then(|| format!("{folder_table}{conditions}")),
-        from_where: format!("{from}{conditions}"),
+        from_where: format!("{matches}{from}{conditions}"),
         values,
         order,
         messages,
@@ -2338,19 +2379,20 @@ pub fn get_message(c: &Connection, message_id: i64) -> Result<MessageView> {
     Ok(m)
 }
 
+/// A message as a list that shows them one by one has it.
+pub fn message_summary(c: &Connection, message_id: i64) -> Result<ThreadSummary> {
+    c.prepare_cached(&format!(
+        "SELECT {MESSAGE_ROW_COLUMNS} FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ?"
+    ))?
+    .query_row([message_id], message_row_from_row)
+    .optional()?
+    .ok_or_else(|| Error::NotFound(format!("message {message_id}")))
+}
+
 /// One message opened from a list of messages one by one: its row there, the
 /// message, and the conversation it is in.
 pub fn get_message_detail(c: &Connection, message_id: i64) -> Result<ThreadDetail> {
-    let row = c
-        .query_row(
-            &format!(
-                "SELECT {MESSAGE_ROW_COLUMNS} FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ?"
-            ),
-            [message_id],
-            message_row_from_row,
-        )
-        .optional()?
-        .ok_or_else(|| Error::NotFound(format!("message {message_id}")))?;
+    let row = message_summary(c, message_id)?;
     let conversation = thread_summary(c, row.thread_id.unwrap_or_default())?;
     Ok(ThreadDetail {
         thread: row,

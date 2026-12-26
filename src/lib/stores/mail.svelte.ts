@@ -123,6 +123,7 @@ class Mail {
   loading = $state(true);
   /** The list could not be asked for, and none is kept here. */
   away = $state(false);
+  /** The accounts are known. */
   ready = $state(false);
 
   selectedId = $state<number | null>(null);
@@ -133,6 +134,13 @@ class Mail {
   detailLoading = $state(false);
 
   private seq = 0;
+  /** That the list shows none says that there is none: it was read when no mail was on its way into it. */
+  certain = $state(false);
+  /** Counts how often it became uncertain. */
+  private doubts = 0;
+  /** What was said last of an account's sync, and how often the accounts had been asked for by then. */
+  private heard = new Map<number, { sync: SyncState; asked: number }>();
+  private asked = 0;
   /** How often a conversation was selected: one opened during a folder change keeps it open. */
   private selections = 0;
   /** Conversations opened, counted: one closed while it was still loading stays closed. */
@@ -260,8 +268,8 @@ class Mail {
       else if (key === 'sortOrders') this.refresh();
     });
     api.cloud?.onOnline((online) => online && this.away && this.refresh());
-    await this.refresh();
     this.ready = true;
+    await this.refresh();
     this.loadOutbox();
     this.loadFollowUps();
   }
@@ -287,20 +295,34 @@ class Mail {
   }
 
   async loadAccounts() {
+    const asked = ++this.asked;
     const [accounts, identities] = await Promise.all([api.accounts(), api.identities()]);
+    for (const a of accounts) {
+      const heard = this.heard.get(a.id);
+      // Said since it was asked: the answer may be from before.
+      if (heard && heard.asked >= asked) a.sync = heard.sync;
+    }
+    const added = accounts.some((a) => !this.accountById.has(a.id));
     this.accounts = accounts;
     this.identities = identities;
+    this.reconsider(added);
   }
 
   async loadFolders() {
-    const folders = await api.folders();
-    await this.firstRows();
-    this.folders = folders;
+    this.folders = await api.folders();
+    this.reconsider();
   }
 
-  /** The first mail shows before anything says that it is here: for a moment there would seem to be none. */
-  private async firstRows() {
-    if (this.fetching && !this.loading && !this.items.length) await this.refresh();
+  /**
+   * A list that was read while mail was on its way, or before there was an account, is read again
+   * when that is over. Until then one without rows does not say that everything is dealt with.
+   */
+  private reconsider(doubt = false) {
+    if (doubt || this.fetching) {
+      this.certain = false;
+      this.doubts++;
+    }
+    if (!this.certain && !this.fetching && !this.loading) this.refresh();
   }
 
   async loadOutbox() {
@@ -334,11 +356,10 @@ class Mail {
         if (this.detailLoading) this.changedMeanwhile.push(e);
         break;
       case 'syncStatus': {
+        this.heard.set(e.accountId, { sync: e.sync, asked: this.asked });
         const a = this.accounts.find((x) => x.id === e.accountId);
-        if (!a) break;
-        const before = a.sync;
-        if (isUnderWay(e.sync)) a.sync = e.sync;
-        else this.firstRows().then(() => a.sync === before && (a.sync = e.sync));
+        if (a) a.sync = e.sync;
+        this.reconsider();
         break;
       }
       case 'outboxChanged':
@@ -483,6 +504,8 @@ class Mail {
   async refresh() {
     if (!this.listed) return;
     const seq = ++this.seq;
+    const doubts = this.doubts;
+    const quiet = !this.fetching;
     const want = Math.max(this.items.filter((t) => t.id > 0).length, PAGE);
     try {
       const [page, local] = await Promise.all([this.query(0, want), this.localDrafts()]);
@@ -494,6 +517,8 @@ class Mail {
       this.total = page.total + local.length;
       this.loading = false;
       this.away = false;
+      this.certain = quiet && doubts === this.doubts;
+      this.reconsider();
       if (this.splitActive) this.loadCategoryCounts();
     } catch (e) {
       if (seq === this.seq) {

@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::access::Access;
 use crate::fail::{Result, told};
 use crate::ids::Kind;
+use crate::mail::Match;
 use crate::server::Cx;
 use crate::text::{line, quoted};
 use crate::when;
@@ -53,11 +54,32 @@ pub fn subject(text: &str) -> String {
     }
 }
 
+/// The newest message in a conversation that matches a search.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Matching {
+    /// For `read_conversation`, which reads this one alone.
+    pub id: String,
+    /// Who wrote it.
+    pub from: String,
+    pub date: String,
+    /// unread, starred, attachment, draft
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<&'static str>,
+    /// Left out where it would repeat the conversation's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
+    /// How many older ones in the conversation match as well.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub older: i64,
+}
+
 /// A conversation in a list.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Conversation {
     pub id: String,
     pub subject: String,
+    #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
+    pub matching: Option<Matching>,
     /// Who wrote last.
     pub from: String,
     /// Others in it.
@@ -89,33 +111,47 @@ pub fn is_zero(n: &i64) -> bool {
     *n == 0
 }
 
+fn marked(all: &[(bool, &'static str)]) -> Vec<&'static str> {
+    all.iter().filter(|(is, _)| *is).map(|(_, m)| *m).collect()
+}
+
 pub fn conversations(
     access: &Access,
     tz: chrono_tz::Tz,
-    items: Vec<ThreadSummary>,
+    items: Vec<(ThreadSummary, Option<Match>)>,
 ) -> Result<Vec<Conversation>> {
     let folders = access.folder_names()?;
     let several = access.accounts.len() > 1;
     Ok(items
         .into_iter()
-        .map(|t| {
+        .map(|(t, found)| {
             let last = t.last_sender.as_ref();
-            let mut marks = Vec::new();
-            for (is, mark) in [
+            let marks = marked(&[
                 (t.flagged, "starred"),
                 (t.has_attachments, "attachment"),
                 (t.is_invite, "invitation"),
                 (t.important, "important"),
                 (t.muted, "muted"),
                 (t.draft_count > 0, "draft"),
-            ] {
-                if is {
-                    marks.push(mark);
-                }
-            }
+            ]);
+            let snippet = line(&t.snippet, 160);
+            let matching = found.map(|Match { message: m, older }| Matching {
+                id: Kind::Message.id(m.id),
+                from: m.last_sender.as_ref().map(person).unwrap_or_default(),
+                date: when::rfc3339(m.last_date, tz),
+                marks: marked(&[
+                    (m.unread_count > 0, "unread"),
+                    (m.flagged, "starred"),
+                    (m.has_attachments, "attachment"),
+                    (m.draft_count > 0, "draft"),
+                ]),
+                snippet: Some(line(&m.snippet, 160)).filter(|s| *s != snippet),
+                older,
+            });
             Conversation {
                 id: Kind::Conversation.id(t.id),
                 subject: subject(&t.subject),
+                matching,
                 from: last.map(person).unwrap_or_default(),
                 with: people(
                     &t.participants
@@ -144,7 +180,7 @@ pub fn conversations(
                             .map(|a| line(&a.email, 200))
                     })
                     .flatten(),
-                snippet: line(&t.snippet, 160),
+                snippet,
             }
         })
         .collect())

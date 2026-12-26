@@ -4,6 +4,18 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+- The calendar, contacts and tasks of Infomaniak. They have another user name and password than the mail there, which you can enter when you add the account or later: the calendar, the contacts, the tasks and Settings → Accounts say what is missing and have a button for it. Any other calendar server that doesn’t accept the sign-in of the mail is offered in the same way, for example where each use has its own app password.
+- When the server of a calendar or address book doesn’t accept the sign-in any more, Envelope says so and asks for a new one. Until then it is asked less and less often, so that it doesn’t lock you out.
+
+### Changed
+- AI agents: a search says which message of a conversation matches, who wrote it and when, and the newest match comes first. Ask for the last mail from Ana, and it is found at once, also where somebody else answered since.
+
+### Fixed
+- A search finds a conversation of which you deleted a message. Before, the messages that were still there were hidden as well.
+- “You’re all caught up” no longer shows for a moment while the first mail of a new account is on its way.
+- A calendar server whose address you change in the settings of an account is used at once. Before, Envelope went on with the calendars of the old one. Those of a server you take out go away.
+
 ## [0.7.0] — 2026-12-26
 
 Envelope becomes one account with the same mailbox on every device. The app for Linux needs one now too, and begins with an empty mailbox: add your mail accounts to it once more.

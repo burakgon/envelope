@@ -3,6 +3,7 @@
 mod breaks;
 pub mod calendar;
 pub mod contacts;
+pub(crate) mod dav;
 pub mod ews;
 pub mod graph;
 mod identities;

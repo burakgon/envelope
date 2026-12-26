@@ -122,7 +122,7 @@ pub fn takes_turns(command: &str) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CallError {
     pub message: String,
-    /// `auth`, `notFound`, `invalid`, `locked`, `badPassword`,
+    /// `auth`, `calendarAuth`, `notFound`, `invalid`, `locked`, `badPassword`,
     /// `badPassphrase`, `network`, `cancelled`, `unknown` (no such command)
     /// or `error`.
     pub kind: String,

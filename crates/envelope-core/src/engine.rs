@@ -23,6 +23,7 @@ use crate::error::{Error, Result};
 use crate::model::*;
 use crate::oauth::TokenManager;
 use crate::secrets::{self, Secrets, SecretsKey};
+use crate::sync::dav;
 
 /// Receives engine events (implemented by the UI shell).
 pub trait EventSink: Send + Sync + 'static {
@@ -871,6 +872,8 @@ impl Engine {
         let has_calendar = everything || row.config.caldav_url.is_some();
         let has_contacts = everything || row.config.carddav_url.is_some();
         Account {
+            dav_sign_in: dav::offered(&row).map(str::to_owned),
+            dav_refused: dav::is_refused(&row),
             sync: self.sync_state(row.id),
             id: row.id,
             kind: row.kind,
@@ -919,6 +922,7 @@ impl Engine {
         }
         let mut config = input.config.clone();
         config.auth = AuthMethod::Password;
+        dav::tidy(&mut config);
         let imap = config
             .imap
             .clone()
@@ -996,6 +1000,11 @@ impl Engine {
             .await
             .map_err(|e| explain_setup_error("outgoing (SMTP)", &smtp.host, smtp.port, e))?;
         }
+        let dav_password = config.dav_username.as_ref();
+        let dav_password = dav_password.map(|_| input.dav_password.unwrap_or_default());
+        if let Some(password) = &dav_password {
+            dav::try_sign_in(&config, password).await?;
+        }
 
         let color = self.next_color()?;
         let name = if input.name.trim().is_empty() {
@@ -1009,6 +1018,10 @@ impl Engine {
         self.secrets
             .set(&secrets::password_key(id), &input.password)
             .await?;
+        if let Some(password) = &dav_password {
+            let key = secrets::dav_password_key(id);
+            self.secrets.set(&key, password).await?;
+        }
         self.start_worker(id);
         self.calendar_wake.notify_one();
         self.contacts_wake.notify_one();
@@ -1117,18 +1130,19 @@ impl Engine {
             smtp,
             caldav_url: None,
             carddav_url: None,
+            dav_username: None,
             ..account.config.clone()
         };
-        let config = serde_json::to_string(&config)?;
         self.db.write(|tx| {
             mail::becomes_gmail(tx, id)?;
             tx.execute(
                 "UPDATE accounts SET config = ? WHERE id = ?",
-                rusqlite::params![config, id],
+                rusqlite::params![serde_json::to_string(&config)?, id],
             )?;
-            Ok(())
+            dav::moved(tx, id, &config)
         })?;
         self.secrets.delete(&secrets::password_key(id)).await?;
+        self.secrets.delete(&secrets::dav_password_key(id)).await?;
         tracing::info!(account_id = id, "this account signs in at Google now");
         self.calendar_wake.notify_one();
         self.contacts_wake.notify_one();
@@ -1155,10 +1169,36 @@ impl Engine {
         Ok(true)
     }
 
+    /// Signs in to an account's calendars and contacts, which want another
+    /// user name and password than its mail, and brings them from now on.
+    pub async fn sign_in_to_calendars(
+        &self,
+        id: i64,
+        username: &str,
+        password: String,
+    ) -> Result<Account> {
+        let config = dav::sign_in(&self.account_row(id)?, username, &password).await?;
+        let patch = AccountPatch {
+            config: Some(config),
+            dav_password: Some(password),
+            ..AccountPatch::default()
+        };
+        self.update_account(id, patch).await
+    }
+
     /// Updates editable account fields.
-    pub async fn update_account(&self, id: i64, patch: AccountPatch) -> Result<Account> {
+    pub async fn update_account(&self, id: i64, mut patch: AccountPatch) -> Result<Account> {
         let current = self.account_row(id)?;
-        let restart = patch.config.is_some() || patch.password.is_some() || patch.enabled.is_some();
+        if let Some(config) = &mut patch.config {
+            dav::tidy(config);
+        }
+        let config = patch.config.as_ref().unwrap_or(&current.config);
+        let moved = !dav::same(config, &current.config);
+        let signs_in_anew = moved || patch.password.is_some() || patch.dav_password.is_some();
+        // Its mail goes on when nothing changes for it.
+        let restart = patch.password.is_some()
+            || patch.enabled.is_some()
+            || !dav::same_mail(config, &current.config);
         self.db.write(|tx| {
             if let Some(name) = &patch.name {
                 tx.execute(
@@ -1196,11 +1236,27 @@ impl Engine {
         if let Some(pw) = &patch.password {
             self.secrets.set(&secrets::password_key(id), pw).await?;
         }
+        let dav_password = secrets::dav_password_key(id);
+        if config.dav_username.is_none() {
+            if current.config.dav_username.is_some() {
+                self.secrets.delete(&dav_password).await?;
+            }
+        } else if let Some(pw) = &patch.dav_password {
+            self.secrets.set(&dav_password, pw).await?;
+        }
+        if signs_in_anew {
+            self.db.write(|tx| match moved {
+                true => dav::moved(tx, id, config),
+                false => dav::start_over(tx, id),
+            })?;
+        }
         if restart {
             self.stop_worker(id);
             if patch.enabled.unwrap_or(current.enabled) {
                 self.start_worker(id);
             }
+        }
+        if restart || signs_in_anew {
             self.calendar_wake.notify_one();
             self.contacts_wake.notify_one();
             self.tasks_wake.notify_one();
@@ -1215,13 +1271,16 @@ impl Engine {
 
     /// Checks changed connection settings of an account before they are
     /// saved: signs in to its IMAP and SMTP servers (Exchange: its EWS
-    /// server) with `password`, or the stored one when none is given.
+    /// server) with `password`, or the stored one when none is given, and to
+    /// its calendars and contacts with `dav_password` in the same way when
+    /// they have a user name of their own.
     /// Google and Microsoft accounts sign in on their own pages.
     pub async fn verify_account_settings(
         &self,
         id: i64,
         config: &AccountConfig,
         password: Option<String>,
+        dav_password: Option<String>,
     ) -> Result<()> {
         let account = self.account_row(id)?;
         let password = match password.filter(|p| !p.is_empty()) {
@@ -1275,6 +1334,15 @@ impl Engine {
                     .map_err(|e| {
                         explain_setup_error("outgoing (SMTP)", &smtp.host, smtp.port, e)
                     })?;
+                }
+                let mut config = config.clone();
+                dav::tidy(&mut config);
+                if config.dav_username.is_some() {
+                    let password = match dav_password.filter(|p| !p.is_empty()) {
+                        Some(p) => Some(p),
+                        None => self.secrets.get(&secrets::dav_password_key(id)).await?,
+                    };
+                    dav::try_sign_in(&config, &password.unwrap_or_default()).await?;
                 }
                 Ok(())
             }
@@ -1376,6 +1444,9 @@ pub struct AccountPatch {
     pub enabled: Option<bool>,
     pub config: Option<AccountConfig>,
     pub password: Option<String>,
+    /// The one of its calendars and contacts, when they have a user name of
+    /// their own.
+    pub dav_password: Option<String>,
 }
 
 /// The servers for mail of a provider we know: incoming and outgoing.
@@ -1397,7 +1468,7 @@ fn preset_servers(id: &str) -> (Option<ServerConfig>, Option<ServerConfig>) {
 
 /// Turns a connection or login failure while adding an account into advice
 /// that says which server failed and what to check.
-fn explain_setup_error(server: &str, host: &str, port: u16, e: Error) -> Error {
+pub(crate) fn explain_setup_error(server: &str, host: &str, port: u16, e: Error) -> Error {
     if e.is_auth() {
         return Error::Auth(format!(
             "The {server} server rejected the e-mail and password. Check them, or use an app password if your provider requires one."

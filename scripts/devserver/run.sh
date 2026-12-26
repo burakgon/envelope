@@ -6,6 +6,8 @@
 #   Sieve 127.0.0.1:14190 (ManageSieve, STARTTLS; needs Pigeonhole; run Envelope with
 #         ENVELOPE_SIEVE_PORT=14190 to use it for automatic replies)
 # Accounts: alex@envelope.test / password, sam@envelope.test / password
+#   mia@envelope.test / password has only mail here. Her calendars and contacts have a sign-in of
+#   their own, as at some providers: AB12345 / calendar
 # Data lives in .devserver/ (delete it to start fresh).
 set -euo pipefail
 
@@ -26,7 +28,7 @@ if [ ! -f "$ROOT/cert.pem" ]; then
 fi
 
 : > "$ROOT/users"
-for user in alex@envelope.test sam@envelope.test; do
+for user in alex@envelope.test sam@envelope.test mia@envelope.test; do
   echo "$user:{PLAIN}password:$(id -u):$(id -g)::$ROOT/home/$user::" >> "$ROOT/users"
 done
 
@@ -51,7 +53,7 @@ fi
 if [ ! -d "$ROOT/radicale/collection-root/alex@envelope.test" ]; then
   python3 "$HERE/seed_calendar.py" "$ROOT/radicale"
 fi
-printf 'alex@envelope.test:password\nsam@envelope.test:password\n' > "$ROOT/radicale.users"
+printf 'alex@envelope.test:password\nsam@envelope.test:password\nAB12345:calendar\n' > "$ROOT/radicale.users"
 
 pids=()
 # Ends when they have: started again at once, Dovecot would find its ports taken.

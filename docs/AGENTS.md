@@ -163,7 +163,7 @@ An agent that you let in on Envelope's page is shown all of these. When it calls
 | --- | --- | --- |
 | `overview` | What waits for you: unread mail from people, mail nobody answered, open invitations, today and tomorrow, tasks due | One of the three to see mail, calendar or tasks; shows what it may |
 | `list_accounts` | Your accounts, mailboxes, labels, calendars, task lists and address books, and what the agent may do | Any to read or see |
-| `search_mail` | Finds conversations, with the operators of Envelope's own search | Read mail |
+| `search_mail` | Finds conversations, with the operators of Envelope's own search, and says which message in each matches, from whom and when. The newest match comes first | Read mail |
 | `read_conversation` | A conversation or one message as text; marks nothing as read | Read mail |
 | `read_attachment` | An attachment as text: text, HTML, CSV, JSON, XML, calendar files, contact cards, attached mail. No pictures, PDF or office files | Read mail |
 | `update_conversations` | One change to up to 50 conversations: read, star, archive, move, label, snooze, mute, Trash, Junk | Organize mail |

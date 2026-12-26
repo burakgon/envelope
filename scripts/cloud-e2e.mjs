@@ -306,14 +306,21 @@ try {
   if (!remote) {
     await step('a mail account is added and its mail arrives', async () => {
       const server = (port, security) => ({ host: '127.0.0.1', port, security, username: '' });
-      // The app is open meanwhile, and does not say that everything is read before anything is there.
+      // The app is open meanwhile, and does not say that everything is read before anything is there,
+      // though what it asks for is answered late, the list last.
       const app = await first.context.newPage();
+      await app.route('**/api/call**', async (route) => {
+        const asked = `${route.request().url()} ${route.request().postData()}`;
+        const response = await route.fetch();
+        await sleep(/\bthreads\b/.test(asked) ? 700 : /\baccounts\b/.test(asked) ? 400 : 0);
+        await route.fulfill({ response });
+      });
       await app.addInitScript(() => {
         window.saidNone = 0;
         new MutationObserver(() => (window.saidNone += document.body?.innerText.includes('all caught up') ? 1 : 0)).observe(document, { subtree: true, childList: true, characterData: true });
       });
       await app.goto(`${base}/`);
-      await app.getByText('Add').first().waitFor();
+      await app.locator('.list .empty', { hasText: 'Add' }).waitFor();
       const began = performance.now();
       account = await first.call('account_add_password', {
         input: {
@@ -331,6 +338,7 @@ try {
       await until(async () => (await first.call('calendars')).length > 0, 'no calendars');
       await app.locator('.list .row').first().waitFor();
       same(await app.evaluate(() => window.saidNone), 0, 'times it said that there is nothing to read');
+      await app.unrouteAll({ behavior: 'ignoreErrors' });
       await app.close();
     });
 
@@ -464,6 +472,40 @@ try {
       if (attachment) same((await other.ask('GET', `/api/attachments/${attachment.id}`)).status, 404, 'an attachment by its id');
       const { json: devices } = await first.ask('GET', '/api/devices');
       same((await other.ask('DELETE', `/api/devices/${devices[0].id}`)).status, 404, "somebody else's device");
+    });
+
+    await step('a calendar with a sign-in of its own is connected in the app, where it is missing', async () => {
+      const dav = `http://127.0.0.1:${ports.DAV_PORT}/`;
+      const made = await fetch(`${dav}AB12345/kept-apart/`, {
+        method: 'MKCALENDAR',
+        headers: { authorization: `Basic ${btoa('AB12345:calendar')}`, 'content-type': 'application/xml' },
+        body: '<C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:set><D:prop><D:displayname>Kept apart</D:displayname></D:prop></D:set></C:mkcalendar>',
+      });
+      same(made.status, 201, 'the calendar on the server');
+      const server = (port, security) => ({ host: '127.0.0.1', port, security, username: '' });
+      const config = { auth: 'password', imap: server(ports.IMAPS_PORT, 'tls'), smtp: server(ports.SMTP_PORT, 'none'), caldavUrl: dav, carddavUrl: null, acceptInvalidCerts: true, saveSentCopy: null, bodySyncDays: null };
+      const { id } = await other.call('account_add_password', { input: { email: 'mia@envelope.test', name: 'Mia', provider: 'generic', password: 'password', config } });
+      const app = await other.context.newPage();
+      try {
+        await app.goto(`${base}/`);
+        await app.locator('.sidebar [title^="Calendar"]').first().click();
+        const alert = app.locator('.alert', { hasText: 'brings only its mail so far' });
+        await alert.getByRole('button', { name: 'Connect calendar and contacts' }).click();
+        const dialog = app.getByRole('dialog', { name: 'Calendar and contacts' });
+        await dialog.getByLabel('User name').fill('AB12345');
+        await dialog.getByLabel('Password').fill('password');
+        await app.keyboard.press('Enter');
+        await dialog.getByText('The calendar server didn’t accept this user name and password.').waitFor();
+        await dialog.getByLabel('Password').fill('calendar');
+        await app.keyboard.press('Enter');
+        await app.locator('.sidebar', { hasText: 'Kept apart' }).waitFor();
+        await alert.waitFor({ state: 'detached' });
+        const [mia] = await other.call('accounts');
+        same([mia.config.davUsername, mia.hasCalendar, mia.hasContacts, mia.davRefused ?? false], ['AB12345', true, true, false], 'the account');
+      } finally {
+        await app.close();
+        await other.call('account_remove', { id });
+      }
     });
   }
 

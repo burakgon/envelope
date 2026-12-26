@@ -299,17 +299,24 @@ impl Call {
         struct Patch {
             config: Option<IgnoredAny>,
             password: Option<IgnoredAny>,
+            #[serde(rename = "davPassword")]
+            dav_password: Option<IgnoredAny>,
+        }
+        impl Patch {
+            fn signs_in(&self) -> bool {
+                self.config.is_some() || self.password.is_some() || self.dav_password.is_some()
+            }
         }
         let limits = &self.person.limits;
         match self.command.as_str() {
-            "account_add_password" | "account_add_exchange" | "account_verify" => {
-                !limits.tries.again()
-            }
+            "account_add_password"
+            | "account_add_exchange"
+            | "account_verify"
+            | "account_dav_sign_in" => !limits.tries.again(),
             // With these the engine signs in anew.
             "account_update" => {
                 let update = serde_json::from_str::<Update>(args);
-                update.is_ok_and(|u| u.patch.config.is_some() || u.patch.password.is_some())
-                    && !limits.tries.again()
+                update.is_ok_and(|u| u.patch.signs_in()) && !limits.tries.again()
             }
             "discover" => !limits.lookups.again(),
             _ => false,

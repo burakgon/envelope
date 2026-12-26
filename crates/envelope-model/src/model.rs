@@ -79,6 +79,10 @@ pub struct AccountConfig {
     pub caldav_url: Option<String>,
     /// CardDAV server URL.
     pub carddav_url: Option<String>,
+    /// The user name at both, where they have a sign-in of their own, with a
+    /// password of its own. Unset, it is the one of the mail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dav_username: Option<String>,
     /// Accept self-signed / invalid TLS certificates.
     pub accept_invalid_certs: bool,
     /// Whether to save a copy of sent mail to the Sent folder ourselves
@@ -228,6 +232,13 @@ pub struct Account {
     pub sync: SyncState,
     pub has_calendar: bool,
     pub has_contacts: bool,
+    /// Where its calendars and contacts are, when they want a sign-in of
+    /// their own that nobody has given yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dav_sign_in: Option<String>,
+    /// The server of its calendars or contacts refuses the sign-in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dav_refused: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -717,6 +728,10 @@ pub struct Discovery {
     pub smtp: Option<ServerConfig>,
     pub caldav_url: Option<String>,
     pub carddav_url: Option<String>,
+    /// Where its calendars and contacts are, when they want a sign-in of
+    /// their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dav_sign_in: Option<String>,
     /// Hint shown to users (e.g. "create an app-specific password").
     pub password_hint: Option<String>,
     pub password_help_url: Option<String>,
@@ -730,6 +745,10 @@ pub struct NewAccount {
     pub name: String,
     pub provider: String,
     pub password: String,
+    /// The one of its calendars and contacts, with
+    /// [`AccountConfig::dav_username`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dav_password: Option<String>,
     pub config: AccountConfig,
 }
 

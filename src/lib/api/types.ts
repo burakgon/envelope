@@ -17,6 +17,8 @@ export interface AccountConfig {
   smtp: ServerConfig | null;
   caldavUrl: string | null;
   carddavUrl: string | null;
+  /** The user name at both, when they have a sign-in of their own; else it is the one of the mail. */
+  davUsername?: string | null;
   acceptInvalidCerts: boolean;
   saveSentCopy: boolean | null;
   /** Days of mail whose bodies are downloaded ahead: a year when null, all with 0. */
@@ -78,6 +80,10 @@ export interface Account {
   sync: SyncState;
   hasCalendar: boolean;
   hasContacts: boolean;
+  /** Where its calendars and contacts are, when they want a sign-in of their own that nobody has given yet. */
+  davSignIn?: string;
+  /** Their server refuses the sign-in. */
+  davRefused?: boolean;
 }
 
 export interface Identity {
@@ -615,6 +621,8 @@ export interface Discovery {
   smtp: ServerConfig | null;
   caldavUrl: string | null;
   carddavUrl: string | null;
+  /** Where its calendars and contacts are, when they want a sign-in of their own. */
+  davSignIn?: string;
   passwordHint: string | null;
   passwordHelpUrl: string | null;
 }
@@ -637,6 +645,8 @@ export interface NewAccount {
   name: string;
   provider: string;
   password: string;
+  /** Goes with `config.davUsername`. */
+  davPassword?: string;
   config: AccountConfig;
 }
 
@@ -647,6 +657,8 @@ export interface AccountPatch {
   enabled?: boolean;
   config?: AccountConfig;
   password?: string;
+  /** Goes with `config.davUsername`. */
+  davPassword?: string;
 }
 
 export interface FileInfo {
@@ -706,8 +718,11 @@ export type EngineEvent =
 
 export interface ApiError {
   message: string;
-  /** `badPassword`: the password of a certificate file is wrong; `badPassphrase`: the passphrase of an OpenPGP key. */
-  kind: 'auth' | 'notFound' | 'invalid' | 'network' | 'badPassword' | 'badPassphrase' | 'error';
+  /**
+   * `calendarAuth`: refused is the sign-in that calendars and contacts have of their own; `badPassword`: the password of a
+   * certificate file is wrong; `badPassphrase`: the passphrase of an OpenPGP key.
+   */
+  kind: 'auth' | 'calendarAuth' | 'notFound' | 'invalid' | 'network' | 'badPassword' | 'badPassphrase' | 'error';
 }
 
 // ----- AI --------------------------------------------------------------------

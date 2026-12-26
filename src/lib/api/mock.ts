@@ -426,6 +426,7 @@ export function createMockApi(): Api {
         imap: { host: `imap.${domain}`, port: 993, security: 'tls', username: '' },
         smtp: { host: `smtp.${domain}`, port: 465, security: 'tls', username: '' },
         caldavUrl: null, carddavUrl: null,
+        ...(provider === 'infomaniak' && { davSignIn: 'https://sync.infomaniak.com/' }),
         passwordHint: provider === 'icloud' ? 'iCloud needs an app-specific password.' : null, passwordHelpUrl: null,
       } satisfies T.Discovery, 400);
     },
@@ -449,14 +450,26 @@ export function createMockApi(): Api {
       emit({ type: 'accountsChanged' });
       return structuredClone(a);
     },
-    // The demo's servers take any settings but a server named like a mistake.
-    verifyAccount: async (_id, config) => {
+    // Its calendars take every password but one that says it is wrong.
+    signInToCalendars: async (id, username, password) => {
       await delay(null, 500);
+      if (/wrong/.test(password)) throw { message: 'The server refused this user name and password.', kind: 'calendarAuth' } satisfies T.ApiError;
+      const a = data.accounts.find((x) => x.id === id)!;
+      const url = a.davSignIn ?? a.config.caldavUrl;
+      Object.assign(a, { hasCalendar: true, hasContacts: true, davSignIn: undefined, davRefused: undefined });
+      Object.assign(a.config, { caldavUrl: url, carddavUrl: url, davUsername: username });
+      emit({ type: 'accountsChanged' });
+      return structuredClone(a);
+    },
+    // The demo's servers take any settings but a server named like a mistake.
+    verifyAccount: async (_id, config, _password, davPassword) => {
+      await delay(null, 500);
+      if (/wrong/.test(davPassword ?? '')) throw { message: 'The server refused this user name and password.', kind: 'calendarAuth' } satisfies T.ApiError;
       if (config.imap?.host.includes('wrong')) throw { message: `Could not connect to the incoming (IMAP) server ${config.imap.host}:${config.imap.port}. Check the server name and port.`, kind: 'network' };
     },
     updateAccount: async (id, patch) => {
       const a = data.accounts.find((x) => x.id === id)!;
-      const { password, ...rest } = patch;
+      const { password, davPassword: _, ...rest } = patch;
       Object.assign(a, { ...rest, config: patch.config ?? a.config });
       // A new password signs the account in again.
       if (password && a.sync.state === 'authError') {

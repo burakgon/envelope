@@ -1863,6 +1863,100 @@ async fn a_stop_counts_once_it_is_stored() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_search_says_which_message_it_found() {
+    let w = new_world();
+    w.grant("a", "mail.read", None);
+    let (ana, ben) = ("Ana <ana@example.com>", "Ben <ben@example.com>");
+    let (_, plan) = w.letter(&w.home, 1, ana, "Plan", "What do you think?");
+    let answer = |n: u32, from: &str, text: &str| {
+        let first = format!("<m1.{}@example.com>", w.home.account);
+        let raw = format!(
+            "From: {from}\nTo: alex@example.com\nSubject: Re: Plan\nMessage-ID: <answer{n}@example.com>\n\
+             In-Reply-To: {first}\nReferences: {first}\nDate: {}\nContent-Type: text/plain\n\n{text}\n",
+            world::date(n)
+        );
+        w.mail(&w.home, w.home.inbox, &raw)
+    };
+    let (again, same) = answer(3, ana, "Any news?");
+    assert_eq!(same, plan);
+    // Sent before, but it came later.
+    answer(2, ana, "It is about May");
+    let (rent, alone) = w.letter(&w.home, 5, ana, "Rent", "Due in May");
+    // The conversation goes on without her.
+    answer(9, ben, "Fine by me");
+
+    let a = call(&w, "a", "search_mail", json!({ "query": "from:ana" })).await;
+    let found = a.ok()["conversations"].as_array().unwrap();
+    let ids = |found: &[Value]| -> Vec<String> {
+        let id = |c: &Value| c["id"].as_str().unwrap().to_string();
+        found.iter().map(id).collect()
+    };
+    let (plan, alone) = (format!("conv_{plan}"), format!("conv_{alone}"));
+    assert_eq!(ids(found), [&*alone, &*plan], "her last words come first");
+    let hers = &found[1]["match"];
+    assert_eq!(hers["id"], format!("msg_{again}"));
+    assert_eq!(hers["from"], ana);
+    assert_eq!(hers["snippet"], "Any news?");
+    assert_eq!(hers["older"], 2);
+    assert_eq!(hers["marks"], json!(["unread"]));
+    // What was there before is about the conversation, as in every list.
+    assert_eq!(found[1]["from"], ben);
+    assert_eq!(found[1]["snippet"], "Fine by me");
+    assert!(found[1]["date"].as_str() > hers["date"].as_str());
+    // The newest of its conversation says the same twice, but for the words.
+    let newest = &found[0]["match"];
+    assert_eq!(newest["id"], format!("msg_{rent}"));
+    assert_eq!(newest["date"], found[0]["date"]);
+    assert!(newest["snippet"].is_null() && newest["older"].is_null());
+
+    // By itself, as it is found.
+    let read = json!({ "id": hers["id"] });
+    let a = call(&w, "a", "read_conversation", read).await;
+    let messages = a.ok()["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0]["text"].as_str().unwrap().contains("Any news?"));
+
+    // Page by page in the same order.
+    let mut args = json!({ "query": "from:ana", "limit": 1 });
+    let mut seen = Vec::new();
+    for more in [1, 0] {
+        let a = call(&w, "a", "search_mail", args.clone()).await;
+        seen.extend(ids(a.ok()["conversations"].as_array().unwrap()));
+        assert_eq!(a.ok()["more"], more);
+        args["cursor"] = a.ok()["next_cursor"].clone();
+    }
+    assert_eq!(seen, [&*alone, &*plan]);
+    assert!(args["cursor"].is_null());
+
+    // A list is one of conversations: nothing was looked for in it.
+    let a = call(&w, "a", "search_mail", json!({})).await;
+    let all = a.ok()["conversations"].as_array().unwrap();
+    assert_eq!(ids(all), [&*plan, &*alone]);
+    assert!(all.iter().all(|c| c["match"].is_null()));
+
+    // What she wrote is found though something else in there was deleted.
+    let deleted = |message: i64| {
+        let of = "UPDATE message_folders SET folder_id = ? WHERE message_id = ?";
+        let trash = w.home.trash;
+        let conversation = std::collections::BTreeSet::from([same]);
+        w.engine
+            .db
+            .write(|tx| {
+                tx.execute(of, [trash, message])?;
+                envelope_core::db::mail::refresh_threads(tx, &conversation)?;
+                Ok(())
+            })
+            .unwrap();
+    };
+    deleted(again);
+    let a = call(&w, "a", "search_mail", json!({ "query": "from:ana" })).await;
+    let found = a.ok()["conversations"].as_array().unwrap();
+    assert_eq!(ids(found), [&*alone, &*plan]);
+    assert_eq!(found[1]["match"]["snippet"], "It is about May");
+    assert_eq!(found[1]["match"]["older"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_search_that_is_not_understood_finds_nothing() {
     let w = new_world();
     w.grant("a", ALL, None);

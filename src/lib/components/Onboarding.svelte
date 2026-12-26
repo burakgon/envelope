@@ -7,6 +7,7 @@
   import { errorMessage } from '../stores/toasts.svelte';
   import { t, type MessageKey } from '../i18n';
   import { WELCOMED } from '../../desktop/marks';
+  import CalendarFields from './CalendarFields.svelte';
   import Logo from './Logo.svelte';
   import WindowControls from './WindowControls.svelte';
   import { modal } from '../actions/modal';
@@ -39,6 +40,9 @@
   let imap = $state<ServerConfig>({ host: '', port: 993, security: 'tls', username: '' });
   let smtp = $state<ServerConfig>({ host: '', port: 465, security: 'tls', username: '' });
   let caldav = $state('');
+  /** Of calendars and contacts that have a sign-in of their own (`discovery.davSignIn`). */
+  let davUser = $state('');
+  let davPassword = $state('');
   let insecure = $state(false);
   let ewsUrl = $state('');
   let ewsUser = $state('');
@@ -78,6 +82,8 @@
     imap = blankServer(993);
     smtp = blankServer(465);
     caldav = '';
+    davUser = '';
+    davPassword = '';
     insecure = false;
     ewsUrl = '';
     ewsUser = '';
@@ -187,6 +193,8 @@
 
   /** Takes servers, provider and hints from discovery, replacing whatever was there. */
   function applyDiscovery(d: Discovery) {
+    // Neither do these go to another provider.
+    if (d.davSignIn !== discovery?.davSignIn) davUser = davPassword = '';
     discovery = d;
     googleAppPassword = false;
     provider = d.provider;
@@ -250,17 +258,24 @@
     try {
       // Servers detected for another address never get this one's password.
       if (serversStale()) applyDiscovery(await api.discover(email.trim()));
+      const davUsername = davUser.trim();
+      if (!!davUsername !== !!davPassword) {
+        error = t('calendarSignIn.incomplete');
+        return;
+      }
+      const own = davUsername ? (discovery?.davSignIn ?? null) : null;
       const config: AccountConfig = {
         auth: 'password',
         imap: { ...imap },
         smtp: smtp.host ? { ...smtp } : null,
-        caldavUrl: caldav.trim() || null,
-        carddavUrl: discovery?.carddavUrl ?? null,
+        caldavUrl: caldav.trim() || own,
+        carddavUrl: discovery?.carddavUrl ?? own,
+        ...(own && { davUsername }),
         acceptInvalidCerts: insecure,
         saveSentCopy: null,
         bodySyncDays: null,
       };
-      const account = await api.addPasswordAccount({ email: email.trim(), name: name.trim(), provider: discovery?.provider ?? provider, password, config });
+      const account = await api.addPasswordAccount({ email: email.trim(), name: name.trim(), provider: discovery?.provider ?? provider, password, ...(own && { davPassword }), config });
       added = account.email;
       await mail.loadAccounts();
       step = 'done';
@@ -437,6 +452,13 @@
           <label class="label" for="pw-pass">{provider === 'generic' ? t('onboarding.passwordLabel') : t('onboarding.appPasswordLabel')}</label>
           <input id="pw-pass" class="input" type="password" bind:value={password} autocomplete="current-password" />
         </div>
+
+        {#if discovery?.davSignIn}
+          <div class="adv" role="group" aria-labelledby="{uid}-dav">
+            <span class="srv-title" id="{uid}-dav">{t('calendarSignIn.optional')}</span>
+            <CalendarFields server={discovery.davSignIn} bind:username={davUser} bind:password={davPassword} />
+          </div>
+        {/if}
 
         <button type="button" class="adv-toggle" onclick={() => (advanced = !advanced)}>
           <span class="chev" class:open={advanced}><ChevronDown size={14} /></span> {t('onboarding.serverSettings')}
@@ -800,7 +822,7 @@
     grid-template-columns: 1fr 80px 120px;
     gap: 8px;
   }
-  .srv .srv-title {
+  .srv-title {
     grid-column: 1 / -1;
     font-weight: 600;
     font-size: var(--text-sm);

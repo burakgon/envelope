@@ -23,7 +23,8 @@ use envelope_ical::vcard::{
 use envelope_net::BodyError;
 use futures::StreamExt as _;
 
-use super::calendar::{dav_client_at, google_client, graph_client};
+use super::calendar::{google_client, graph_client};
+use super::dav::{self, Dav, dav_err};
 use crate::contacts::{data_url, merge3, parse_data_url, sniff_image_mime, thumbnail};
 use crate::db::contacts::{
     self as cdb, BookRow, BookSyncState, BookUpsert, ContactRow, Photo, PhotoChange, Pushed,
@@ -103,9 +104,11 @@ async fn run_cycle(engine: &Engine, pull: bool) {
     let mut changed = Vec::new();
     for account in accounts
         .into_iter()
-        .filter(|a| a.enabled && has_contacts(a))
+        .filter(|a| a.enabled && has_contacts(a) && !dav::is_left_alone(a, Dav::Contacts))
     {
-        match crate::heavy::guarded(sync_account(engine, &account, pull)).await {
+        let round = crate::heavy::guarded(sync_account(engine, &account, pull)).await;
+        dav::note(engine, &account, Dav::Contacts, &round);
+        match round {
             Ok(ids) => changed.extend(ids),
             Err(e) if e.is_transient() => {
                 tracing::debug!(account = account.id, "contacts sync postponed: {e}")
@@ -149,7 +152,7 @@ pub(crate) async fn sync_account(
                 .carddav_url
                 .clone()
                 .ok_or_else(|| Error::Invalid("no CardDAV server configured".into()))?;
-            let client = dav_client_at(engine, account, &url).await?;
+            let client = dav::client(engine, account, &url).await?;
             carddav_sync(engine, account, &client, &url, pull).await
         }
         AccountKind::Microsoft => {
@@ -285,16 +288,6 @@ impl From<Error> for Failure {
         } else {
             Failure::Rejected(e.to_string())
         }
-    }
-}
-
-pub(crate) fn dav_err(e: DavError) -> Error {
-    if e.is_transient() {
-        Error::Network(e.to_string())
-    } else if matches!(e, DavError::Unauthorized | DavError::TokenSource(_)) {
-        Error::Auth(e.to_string())
-    } else {
-        Error::Other(e.to_string())
     }
 }
 
@@ -445,9 +438,10 @@ async fn carddav_sync(
         return Ok(changed);
     }
 
-    let home = carddav_home(engine, account, client, url).await?;
+    let home = dav::home(engine, account, client, Dav::Contacts, url).await?;
     let mut remote = client.list_addressbooks(&home).await.map_err(dav_err)?;
-    if remote.is_empty() && account.state.get("carddavBookCreated").is_none() {
+    let created = account.state.get("carddavBookCreated");
+    if remote.is_empty() && created.is_none_or(serde_json::Value::is_null) {
         // Some servers (Radicale) start without any address book.
         match client
             .create_addressbook(&home, &NewAddressBook::new("Contacts"))
@@ -475,11 +469,10 @@ async fn carddav_sync(
             sort_order: i as i64,
         })
         .collect();
-    changed.extend(
-        engine
-            .db
-            .write(|tx| cdb::sync_books(tx, account_id, "carddav", &upserts))?,
-    );
+    changed.extend(engine.db.write(|tx| {
+        dav::is_as_before(tx, account)?;
+        cdb::sync_books(tx, account_id, "carddav", &upserts)
+    })?);
     for book in engine.db.read(|c| cdb::account_books(c, account_id))? {
         let Some(dav) = remote.iter().find(|b| b.href == book.remote_id) else {
             continue;
@@ -492,40 +485,6 @@ async fn carddav_sync(
         }
     }
     Ok(changed)
-}
-
-/// The account's address book home, discovered once (again when the
-/// CardDAV address changes) and remembered.
-async fn carddav_home(
-    engine: &Engine,
-    account: &AccountRow,
-    client: &DavClient,
-    url: &str,
-) -> Result<String> {
-    let known = account.state.get("carddavUrl").and_then(|v| v.as_str()) == Some(url);
-    if let Some(home) = account
-        .state
-        .get("carddavHome")
-        .and_then(|v| v.as_str())
-        .filter(|_| known)
-    {
-        return Ok(home.to_owned());
-    }
-    let found = client
-        .discover_from(url, envelope_dav::ServiceType::CardDav)
-        .await
-        .map_err(dav_err)?;
-    let home = found
-        .addressbook_home_set
-        .first()
-        .cloned()
-        .ok_or_else(|| Error::Other("the server has no address books".into()))?;
-    let account_id = account.id;
-    engine.db.write(|tx| {
-        cdb::set_account_state_value(tx, account_id, "carddavHome", &home.clone().into())?;
-        cdb::set_account_state_value(tx, account_id, "carddavUrl", &url.into())
-    })?;
-    Ok(home)
 }
 
 /// Pulls the changes of one address book. Returns whether anything changed.

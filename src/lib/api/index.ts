@@ -62,7 +62,9 @@ export interface Api {
   addOAuthAccount(provider: T.OAuthProvider, loginHint?: string | null, signal?: AbortSignal): Promise<T.Account>;
   updateAccount(id: number, patch: T.AccountPatch): Promise<T.Account>;
   /** Signs in with changed connection settings (and a new password, or the stored one) without saving them. */
-  verifyAccount(id: number, config: T.AccountConfig, password: string | null): Promise<void>;
+  verifyAccount(id: number, config: T.AccountConfig, password: string | null, davPassword: string | null): Promise<void>;
+  /** Signs in to the calendars and contacts of an account that want another user name and password than its mail. */
+  signInToCalendars(id: number, username: string, password: string): Promise<T.Account>;
   removeAccount(id: number): Promise<void>;
   reorderAccounts(ids: number[]): Promise<void>;
   syncNow(accountId?: number | null): Promise<void>;

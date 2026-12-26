@@ -57,6 +57,11 @@ pub fn password_key(account_id: i64) -> String {
     format!("account:{account_id}:password")
 }
 
+/// The password for calendars and contacts that have one of their own.
+pub fn dav_password_key(account_id: i64) -> String {
+    format!("account:{account_id}:dav-password")
+}
+
 pub fn oauth_key(account_id: i64) -> String {
     format!("account:{account_id}:oauth")
 }
