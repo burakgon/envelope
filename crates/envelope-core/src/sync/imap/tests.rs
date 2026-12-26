@@ -603,13 +603,8 @@ impl Person {
     fn with_room(max_size: Option<u64>) -> Person {
         let dir = std::env::temp_dir().join(format!("envelope-imap-{}", uuid::Uuid::new_v4()));
         let told = Told::default();
-        let paths = Paths {
-            data: dir.join("data"),
-            cache: dir.join("cache"),
-        };
-        let mut options = crate::Options::local(paths);
+        let mut options = Person::options(&dir);
         options.db.max_size = max_size;
-        options.secrets = crate::SecretsAt::Sealed([7; 32]);
         let engine = Engine::start_with(options, told.clone()).unwrap();
         let account = engine
             .db
@@ -636,15 +631,21 @@ impl Person {
         }
     }
 
+    fn options(dir: &std::path::Path) -> crate::Options {
+        let mut options = crate::Options::local(Paths {
+            data: dir.join("data"),
+            cache: dir.join("cache"),
+        });
+        options.secrets = crate::SecretsAt::Sealed([7; 32]);
+        options
+    }
+
     /// Starts Envelope again, and waits until it has compared the
     /// conversations with their messages.
     async fn restart(&mut self) {
         self.engine.shutdown();
-        let paths = Paths {
-            data: self.dir.join("data"),
-            cache: self.dir.join("cache"),
-        };
-        self.engine = Engine::start(paths, self.told.clone()).unwrap();
+        let options = Person::options(&self.dir);
+        self.engine = Engine::start_with(options, self.told.clone()).unwrap();
         self.compared().await;
     }
 
@@ -1820,6 +1821,40 @@ async fn a_break_is_kept() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert!(me.engine.breaks.left(me.account).is_none());
+}
+
+/// Envelope may start again meanwhile, for an update.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_break_outlives_a_restart() {
+    let server = Server::start(YAHOO);
+    server.receive(3, "");
+    let mut me = Person::new();
+    me.goes_online(&server).await;
+    while me.list().len() < 3 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // The fourth in a row takes an hour.
+    for _ in 0..4 {
+        me.engine.begin_break(me.account, "[LIMIT] Rate limit hit.");
+    }
+    server.receive(1, "");
+    let connections = server.inbox.lock().connections;
+    me.states();
+    me.restart().await;
+    let mut said = Vec::new();
+    while !said.iter().any(|s| matches!(s, SyncState::Offline { .. })) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        said.extend(me.states());
+    }
+    let left = me.engine.breaks.left(me.account).unwrap();
+    assert!(left > Duration::from_secs(3500), "{left:?}");
+    assert_eq!(server.inbox.lock().connections, connections);
+    // Once the server answers, the next start knows of nothing.
+    me.engine.end_break(me.account);
+    me.restart().await;
+    while me.list().len() < 4 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 /// It can also be asked for too many messages. Who is signed in stays so.

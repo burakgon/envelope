@@ -141,9 +141,9 @@ pub(crate) async fn connect(engine: &Engine, account: &AccountRow) -> Result<Cli
     }
     let client = sign_in(engine, account).await;
     match &client {
-        Ok(_) => engine.breaks.over(account.id),
+        Ok(_) => engine.end_break(account.id),
         Err(Error::Imap(envelope_imap::Error::NotNow { text, .. })) => {
-            engine.breaks.begin(account.id, text);
+            engine.begin_break(account.id, text);
         }
         Err(_) => {}
     }
@@ -309,6 +309,8 @@ struct Session {
     round: bool,
     /// How far down the flags of older messages were read, by folder.
     older: HashMap<i64, u32>,
+    /// The server asked this connection for a break.
+    hurried: bool,
 }
 
 /// Messages of a folder that are not here yet, the oldest first. Asking for
@@ -411,6 +413,7 @@ impl Session {
             silent: false,
             round: false,
             older: HashMap::new(),
+            hurried: false,
         }
     }
 
@@ -424,10 +427,17 @@ impl Session {
         self.reload_folders()?;
         while !stop.is_cancelled() {
             match self.turn(wake, stop).await {
-                Ok(()) => self.engine.breaks.over(self.id()),
+                // Not one that a second sign-in was told to take: that this
+                // connection works says nothing about the next.
+                Ok(()) if self.hurried => {
+                    self.hurried = false;
+                    self.engine.end_break(self.id());
+                }
+                Ok(()) => {}
                 Err(e) if e.is_not_now() => {
+                    self.hurried = true;
                     if let Error::Imap(envelope_imap::Error::NotNow { text, .. }) = &e {
-                        self.engine.breaks.begin(self.id(), text);
+                        self.engine.begin_break(self.id(), text);
                     }
                     if self.client.is_broken() {
                         return Err(e);

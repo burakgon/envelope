@@ -364,6 +364,7 @@ impl Engine {
             crate::uploads::spawn(&engine);
         }
         for account in engine.db.read(mail::list_accounts)? {
+            engine.breaks.resume(account.id, &account.state);
             if account.enabled {
                 engine.start_worker_at(account.id, engine.next_start());
             }
@@ -817,7 +818,7 @@ impl Engine {
         }
         self.interactive.lock().remove(&account_id);
         // Whatever starts again does so with another password or server.
-        self.breaks.over(account_id);
+        self.end_break(account_id);
     }
 
     /// The lock that keeps folder changes and folder listings of an account apart.
