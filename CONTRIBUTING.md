@@ -101,6 +101,9 @@ bun run tauri build --no-bundle && dbus-run-session -- bun scripts/desktop-e2e.m
 bun tauri signer generate --ci -p test -w /tmp/test.key
 ENVELOPE_UPDATE_KEY=$(base64 -d /tmp/test.key.pub | tail -1) bun run tauri build
 KEY=/tmp/test.key dbus-run-session -- bun scripts/update-e2e.mjs
+
+# a draft before it is published: whether an earlier version takes it (on Ubuntu 22.04, for its WebKitWebDriver)
+gh release download v1.2.3 --dir /tmp/draft && RELEASE=/tmp/draft dbus-run-session -- bun scripts/update-e2e.mjs
 ```
 
 The last two need what the two development servers need, and the one of the desktop app WebKit's `WebKitWebDriver`, `Xvfb`, `xdotool`, `xwininfo` and `dbus-monitor` besides. Everything it starts has directories, a screen and a session bus of its own, so it leaves your Envelope alone. The browser tests use Playwright's Chromium (`bunx playwright install chromium`, and `webkit` for `test:hostile`).
