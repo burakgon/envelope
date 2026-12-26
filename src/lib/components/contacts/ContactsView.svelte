@@ -7,13 +7,15 @@
   import Avatar from '../Avatar.svelte';
   import FileViewer from '../FileViewer.svelte';
   import Popover from '../Popover.svelte';
+  import AccountAlerts from '../AccountAlerts.svelte';
   import WindowControls from '../WindowControls.svelte';
   import AddPeopleDialog from './AddPeopleDialog.svelte';
   import ContactDetail from './ContactDetail.svelte';
   import ContactEditor from './ContactEditor.svelte';
   import DuplicatesDialog from './DuplicatesDialog.svelte';
   import { intlLocale, t } from '../../i18n';
-  import { Download, Mail, Merge, More, PanelLeft, Pen, Plus, Search, Trash, Upload, UserMinus, UserPlus, Users, UsersRound } from '../../icons';
+  import { Menu, ArrowLeft, Download, Mail, Merge, More, PanelLeft, Pen, Plus, Search, Trash, Upload, UserMinus, UserPlus, Users, UsersRound } from '../../icons';
+  import { showInFolder } from '../../utils/saved';
 
   let searchEl: HTMLInputElement | undefined = $state();
   let menu = $state<{ x: number; y: number } | null>(null);
@@ -40,7 +42,7 @@
       const count = await api.contacts.export(people.bookId, path);
       toasts.show(t('contacts.exported', { count }), {
         kind: 'success',
-        action: { label: t('message.showInFolder'), run: () => api.revealPath(path).catch((e) => toasts.error(errorMessage(e))) },
+        action: showInFolder(path),
       });
     } catch (e) {
       toasts.error(errorMessage(e));
@@ -85,11 +87,13 @@
   }
 </script>
 
-<section class="contacts">
+<section class="contacts" class:one={people.editing || people.detail}>
   <div class="list">
     <header data-tauri-drag-region>
-      {#if ui.sidebarHidden}
-        <button class="icon-btn" title={t('contacts.showSidebar')} onclick={() => (ui.sidebarCollapsed = false)}><PanelLeft size={17} /></button>
+      {#if ui.phone}
+        <button class="icon-btn" title={t('contacts.showSidebar')} aria-label={t('contacts.showSidebar')} onclick={() => ui.showSidebar()}><Menu size={21} /></button>
+      {:else if ui.sidebarHidden}
+        <button class="icon-btn" title={t('contacts.showSidebar')} onclick={() => ui.showSidebar()}><PanelLeft size={17} /></button>
       {/if}
       {#if people.group}
         <h1 class="truncate" title={people.group.name} data-tauri-drag-region>{people.group.name}</h1>
@@ -108,8 +112,9 @@
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
           menu = { x: r.right, y: r.bottom + 4 };
         }}><More size={18} /></button>
-      <button class="icon-btn" title={t('contacts.newContactShortcut', { key: 'C' })} onclick={() => people.newContact()}><Plus size={18} /></button>
+      {#if !ui.phone}<button class="icon-btn" title={t('contacts.newContactShortcut', { key: 'C' })} onclick={() => people.newContact()}><Plus size={18} /></button>{/if}
     </header>
+    <AccountAlerts of="rest" />
     {#if people.group}
       {@const g = people.group}
       <div class="group-bar">
@@ -224,7 +229,17 @@
   {/snippet}
 
   <div class="pane">
+    {#if ui.phone}
+      <header>
+        <button class="icon-btn" title={t('common.back')} aria-label={t('common.back')} onclick={() => (people.editing ? people.closeEditor() : people.select(null))}><ArrowLeft size={21} /></button>
+        {#if people.editing}
+          <span class="grow"></span>
+          <button class="btn primary" onclick={() => people.save()}>{people.editing.id == null ? t('contacts.addContact') : t('common.save')}</button>
+        {/if}
+      </header>
+    {:else}
     <header data-tauri-drag-region><span class="grow" data-tauri-drag-region></span><WindowControls /></header>
+    {/if}
     {#if people.editing}
       {#key people.editing.id ?? 'new'}
         <ContactEditor />

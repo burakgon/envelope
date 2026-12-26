@@ -87,7 +87,7 @@
       return;
     }
     timer = setTimeout(async () => {
-      const [people, groups] = await Promise.all([api.suggestContacts(q), api.suggestGroups(q).catch(() => [])]);
+      const [people, groups] = await Promise.all([api.suggestContacts(q).catch(() => []), api.suggestGroups(q).catch(() => [])]);
       const taken = new Set(value.map((a) => a.email.toLowerCase()));
       // Groups first (at most two), unless everyone in them is there already.
       const lists: Suggestion[] = groups
@@ -143,6 +143,9 @@
     }
   }
 
+  /** Somebody has been in the field: on a phone the next address then has room of its own (phone.css). */
+  let used = $state(false);
+
   function onBlur() {
     focused = false;
     setTimeout(() => {
@@ -152,12 +155,12 @@
   }
 </script>
 
-<div class="field" class:focused>
+<div class="field" class:focused class:used>
   <label class="lbl" for="rcpt-{uid}">{label}</label>
   <div class="chips" role="presentation" onclick={() => input?.focus()}>
     {#each value as a, i (a.email + i)}
       <span class="chip-addr" class:invalid={!EMAIL.test(a.email)} class:sel={selectedChip === i} title={a.email}>
-        {displayName(a)}
+        <span class="whose">{displayName(a)}</span>
         <button aria-label={t('recipients.remove', { email: a.email })} onclick={(e) => { e.stopPropagation(); remove(i); }}><X size={11} strokeWidth={2.5} /></button>
       </span>
     {/each}
@@ -168,7 +171,7 @@
       oninput={onInput}
       onkeydown={onKey}
       onpaste={onPaste}
-      onfocus={() => (focused = true)}
+      onfocus={() => (focused = used = true)}
       onblur={onBlur}
       autocomplete="off"
       spellcheck="false"

@@ -57,7 +57,8 @@ export interface NewExchangeAccount {
 export type SyncState =
   | { state: 'idle' }
   | { state: 'connecting' }
-  | { state: 'syncing'; folder: string | null; progress: number | null }
+  /** `fetched` of `total` messages are here, while part of the account's history is still to come. */
+  | { state: 'syncing'; folder: string | null; progress: number | null; fetched?: number; total?: number }
   /** `failures`: attempts in a row that failed. */
   | { state: 'offline'; message?: string; failures?: number }
   | { state: 'authError'; message: string }
@@ -229,6 +230,8 @@ export interface MessageView {
   hasAttachments: boolean;
   attachments: AttachmentInfo[];
   body: MessageBody | null;
+  /** There is no `body`, and there will be none: it is more than Envelope Cloud takes in at once. */
+  tooLarge?: boolean;
   unsubscribe: UnsubscribeInfo | null;
   calendarMethod: string | null;
   isAuto: boolean;
@@ -357,6 +360,10 @@ export interface DraftInput {
   smime?: boolean | null;
   /** How important it is marked: 1 high, -1 low, 0 normal. */
   importance?: number;
+  /** The device that wrote it last; none: an agent, or another mail app. */
+  writer?: string | null;
+  /** Only when saving: the `updatedAt` of the draft it was written from. What somebody else wrote since then stays, and this becomes a draft of its own. */
+  seen?: number | null;
 }
 
 export interface Draft {
@@ -390,7 +397,8 @@ export interface OutboxItem {
   subject: string;
   to: Address[];
   sendAt: number;
-  state: 'queued' | 'sending' | 'failed' | 'sent';
+  /** `checking`, `unsure`: it may have been sent. Envelope looks for it in Sent, then leaves it to the person. */
+  state: 'queued' | 'sending' | 'failed' | 'sent' | 'checking' | 'unsure';
   error: string | null;
 }
 
@@ -650,12 +658,6 @@ export interface FileInfo {
 
 export type OAuthProvider = 'google' | 'microsoft';
 
-export interface OAuthClient {
-  clientId: string;
-  clientSecret?: string | null;
-  tenant?: string | null;
-}
-
 /** A version of Envelope newer than the one running. */
 export interface Release {
   version: string;
@@ -665,7 +667,7 @@ export interface Release {
 
 export interface AppInfo {
   version: string;
-  dataDir: string;
+  /** Whether the server connects mailboxes of Google and Microsoft by their own sign-in. */
   googleConfigured: boolean;
   microsoftConfigured: boolean;
   /** A tray icon can be shown (Linux needs an AppIndicator library). */
@@ -689,8 +691,11 @@ export type EngineEvent =
   | { type: 'taskDue'; taskId: number; title: string; dueAt: number }
   | { type: 'followUpDue'; threadId: number; subject: string }
   | { type: 'outboxChanged' }
+  /** A draft was written, by the device `writer`. */
+  | { type: 'draftChanged'; draftId: number; writer: string | null }
   /** Not sent: for good, or (`retrying`, said once) the server could not be reached and it waits in the outbox. */
   | { type: 'sendFailed'; outboxId: number; error: string; retrying: boolean }
+  | { type: 'sendUnclear'; outboxId: number; subject: string }
   | { type: 'reminder'; eventId: number; title: string; start: number; location: string | null };
 
 export interface ApiError {
@@ -1197,4 +1202,100 @@ export interface OpenedMessage {
   partiallySigned: boolean;
   /** The message has unencrypted parts besides the encrypted one. */
   partiallyEncrypted: boolean;
+}
+
+// ----- Envelope Cloud (docs/CLOUD.md) -------------------------------------------
+
+/** Who is signed in to Envelope. */
+export interface CloudSession {
+  user: { id: string; name: string; email: string | null; createdAt: number };
+  /** This browser or app in the list of devices. */
+  device: string;
+  /** Providers whose mailboxes can be connected by signing in (else with an app password). */
+  connect: { google: boolean; microsoft: boolean };
+  /** Whether the account can be reached without this device's passkey: another passkey, a provider or a recovery code. */
+  recoverable: boolean;
+  /** When the recovery code was made; null without one. */
+  recoveryCodeAt?: number | null;
+  version: string;
+}
+
+export interface SignInMethods {
+  passkey: boolean;
+  google: boolean;
+  microsoft: boolean;
+  signUps: 'open' | 'invite' | 'closed';
+}
+
+/** A browser or an app that is signed in. */
+export interface CloudDevice {
+  id: string;
+  name: string;
+  kind: 'browser' | 'app';
+  current: boolean;
+  createdAt: number;
+  lastSeenAt: number;
+}
+
+export interface Passkey {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+/** A Google or Microsoft account that signs in to Envelope. */
+export interface CloudIdentity {
+  id: string;
+  provider: OAuthProvider;
+  email: string | null;
+  createdAt: number;
+}
+
+/** How connecting a mailbox went for which the browser's tab itself was at the provider's page. */
+export interface ReturnedMailbox {
+  provider: OAuthProvider;
+  /** Of an account that was there, signed in to anew. */
+  again: boolean;
+  account?: Account;
+  /** Left out, too, when the person said no there. */
+  error?: string;
+}
+
+/** What an agent may do. Sending is never part of what is asked for by default. */
+export type AgentScope =
+  | 'mail.read' | 'mail.modify' | 'mail.draft' | 'mail.send'
+  | 'calendar.read' | 'calendar.write'
+  | 'contacts.read' | 'contacts.write'
+  | 'tasks.read' | 'tasks.write';
+
+/** An AI agent connected to the mailbox. */
+export interface Agent {
+  id: string;
+  name: string;
+  /** Its website, as it says (OAuth clients). */
+  uri: string | null;
+  kind: 'oauth' | 'token';
+  scopes: AgentScope[];
+  /** The mail accounts it may use; null for all of them. */
+  accounts: number[] | null;
+  createdAt: number;
+  lastUsedAt: number | null;
+  expiresAt: number | null;
+}
+
+export interface AgentEntry {
+  /** The agent's id. */
+  grant: string;
+  at: number;
+  tool: string;
+  summary: string;
+  ok: boolean;
+}
+
+export interface NewAgentToken {
+  name: string;
+  scopes: AgentScope[];
+  accounts: number[] | null;
+  expiresInDays: number | null;
 }

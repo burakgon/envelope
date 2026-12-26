@@ -76,7 +76,7 @@
     { id: 'read-all', label: t('palette.markAllRead'), group: 'actions', icon: Mail, run: () => mail.markAllRead() },
     { id: 'subscriptions', label: t('palette.subscriptions'), group: 'actions', icon: Newspaper, keywords: `${t('palette.kw.subscriptions')} unsubscribe newsletter`, run: () => ui.open('subscriptions') },
     { id: 'theme', label: ui.isDark ? t('palette.lightTheme') : t('palette.darkTheme'), group: 'actions', icon: ui.isDark ? Sun : Moon, keywords: `${t('palette.kw.theme')} dark light theme appearance`, run: () => ui.set('theme', ui.isDark ? 'light' : 'dark') },
-    ...zoomCommands(),
+    ...(api.platform === 'web' ? [] : zoomCommands()),
     { id: 'calendar', label: t('palette.openCalendar'), group: 'goTo', icon: Calendar, hint: 'G C', run: () => (ui.view = 'calendar') },
     { id: 'inbox', label: t('mailbox.inbox'), group: 'goTo', icon: Inbox, hint: 'G I', run: () => mail.setMailbox({ kind: 'unified', role: 'inbox' }) },
     { id: 'starred', label: t('mailbox.starred'), group: 'goTo', icon: Star, hint: 'G S', run: () => mail.setMailbox({ kind: 'starred' }) },
@@ -330,8 +330,8 @@
     }
     timer = setTimeout(async () => {
       // As the list shows them: conversations, or messages one by one.
-      const page = await api.threads({ mailbox: { kind: 'everything' }, search: text, messages: mail.byMessage, offset: 0, limit: 6 });
-      if (q.trim() === text) threads = page.items;
+      const page = await api.threads({ mailbox: { kind: 'everything' }, search: text, messages: mail.byMessage, offset: 0, limit: 6 }).catch(() => null);
+      if (q.trim() === text) threads = page?.items ?? [];
     }, 90);
   });
 

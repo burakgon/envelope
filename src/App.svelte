@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { api } from './lib/api';
-  import type { Pending } from './lib/api';
+  import type { Pending, ReturnedMailbox } from './lib/api';
   import { rawMessages, t } from './lib/i18n';
   import { compose } from './lib/stores/compose.svelte';
   import { mail } from './lib/stores/mail.svelte';
@@ -19,6 +19,7 @@
   import Reader from './lib/components/Reader.svelte';
   import Composer from './lib/components/Composer.svelte';
   import Toasts from './lib/components/Toasts.svelte';
+  import OfflineNotice from './lib/components/cloud/OfflineNotice.svelte';
   import CommandPalette from './lib/components/CommandPalette.svelte';
   import ShortcutsHelp from './lib/components/ShortcutsHelp.svelte';
   import SnoozeMenu from './lib/components/SnoozeMenu.svelte';
@@ -41,8 +42,23 @@
   import { windows } from './lib/stores/windows.svelte';
   import { answer, showAgain } from './lib/stores/release.svelte';
   import { zoomKey } from './lib/utils/zoom';
+  import PhoneShell from './lib/components/phone/PhoneShell.svelte';
+  import { keepPlace, keptPlace } from './lib/stores/release.svelte';
+  import { launched, onLaunch } from './lib/utils/launch';
+  import { longPressMenus } from './lib/utils/longpress';
+  import { startPwa } from './lib/utils/pwa.svelte';
 
+  /** `onbooted`: it shows from now on. */
+  let { onbooted }: { onbooted?: () => void } = $props();
   let booted = $state(false);
+  $effect(() => {
+    if (booted) onbooted?.();
+  });
+  /** This tab was at a provider's page to connect a mailbox: how that went, shown once. */
+  let returned = $state.raw<ReturnedMailbox | null>(null);
+  $effect(() => {
+    if (ui.overlay !== 'addAccount') returned = null;
+  });
   /** Message and calendar files handed to the app, shown one after another. */
   let openedFiles = $state<string[]>([]);
   let kbMenu = $state<{ kind: 'snooze' | 'move' | 'label'; ids: number[] } | null>(null);
@@ -63,7 +79,13 @@
 
   // Every window draws at the zoom chosen (and follows it when another window changes it).
   $effect(() => {
-    api.window.setZoom(ui.settings.zoom).catch(() => {});
+    // A phone draws at the size of its own settings: the zoom is for the desktop's windows.
+    api.window.setZoom(ui.phone ? 1 : ui.settings.zoom).catch(() => {});
+  });
+
+  // With fingers, a long press opens what a right click opens.
+  $effect(() => {
+    if (ui.touch) return longPressMenus();
   });
 
   // Notifications and the tray menu are drawn by the desktop shell: hand it their
@@ -117,30 +139,44 @@
     const offSetting = api.windows.onSetting((key, value) => ui.changedElsewhere(key, value));
     // Hidden for a while, the window is let go of when nothing would be lost.
     const offRelease = api.main.onRelease(answer);
+    let offPlace = () => {};
     (async () => {
       // Made anew after one was let go of: where that one was.
-      const reopen = showAgain(await api.main.restored().catch(() => null));
+      const reopen = showAgain((await api.main.restored().catch(() => null)) ?? keptPlace());
       await ui.load();
       await mail.init();
       reopen?.();
       vips.load();
       updates.start();
-      await ai.load();
+      // What AI can do here decides a few buttons. The mail does not wait for them.
+      void ai.load();
       booted = true;
       cal.init();
       tasks.init();
       // Whether any account is sending automatic replies; not urgent.
       setTimeout(() => autoReplies.refresh(mail.accounts), 4000);
-      if (mail.accounts.length === 0) ui.open('onboarding');
+      const back = api.cloud?.returned() ?? null;
+      if (back?.again) {
+        if (back.error) toasts.error(back.error);
+        else if (back.account) toasts.show(t('settings.accounts.signedInAgain'), { kind: 'success' });
+      } else if (back) {
+        returned = back;
+        ui.open('addAccount');
+      } else if (mail.accounts.length === 0) ui.open('onboarding');
       // Not an animation frame: the window is still hidden, and hidden views
       // get none, so the window would never be shown.
       await tick();
-      take(await api.ready());
+      take([...(await api.ready()), ...launched()]);
+      offPlace = keepPlace();
     })().catch((e) => {
       booted = true;
       toasts.error(String(e?.message ?? e));
       api.ready().then(take, () => {});
     });
+    // The app as a browser has it: opened by a link, a notification or an icon's shortcut, its badge, its updates.
+    const offLaunch = __TARGET__ === 'desktop' ? () => {} : onLaunch(take);
+    const offPwa = __TARGET__ === 'web' ? startPwa() : () => {};
+    const offDrafts = api.cloud ? compose.watch() : () => {};
     const offMailto = api.onMailto((url) => compose.fromMailto(url));
     const offFile = api.onOpenFile((path) => (openedFiles = [...openedFiles, path]));
     const offWebcal = api.onWebcal((url) => (cal.subscribing = url));
@@ -149,6 +185,10 @@
     const offEvent = api.onOpenEvent((event) => cal.reveal(event));
     const offResize = api.window.onResized(async () => (ui.maximized = await api.window.isMaximized()));
     return () => {
+      offPlace();
+      offLaunch();
+      offPwa();
+      offDrafts();
       offHandOver();
       offSetting();
       offRelease();
@@ -171,7 +211,7 @@
       await ui.load();
       await mail.initWindow();
       vips.load();
-      await ai.load();
+      void ai.load();
       if (ui.window === 'thread') {
         tasks.init();
         if (ui.windowId != null) mail.select(ui.windowId);
@@ -194,8 +234,10 @@
       await compose.closeAll();
       while (windows.pending) await new Promise((r) => setTimeout(r, 50));
     });
+    const offDrafts = api.cloud ? compose.watch() : () => {};
     const offResize = api.window.onResized(async () => (ui.maximized = await api.window.isMaximized()));
     return () => {
+      offDrafts();
       offSetting();
       offClose();
       offResize();
@@ -265,9 +307,9 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    // Ctrl +, Ctrl − and Ctrl 0 zoom whatever is on screen, in every window.
+    // Ctrl +, Ctrl − and Ctrl 0 zoom whatever is on screen, in every window. A browser does it itself.
     const zoom = zoomKey(e);
-    if (zoom !== null) {
+    if (zoom !== null && api.platform !== 'web') {
       e.preventDefault();
       ui.zoom(zoom);
       return;
@@ -563,6 +605,8 @@
       <Composer state={c} windowed />
     {/each}
   </div>
+{:else if __TARGET__ !== 'desktop' && ui.phone}
+  {#if booted}<PhoneShell bind:list bind:reader />{/if}
 {:else}
 <div class="app" class:booted>
   {#if ui.rail}
@@ -595,7 +639,7 @@
 {#if ui.overlay === 'palette'}<CommandPalette {reader} />{/if}
 {#if ui.overlay === 'shortcuts'}<ShortcutsHelp />{/if}
 {#if ui.overlay === 'settings'}<Settings />{/if}
-{#if ui.overlay === 'onboarding' || ui.overlay === 'addAccount'}<Onboarding first={ui.overlay === 'onboarding'} />{/if}
+{#if ui.overlay === 'onboarding' || ui.overlay === 'addAccount'}<Onboarding first={ui.overlay === 'onboarding'} {returned} />{/if}
 {#if ui.overlay === 'ask'}<AskAi />{/if}
 {#if ui.overlay === 'subscriptions'}<SubscriptionsDialog />{/if}
 {#if cal.editor}<EventEditor />{/if}
@@ -615,6 +659,7 @@
 {/if}
 
 <Toasts />
+{#if api.cloud}<OfflineNotice />{/if}
 
 <style>
   .app {

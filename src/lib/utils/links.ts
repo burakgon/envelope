@@ -57,12 +57,21 @@ export interface LinkTarget {
   claimed: string | null;
 }
 
+/** "%40" as "@"; as it is when a stranger wrote it wrong. */
+function decoded(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 /** Where a link with `text` goes; null for links within the message. */
 export function linkTarget(href: string, text: string): LinkTarget | null {
   const h = href.trim();
   if (!h || h.startsWith('#')) return null;
-  if (/^mailto:/i.test(h)) return { kind: 'mail', href: decodeURIComponent(h.slice(7).split('?')[0]), host: null, claimed: null };
-  if (/^tel:/i.test(h)) return { kind: 'phone', href: decodeURIComponent(h.slice(4)), host: null, claimed: null };
+  if (/^mailto:/i.test(h)) return { kind: 'mail', href: decoded(h.slice(7).split('?')[0]), host: null, claimed: null };
+  if (/^tel:/i.test(h)) return { kind: 'phone', href: decoded(h.slice(4)), host: null, claimed: null };
   if (/^webcals?:/i.test(h)) return { kind: 'calendar', href: h, host: null, claimed: null };
   const host = hostOf(h);
   if (!host) return { kind: 'other', href: h, host: null, claimed: null };

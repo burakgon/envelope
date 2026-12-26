@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { compose } from '../stores/compose.svelte';
   import { mail } from '../stores/mail.svelte';
   import { ui } from '../stores/ui.svelte';
@@ -13,6 +13,7 @@
   import OverflowBar, { type BarAction } from './OverflowBar.svelte';
   import { pgp } from '../stores/pgp.svelte';
   import { tasks } from '../stores/tasks.svelte';
+  import { painted } from '../utils/painted';
   import {
     Archive, BellOff, Clock, Folder, Forward, ListChecks, ListPlus, Mail, MailOpen, Reply, ReplyAll, ShieldAlert, Star, Tag, Trash, Inbox,
     Check, AlarmClock,
@@ -28,6 +29,8 @@
   let moveAt = $state<{ x: number; y: number; labels: boolean } | null>(null);
   let scroller: HTMLDivElement | undefined = $state();
   let lastThread = -1;
+  /** On a phone the screen slides in at once, with the subject on it: the messages take longer to draw, and come while it does. */
+  let drawn = $state(!ui.phone);
   const uid = $props.id();
   /** The message that last had the focus in this conversation (n and p go on from it). */
   let lastFocused: number | null = null;
@@ -86,7 +89,7 @@
       },
       { id: 'move', title: t('reader.toolbarMove', { key: 'V' }), label: t('threadList.moveTo'), key: 'V', icon: Folder, run: (at) => (moveAt = { ...at, labels: false }) },
     );
-    if (account?.kind === 'gmail' || account?.kind === 'microsoft' || account?.kind === 'exchange') {
+    if (account && mail.hasLabels(account)) {
       const gmail = account.kind === 'gmail';
       list.push({
         id: 'label',
@@ -111,6 +114,23 @@
     return list;
   });
 
+  /** On a phone the toolbar is below, by the thumb: what is done most, a reply, and the rest in More. */
+  const thumbs = $derived.by((): BarAction[] => {
+    if (!ui.phone || !thread) return [];
+    const by = (id: string) => actions.find((a) => a.id === id);
+    const first = [by('remind'), by('archive') ?? by('inbox'), by('delete'), by('snooze'), by('read')].filter((a): a is BarAction => !!a).slice(0, 4);
+    const to = last?.id;
+    const write: BarAction[] =
+      to == null
+        ? []
+        : [
+            { id: 'reply', title: t('reader.reply'), icon: Reply, run: () => compose.reply(to, 'reply') },
+            { id: 'replyAll', title: t('reader.replyAll'), icon: ReplyAll, run: () => compose.reply(to, 'replyAll') },
+            { id: 'forward', title: t('reader.forward'), icon: Forward, run: () => compose.reply(to, 'forward') },
+          ];
+    return [...first, ...write, ...actions.filter((a) => !first.includes(a) && a.id !== 'window')];
+  });
+
   $effect(() => {
     // Expand unread messages and the latest one when a conversation opens.
     if (!d || d.thread.id === lastThread) return;
@@ -123,6 +143,10 @@
     expanded = next;
     lastFocused = null;
     scroller?.scrollTo({ top: 0 });
+  });
+
+  onMount(() => {
+    if (!drawn) return painted(() => (drawn = true));
   });
 
   const hiddenCount = $derived(showAll ? 0 : Math.max(0, messages.length - 3));
@@ -203,7 +227,7 @@
         <button class="btn sm pill" title={t('reader.toolbarNotSpam', { key: '!' })} onclick={() => mail.notSpam([thread.id])}><ShieldCheck size={14} />{t('reader.notSpam')}</button>
       {/if}
       {#if mail.inFollowUp || inSpam}<span class="sep"></span>{/if}
-      <OverflowBar {actions} />
+      {#if ui.phone}<span class="grow"></span>{:else}<OverflowBar {actions} />{/if}
       <button class="icon-btn" class:star={thread.flagged} title={t('reader.toolbarStar', { key: 'S' })} onclick={() => mail.toggleStar([thread.id])}>
         <Star size={17} fill={thread.flagged ? 'currentColor' : 'none'} />
       </button>
@@ -253,7 +277,7 @@
         {/if}
 
         <div class="messages">
-          {#each shown as m, i (m.id)}
+          {#each drawn ? shown : [] as m, i (m.id)}
             {#if !showAll && i === 1 && hiddenCount > 0}
               <button class="more" onclick={() => (showAll = true)}>
                 <span class="line"></span><span class="pill">{t('reader.moreMessages', { count: hiddenCount })}</span><span class="line"></span>
@@ -269,8 +293,8 @@
           <div class="reply-box">
             <Composer state={inlineComposer} />
           </div>
-        {:else if last}
-          <div class="quick">
+        {:else if last && drawn}
+          <div class="quick" class:long={(t('reader.reply') + t('reader.replyAll') + t('reader.forward')).length > 28}>
             <button class="qr" onclick={() => compose.reply(last.id, 'reply')}><Reply size={16} />{t('reader.reply')}</button>
             <button class="qr" onclick={() => compose.reply(last.id, 'replyAll')}><ReplyAll size={16} />{t('reader.replyAll')}</button>
             <button class="qr" onclick={() => compose.reply(last.id, 'forward', false)}><Forward size={16} />{t('reader.forward')}</button>
@@ -279,6 +303,7 @@
       </div>
     </div>
     <LinkStatus />
+    {#if ui.phone}<div class="thumbs"><OverflowBar actions={thumbs} most={Math.min(5, thumbs.length)} /></div>{/if}
   {:else if mail.detailLoading}
     <div class="scroll"><div class="inner"><div class="skeleton" style="width:60%;height:24px;margin:20px 0"></div><div class="skeleton" style="height:180px"></div></div></div>
   {:else}

@@ -20,8 +20,8 @@
   const initial: AccountConfig = untrack(() => {
     const c = structuredClone($state.snapshot(account.config));
     c.notify ??= 'all';
-    // Unset, the engine keeps a year.
-    c.bodySyncDays ??= 365;
+    // No more than a year is fetched ahead, whatever is set.
+    if (!c.bodySyncDays || c.bodySyncDays > 365) c.bodySyncDays = 365;
     if (account.kind === 'imap') {
       c.imap ??= blank(993);
       c.smtp ??= blank(465);
@@ -59,7 +59,6 @@
     { days: 30, label: 'accountSettings.downloadMonth' },
     { days: 90, label: 'accountSettings.downloadThreeMonths' },
     { days: 365, label: 'accountSettings.downloadYear' },
-    { days: 0, label: 'accountSettings.downloadAll' },
   ] as const;
 
   // Switching security moves a standard port to its counterpart; a custom port stays.
@@ -76,7 +75,7 @@
       tested = current;
       return true;
     } catch (e) {
-      failure = errorMessage(e);
+      failure = account.kind === 'imap' && (e as { kind?: string })?.kind === 'auth' ? t('onboarding.errorRefused') : errorMessage(e);
       return false;
     } finally {
       busy = null;
@@ -129,7 +128,7 @@
 {/snippet}
 
 <div class="backdrop" role="presentation" onclick={close}>
-  <div class="dialog" role="dialog" aria-labelledby="acct-title" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={key} use:modal>
+  <div class="dialog screen-dialog" role="dialog" aria-labelledby="acct-title" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={key} use:modal>
     <header>
       <span class="icon"><Settings size={18} /></span>
       <div>
@@ -151,11 +150,11 @@
       </select>
       <span class="hint">{config.notify === 'vips' && !vips.list.length ? t('accountSettings.notifyVipsNone') : t('accountSettings.notifyDesc')}</span>
 
-      <label class="label" for="acct-keep">{t('accountSettings.download')}</label>
+      <label class="label" for="acct-keep">{t('accountSettings.fetch')}</label>
       <select id="acct-keep" class="input" bind:value={config.bodySyncDays}>
         {#each keep as k (k.days)}<option value={k.days}>{t(k.label)}</option>{/each}
       </select>
-      <span class="hint">{t('accountSettings.downloadDesc')}</span>
+      <span class="hint">{t('accountSettings.fetchDesc')}</span>
 
       {#if account.kind === 'imap'}
         <label class="label" for="acct-sent">{t('accountSettings.sentCopy')}</label>

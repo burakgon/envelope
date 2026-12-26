@@ -91,7 +91,7 @@
 
   function accountOf(id: number | null): string {
     const a = id != null ? mail.accountById.get(id) : null;
-    return a ? (a.label ?? a.email) : t('tasks.sidebar.onThisComputer');
+    return a ? (a.label ?? a.email) : t('tasks.sidebar.inEnvelope');
   }
 </script>
 

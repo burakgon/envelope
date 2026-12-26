@@ -4,8 +4,14 @@ import { intlLocale, t } from '../i18n';
 import { releaseDocument } from './frames';
 import { prepareHtml, textToHtml } from './html';
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-const people = (list: Address[]) => list.map((a) => esc(a.name ? `${a.name} <${a.email}>` : a.email)).join(', ');
+const people = (list: Address[]) => list.map((a) => (a.name ? `${a.name} <${a.email}>` : a.email)).join(', ');
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+const HEAD_CSS = `
+  .head { font: 13px/1.45 Inter, system-ui, sans-serif; color: #111; border-bottom: 1px solid #ccc; padding-bottom: 10px; margin-bottom: 16px; }
+  h1 { font-size: 19px; margin: 0 0 8px; }
+  th { text-align: left; color: #666; font-weight: 500; padding-right: 12px; vertical-align: top; }
+`;
 
 /** Prints one message (headers and body) through the system print dialog. */
 export function printMessage(message: MessageView, allowRemote: boolean) {
@@ -17,40 +23,58 @@ export function printMessage(message: MessageView, allowRemote: boolean) {
     dark: false,
     darkenDesigned: false,
     collapseQuotes: false,
+    paper: true,
   });
+
+  const frame = document.createElement('iframe');
+  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+  // Nothing listens to this page, so no browser needs scripts allowed in it (frames.ts).
+  frame.setAttribute('sandbox', 'allow-same-origin allow-modals');
+  frame.referrerPolicy = 'no-referrer';
+  frame.srcdoc = prepared.shell;
+  frame.onload = async () => {
+    const doc = frame.contentDocument;
+    if (doc?.URL !== 'about:srcdoc') return;
+    prepared.fill(doc);
+    doc.body.prepend(heading(doc, message));
+    const page = doc.createElement('style');
+    page.textContent = '@page { margin: 16mm; }';
+    doc.head.append(page);
+    // Pictures are there before the page is drawn for the printer, but it doesn't wait for ever.
+    for (const img of doc.images) img.loading = 'eager';
+    for (const end = Date.now() + 5000; Date.now() < end && [...doc.images].some((img) => !img.complete); ) await wait(50);
+    await wait(100);
+    frame.contentWindow?.focus();
+    frame.contentWindow?.print();
+    await wait(1000);
+    releaseDocument(doc);
+    frame.remove();
+  };
+  document.body.appendChild(frame);
+}
+
+/** Who wrote to whom and when, above the message, where the message's own styles don't reach it. */
+function heading(doc: Document, message: MessageView): HTMLElement {
   const date = new Date(message.date).toLocaleString(intlLocale(), { dateStyle: 'full', timeStyle: 'short' });
+  const element = (tag: string, ...content: (Node | string)[]) => {
+    const el = doc.createElement(tag);
+    el.append(...content);
+    return el;
+  };
   const rows = [
     [t('message.headerFrom'), message.from ? people([message.from]) : ''],
     [t('message.headerTo'), people(message.to)],
     [t('message.headerCc'), people(message.cc)],
-    [t('message.headerDate'), esc(date)],
-  ].filter(([, v]) => v);
-  const header = `<div class="env-print-head"><h1>${esc(message.subject || t('common.noSubject'))}</h1><table>${rows
-    .map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`)
-    .join('')}</table></div>`;
-  const style = `<style>
-    @page { margin: 16mm; }
-    .env-print-head { font: 13px/1.45 Inter, system-ui, sans-serif; color: #111; border-bottom: 1px solid #ccc; padding-bottom: 10px; margin-bottom: 16px; }
-    .env-print-head h1 { font-size: 19px; margin: 0 0 8px; }
-    .env-print-head th { text-align: left; color: #666; font-weight: 500; padding-right: 12px; vertical-align: top; }
-  </style>`;
-  const html = prepared.html.includes('<body')
-    ? prepared.html.replace(/<body([^>]*)>/i, `<body$1>${style}${header}`)
-    : `${style}${header}${prepared.html}`;
-
-  const frame = document.createElement('iframe');
-  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
-  frame.srcdoc = html;
-  frame.onload = () => {
-    // Give inline images a moment to decode before the print snapshot.
-    setTimeout(() => {
-      frame.contentWindow?.focus();
-      frame.contentWindow?.print();
-      setTimeout(() => {
-        releaseDocument(frame.contentDocument);
-        frame.remove();
-      }, 1000);
-    }, 250);
-  };
-  document.body.appendChild(frame);
+    [t('message.headerDate'), date],
+  ].filter(([, value]) => value);
+  const head = element(
+    'div',
+    element('h1', message.subject || t('common.noSubject')),
+    element('table', ...rows.map(([name, value]) => element('tr', element('th', name), element('td', value)))),
+  );
+  head.className = 'head';
+  const host = element('div');
+  host.style.cssText = 'all: initial !important; display: block !important;';
+  host.attachShadow({ mode: 'closed' }).append(element('style', HEAD_CSS), head);
+  return host;
 }

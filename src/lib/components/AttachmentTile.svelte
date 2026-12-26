@@ -5,6 +5,7 @@
   import { fileIconKind, fileSize } from '../utils/format';
   import { t } from '../i18n';
   import { Download, File, FileArchive, FileSheet, FileSlides, FileText, Image, Music, Video, Calendar, Code, Spinner } from '../icons';
+  import { saved } from '../utils/saved';
 
   let { att, onpreview }: { att: AttachmentInfo; onpreview?: (att: AttachmentInfo) => void } = $props();
   let busy = $state(false);
@@ -35,7 +36,7 @@
     busy = true;
     try {
       await api.attachmentSave(att.id, target);
-      toasts.show(t('attachment.saved', { file: att.filename }), { kind: 'success', action: { label: t('attachment.showInFolder'), run: () => api.revealPath(target).catch((e) => toasts.error(errorMessage(e))) } });
+      saved(att.filename, target);
     } catch (e) {
       toasts.error(errorMessage(e));
     } finally {

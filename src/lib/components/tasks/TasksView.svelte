@@ -8,12 +8,13 @@
   import { ui } from '../../stores/ui.svelte';
   import { t, type MessageKey } from '../../i18n';
   import { dateFormat } from '../../utils/format';
+  import AccountAlerts from '../AccountAlerts.svelte';
   import WindowControls from '../WindowControls.svelte';
   import QuickAdd from './QuickAdd.svelte';
   import TaskRow from './TaskRow.svelte';
   import TaskDetail from './TaskDetail.svelte';
   import ListMenu from './ListMenu.svelte';
-  import { BrushCleaning, CalendarDays, CheckCircle, ChevronRight, Layers, More, PanelLeft, Star, Sun } from '../../icons';
+  import { Menu, BrushCleaning, CalendarDays, CheckCircle, ChevronRight, Layers, More, PanelLeft, Star, Sun } from '../../icons';
 
   let rowsEl: HTMLDivElement | undefined = $state();
   let menuAt = $state<{ x: number; y: number; start: 'menu' | 'clear' } | null>(null);
@@ -122,8 +123,10 @@
     <!-- The title lines up with the list; the window's own buttons stay at its edges. -->
     <header data-tauri-drag-region>
       <div class="edge" data-tauri-drag-region>
-        {#if ui.sidebarHidden}
-          <button class="icon-btn" title={t('tasks.showSidebar')} onclick={() => (ui.sidebarCollapsed = false)}><PanelLeft size={17} /></button>
+        {#if ui.phone}
+          <button class="icon-btn" title={t('tasks.showSidebar')} aria-label={t('tasks.showSidebar')} onclick={() => ui.showSidebar()}><Menu size={21} /></button>
+        {:else if ui.sidebarHidden}
+          <button class="icon-btn" title={t('tasks.showSidebar')} onclick={() => ui.showSidebar()}><PanelLeft size={17} /></button>
         {/if}
       </div>
       <div class="bar" data-tauri-drag-region>
@@ -152,6 +155,7 @@
 
     <div class="scroll">
       <div class="inner">
+        <AccountAlerts of="rest" />
         <QuickAdd />
         {#key viewKey}
           {#if !hasOpen && !tasks.loading}
@@ -188,7 +192,7 @@
                       class:drop-before={dropAt?.id === task.id && !dropAt.after}
                       class:drop-after={dropAt?.id === task.id && dropAt.after}
                       role="presentation"
-                      draggable={canDrag}
+                      draggable={canDrag && !ui.touch}
                       ondragstart={(e) => dragStart(e, task)}
                       ondragover={(e) => canReorder && dragOver(e, task)}
                       ondrop={drop}

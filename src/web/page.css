@@ -1,0 +1,22 @@
+/* The pages outside the app (signing in, an agent's question) are ordinary pages: longer than the
+   window, they scroll as a whole. The app itself never does, its parts do (app.css). */
+html:has(#app > main.page) {
+  overflow: auto;
+}
+html:has(#app > main.page) body {
+  height: auto;
+  min-height: 100%;
+  overflow: visible;
+}
+
+/* While a mailbox is opened (`main.ts`). */
+.opening {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--text-3);
+  pointer-events: none;
+  animation: fade-in var(--dur-slow) var(--ease);
+}

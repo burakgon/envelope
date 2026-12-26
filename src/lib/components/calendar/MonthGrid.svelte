@@ -86,7 +86,7 @@
         ondragleave={() => (over = null)}
         ondrop={() => drop(d)}
       >
-        <button class="num" class:today onclick={() => { cal.view = 'day'; cal.goto(d.getTime()); }}>{d.getDate()}</button>
+        <button class="num" class:today onclick={() => cal.openDay(d.getTime())}>{d.getDate()}</button>
         {#if ui.settings.calendarWeekNumbers && i % 7 === 0}
           {@const week = weekOfRow(d)}
           <span class="wk" title={t('calendar.weekNumber', { week })} aria-label={t('calendar.weekNumber', { week })}>{t('calendar.weekShort', { week })}</span>
@@ -102,7 +102,7 @@
                 class:allday={o.allDay}
                 class:declined={o.myStatus === 'declined'}
                 style:--c={o.color}
-                draggable={!o.readOnly}
+                draggable={!o.readOnly && !ui.touch}
                 ondragstart={() => (dragging = o)}
                 onclick={(e) => onopen(o, (e.currentTarget as HTMLElement).getBoundingClientRect())}
               >
@@ -113,7 +113,7 @@
           {/each}
           {#if list.length > 4}
             {@const more = t('calendar.monthGrid.more', { count: list.length - 4 })}
-            <button class="more" title={more} onclick={() => { cal.view = 'day'; cal.goto(d.getTime()); }}>{more}</button>
+            <button class="more" title={more} onclick={() => cal.openDay(d.getTime())}>{more}</button>
           {/if}
         </div>
       </div>

@@ -152,7 +152,7 @@
 </script>
 
 <div class="backdrop" role="presentation" onclick={() => ui.close()}>
-  <div class="dialog" role="dialog" aria-labelledby="subs-title" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={key} use:modal>
+  <div class="dialog screen-dialog" role="dialog" aria-labelledby="subs-title" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={key} use:modal>
     <header>
       <span class="icon"><Newspaper size={18} /></span>
       <div>
