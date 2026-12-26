@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -108,12 +107,13 @@ impl Post {
 #[derive(Clone)]
 struct Store {
     dir: PathBuf,
-    away: Arc<AtomicBool>,
+    /// Held while something is copied: nothing is written there once it is away.
+    away: Arc<Mutex<bool>>,
 }
 
 impl Store {
     fn set_away(&self, away: bool) {
-        self.away.store(away, Ordering::SeqCst);
+        *self.away.lock() = away;
     }
 
     fn durable(&self, mailbox: &Path) -> Durable {
@@ -121,7 +121,8 @@ impl Store {
         Durable::new(move || {
             let (store, from) = (store.clone(), from.clone());
             async move {
-                if store.away.load(Ordering::SeqCst) {
+                let away = store.away.lock();
+                if *away {
                     return Err(Error::Network("the store is away".into()));
                 }
                 let to = store.dir.join("data");
@@ -157,6 +158,7 @@ impl Drop for Mailbox {
         self.engine.shutdown();
         let _ = std::fs::remove_dir_all(&self.dir);
         // The one restored from it is gone by now.
+        self.store.set_away(true);
         let _ = std::fs::remove_dir_all(&self.store.dir);
     }
 }
