@@ -49,7 +49,7 @@
     "targets": ["deb", "rpm", "appimage"],
     "category": "Productivity",
     "shortDescription": "A fast, beautiful mail and calendar client",
-    "longDescription": "Envelope is a fast, keyboard-friendly mail and calendar client for Linux with support for Gmail, Microsoft 365, Outlook.com, iCloud, Yahoo, Fastmail and any IMAP server, plus optional AI assistance with your own provider.",
+    "longDescription": "Envelope is a fast, keyboard-friendly mail and calendar app for Linux. It works with an Envelope account: you add your mail accounts and calendars once (Gmail, Microsoft 365, Outlook.com, iCloud, Yahoo, Fastmail or any IMAP server), a server keeps them in step, and the same mailbox is in this app, in every browser and on your phone. AI assistance with your own provider is optional.",
     "copyright": "© Envelope contributors",
     "license": "GPL-3.0-or-later",
     "homepage": "https://github.com/burakgon/envelope",
