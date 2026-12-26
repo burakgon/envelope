@@ -492,7 +492,7 @@
                 {#if problem}
                   <span class="acct-problem" class:sign-in={problem === 'signIn'}>
                     {health.text(a)}
-                    {#if problem !== 'signIn' && problem !== 'full'}
+                    {#if problem !== 'signIn' && problem !== 'full' && problem !== 'waits'}
                       <button class="inline-link" onclick={() => health.retry(a)}>{t('accountAlert.retry')}</button>
                       <button class="inline-link" onclick={() => health.details(a)}>{t('accountAlert.details')}</button>
                     {/if}

@@ -351,6 +351,8 @@
   "accountAlert.signInButton": "Iniciar sesión",
   "accountAlert.error": "{name} no puede sincronizarse.",
   "accountAlert.full": "Tu buzón en Envelope está lleno, así que no se descarga correo nuevo. Elimina mensajes y vacía la Papelera para hacer sitio.",
+  "accountAlert.waits": "El servidor de correo de {name} pide una pausa de unos minutos porque recibió demasiadas peticiones. Después, Envelope sigue por sí solo.",
+  "accountAlert.serverWaits": "El servidor de correo pide una pausa de unos minutos. Después, Envelope sigue por sí solo.",
   "accountAlert.unreachable": "{name} no puede conectar con {server}.",
   "accountAlert.errorHelp": "Envelope sigue intentándolo. Si continúa, revisa la configuración de la cuenta o cuéntale a tu proveedor de correo lo que respondió el servidor:",
   "accountAlert.unreachableHelp": "Envelope sigue intentándolo y espera un poco más cada vez. Puede que el servidor esté caído o que una VPN o un cortafuegos lo bloquee. El último error:",

@@ -201,7 +201,7 @@ impl Engine {
             .with_imap(account_id, async |_, c| command.run(c).await)
             .await
         {
-            Err(e) if e.is_transient() => {
+            Err(e) if e.is_transient() && !e.is_not_now() => {
                 self.with_imap(account_id, async |_, c| command.run(c).await)
                     .await
             }

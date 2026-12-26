@@ -34,7 +34,7 @@
     <div class="actions">
       {#if problem === 'signIn'}
         <button class="btn sm primary" onclick={() => health.signIn(a)}>{t('accountAlert.signInButton')}</button>
-      {:else if problem !== 'full'}
+      {:else if problem !== 'full' && problem !== 'waits'}
         <button class="btn sm" onclick={() => health.retry(a)}>{t('accountAlert.retry')}</button>
         <button class="btn sm ghost" onclick={() => health.details(a)}>{t('accountAlert.details')}</button>
       {/if}

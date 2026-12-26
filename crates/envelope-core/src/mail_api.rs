@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -151,6 +152,13 @@ impl Picked<'_> {
     }
 }
 
+/// A connection that nobody used for this long may be closed by now.
+const UNUSED: Duration = if cfg!(test) {
+    Duration::ZERO
+} else {
+    Duration::from_secs(60)
+};
+
 impl Engine {
     // ----- listing -------------------------------------------------------------
 
@@ -289,8 +297,11 @@ impl Engine {
             .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(None)))
             .clone();
         let mut guard = slot.lock().await;
-        if guard.as_ref().is_some_and(envelope_imap::Client::is_broken) {
-            // Whoever had it before gave up in the middle of an answer.
+        // Whoever had it before gave up in the middle of an answer, or that was
+        // so long ago that the server closed it.
+        if let Some(client) = guard.as_mut()
+            && !client.answers(UNUSED).await
+        {
             *guard = None;
         }
         if guard.is_none() {
@@ -301,7 +312,8 @@ impl Engine {
         let result = f(self, client).await;
         // It stays open for the next one, but with nothing in its hands.
         client.rest();
-        if client.is_broken() || result.as_ref().is_err_and(Error::is_transient) {
+        let stale = |e: &Error| e.is_transient() && !e.is_not_now();
+        if client.is_broken() || result.as_ref().is_err_and(stale) {
             // Stale connection: the next one connects anew.
             *guard = None;
         }

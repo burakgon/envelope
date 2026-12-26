@@ -44,6 +44,12 @@ fn flag_items(by_label: bool) -> &'static str {
 
 const HEADER_CHUNK: usize = 250;
 const BACKFILL_PER_CYCLE: usize = 3000;
+/// Servers that do not say what changed are asked for the flags of so many of
+/// the newest messages, and with each round of so many older ones.
+const NEWEST: u32 = 2000;
+const OLDER: usize = 1000;
+/// Yahoo opens no more than this many of a folder's messages, the newest.
+const OPENS: u32 = 10_000;
 /// Messages changed in one transaction: the person wants to write as well
 /// while a whole folder changes.
 const ROWS: usize = 1000;
@@ -125,8 +131,27 @@ pub(crate) async fn imap_auth(
     }
 }
 
-/// Connects an account, retrying once with a refreshed OAuth token.
+/// Connects an account, unless its server wants a break.
 pub(crate) async fn connect(engine: &Engine, account: &AccountRow) -> Result<Client> {
+    if engine.breaks.left(account.id).is_some() {
+        return Err(Error::Imap(envelope_imap::Error::NotNow {
+            command: "LOGIN".into(),
+            text: "the break is not over".into(),
+        }));
+    }
+    let client = sign_in(engine, account).await;
+    match &client {
+        Ok(_) => engine.breaks.over(account.id),
+        Err(Error::Imap(envelope_imap::Error::NotNow { text, .. })) => {
+            engine.breaks.begin(account.id, text);
+        }
+        Err(_) => {}
+    }
+    client
+}
+
+/// Connects an account, retrying once with a refreshed OAuth token.
+async fn sign_in(engine: &Engine, account: &AccountRow) -> Result<Client> {
     let server = account
         .config
         .imap
@@ -142,10 +167,20 @@ pub(crate) async fn connect(engine: &Engine, account: &AccountRow) -> Result<Cli
     }
 }
 
+/// How long it waits before it connects again: after trouble with the network,
+/// and after a refusal, which mostly comes again. Each time twice as long.
+const SOON: Duration = Duration::from_secs(2);
+const LATER: Duration = Duration::from_secs(30);
+const LATEST: Duration = Duration::from_secs(300);
+/// Trouble has nothing to do with what was before a connection that lasted as
+/// long as this.
+const SOUND: Duration = Duration::from_secs(10 * 60);
+
 /// Runs the sync loop for an IMAP account until stopped.
 pub async fn run(engine: Engine, account_id: i64, wake: Arc<Notify>, stop: CancellationToken) {
-    let mut backoff = Duration::from_secs(2);
+    let mut backoff = SOON;
     loop {
+        let began = Instant::now();
         if stop.is_cancelled() {
             return;
         }
@@ -167,8 +202,9 @@ pub async fn run(engine: Engine, account_id: i64, wake: Arc<Notify>, stop: Cance
             Err(Error::Full) => {
                 super::wait_for_room(&engine, account_id, &wake, &stop, super::AFTER_FULL).await;
             }
+            Err(e) if e.is_not_now() => take_a_break(&engine, account_id, &e, &stop).await,
             Err(e) if e.is_auth() => {
-                tracing::warn!(account_id, "authentication failed: {e}");
+                tracing::warn!(account_id, "the server did not take the sign-in: {e}");
                 engine.set_sync_state(
                     account_id,
                     SyncState::AuthError {
@@ -185,14 +221,41 @@ pub async fn run(engine: Engine, account_id: i64, wake: Arc<Notify>, stop: Cance
                 tracing::warn!(account_id, "sync error: {e}");
                 let state = SyncState::failed(e.to_string(), e.is_transient());
                 engine.set_sync_state(account_id, state);
+                let first = if e.is_transient() { SOON } else { LATER };
+                if began.elapsed() >= SOUND {
+                    backoff = first;
+                }
+                backoff = backoff.max(first);
                 tokio::select! {
                     _ = stop.cancelled() => return,
-                    _ = wake.notified() => { backoff = Duration::from_secs(2); }
-                    _ = tokio::time::sleep(backoff) => {
-                        backoff = (backoff * 2).min(Duration::from_secs(300));
+                    _ = wake.notified() => {
+                        if e.is_transient() {
+                            backoff = SOON;
+                            continue;
+                        }
+                        // Each of these is a sign-in, and servers count them.
+                        tokio::select! {
+                            _ = stop.cancelled() => return,
+                            _ = tokio::time::sleep(SOON) => {}
+                        }
                     }
+                    _ = tokio::time::sleep(backoff) => {}
                 }
+                backoff = (backoff * 2).min(LATEST);
             }
+        }
+    }
+}
+
+/// Tells of the break the server wants, and waits until it is over. What the
+/// person does meanwhile does not make it shorter.
+async fn take_a_break(engine: &Engine, account_id: i64, why: &Error, stop: &CancellationToken) {
+    let state = SyncState::failed(why.to_string(), true);
+    engine.set_sync_state(account_id, state);
+    while let Some(left) = engine.breaks.left(account_id) {
+        tokio::select! {
+            _ = stop.cancelled() => return,
+            _ = tokio::time::sleep(left) => {}
         }
     }
 }
@@ -238,8 +301,14 @@ struct Session {
     coming: super::Coming,
     /// How many messages the server says are in folders not looked at yet.
     sizes: HashMap<String, u32>,
-    /// Folders the server did not let us read.
-    refused: HashSet<i64>,
+    /// Folders the server did not let us read, and what it said.
+    refused: HashMap<i64, String>,
+    /// It offers to tell what changed, but does not do so.
+    silent: bool,
+    /// All folders are looked at, not only the one that something came to.
+    round: bool,
+    /// How far down the flags of older messages were read, by folder.
+    older: HashMap<i64, u32>,
 }
 
 /// Messages of a folder that are not here yet, the oldest first. Asking for
@@ -338,7 +407,10 @@ impl Session {
             left_out: HashMap::new(),
             coming: super::Coming::default(),
             sizes: HashMap::new(),
-            refused: HashSet::new(),
+            refused: HashMap::new(),
+            silent: false,
+            round: false,
+            older: HashMap::new(),
         }
     }
 
@@ -350,65 +422,97 @@ impl Session {
         // What waits to be done names folders by what they are for: a draft, or
         // the copy of a sent message, would have nowhere to go.
         self.reload_folders()?;
+        while !stop.is_cancelled() {
+            match self.turn(wake, stop).await {
+                Ok(()) => self.engine.breaks.over(self.id()),
+                Err(e) if e.is_not_now() => {
+                    if let Error::Imap(envelope_imap::Error::NotNow { text, .. }) = &e {
+                        self.engine.breaks.begin(self.id(), text);
+                    }
+                    if self.client.is_broken() {
+                        return Err(e);
+                    }
+                    // It stays signed in: doing that anew would be asking for
+                    // even more.
+                    self.client.rest();
+                    take_a_break(&self.engine, self.id(), &e, stop).await;
+                    if !stop.is_cancelled() {
+                        self.client.noop().await?;
+                    }
+                    self.last_full = None;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let _ = self.client.logout().await;
+        Ok(())
+    }
+
+    /// Does what there is to do, and waits until there is more.
+    async fn turn(&mut self, wake: &Notify, stop: &CancellationToken) -> Result<()> {
         if self.folders.is_empty() {
             self.sync_folder_list().await?;
         }
-        loop {
-            if stop.is_cancelled() {
-                let _ = self.client.logout().await;
-                return Ok(());
+        self.process_ops().await?;
+        if !super::has_room(&self.engine)? {
+            self.client.rest();
+            super::wait_for_room(&self.engine, self.id(), wake, stop, super::AT_ONCE).await;
+            if !stop.is_cancelled() {
+                // Keep the connection alive.
+                self.client.noop().await?;
+                self.last_full = None;
             }
-            self.process_ops().await?;
-            if !super::has_room(&self.engine)? {
-                self.client.rest();
-                super::wait_for_room(&self.engine, self.id(), wake, stop, super::AT_ONCE).await;
-                if !stop.is_cancelled() {
-                    // Keep the connection alive.
-                    self.client.noop().await?;
-                    self.last_full = None;
-                }
-                continue;
-            }
-            if self.engine.take_folders_changed(self.id()) {
+            return Ok(());
+        }
+        if self.engine.take_folders_changed(self.id()) {
+            self.sync_folder_list().await?;
+        }
+        let full_due = self
+            .last_full
+            .is_none_or(|t| t.elapsed() >= FULL_SYNC_INTERVAL);
+        let mut more = false;
+        if full_due {
+            if self
+                .last_folder_list
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(15 * 60))
+            {
                 self.sync_folder_list().await?;
             }
-            let full_due = self
-                .last_full
-                .is_none_or(|t| t.elapsed() >= FULL_SYNC_INTERVAL);
-            let mut more = false;
-            if full_due {
-                if self
-                    .last_folder_list
-                    .is_none_or(|t| t.elapsed() > Duration::from_secs(15 * 60))
-                {
-                    self.sync_folder_list().await?;
-                }
-                more |= self.sync_all().await?;
-                self.last_full = Some(Instant::now());
-            } else if let Some(folder) = self.idle_folder() {
-                more |= self.sync_folder(&folder, BACKFILL_PER_CYCLE).await?;
-            }
-            let coming = more;
-            more |= self.prefetch_bodies(if more { 50 } else { 150 }).await?;
-            self.process_ops().await?;
-            // Every message is in the lists. Their texts come unnoticed.
-            if !coming {
-                self.initial_done = true;
-                self.settle().await?;
-                self.coming.over(self.id());
-                self.engine.set_sync_state(self.id(), SyncState::Idle);
-            }
+            more |= self.sync_all().await?;
+            self.last_full = Some(Instant::now());
+        } else if let Some(folder) = self.idle_folder() {
+            more |= self.visit(&folder).await?;
+        }
+        let coming = more;
+        more |= self.prefetch_bodies(if more { 50 } else { 150 }).await?;
+        self.process_ops().await?;
+        // Every message is in the lists. Their texts come unnoticed.
+        if !coming {
+            self.initial_done = true;
+            self.settle().await?;
+            self.coming.over(self.id());
+            self.engine.set_sync_state(self.id(), self.outcome());
+        }
 
-            if more {
-                // Keep downloading history, but stay responsive to local changes.
-                tokio::select! {
-                    _ = stop.cancelled() => continue,
-                    _ = wake.notified() => {}
-                    _ = tokio::time::sleep(Duration::from_millis(50)) => { self.last_full = None; }
-                }
-                continue;
+        if more {
+            // Keep downloading history, but stay responsive to local changes.
+            tokio::select! {
+                _ = stop.cancelled() => {}
+                _ = wake.notified() => {}
+                _ = tokio::time::sleep(Duration::from_millis(50)) => { self.last_full = None; }
             }
-            self.wait_for_changes(wake, stop).await?;
+            return Ok(());
+        }
+        self.wait_for_changes(wake, stop).await
+    }
+
+    /// How the account is after a round. New mail comes to the inbox: a server
+    /// that does not let us read it leaves little of the account.
+    fn outcome(&self) -> SyncState {
+        let inbox = self.idle_folder().map(|folder| folder.id);
+        match inbox.and_then(|id| self.refused.get(&id)) {
+            Some(why) => SyncState::failed(why.clone(), false),
+            None => SyncState::Idle,
         }
     }
 
@@ -439,6 +543,7 @@ impl Session {
         self.client.rest();
         if self.client.has_cap("IDLE")
             && let Some(folder) = self.idle_folder()
+            && !self.refused.contains_key(&folder.id)
         {
             // Also when it is the selected one. What came while the other folders
             // and texts were fetched was said among those answers, if at all, and
@@ -621,6 +726,13 @@ impl Session {
     }
 
     async fn sync_all(&mut self) -> Result<bool> {
+        self.round = true;
+        let more = self.visit_all().await;
+        self.round = false;
+        more
+    }
+
+    async fn visit_all(&mut self) -> Result<bool> {
         let folders = self.synced_folders();
         self.count(&folders).await?;
         let total = folders.len().max(1);
@@ -635,28 +747,37 @@ impl Session {
                 self.engine.set_sync_state(self.id(), state);
             }
             self.tell(folder);
-            match self.sync_folder(folder, BACKFILL_PER_CYCLE).await {
-                Ok(m) => {
-                    more |= m;
-                    self.refused.remove(&folder.id);
-                }
-                Err(Error::Imap(envelope_imap::Error::No { text, .. })) => {
-                    // Folder vanished or is inaccessible; the next LIST fixes it.
-                    if self.refused.insert(folder.id) {
-                        tracing::warn!(
-                            account_id = self.id(),
-                            folder_id = folder.id,
-                            role = folder.role.map(|r| r.as_str()),
-                            "the server does not let us read a folder"
-                        );
-                    }
-                    tracing::debug!("skipping folder {}: {text}", folder.remote_id);
-                    self.last_folder_list = None;
-                }
-                Err(e) => return Err(e),
-            }
+            more |= self.visit(folder).await?;
         }
         Ok(more)
+    }
+
+    /// Brings a folder up to date, and returns whether more of it is to come.
+    /// One that the server does not let us read is left out: the others must
+    /// come all the same.
+    async fn visit(&mut self, folder: &FolderRow) -> Result<bool> {
+        match self.sync_folder(folder, BACKFILL_PER_CYCLE).await {
+            Ok(more) => {
+                self.refused.remove(&folder.id);
+                Ok(more)
+            }
+            Err(Error::Imap(e @ envelope_imap::Error::No { .. })) => {
+                // Folder vanished or is inaccessible; the next LIST fixes it.
+                self.last_folder_list = None;
+                tracing::debug!("skipping folder {}: {e}", folder.remote_id);
+                if self.refused.insert(folder.id, e.to_string()).is_none() {
+                    tracing::warn!(
+                        account_id = self.id(),
+                        folder_id = folder.id,
+                        role = folder.role.map(|r| r.as_str()),
+                        code = e.code(),
+                        "the server does not let us read a folder"
+                    );
+                }
+                Ok(false)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Counts what is here and what there is, as long as a part of the history
@@ -677,7 +798,7 @@ impl Session {
         let of: Vec<_> = folders
             .iter()
             .zip(here)
-            .filter(|(folder, _)| !self.refused.contains(&folder.id))
+            .filter(|(folder, _)| !self.refused.contains_key(&folder.id))
             .collect();
         if of.iter().all(|(_, (_, state))| state.complete) {
             return Ok(());
@@ -839,25 +960,27 @@ impl Session {
         // Flag changes and expunges, reported by QRESYNC during SELECT or
         // asked for.
         if !fresh {
+            let same = state.highest_modseq.is_some() && state.highest_modseq == sel.highest_modseq;
             let changes = match (state.highest_modseq, sel.highest_modseq) {
-                _ if qresync.is_some() => sel.changes,
-                (Some(old), Some(new)) if new == old => Changes::default(),
-                (Some(old), Some(_)) => {
-                    self.client
-                        .uid_fetch_flags("1:*", flag_items(self.by_label), Some(old))
-                        .await?
-                }
-                _ => {
-                    // No CONDSTORE: refresh flags of the most recent messages.
-                    let from = sel.uid_next.unwrap_or(1).saturating_sub(2000).max(1);
-                    self.client
-                        .uid_fetch_flags(&format!("{from}:*"), flag_items(self.by_label), None)
-                        .await?
-                }
+                _ if qresync.is_some() => Some(sel.changes),
+                (Some(old), Some(_)) if !same => self.changed_since(old).await?,
+                _ => None,
             };
-            self.apply_vanished(folder, &changes.vanished, touched)
-                .await?;
-            self.apply_flags(folder, &changes, touched).await?;
+            if let Some(changes) = changes {
+                self.apply_vanished(folder, &changes.vanished, touched)
+                    .await?;
+                self.apply_flags(folder, &changes, touched).await?;
+            } else {
+                // The newest, unless nothing is new. Then those before them,
+                // some at a time: each has its turn.
+                let from = sel.uid_next.unwrap_or(1).saturating_sub(NEWEST).max(1);
+                if !same {
+                    self.read_newest_flags(folder, from, touched).await?;
+                }
+                if self.round && state.complete && !self.tells_changes() {
+                    self.read_older_flags(folder, from, touched).await?;
+                }
+            }
             if self.by_label && !state.labels_read {
                 self.read_labels(folder, touched).await?;
             }
@@ -987,6 +1110,108 @@ impl Session {
         }
     }
 
+    /// Whether the server says what changed when it is asked for that.
+    fn tells_changes(&self) -> bool {
+        self.client.tells_changes() && !self.silent
+    }
+
+    /// What changed in the open folder since then; nothing if the server does
+    /// not say.
+    async fn changed_since(&mut self, modseq: u64) -> Result<Option<Changes>> {
+        if !self.tells_changes() {
+            return Ok(None);
+        }
+        let items = flag_items(self.by_label);
+        match self
+            .client
+            .uid_fetch_flags("1:*", items, Some(modseq))
+            .await
+        {
+            // It never will. After any other refusal it is asked again: what
+            // changed until now would be missed for good.
+            Err(e @ (envelope_imap::Error::No { .. } | envelope_imap::Error::Bad { .. }))
+                if matches!(e, envelope_imap::Error::Bad { .. }) || e.code() == Some("CANNOT") =>
+            {
+                tracing::warn!(
+                    account_id = self.id(),
+                    "the server offers to say what changed, and refuses: {e}"
+                );
+                self.silent = true;
+                Ok(None)
+            }
+            changes => Ok(Some(changes?)),
+        }
+    }
+
+    /// Reads the flags of the messages from this number on.
+    async fn read_newest_flags(
+        &mut self,
+        folder: &FolderRow,
+        from: u32,
+        touched: &mut Touched,
+    ) -> Result<()> {
+        if self.client.message_limit().is_some() {
+            // It would leave some out without a word.
+            let mut newest = self
+                .numbers_below(folder.id, u32::MAX, NEWEST as usize)
+                .await?;
+            newest.retain(|uid| *uid >= from);
+            return self.read_flags(folder, &newest, touched).await;
+        }
+        let flags = self
+            .client
+            .uid_fetch_flags(&format!("{from}:*"), flag_items(self.by_label), None)
+            .await?;
+        self.apply_flags(folder, &flags, touched).await
+    }
+
+    /// Reads the flags of some messages before this number: those that are next.
+    async fn read_older_flags(
+        &mut self,
+        folder: &FolderRow,
+        before: u32,
+        touched: &mut Touched,
+    ) -> Result<()> {
+        let below = self.older.remove(&folder.id).unwrap_or(before);
+        let some = self.numbers_below(folder.id, below, OLDER).await?;
+        self.read_flags(folder, &some, touched).await?;
+        if some.len() == OLDER {
+            self.older.insert(folder.id, some[OLDER - 1]);
+        }
+        Ok(())
+    }
+
+    /// The numbers of messages that are here, the highest below this one.
+    async fn numbers_below(&self, folder_id: i64, below: u32, most: usize) -> Result<Vec<u32>> {
+        self.engine
+            .db
+            .read_async(move |c| {
+                let mut st = c.prepare_cached(
+                    "SELECT uid FROM message_folders WHERE folder_id = ? AND uid < ? ORDER BY uid DESC LIMIT ?",
+                )?;
+                let uids = st.query_map(params![folder_id, below, most as i64], |r| r.get(0))?;
+                Ok(uids.collect::<rusqlite::Result<_>>()?)
+            })
+            .await
+    }
+
+    /// Reads the flags (and Gmail's labels) of these messages, the newest first.
+    async fn read_flags(
+        &mut self,
+        folder: &FolderRow,
+        uids: &[u32],
+        touched: &mut Touched,
+    ) -> Result<()> {
+        for set in self.client.sets(uids).iter().rev() {
+            let flags = self
+                .client
+                .uid_fetch_flags(set, flag_items(self.by_label), None)
+                .await?;
+            self.apply_flags(folder, &flags, touched).await?;
+        }
+        Ok(())
+    }
+
     /// Asks for the list of messages and compares it with those here. Returns
     /// the ones that are missing, the oldest first; those that are here only
     /// go.
@@ -999,7 +1224,15 @@ impl Session {
         let mut there = if exists == 0 {
             Vec::new()
         } else {
-            self.client.uid_search("ALL").await?
+            self.client.uid_search_all().await?
+        };
+        // A server with limits does not name everything it has. Only of what
+        // is newer than this it is sure that it is gone.
+        let sure = match self.client.message_limit() {
+            None => 0,
+            Some(_) if there.len() < exists as usize => u32::MAX,
+            Some(_) if exists >= OPENS => there.iter().copied().min().unwrap_or(0),
+            Some(_) => 0,
         };
         let folder_id = folder.id;
         let mut left_out = self.left_out.remove(&folder_id).unwrap_or_default();
@@ -1015,7 +1248,11 @@ impl Session {
                     "SELECT uid FROM message_folders WHERE folder_id = ? AND uid IS NOT NULL ORDER BY uid",
                 )?;
                 let here = st.query_map([folder_id], |r| r.get(0))?;
-                let gone = differences(&mut there, here)?;
+                let mut gone = differences(&mut there, here)?;
+                gone.retain_mut(|uids| {
+                    *uids = sure.max(*uids.start())..=*uids.end();
+                    !uids.is_empty()
+                });
                 Ok((there, gone, left_out))
             })
             .await?;
@@ -1126,13 +1363,7 @@ impl Session {
             })
             .await?;
         tracing::info!(folder_id, "reading the labels of {} messages", here.len());
-        for set in envelope_imap::uid_sets(&here).iter().rev() {
-            let labels = self
-                .client
-                .uid_fetch_flags(set, flag_items(true), None)
-                .await?;
-            self.apply_flags(folder, &labels, touched).await?;
-        }
+        self.read_flags(folder, &here, touched).await?;
         Ok(())
     }
 

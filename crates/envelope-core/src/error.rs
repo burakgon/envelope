@@ -56,6 +56,11 @@ impl Error {
         }
     }
 
+    /// Whether the mail server wants to be left alone for a while.
+    pub fn is_not_now(&self) -> bool {
+        matches!(self, Error::Imap(e) if e.is_not_now())
+    }
+
     /// Whether the operation may succeed if retried later (network trouble).
     pub fn is_transient(&self) -> bool {
         match self {

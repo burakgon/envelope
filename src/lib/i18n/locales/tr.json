@@ -351,6 +351,8 @@
   "accountAlert.signInButton": "Oturum aç",
   "accountAlert.error": "{name} eşitlenemiyor.",
   "accountAlert.full": "Envelope’taki posta kutunuz dolu, bu yüzden yeni postalar alınmıyor. Yer açmak için bazı iletileri silin ve Çöp Kutusu’nu boşaltın.",
+  "accountAlert.waits": "{name} hesabının e-posta sunucusu, çok fazla istek aldığı için birkaç dakika ara istiyor. Envelope sonra kendiliğinden devam eder.",
+  "accountAlert.serverWaits": "E-posta sunucusu birkaç dakika ara istiyor. Envelope sonra kendiliğinden devam eder.",
   "accountAlert.unreachable": "{name}, {server} sunucusuna ulaşamıyor.",
   "accountAlert.errorHelp": "Envelope denemeye devam ediyor. Sorun sürerse hesap ayarlarını kontrol edin ya da sunucunun yanıtını e-posta sağlayıcınıza iletin:",
   "accountAlert.unreachableHelp": "Envelope her seferinde biraz daha uzun bekleyerek denemeye devam ediyor. Sunucu kapalı olabilir ya da bir VPN veya güvenlik duvarı engelliyor olabilir. Son hata:",

@@ -351,6 +351,8 @@
   "accountAlert.signInButton": "Sign in",
   "accountAlert.error": "{name} can’t sync.",
   "accountAlert.full": "Your mailbox in Envelope is full, so new mail isn’t fetched. Delete some mail and empty the Trash to make room.",
+  "accountAlert.waits": "The mail server of {name} wants a break of a few minutes, because it was asked too much. Envelope goes on by itself after that.",
+  "accountAlert.serverWaits": "The mail server wants a break of a few minutes. Envelope goes on by itself after that.",
   "accountAlert.unreachable": "{name} can’t reach {server}.",
   "accountAlert.errorHelp": "Envelope keeps trying. If it goes on, check the account’s settings, or tell your mail provider what the server said:",
   "accountAlert.unreachableHelp": "Envelope keeps trying, waiting a little longer each time. The server may be down, or a VPN or firewall may be in the way. The last error:",

@@ -351,6 +351,8 @@
   "accountAlert.signInButton": "Fazer login",
   "accountAlert.error": "{name} não consegue sincronizar.",
   "accountAlert.full": "Sua caixa de correio no Envelope está cheia, por isso novos e-mails não são baixados. Exclua mensagens e esvazie a Lixeira para liberar espaço.",
+  "accountAlert.waits": "O servidor de e-mail de {name} pediu uma pausa de alguns minutos porque recebeu solicitações demais. Depois disso, o Envelope continua sozinho.",
+  "accountAlert.serverWaits": "O servidor de e-mail pediu uma pausa de alguns minutos. Depois disso, o Envelope continua sozinho.",
   "accountAlert.unreachable": "{name} não consegue acessar {server}.",
   "accountAlert.errorHelp": "O Envelope continua tentando. Se persistir, verifique as configurações da conta ou informe ao seu provedor de e-mail o que o servidor respondeu:",
   "accountAlert.unreachableHelp": "O Envelope continua tentando, esperando um pouco mais a cada vez. O servidor pode estar fora do ar, ou uma VPN ou um firewall pode estar no caminho. O último erro:",

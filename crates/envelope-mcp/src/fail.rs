@@ -42,6 +42,10 @@ impl From<envelope_core::Error> for Fail {
                 "The account's server refused the sign-in. The person has to sign in to it again in Envelope."
                     .into(),
             ),
+            e if e.is_not_now() => Fail::Told(
+                "The account's server wants to be left alone for some minutes, because it was asked too much. Try again later."
+                    .into(),
+            ),
             e if e.is_transient() => {
                 tracing::info!("an account's server did not answer: {e}");
                 Fail::Told("The account's server can't be reached. Try again in a moment.".into())

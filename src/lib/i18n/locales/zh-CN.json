@@ -351,6 +351,8 @@
   "accountAlert.signInButton": "登录",
   "accountAlert.error": "{name} 无法同步。",
   "accountAlert.full": "你在 Envelope 中的邮箱已满，因此无法收取新邮件。请删除一些邮件并清空“已删除”以腾出空间。",
+  "accountAlert.waits": "{name} 的邮件服务器收到的请求过多，需要暂停几分钟。之后 Envelope 会自动继续。",
+  "accountAlert.serverWaits": "邮件服务器需要暂停几分钟。之后 Envelope 会自动继续。",
   "accountAlert.unreachable": "{name} 无法连接到 {server}。",
   "accountAlert.errorHelp": "Envelope 会继续重试。如果问题持续，请检查账户设置，或将服务器的回复告诉你的邮件服务商：",
   "accountAlert.unreachableHelp": "Envelope 会继续重试，每次间隔稍长一些。服务器可能已停机，或被 VPN、防火墙阻挡。最近一次错误：",

@@ -45,6 +45,8 @@ impl From<Error> for CallError {
             // Done here, but the store cannot be reached to make sure of it.
             Error::Network(_) | Error::NotStored(_) => "network",
             Error::Imap(i) if i.is_auth() => "auth",
+            // The network is fine, and trying again at once is no use.
+            Error::Imap(i) if i.is_not_now() => "error",
             Error::Imap(i) if i.is_transient() => "network",
             _ => "error",
         };

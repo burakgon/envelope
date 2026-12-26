@@ -16,6 +16,9 @@ const PLAIN: &str = "IMAP4rev1 LITERAL+ UIDPLUS MOVE";
 const CONDSTORE: &str = "IMAP4rev1 LITERAL+ UIDPLUS MOVE CONDSTORE";
 const QRESYNC: &str = "IMAP4rev1 LITERAL+ UIDPLUS MOVE ENABLE CONDSTORE QRESYNC";
 const IDLE: &str = "IMAP4rev1 LITERAL+ UIDPLUS MOVE IDLE";
+/// Yahoo says how far a folder is, but not what changed, and deals with a
+/// thousand messages per command.
+const YAHOO: &str = "IMAP4rev1 LITERAL+ UIDPLUS MOVE IDLE ENABLE UIDONLY PARTIAL MESSAGELIMIT=1000";
 /// What matters of Gmail, which has every message once, in All Mail.
 const GMAIL: &str =
     "IMAP4rev1 UNSELECT IDLE ID X-GM-EXT-1 UIDPLUS ENABLE MOVE CONDSTORE UTF8=ACCEPT SPECIAL-USE";
@@ -77,6 +80,14 @@ struct Mailbox {
     created: Vec<String>,
     /// A folder that nobody may open.
     locked: Option<&'static str>,
+    /// It does not say what changed, whatever it offers.
+    silent: bool,
+    /// How many more sign-ins it takes before it wants a break.
+    lets_in: Option<usize>,
+    /// How many of the next requests for messages are too much for it.
+    hurried: usize,
+    /// Connections up to this one were closed meanwhile.
+    closed: usize,
     connections: usize,
     /// Every command, without its tag.
     asked: Vec<String>,
@@ -91,6 +102,24 @@ impl Mailbox {
         let id = uid - self.shift;
         let labels = self.labels_of(id).join(" ");
         format!(" X-GM-LABELS ({labels}) X-GM-MSGID {id} X-GM-THRID {id}")
+    }
+
+    /// What it says when it does not do what it is asked for.
+    fn refuses(&mut self, command: &str, caps: &str) -> Option<&'static str> {
+        let signs_in = command.starts_with("LOGIN");
+        if signs_in && let Some(left) = &mut self.lets_in {
+            match left.checked_sub(1) {
+                Some(fewer) => *left = fewer,
+                None => return Some("[LIMIT] AUTHENTICATE Rate limit hit."),
+            }
+        }
+        if command.starts_with("UID FETCH") && self.hurried > 0 {
+            self.hurried -= 1;
+            return Some("[LIMIT] UID FETCH Rate limit hit.");
+        }
+        let changes = command.contains("CHANGEDSINCE");
+        (changes && (self.silent || caps == YAHOO))
+            .then_some("[CANNOT] UID FETCH Command is not supported on this IMAP server")
     }
 
     fn labels_of(&self, id: u32) -> Vec<String> {
@@ -227,7 +256,11 @@ impl Server {
 /// Answers one connection until it ends, or until patience does.
 fn serve(stream: TcpStream, caps: &str, inbox: &Mutex<Mailbox>) -> std::io::Result<()> {
     let mut out = BufWriter::new(stream.try_clone()?);
-    inbox.lock().connections += 1;
+    let this = {
+        let mut inbox = inbox.lock();
+        inbox.connections += 1;
+        inbox.connections
+    };
     write!(out, "* OK [CAPABILITY {caps}] ready\r\n")?;
     out.flush()?;
     let mut idles = None;
@@ -245,6 +278,9 @@ fn serve(stream: TcpStream, caps: &str, inbox: &Mutex<Mailbox>) -> std::io::Resu
             continue;
         }
         let (tag, command) = line.split_once(' ').unwrap();
+        if this <= inbox.lock().closed {
+            return Ok(());
+        }
         inbox.lock().asked.push(command.to_string());
         // A message comes along with the command. Nobody reads it.
         if let Some((_, size)) = command.strip_suffix('}').and_then(|c| c.rsplit_once('{')) {
@@ -277,6 +313,11 @@ fn serve(stream: TcpStream, caps: &str, inbox: &Mutex<Mailbox>) -> std::io::Resu
                 out.flush()?;
                 continue;
             }
+        }
+        if let Some(why) = inbox.refuses(command, caps) {
+            write!(out, "{tag} NO {why}\r\n")?;
+            out.flush()?;
+            continue;
         }
         let mut other = match &elsewhere {
             Some(name) if inbox.hidden => inbox.folder(name),
@@ -375,9 +416,16 @@ fn answer(
     inbox: &mut Mailbox,
     knows: u32,
 ) -> std::io::Result<bool> {
+    // The newest, if it does not deal with all of them at once.
+    let limit = number(caps, "MESSAGELIMIT=").map_or(usize::MAX, |n| n as usize);
+    let first = |inbox: &Mailbox, uids: &dyn Fn(u32) -> bool| {
+        let named = inbox.mail.iter().rev().filter(|m| uids(m.uid));
+        named.take(limit).last().map_or(0, |m| m.uid)
+    };
     let flags = |out: &mut dyn Write, inbox: &Mailbox, since: u64, uids: &dyn Fn(u32) -> bool| {
+        let first = first(inbox, uids);
         for (i, m) in inbox.mail.iter().enumerate() {
-            if m.modseq > since && uids(m.uid) {
+            if m.modseq > since && m.uid >= first && uids(m.uid) {
                 let (uid, flags, labels) = (m.uid, m.flags, inbox.labels(caps, m.uid));
                 write!(
                     out,
@@ -414,7 +462,7 @@ fn answer(
             out,
             "* {exists} EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n* OK [UIDNEXT {next}] ok\r\n"
         )?;
-        if caps.contains("CONDSTORE") {
+        if caps.contains("CONDSTORE") || caps == YAHOO {
             write!(out, "* OK [HIGHESTMODSEQ {}] ok\r\n", inbox.modseq)?;
         }
         if let Some(since) = number(command, "QRESYNC (7 ") {
@@ -435,7 +483,8 @@ fn answer(
         let all = named(which.strip_prefix("UID ").unwrap_or("1:*"), inbox);
         let named = |uid| id.map_or_else(|| all(uid), |id| uid == id);
         write!(out, "* SEARCH")?;
-        for m in inbox.mail.iter().filter(|m| named(m.uid)) {
+        let first = first(inbox, &named);
+        for m in inbox.mail.iter().filter(|m| m.uid >= first && named(m.uid)) {
             write!(out, " {}", m.uid)?;
         }
         write!(out, "\r\n")?;
@@ -1651,5 +1700,188 @@ async fn half_a_million_messages() {
         // Without CONDSTORE only the newest 2,000 are asked for their flags.
         let unread = if caps == PLAIN { 8_000 } else { 0 };
         assert_eq!(me.numbers(), (10_000, unread), "{caps}");
+    }
+}
+
+/// Yahoo says how far a folder is and refuses to say what changed. That ended
+/// the sync of the inbox after its first portion.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_like_yahoos_is_synced() {
+    let server = Server::start(YAHOO);
+    server.receive(3300, "\\Seen");
+    let me = Person::new();
+    let mut session = me.everything(&server).await;
+    me.agrees(&server);
+    assert!(session.refused.is_empty());
+
+    // While nothing changes, the newest are left alone. Of the old ones some
+    // are looked at in each folder: what changed there is not seen at once.
+    server.asked("");
+    assert!(!session.sync_all().await.unwrap());
+    assert_eq!(server.asked("UID FETCH"), session.synced_folders().len());
+
+    // Another app changes new and old messages, takes some away, and new ones come.
+    server.mark(3290, "");
+    server.mark(1500, "\\Seen \\Flagged");
+    server.mark(700, "");
+    server.mark(12, "");
+    server.remove_all(2990..=3000);
+    server.remove(3);
+    server.receive(2, "");
+    for _ in 0..3 {
+        assert!(!session.sync_all().await.unwrap());
+    }
+    me.agrees(&server);
+    // It was not even asked what it does not offer.
+    assert_eq!(server.asked("UID FETCH 1:*"), 0);
+
+    // What the person does to many messages goes in portions it deals with.
+    let many: Vec<i64> = (1000..2600).map(|uid| me.letter(uid).1).collect();
+    let unread = FlagChange {
+        seen: Some(false),
+        ..FlagChange::default()
+    };
+    me.engine.set_flags(&[], &many, &unread).unwrap();
+    server.asked("");
+    me.send_changes(&mut session).await;
+    assert_eq!(server.asked("UID STORE"), 2);
+}
+
+/// Some offer to say what changed, and refuse as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offer_that_is_not_kept_is_not_taken_twice() {
+    let server = Server::start(CONDSTORE);
+    server.inbox.lock().silent = true;
+    server.receive(300, "\\Seen");
+    let me = Person::new();
+    let mut session = me.everything(&server).await;
+    for uid in [299, 298] {
+        server.mark(uid, "");
+        session.sync_all().await.unwrap();
+        me.agrees(&server);
+    }
+    assert_eq!(server.asked("UID FETCH 1:* (UID FLAGS) (CHANGEDSINCE"), 1);
+}
+
+/// A list that is cut says nothing about the messages it leaves out.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_server_does_not_show_is_not_gone() {
+    let server = Server::start(YAHOO);
+    server.receive(OPENS, "\\Seen");
+    let me = Person::new();
+    let mut session = me.everything(&server).await;
+    // Of a full folder it shows the newest only: these went out of sight, and
+    // one was deleted.
+    let hidden: Vec<Mail> = {
+        let mut inbox = server.inbox.lock();
+        inbox.mail.drain(..5).collect()
+    };
+    server.receive(6, "");
+    server.remove(5000);
+    assert_eq!(server.inbox.lock().mail.len(), OPENS as usize);
+    session.sync_all().await.unwrap();
+    assert_eq!(me.numbers().0, OPENS as usize + hidden.len());
+    let gone = |c: &Connection| {
+        let sql = "SELECT count(*) FROM messages WHERE subject = 'Letter 5000'";
+        Ok(c.query_row(sql, [], |r| r.get::<_, i64>(0))?)
+    };
+    assert_eq!(me.engine.db.read(gone).unwrap(), 0);
+}
+
+/// Too many sign-ins, and a server lets nobody in for a while. It has not
+/// looked at the password then, and trying on makes it longer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_break_is_kept() {
+    let server = Server::start(YAHOO);
+    server.receive(3, "");
+    server.inbox.lock().lets_in = Some(0);
+    let me = Person::new();
+    me.goes_online(&server).await;
+    let mut said = Vec::new();
+    while !said.iter().any(|s| matches!(s, SyncState::Offline { .. })) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        said.extend(me.states());
+    }
+    let waits =
+        "The mail server wants a break of a few minutes. Envelope goes on by itself after that.";
+    assert!(matches!(said.last(), Some(SyncState::Offline { message, .. }) if message == waits));
+    // Neither what the person asks for nor a message that is opened signs in.
+    assert_eq!(server.asked("LOGIN"), 1);
+    for _ in 0..5 {
+        me.engine.sync_now(Some(me.account));
+        let asked = me
+            .engine
+            .with_imap(me.account, async |_, c| Ok(c.noop().await?));
+        assert!(asked.await.unwrap_err().is_not_now());
+    }
+    assert_eq!(server.asked("LOGIN"), 0);
+    // It lets us in again: everything comes by itself.
+    server.inbox.lock().lets_in = None;
+    while me.list().len() < 3 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(me.engine.breaks.left(me.account).is_none());
+}
+
+/// It can also be asked for too many messages. Who is signed in stays so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_break_in_between_does_not_sign_in_again() {
+    let server = Server::start(YAHOO);
+    server.receive(600, "\\Seen");
+    server.inbox.lock().hurried = 2;
+    let me = Person::new();
+    me.goes_online(&server).await;
+    while me.list().len() < 600 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(server.asked("LOGIN"), 1);
+    assert_eq!(server.inbox.lock().connections, 1);
+}
+
+/// An inbox that cannot be read is no account in good order, and signing in
+/// again and again does not open it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_inbox_that_is_refused_is_told_of() {
+    let server = Server::start(YAHOO);
+    server.receive(3, "");
+    server.inbox.lock().locked = Some("INBOX");
+    let me = Person::new();
+    me.goes_online(&server).await;
+    let refused = |s: &SyncState| matches!(s, SyncState::Error { message, .. } if message.contains("not this one"));
+    let mut said = Vec::new();
+    while !said.iter().any(refused) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        said.extend(me.states());
+    }
+    assert!(!said.contains(&SyncState::Idle), "{said:?}");
+    me.engine.sync_now(Some(me.account));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(server.asked("LOGIN"), 1);
+    // It opens: all is well.
+    server.inbox.lock().locked = None;
+    me.engine.sync_now(Some(me.account));
+    while me.list().len() < 3 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Servers close connections that nobody uses for a while. Who opens a message
+/// after that must not be told about it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_opens_after_a_long_pause() {
+    let server = Server::start(YAHOO);
+    server.receive(3, "");
+    let me = Person::new();
+    me.goes_online(&server).await;
+    while me.list().len() < 3 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    for _ in 0..2 {
+        let asked = me
+            .engine
+            .with_imap(me.account, async |_, c| Ok(c.noop().await?));
+        asked.await.unwrap();
+        let mut inbox = server.inbox.lock();
+        inbox.closed = inbox.connections;
     }
 }

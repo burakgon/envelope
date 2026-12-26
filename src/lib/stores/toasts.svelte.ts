@@ -84,12 +84,16 @@ export const outOfReach = (e: unknown) => !!e && typeof e === 'object' && (e as 
 /** The engine's words for a mailbox on a server that has reached its size; it has no kind of its own for it. */
 export const MAILBOX_FULL = 'Your mailbox on the server is full. Delete some mail in Envelope to make room.';
 
+/** And for a mail server that answers nobody for a while (`NotNow` in `envelope-imap`). */
+export const SERVER_WAITS = 'The mail server wants a break of a few minutes. Envelope goes on by itself after that.';
+
 /** What it says before the reason why a server of a provider could not be reached. */
 const UNREACHABLE = /^network error: /i;
 
 export function errorMessage(e: unknown): string {
   if (typeof e === 'string') {
     if (e === MAILBOX_FULL) return t('accountAlert.full');
+    if (e === SERVER_WAITS) return t('accountAlert.serverWaits');
     return UNREACHABLE.test(e) ? t('common.serverUnreachable', { error: e.replace(UNREACHABLE, '') }) : e;
   }
   // Errors that mean one thing only are said in the interface language.

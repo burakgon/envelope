@@ -7,14 +7,14 @@ import { api } from '../api';
 import type { Account } from '../api';
 import { mail } from './mail.svelte';
 import { dialogs } from './dialogs.svelte';
-import { errorMessage, MAILBOX_FULL, toasts } from './toasts.svelte';
+import { errorMessage, MAILBOX_FULL, SERVER_WAITS, toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { formatCount, t } from '../i18n';
 
 /** Failed attempts in a row before an unreachable server is worth a banner (about 15 s of retries). */
 const UNREACHABLE_AFTER = 3;
 
-export type Problem = 'signIn' | 'error' | 'unreachable' | 'full';
+export type Problem = 'signIn' | 'error' | 'unreachable' | 'full' | 'waits';
 
 /** What the interface calls an account. */
 export const accountName = (a: Account) => a.label ?? a.email;
@@ -50,6 +50,7 @@ class AccountHealth {
     if (!a.enabled) return null;
     if (s.state === 'authError') return 'signIn';
     if (s.state === 'error') return s.message === MAILBOX_FULL ? 'full' : 'error';
+    if (s.state === 'offline' && s.message === SERVER_WAITS) return 'waits';
     if (s.state === 'offline' && (s.failures ?? 0) >= UNREACHABLE_AFTER && this.online) return 'unreachable';
     return null;
   }
@@ -114,7 +115,7 @@ class AccountHealth {
         if (s.total) return t('coming.older', { done: formatCount(Math.min(s.fetched ?? 0, s.total)), total: formatCount(s.total) });
         return s.progress != null ? t('sidebar.syncPercent', { percent: Math.round(s.progress * 100) }) : t('sidebar.syncRunning');
       case 'offline':
-        return t('sidebar.syncOffline');
+        return s.message === SERVER_WAITS ? t('accountAlert.serverWaits') : t('sidebar.syncOffline');
       case 'authError':
         return t('sidebar.syncSignInNeeded');
       case 'error':
@@ -134,6 +135,8 @@ class AccountHealth {
         return t('accountAlert.unreachable', { name, server: serverOf(a) || name });
       case 'full':
         return t('accountAlert.full');
+      case 'waits':
+        return t('accountAlert.waits', { name });
       default:
         return t('accountAlert.error', { name });
     }
