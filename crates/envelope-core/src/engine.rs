@@ -1403,7 +1403,7 @@ fn explain_setup_error(server: &str, host: &str, port: u16, e: Error) -> Error {
     }
     if e.is_not_now() {
         return Error::Invalid(format!(
-            "{host} lets nobody sign in for now: there were too many attempts. Try again in a few minutes."
+            "{host} lets nobody sign in for now: there were too many attempts. It can take an hour or more until it does again."
         ));
     }
     let detail = e.to_string();

@@ -19,7 +19,7 @@ pub enum Error {
     /// at once (`[LIMIT]`), or something behind it is down (`[UNAVAILABLE]`).
     /// `text` is what it said. The interface knows this sentence.
     #[error(
-        "The mail server wants a break of a few minutes. Envelope goes on by itself after that."
+        "The mail server wants a break, which can take an hour or more. Envelope goes on by itself after it."
     )]
     NotNow { command: String, text: String },
     /// The server answered a command with `NO`.

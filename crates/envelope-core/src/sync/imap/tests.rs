@@ -1802,8 +1802,7 @@ async fn a_break_is_kept() {
         tokio::time::sleep(Duration::from_millis(5)).await;
         said.extend(me.states());
     }
-    let waits =
-        "The mail server wants a break of a few minutes. Envelope goes on by itself after that.";
+    let waits = "The mail server wants a break, which can take an hour or more. Envelope goes on by itself after it.";
     assert!(matches!(said.last(), Some(SyncState::Offline { message, .. }) if message == waits));
     // Neither what the person asks for nor a message that is opened signs in.
     assert_eq!(server.asked("LOGIN"), 1);

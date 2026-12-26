@@ -85,7 +85,7 @@ export const outOfReach = (e: unknown) => !!e && typeof e === 'object' && (e as 
 export const MAILBOX_FULL = 'Your mailbox on the server is full. Delete some mail in Envelope to make room.';
 
 /** And for a mail server that answers nobody for a while (`NotNow` in `envelope-imap`). */
-export const SERVER_WAITS = 'The mail server wants a break of a few minutes. Envelope goes on by itself after that.';
+export const SERVER_WAITS = 'The mail server wants a break, which can take an hour or more. Envelope goes on by itself after it.';
 
 /** What it says before the reason why a server of a provider could not be reached. */
 const UNREACHABLE = /^network error: /i;
