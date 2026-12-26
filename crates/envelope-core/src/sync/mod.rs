@@ -253,7 +253,7 @@ impl Coming {
         let (fetched, total) = self.sum();
         Some(SyncState::Syncing {
             folder: Some(folder.to_string()),
-            progress: (total > 0).then(|| (fetched as f64 / total as f64) as f32),
+            progress: (total > 0).then_some((fetched as f64 / total as f64) as f32),
             fetched: Some(fetched),
             total: Some(total),
         })
