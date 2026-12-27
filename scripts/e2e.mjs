@@ -555,6 +555,40 @@ await step('a task is dragged to an hour, made longer, moved to another day and 
   }
 });
 
+await step('the day scrolls on while something is held at its edge, and what goes over midnight moves by whole days', async () => {
+  const p = await mondaysCalendar();
+  try {
+    const lane = p.locator('.lane-task', { hasText: taskTitle });
+    const grid = p.locator('.ev', { hasText: taskTitle });
+    const scroll = () => p.locator('.grid-wrap .scroll').evaluate((el) => Math.round(el.scrollTop));
+    const box = await p.locator('.grid-wrap .scroll').boundingBox();
+    const from = await lane.boundingBox();
+    const x = from.x + from.width / 2;
+    await p.mouse.move(x, from.y + from.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(x, box.y + box.height - 60, { steps: 6 });
+    const before = await scroll();
+    await p.mouse.move(x, box.y + box.height - 6, { steps: 3 });
+    await eventually(p, async () => (await scroll()) > before + 100, async () => `it stands at ${await scroll()}, as before (${before})`);
+    // To the end of the day: the last quarter of an hour that something can begin at.
+    await eventually(p, async () => (await grid.innerText()).includes('11:45 PM'), async () => `it says ${await grid.innerText()}`);
+    await p.mouse.up();
+    await eventually(p, async () => (await grid.count()) === 2, async () => `it is on ${await grid.count()} days`);
+    // Taken on its second day and put on the one after that, it begins a day later.
+    await p.locator('.grid-wrap .scroll').evaluate((el) => (el.scrollTop = 0));
+    const day = (await p.locator('.cols').boundingBox()).width / 7;
+    const second = await grid.last().boundingBox();
+    const at = { x: second.x + second.width / 2, y: second.y + 6 };
+    await p.mouse.move(at.x, at.y);
+    await p.mouse.down();
+    await p.mouse.move(at.x + day, at.y, { steps: 6 });
+    await p.mouse.up();
+    await eventually(p, async () => Math.abs((await grid.last().boundingBox()).x - second.x - day) < 3, async () => `it is ${Math.round((await grid.last().boundingBox()).x - second.x)} px further, not ${Math.round(day)}`);
+  } finally {
+    await p.close();
+  }
+});
+
 await step('the month puts tasks with a time among the events, and one dragged to another day keeps its time', async () => {
   const p = await mondaysCalendar('Month');
   try {

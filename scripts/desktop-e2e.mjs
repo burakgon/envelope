@@ -247,6 +247,22 @@ class Computer {
     await this.wire('POST', `${this.session}/element/${id}/value`, { text });
   }
 
+  /** Where something is in the page, and where it ends. */
+  place = (selector) =>
+    this.js((s) => {
+      const r = document.querySelector(s).getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, bottom: r.bottom };
+    }, selector);
+
+  /** Presses the mouse at one place, and lets go at another or right there. */
+  async drag(from, to = from) {
+    const move = (x, y, duration = 0) => ({ type: 'pointerMove', duration, x: Math.round(x), y: Math.round(y), origin: 'viewport' });
+    const way = to === from ? [] : [1, 2, 3, 4, 5, 6].map((n) => move(from.x + ((to.x - from.x) * n) / 6, from.y + ((to.y - from.y) * n) / 6, 30));
+    const actions = [move(from.x, from.y), { type: 'pointerDown', button: 0 }, ...way, { type: 'pointerUp', button: 0 }];
+    await this.wire('POST', `${this.session}/actions`, { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions }] });
+    await this.wire('DELETE', `${this.session}/actions`);
+  }
+
   /** What is on the screen. The driver is not asked for it: that of the WebKit in our AppImage never answers. */
   async shot(name) {
     if (onSession) return void (await run('hidden-picture', [join(out, `${name}.png`)]));
@@ -746,6 +762,31 @@ async function withAnAccount() {
     same((await alex.call('thread', { id })).thread.flagged, true, 'star');
     await alex.call('settings_set', { key: 'density', value: 'compact' });
     await until(() => app.js(() => document.documentElement.dataset.density === 'compact' || document.documentElement.className.includes('compact')), 'the setting did not arrive', 8);
+  });
+
+  await step('a task goes to an hour by dragging, gets longer, and opens with a click', async () => {
+    const [list] = await alex.call('task_lists');
+    const day = await app.js(() => new Date().toLocaleDateString('sv'));
+    const { id } = await alex.call('task_create', { input: { listId: list.id, title: 'Water the plants', dueDate: day } });
+    const due = async () => (await alex.call('tasks_due', { from: Date.now() - 2 * 86_400_000, to: Date.now() + 2 * 86_400_000 })).find((t) => t.id === id);
+    await app.press(texts['sidebar.modeCalendar']);
+    await app.press(texts['calendar.view.day']);
+    await app.sees('.lane-task .tchip .open', 10);
+    const hours = await app.place('.grid-wrap .scroll');
+    await app.drag(await app.place('.lane-task .tchip .open'), hours);
+    await app.sees('.ev .tchip.grid .open', 10);
+    await until(async () => (await due()).dueAt != null, 'the server has no time for it', 10);
+    const { dueAt } = await due();
+    same(await app.js((at) => new Date(at).getMinutes() % 15, dueAt), 0, 'a quarter of an hour');
+    // Pulled down by the height of an hour, from the half hour that a task without an end is drawn with.
+    const tile = await app.place('.ev .tchip.grid');
+    await app.drag({ x: tile.x, y: tile.bottom - 1 }, { x: tile.x, y: tile.bottom + 51 });
+    await until(async () => (await due()).minutes === 90, async () => `it takes ${(await due()).minutes} minutes`, 10);
+    same((await due()).dueAt, dueAt, 'when it begins');
+    await app.shot('5c-task');
+    await app.drag(await app.place('.ev .tchip.grid .title'));
+    await app.sees('.detail .times', 10);
+    await app.press(texts['sidebar.modeMail']);
   });
 
   await step('what this version brought is there to read', async () => {
