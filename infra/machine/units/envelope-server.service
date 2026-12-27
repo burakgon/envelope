@@ -52,7 +52,10 @@ MemoryMax=88%
 # The server does not lock its memory (scripts/cloud/build.sh), so keys and mail
 # must have no way to a disk. The machines have no swap; should one get some:
 MemorySwapMax=0
-OOMPolicy=stop
+# The service starts itself again to read a document out of somebody's mail
+# (crates/envelope-reader). That process offers itself first when there is no
+# memory left, and the service goes on without it.
+OOMPolicy=continue
 TasksMax=4096
 LimitNOFILE=262144
 LimitCORE=0
@@ -100,7 +103,8 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 SystemCallErrorNumber=EPERM
-# Nothing here starts programs, from the volume least of all.
+# Only itself, for documents. It starts no other program, from the volume least
+# of all.
 NoExecPaths=/
 ExecPaths=/opt/envelope /usr/lib /usr/lib64
 

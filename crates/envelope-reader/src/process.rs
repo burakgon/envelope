@@ -192,6 +192,9 @@ pub fn child(arguments: &[String]) -> ExitCode {
 
 /// Takes from this process what it does not need to read a document.
 fn hold(works: u64) -> std::io::Result<()> {
+    // When the machine or the service has no memory left, this is what goes,
+    // and not the mailboxes. Not everywhere is there such a file.
+    let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
     let at_most = |what: Resource, n: u64| {
         let limit = Rlimit {
             current: Some(n),
