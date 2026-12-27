@@ -240,19 +240,32 @@
   }
 
   const dragging = $derived(drag !== null);
-  // Close to the edge of what is shown, the day scrolls on.
+  // Held close to the edge of what is shown, it makes the day scroll on. What only passes there does not, and it
+  // takes longer where it was taken or came in from the tasks above: whoever aims there wants what is shown.
   $effect(() => {
     if (!dragging) return;
     const EDGE = 36;
-    let frame = requestAnimationFrame(function scroll() {
+    let side = 0;
+    let since = 0;
+    let last = 0;
+    let inside = false;
+    let frame = requestAnimationFrame(function scroll(time) {
       frame = requestAnimationFrame(scroll);
+      const passed = Math.min(50, time - last);
+      last = time;
       if (!held || !drag || !scroller || ('moved' in drag && !drag.moved)) return; // not what is locked
+      const y = held.clientY;
       const { top, bottom } = scroller.getBoundingClientRect();
       const forLane = drag.kind === 'place' || (drag.kind === 'move' && !!drag.it.task);
-      const past = Math.max(0, held.clientY - (bottom - EDGE)) || (forLane && held.clientY < top ? 0 : Math.min(0, held.clientY - (top + EDGE)));
-      if (!past) return;
+      const past = Math.max(0, y - (bottom - EDGE)) || (forLane && y < top ? 0 : Math.min(0, y - (top + EDGE)));
+      if (Math.sign(past) !== side) {
+        side = Math.sign(past);
+        since = time;
+      }
+      if (!past) return void (inside ||= y >= top);
+      if (time - since < (inside ? 250 : 800)) return;
       const before = scroller.scrollTop;
-      scroller.scrollTop += Math.sign(past) * Math.min(14, 1 + Math.abs(past) / 3);
+      scroller.scrollTop += side * Math.max(1, (Math.min(420, Math.abs(past) * 14) * passed) / 1000);
       if (scroller.scrollTop !== before) follow(held);
     });
     return () => cancelAnimationFrame(frame);

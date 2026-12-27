@@ -2,7 +2,8 @@
 // and walks through the main screens in Chromium, failing on any page error.
 // Usage: bun run build:demo && bun run e2e   (CHROMIUM=/path/to/chromium to use a system browser,
 // DIST=/another/folder with the build, JOBS=1 for one browser after the other instead of several at
-// once, ONLY="part of a name" for the steps called that, which works for those with a window of their own)
+// once, ONLY="part of a name" for the steps called that, which works for those with a window of their own,
+// SLOW=8 for pages that take eight times as long for everything, which finds steps that hang on the timing)
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
@@ -48,6 +49,7 @@ async function open(clock, { timezoneId, locale = 'en-US' } = {}) {
   });
   await p.addInitScript(() => sessionStorage.setItem('envelope.demo.banner', 'hidden'));
   if (clock) await p.clock.install({ time: clock });
+  if (process.env.SLOW) await (await p.context().newCDPSession(p)).send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.SLOW) });
   return p;
 }
 const page = await open();
@@ -564,10 +566,16 @@ await step('the day scrolls on while something is held at its edge, and what goe
     const box = await p.locator('.grid-wrap .scroll').boundingBox();
     const from = await lane.boundingBox();
     const x = from.x + from.width / 2;
+    const before = await scroll();
     await p.mouse.move(x, from.y + from.height / 2);
     await p.mouse.down();
+    // On its way in from above it passes an edge, which moves nothing.
+    await p.clock.pauseAt(new Date(2026, 11, 28, 9, 14));
+    await p.mouse.move(x, box.y + 12, { steps: 4 });
+    await p.clock.runFor(600);
+    if ((await scroll()) !== before) throw new Error(`the day went from ${before} to ${await scroll()} px as it passed`);
+    await p.clock.resume();
     await p.mouse.move(x, box.y + box.height - 60, { steps: 6 });
-    const before = await scroll();
     await p.mouse.move(x, box.y + box.height - 6, { steps: 3 });
     await eventually(p, async () => (await scroll()) > before + 100, async () => `it stands at ${await scroll()}, as before (${before})`);
     // To the end of the day: the last quarter of an hour that something can begin at.
