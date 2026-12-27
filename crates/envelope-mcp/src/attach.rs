@@ -309,6 +309,8 @@ async fn read(cx: Arc<Cx>, args: ReadArgs) -> Result<Read> {
     let path = cx.engine().attachment_file(id).await?;
     let internal = |e: std::io::Error| Fail::Internal(e.to_string());
     let size = tokio::fs::metadata(&path).await.map_err(internal)?.len();
+    // Now it is known to the byte.
+    out.bytes = i64::try_from(size).unwrap_or(bytes);
     if size > most {
         out.hint = Some(hint(TOO_LARGE));
         return Ok(out);

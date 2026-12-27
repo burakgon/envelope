@@ -736,12 +736,18 @@ fn walk_plan<'a>(p: &'a BodyPart, plan: &mut BodyPlan<'a>, in_attachment: bool) 
     });
 }
 
+/// How large a file is, as far as the server tells: it only says how much of
+/// it is sent. In Base64 that is a line of 76 characters and its end for each
+/// 57 bytes, from nearly every program. So it is right but for the one or two
+/// bytes that the last line may be filled up with, until the file is fetched
+/// ([`crate::db::mail::set_attachment_size`]).
 fn estimated_decoded_size(p: &BodyPart) -> i64 {
-    if p.encoding == "base64" {
-        (p.size as i64) * 3 / 4
-    } else {
-        p.size as i64
+    let sent = p.size as i64;
+    if p.encoding != "base64" {
+        return sent;
     }
+    // The last line may have an end as well, which is no four characters.
+    sent / 78 * 57 + sent % 78 / 4 * 3
 }
 
 /// Converts HTML to readable plain text.

@@ -1215,6 +1215,53 @@ async fn sends_mime_with_bcc_recipients() {
 }
 
 #[tokio::test]
+async fn the_sender_that_microsoft_put_there_is_seen() {
+    let f = fixture().await;
+    let wanted = "m@fabrikam.com";
+    let filed = |by: &str, times: u64| {
+        let page = json!({ "value": [{ "id": "s1", "from": person("Megan", by) }] });
+        Mock::given(method("GET"))
+            .and(path("/v1.0/me/mailFolders/sentitems/messages"))
+            .and(query_param(
+                "$filter",
+                "internetMessageId eq '<o''clock@envelope>'",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page))
+            .up_to_n_times(times)
+    };
+    let account = f.account.id;
+    let known = || keeps_aliases(&f.engine.account_row(account).unwrap());
+    let look = || sender_seen(&f.engine, &f.graph, account, wanted, "<o'clock@envelope>");
+    let replaced = || {
+        let seen = std::mem::take(&mut *f.events.0.lock());
+        seen.into_iter().find_map(|e| match e {
+            EngineEvent::SenderReplaced { wanted, used, .. } => Some((wanted, used)),
+            _ => None,
+        })
+    };
+    // Exchange has not filed it yet, and then as from the main address.
+    let nothing = Mock::given(method("GET"))
+        .and(path("/v1.0/me/mailFolders/sentitems/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [] })))
+        .up_to_n_times(2)
+        .with_priority(1);
+    f.mount(nothing).await;
+    f.mount(filed("megan@contoso.com", 1)).await;
+    assert_eq!(known(), None);
+    look().await.expect("looked");
+    assert_eq!(known(), Some(false));
+    assert_eq!(
+        replaced(),
+        Some((wanted.into(), "megan@contoso.com".into()))
+    );
+    // Somebody turned it on since.
+    f.mount(filed("M@fabrikam.com", 1)).await;
+    look().await.expect("looked");
+    assert_eq!(known(), Some(true));
+    assert_eq!(replaced(), None);
+}
+
+#[tokio::test]
 async fn a_lost_answer_does_not_mean_not_sent() {
     let mime = b"From: megan@contoso.com\r\nTo: danas@contoso.com\r\nSubject: hi\r\n\r\nhello\r\n";
     // A gateway gave up on the server behind it, or the request was refused.

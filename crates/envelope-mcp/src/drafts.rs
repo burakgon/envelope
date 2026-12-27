@@ -11,7 +11,8 @@ use envelope_cloud::Scope;
 use envelope_cloud::files::Arrived;
 use envelope_core::db::mail as mdb;
 use envelope_core::model::{
-    Address as Person, Draft, DraftAttachment, DraftInput, FileInfo, Identity, QuoteText, file_name,
+    AccountKind, Address as Person, Draft, DraftAttachment, DraftInput, FileInfo, Identity,
+    QuoteText, file_name,
 };
 use envelope_core::{Engine, Error as CoreError, uploads};
 use schemars::JsonSchema;
@@ -197,6 +198,9 @@ pub struct Shown {
     #[serde(skip_serializing_if = "Option::is_none")]
     about: Option<String>,
     changed: String,
+    // What the person has to know before it is sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<String>,
 }
 
 // Where files go that are on the agent's computer.
@@ -235,6 +239,33 @@ impl Written {
 
 const WAITS: &str =
     "Saved as a draft. It is not sent: `send_draft` sends it, after the person agreed.";
+
+/// Microsoft 365 shows the main address of a mailbox for its aliases, unless
+/// the organization turned on sending from them.
+fn alias_warning(data: &DraftInput, identities: &[Identity], access: &Access) -> Option<String> {
+    let account = access.account(data.account_id).ok()?;
+    let alias = match (&data.from, data.identity_id) {
+        (Some(from), _) => &from.email,
+        (None, id) => &identities.iter().find(|i| Some(i.id) == id)?.email,
+    };
+    if account.kind != AccountKind::Microsoft
+        || account.keeps_aliases == Some(true)
+        || alias.eq_ignore_ascii_case(&account.email)
+    {
+        return None;
+    }
+    let (main, alias) = (line(&account.email, 200), line(alias, 200));
+    let how = "An administrator turns that on in the Exchange admin center, under Settings, Mail flow: “Turn on sending from aliases”.";
+    Some(if account.keeps_aliases == Some(false) {
+        format!(
+            "People will see {main} as the sender, not {alias}: this organization at Microsoft 365 has not turned on sending from aliases. Tell the person before you send it. {how}"
+        )
+    } else {
+        format!(
+            "People see {main} as the sender instead of {alias}, unless this organization at Microsoft 365 has turned on sending from aliases. Whether it has shows with the first message from one. {how}"
+        )
+    })
+}
 
 fn sender(data: &DraftInput, identities: &[Identity], access: &Access) -> String {
     if let Some(from) = &data.from {
@@ -281,6 +312,7 @@ fn shown(access: &Access, d: &Draft, tz: chrono_tz::Tz, full: bool) -> Result<Sh
     Ok(Shown {
         id: Kind::Draft.id(d.id),
         version: d.updated_at.to_string(),
+        warning: alias_warning(&d.data, &identities, access),
         from: sender(&d.data, &identities, access),
         to: d.data.to.iter().map(show::person).collect(),
         cc: d.data.cc.iter().map(show::person).collect(),
@@ -707,8 +739,8 @@ fn identity(access: &Access, from: &str) -> Result<Identity> {
         .map(|i| (*i).clone())
         .ok_or_else(|| {
             Fail::Told(format!(
-                "{} is not an address the person writes from. They can add it in Envelope, in the settings under Signatures with “Add alias”; \
-                 one of Gmail or Google Workspace under “Send mail as” in Gmail's own settings, from where it comes by itself. There is: {}.",
+                "{} is not an address the person writes from. They can add it in Envelope, in the settings under Signatures with “Add alias”. \
+                 One of Gmail or Google Workspace comes by itself once it is under “Send mail as” in Gmail's own settings, and so does an alias of a mailbox at Microsoft 365. There is: {}.",
                 quoted(&wanted.email, 100),
                 mine.iter()
                     .map(|i| i.email.as_str())
@@ -718,8 +750,8 @@ fn identity(access: &Access, from: &str) -> Result<Identity> {
         })
 }
 
-/// Has Gmail asked for its addresses again when Envelope does not know one of
-/// them: the person may have added it there since.
+/// Has Gmail and Microsoft asked for their addresses again when Envelope does
+/// not know one: somebody may have added it there since.
 async fn look_up(cx: &Cx, from: Option<&str>) -> Result<()> {
     let Some(from) = from else { return Ok(()) };
     let wanted = address(from)?.email;

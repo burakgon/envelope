@@ -13,8 +13,11 @@ What agents can do with your mailbox, asked for by one of them. There are still 
 - A search can list messages one by one instead of conversations, and says how many of both there are in all. “How many times has Ana written to me?” takes one call.
 - They see whether each account is in step with its server: when it last was, how far behind it is, and what went wrong. While an account is still being imported, a search says that it doesn’t have everything yet.
 - They can write from any of your addresses, aliases too, and change the sender of a draft. An alias you added in Gmail a moment ago is found.
+- The aliases of a mailbox at Microsoft 365 are there to write from by themselves, as those of Gmail already were, and Envelope looks for new ones once a day. Microsoft puts the main address in the place of an alias unless your organization has turned on sending from aliases. Envelope looks at the first message you send from one, and tells you when that happens.
 
 ### Fixed
+- A search in one mailbox is about the message that was found. A conversation no longer counts because another message of it is in there, or unread, while the one found is in the trash.
+- The size of an attachment is right before it is fetched, for Office files too.
 - A draft with files too large for the Drafts folder at your provider is offered to it once, and no longer five times. It stays in Envelope.
 
 ## [0.8.0] — 2026-12-27

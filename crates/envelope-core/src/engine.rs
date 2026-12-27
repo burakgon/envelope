@@ -936,6 +936,7 @@ impl Engine {
         Account {
             dav_sign_in: dav::offered(&row).map(str::to_owned),
             dav_refused: dav::is_refused(&row),
+            keeps_aliases: crate::sync::graph::keeps_aliases(&row),
             sync: self.sync_state(row.id),
             id: row.id,
             kind: row.kind,
