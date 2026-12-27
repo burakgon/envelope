@@ -13,7 +13,7 @@
   import Popover from '../Popover.svelte';
   import WindowControls from '../WindowControls.svelte';
   import TaskCheck from './TaskCheck.svelte';
-  import { AlignLeft, ArrowRight, CalendarDays, Clock, CloudAlert, CornerDownRight, List, Mail, Plus, Repeat, Star, Trash, X } from '../../icons';
+  import { ArrowLeft, AlignLeft, ArrowRight, CalendarDays, Clock, CloudAlert, CornerDownRight, List, Mail, Plus, Repeat, Star, Trash, X } from '../../icons';
 
   const task = $derived(tasks.detail);
   const list = $derived(task ? tasks.listById.get(task.listId) : undefined);
@@ -140,6 +140,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside class="detail" aria-label={t('tasks.detail.label')} onkeydown={key}>
   <header data-tauri-drag-region>
+    {#if ui.phone}<button class="icon-btn" title={t('common.back')} aria-label={t('common.back')} onclick={close}><ArrowLeft size={21} /></button>{/if}
     {#if task && parent}
       <button class="crumb" onclick={() => tasks.openTask(parent.id)} title={parent.title}>
         <CornerDownRight size={13} /><span class="truncate">{t('tasks.detail.inTask', { task: parent.title })}</span>
@@ -151,7 +152,7 @@
     {#if task && !readOnly}
       <button class="icon-btn" title={t('tasks.detail.deleteShortcut', { key: '#' })} aria-label={t('tasks.detail.delete')} onclick={() => tasks.remove(task)}><Trash size={16} /></button>
     {/if}
-    <button class="icon-btn" title={t('tasks.detail.close')} aria-label={t('tasks.detail.close')} onclick={close}><X size={17} /></button>
+    {#if !ui.phone}<button class="icon-btn" title={t('tasks.detail.close')} aria-label={t('tasks.detail.close')} onclick={close}><X size={17} /></button>{/if}
     <WindowControls />
   </header>
 

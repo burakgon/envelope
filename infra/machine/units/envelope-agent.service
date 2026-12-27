@@ -1,0 +1,12 @@
+[Unit]
+Description=Sets up what sends the logs to CloudWatch
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/opt/envelope/current/machine/envelope-agent
+TimeoutStartSec=10min
+Restart=on-failure
+RestartSec=60

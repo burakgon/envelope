@@ -1,0 +1,22 @@
+# Copy to terraform.tfvars (git ignores it).
+
+account_id = "123456789012"
+public_url = "https://envelope.example.com"
+
+cells = {
+  a = { type = "t9g.medium", zone = "a", volume = 30 }
+  # b = { type = "m9g.large", zone = "b", volume = 100 }
+}
+
+# Who runs the service and how to reach them, shown to everybody on /privacy and
+# /terms. Left out, the pages name nobody.
+# operator = "Example Ltd"
+# contact  = "privacy@example.com"
+place = "Frankfurt, Germany"
+
+sign_ups       = "invite"
+alarm_emails   = ["ops@example.com"]
+monthly_budget = 70
+
+# Deploying from GitHub Actions; see variables.tf for how to get this.
+# github_subjects = ["repo:example@1234/envelope@5678:environment:cloud"]

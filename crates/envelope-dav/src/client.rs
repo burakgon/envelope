@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use envelope_net::{HttpOptions, drain};
 use reqwest::header::{
     AUTHORIZATION, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, LOCATION, RETRY_AFTER,
     WWW_AUTHENTICATE,
 };
 use reqwest::{Method, StatusCode};
-use tracing::{debug, warn};
+use tracing::debug;
 use url::Url;
 
 use crate::auth::{self, Auth, DigestChallenge, DigestRequest, DigestSession, TokenSource};
@@ -19,6 +20,7 @@ use crate::error::{DavError, Result};
 use crate::href;
 use crate::multistatus::{self, MultiStatus, Response};
 use crate::util::truncate_for_display;
+use crate::xml::Place;
 
 /// `User-Agent` sent unless [`DavClientBuilder::user_agent`] overrides it.
 pub const DEFAULT_USER_AGENT: &str = concat!(
@@ -151,14 +153,17 @@ impl DavClientBuilder {
     /// initialised.
     pub fn build(self) -> Result<DavClient> {
         let base = href::parse_user_url(&self.base_url)?;
-        let http = reqwest::Client::builder()
+        let options = HttpOptions {
+            accept_invalid_certs: self.accept_invalid_certs,
+            ..HttpOptions::default()
+        };
+        let http = envelope_net::http_with(options)
             .user_agent(self.user_agent)
             // Redirects are followed manually so that PROPFIND / REPORT keep
             // their method and body, and credentials are re-negotiated.
             .redirect(reqwest::redirect::Policy::none())
             .timeout(self.timeout)
             .connect_timeout(self.connect_timeout)
-            .tls_danger_accept_invalid_certs(self.accept_invalid_certs)
             .build()
             .map_err(DavError::Network)?;
         let auth = match self.auth {
@@ -218,6 +223,11 @@ impl DavClient {
             headers,
             body,
         } = request;
+        // Addresses also come from the server's answers. Whoever signed in on an encrypted
+        // connection does not send the password over one that is not.
+        if self.inner.base.scheme() == "https" && original_url.scheme() == "http" {
+            return Err(DavError::invalid_url(original_url, UNENCRYPTED));
+        }
         let mut url = original_url.clone();
         let mut redirects = 0usize;
         let mut auth_retried = false;
@@ -275,15 +285,7 @@ impl DavClient {
                             url: original_url.to_string(),
                         });
                     }
-                    let next = url
-                        .join(&location)
-                        .map_err(|err| DavError::invalid_url(location.clone(), err))?;
-                    if !matches!(next.scheme(), "http" | "https") {
-                        return Err(DavError::invalid_url(
-                            location,
-                            "redirect to a non-HTTP URL",
-                        ));
-                    }
+                    let next = redirected(&url, &location)?;
                     debug!(from = %url, to = %next, status = status.as_u16(), "following redirect");
                     url = next;
                     auth_retried = false;
@@ -292,7 +294,9 @@ impl DavClient {
             }
 
             let response_headers = response.headers().clone();
-            let text = response.text().await.map_err(DavError::from_reqwest)?;
+            let text = envelope_net::read_text(response, envelope_net::answer_limit())
+                .await
+                .map_err(DavError::from_body)?;
             return Ok(HttpResponse {
                 method,
                 status,
@@ -450,9 +454,28 @@ impl DavClient {
     }
 }
 
-/// Reads and discards a response body so the connection can be reused.
-async fn drain(response: reqwest::Response) {
-    let _ = response.bytes().await;
+const UNENCRYPTED: &str = "the server's own address is encrypted, this one is not";
+
+/// Where a server at `url` sends on to with this `location`. Never from an
+/// encrypted connection to one that is not: the password goes along.
+fn redirected(url: &Url, location: &str) -> Result<Url> {
+    let mut next = url
+        .join(location)
+        .map_err(|err| DavError::invalid_url(location, err))?;
+    if !matches!(next.scheme(), "http" | "https") {
+        return Err(DavError::invalid_url(
+            location,
+            "redirect to a non-HTTP URL",
+        ));
+    }
+    if url.scheme() == "https" && next.scheme() == "http" {
+        // A server behind a proxy often does not know that it is reached by HTTPS.
+        let own = next.host() == url.host() && next.port().is_none();
+        if !own || next.set_scheme("https").is_err() || next.set_port(url.port()).is_err() {
+            return Err(DavError::invalid_url(location, UNENCRYPTED));
+        }
+    }
+    Ok(next)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -549,7 +572,7 @@ pub(crate) struct HttpResponse {
     pub(crate) headers: HeaderMap,
     /// The URL that produced the response (after redirects).
     pub(crate) url: Url,
-    pub(crate) body: String,
+    pub(crate) body: envelope_net::Text,
 }
 
 impl HttpResponse {
@@ -603,7 +626,7 @@ impl HttpResponse {
             status: StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
             headers: HeaderMap::new(),
             url: url.clone(),
-            body: String::new(),
+            body: String::new().into(),
         }
         .into_error()
     }
@@ -617,10 +640,12 @@ impl HttpResponse {
         if !is_multistatus {
             return Err(self.into_error());
         }
+        let place = Place::wait_for(self.body.len());
         let multistatus = multistatus::parse_multistatus(&self.body)?;
         Ok(MultiStatusReply {
             url: self.url,
             multistatus,
+            _place: place,
         })
     }
 }
@@ -631,6 +656,7 @@ impl HttpResponse {
 pub(crate) struct MultiStatusReply {
     pub(crate) url: Url,
     pub(crate) multistatus: MultiStatus,
+    pub(crate) _place: Option<Place>,
 }
 
 impl MultiStatusReply {
@@ -645,7 +671,7 @@ impl MultiStatusReply {
                 match href::resolve(&self.url, raw) {
                     Ok(url) => Some((url, response)),
                     Err(err) => {
-                        warn!(href = raw, error = %err, "ignoring unusable href in multistatus");
+                        debug!(href = raw, error = %err, "ignoring unusable href in multistatus");
                         None
                     }
                 }
@@ -714,6 +740,49 @@ mod tests {
         assert!(if_match_value("").is_err());
     }
 
+    #[tokio::test]
+    async fn an_address_without_encryption_is_not_asked() {
+        // As `calendar-home-set` may name it. Refused before anything is sent.
+        let ask = async |base: &str| {
+            let client = DavClient::new(base, Auth::None).unwrap();
+            let request = DavRequest::new(Method::GET, Url::parse("http://127.0.0.1:9/").unwrap());
+            client.send(request).await.err().unwrap()
+        };
+        let refused = ask("https://dav.example.com/").await;
+        assert!(matches!(refused, DavError::InvalidUrl { .. }), "{refused}");
+        // Typed that way by the person: then it is tried.
+        let tried = ask("http://127.0.0.1:9/").await;
+        assert!(!matches!(tried, DavError::InvalidUrl { .. }), "{tried}");
+    }
+
+    #[test]
+    fn redirects_stay_encrypted() {
+        let next = |from: &str, to: &str| {
+            let next = redirected(&Url::parse(from).unwrap(), to);
+            next.ok().map(String::from)
+        };
+        let from = "https://dav.example.com/.well-known/caldav";
+        // Its own http address, as a server behind a proxy says it.
+        let own = Some("https://dav.example.com/dav/".to_owned());
+        assert_eq!(next(from, "/dav/"), own);
+        assert_eq!(next(from, "http://dav.example.com/dav/"), own);
+        assert_eq!(next(from, "http://dav.example.com:80/dav/"), own);
+        let port = "https://dav.example.com:8443/.well-known/caldav";
+        let own = Some("https://dav.example.com:8443/dav/".to_owned());
+        assert_eq!(next(port, "http://dav.example.com/dav/"), own);
+        assert_eq!(next(from, "http://p01.example.com/dav/"), None);
+        assert_eq!(next(from, "http://dav.example.com:8080/dav/"), None);
+        assert_eq!(next(from, "ftp://dav.example.com/dav/"), None);
+        let other = "https://p01.example.com/dav/";
+        assert_eq!(next(from, other).as_deref(), Some(other));
+        // On a network of one's own.
+        let from = "http://nas.example/";
+        assert_eq!(
+            next(from, "/dav/").as_deref(),
+            Some("http://nas.example/dav/")
+        );
+    }
+
     #[test]
     fn retry_after_parsing() {
         let mut headers = HeaderMap::new();
@@ -736,7 +805,7 @@ mod tests {
             status: StatusCode::from_u16(status).unwrap(),
             headers: HeaderMap::new(),
             url: Url::parse("https://dav.example.com/cal/a.ics").unwrap(),
-            body: body.to_owned(),
+            body: body.to_owned().into(),
         };
         assert!(matches!(
             response(412, "").into_error(),

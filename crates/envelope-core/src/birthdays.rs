@@ -40,7 +40,7 @@ fn list(c: &Connection) -> Result<Vec<Birthday>> {
     let rows = stmt.query_map([], |r| {
         Ok((
             r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
+            crate::db::beginning(r.get_ref(1)?.as_str()?).to_owned(),
             r.get::<_, String>(2)?,
         ))
     })?;

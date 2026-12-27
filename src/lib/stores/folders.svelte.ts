@@ -10,6 +10,7 @@ import { mail, roleLabel } from './mail.svelte';
 import { errorMessage, toasts } from './toasts.svelte';
 import { intlLocale, t } from '../i18n';
 import { fileName } from '../utils/format';
+import { showInFolder } from '../utils/saved';
 
 /** Label colors: Outlook's category colors, so a category shows in Outlook as it was picked. */
 export const labelColors = [
@@ -89,7 +90,7 @@ function nextColor(accountId: number): string {
 
 /** Creates a folder (or label) on the server; reports what went wrong. */
 async function create(account: Account, parent: Folder | null, name: string, label: boolean): Promise<Folder | null> {
-  const asLabel = label || account.kind === 'gmail';
+  const asLabel = label || mail.byLabel(account);
   const progress = toasts.show(t('folders.creating', { name }), { kind: 'progress', duration: 0 });
   try {
     const folder = await api.folder.create(account.id, parent?.id ?? null, name, label, asLabel ? nextColor(account.id) : null);
@@ -105,7 +106,7 @@ async function create(account: Account, parent: Folder | null, name: string, lab
 
 /** "New folder" (or label) at the top of an account or inside `parent`. */
 export async function newFolder(account: Account, parent: Folder | null = null): Promise<Folder | null> {
-  const gmail = account.kind === 'gmail';
+  const gmail = mail.byLabel(account);
   const kind: Folder['kind'] = gmail ? 'label' : 'folder';
   const name = await askName({
     title: parent
@@ -169,7 +170,7 @@ export async function deleteFolder(f: Folder) {
   const account = mail.accountById.get(f.accountId);
   const count = conversationCount(f);
   const inside = subtree(f).length - 1;
-  const gmail = account?.kind === 'gmail';
+  const gmail = mail.byLabel(account);
   const message = f.kind === 'label'
     ? t(gmail ? 'folders.deleteLabelMessage' : 'folders.deleteCategoryMessage', { count })
     : [t('folders.deleteFolderMessage', { count }), inside ? t('folders.deleteFolderInside', { count: inside }) : ''].filter(Boolean).join(' ');
@@ -255,7 +256,7 @@ export async function exportFolder(f: Folder) {
     toasts.show(parts.join(' · '), {
       kind: 'success',
       duration: 7000,
-      action: { label: t('message.showInFolder'), run: () => api.revealPath(path).catch((e) => toasts.error(errorMessage(e))) },
+      action: showInFolder(path),
     });
   } catch (e) {
     toasts.error(errorMessage(e));
@@ -299,7 +300,7 @@ export function moveTargetOf(f: Folder): MoveTarget {
 
 /** "Create ‘name’" in the Move menu: a new folder (a label in Gmail), then the move. */
 export async function createAndMove(account: Account, name: string, ids: number[]) {
-  const kind: Folder['kind'] = account.kind === 'gmail' ? 'label' : 'folder';
+  const kind: Folder['kind'] = mail.byLabel(account) ? 'label' : 'folder';
   const issue = problem(name, account.id, null, kind, delimiterOf(account.id, null));
   if (issue) return toasts.error(issue);
   const folder = await create(account, null, name.trim(), false);

@@ -83,6 +83,10 @@ pub(crate) fn load(key: &str) -> Quirks {
 
 /// Remembers quirks that led to a successful request.
 pub(crate) fn store(key: &str, quirks: Quirks) {
+    // Whoever named a model like that would fill the memory with it.
+    if key.len() > 1_000 {
+        return;
+    }
     let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     if cache.len() >= CACHE_CAPACITY && !cache.contains_key(key) {
         cache.clear();

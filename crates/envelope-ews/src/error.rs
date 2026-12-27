@@ -450,6 +450,10 @@ pub enum EwsError {
     #[error("unexpected response from Exchange: {0}")]
     InvalidResponse(String),
 
+    /// The response is more than is taken in at once.
+    #[error("unexpected response from Exchange: {0}")]
+    TooLarge(String),
+
     /// The caller supplied an argument the client cannot use.
     #[error("invalid input: {0}")]
     InvalidInput(String),
@@ -572,6 +576,13 @@ impl EwsError {
             EwsError::Timeout(err)
         } else {
             EwsError::Transport(err)
+        }
+    }
+
+    pub(crate) fn from_body(err: envelope_net::BodyError) -> Self {
+        match err {
+            envelope_net::BodyError::Http(err) => EwsError::from_reqwest(err),
+            too_large => EwsError::TooLarge(too_large.to_string()),
         }
     }
 }

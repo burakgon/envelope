@@ -42,6 +42,7 @@ async fn encrypted_signed_mail_to_self() {
             name: "Alex Morgan".into(),
             provider: "generic".into(),
             password: "password".into(),
+            dav_password: None,
             config: AccountConfig {
                 imap: Some(ServerConfig {
                     host: "127.0.0.1".into(),
@@ -96,7 +97,10 @@ async fn encrypted_signed_mail_to_self() {
         ..Default::default()
     };
     let t0 = Instant::now();
-    engine.send(None, &draft, 0, None).await.expect("queue");
+    engine
+        .send(None, &draft, 0, None, None)
+        .await
+        .expect("queue");
 
     // Wait for it to arrive: an encrypted message whose decrypted text
     // carries the marker.

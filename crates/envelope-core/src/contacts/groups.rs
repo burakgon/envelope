@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 
 use envelope_ical::Contact;
 use envelope_ical::vcard::{self, GroupStyle};
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 use serde::Serialize;
 
 use crate::contacts::display_name;
@@ -76,12 +76,16 @@ struct Person {
     email: Option<String>,
     emails: Vec<String>,
     organization: Option<String>,
-    thumb: Option<String>,
 }
+
+/// The most that is read of an address book to find the members of its
+/// groups, in bytes: some hundred thousand people.
+const BOOK_SIZE: usize = 64 << 20;
 
 /// The people of one address book, to find members by UID or address.
 struct BookPeople {
     people: Vec<Person>,
+    by_id: HashMap<i64, usize>,
     by_uid: HashMap<String, usize>,
     by_email: HashMap<String, usize>,
 }
@@ -94,25 +98,35 @@ fn uid_key(value: &str) -> String {
 impl BookPeople {
     fn load(c: &Connection, book_id: i64) -> Result<BookPeople> {
         let mut st = c.prepare_cached(
-            "SELECT id, uid, name, email, emails, organization, nullif(thumb, '') FROM contacts
+            "SELECT id, uid, substr(name, 1, 1000), email, emails, substr(organization, 1, 1000)
+             FROM contacts
              WHERE book_id = ? AND is_group = 0 AND local_state != ? ORDER BY sort_key, id",
         )?;
-        let people = st
-            .query_map(params![book_id, cdb::DELETED], |r| {
-                Ok(Person {
-                    id: r.get(0)?,
-                    uid: r.get(1)?,
-                    name: r.get(2)?,
-                    email: r.get(3)?,
-                    emails: r.get::<_, String>(4)?.lines().map(str::to_owned).collect(),
-                    organization: r.get(5)?,
-                    thumb: r.get(6)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut rows = st.query(params![book_id, cdb::DELETED])?;
+        let mut people = Vec::new();
+        let mut held = 0;
+        while let Some(r) = rows.next()? {
+            // Without some of them it would be wrong who is in a group.
+            held += crate::db::held_by(r);
+            if held > BOOK_SIZE {
+                return Err(Error::Invalid(
+                    "This address book is too large for groups.".into(),
+                ));
+            }
+            people.push(Person {
+                id: r.get(0)?,
+                uid: r.get(1)?,
+                name: r.get(2)?,
+                email: r.get(3)?,
+                emails: r.get::<_, String>(4)?.lines().map(str::to_owned).collect(),
+                organization: r.get(5)?,
+            });
+        }
+        let mut by_id = HashMap::new();
         let mut by_uid = HashMap::new();
         let mut by_email = HashMap::new();
         for (i, person) in people.iter().enumerate() {
+            by_id.insert(person.id, i);
             if !person.uid.trim().is_empty() {
                 by_uid.entry(uid_key(&person.uid)).or_insert(i);
             }
@@ -122,6 +136,7 @@ impl BookPeople {
         }
         Ok(BookPeople {
             people,
+            by_id,
             by_uid,
             by_email,
         })
@@ -137,11 +152,12 @@ impl BookPeople {
     }
 
     fn by_id(&self, id: i64) -> Option<&Person> {
-        self.people.iter().find(|p| p.id == id)
+        self.by_id.get(&id).map(|&i| &self.people[i])
     }
 
-    /// The members as shown, by name, each person once. `names` are the
-    /// server's names for addresses that are not contacts.
+    /// The members as shown but without their pictures, by name, each person
+    /// once. `names` are the server's names for addresses that are not
+    /// contacts.
     fn members(&self, group: &Contact, names: &HashMap<String, String>) -> Vec<GroupMember> {
         let mut people = HashSet::new();
         let mut addresses = HashSet::new();
@@ -154,7 +170,7 @@ impl BookPeople {
                         name: person.name.clone(),
                         email: person.email.clone(),
                         organization: person.organization.clone(),
-                        photo: person.thumb.clone(),
+                        photo: None,
                     });
                 }
             } else if let Some(address) = vcard::member_email(member)
@@ -175,6 +191,40 @@ impl BookPeople {
         out.sort_by_cached_key(|m| cdb::sort_key(&m.name));
         out
     }
+}
+
+/// The most that all groups together hold in one answer, in bytes.
+const GROUPS_SIZE: usize = 16 << 20;
+
+/// Gives members their pictures. Everybody can be in every group, so both end
+/// where there is no `room` for them in the answer: the pictures first, then
+/// the members.
+fn fit(c: &Connection, members: &mut Vec<GroupMember>, room: &mut usize) -> Result<()> {
+    let mut st = c.prepare_cached("SELECT nullif(thumb, '') FROM contacts WHERE id = ?")?;
+    let mut shown = 0;
+    for member in members.iter_mut() {
+        let texts = [Some(&member.name), member.email.as_ref()];
+        let texts = texts.into_iter().chain([member.organization.as_ref()]);
+        let size = 100 + texts.flatten().map(String::len).sum::<usize>();
+        let Some(left) = room.checked_sub(size) else {
+            tracing::warn!("too many group members for one answer");
+            *room = 0;
+            break;
+        };
+        *room = left;
+        shown += 1;
+        if let Some(id) = member.contact_id {
+            let photo = st.query_row([id], |r| r.get::<_, Option<String>>(0));
+            if let Some(photo) = photo.optional()?.flatten()
+                && let Some(left) = room.checked_sub(photo.len())
+            {
+                *room = left;
+                member.photo = Some(photo);
+            }
+        }
+    }
+    members.truncate(shown);
+    Ok(())
 }
 
 /// How a group card refers to a contact: by its UID, or by its address when
@@ -239,32 +289,30 @@ fn group_name(c: &Connection, book_id: i64, name: &str, except: Option<i64>) -> 
     if name.is_empty() {
         return Err(Error::Invalid("Enter a name.".into()));
     }
-    let taken = cdb::book_groups(c, book_id)?.iter().any(|g| {
-        Some(g.id) != except && cdb::fold(display_name(&g.contact).trim()) == cdb::fold(name)
-    });
-    if taken {
-        return Err(Error::Invalid(format!(
-            "There’s already a group called “{name}” in this address book."
-        )));
+    let folded = cdb::fold(name);
+    for id in cdb::group_ids(c, book_id)? {
+        if Some(id) != except
+            && cdb::fold(display_name(&cdb::get_contact(c, id)?.contact).trim()) == folded
+        {
+            return Err(Error::Invalid(format!(
+                "There’s already a group called “{name}” in this address book."
+            )));
+        }
     }
     Ok(name.to_owned())
 }
 
 /// Adds contacts of the address book to a group; returns how many joined.
 fn add_members(group: &mut Contact, people: &BookPeople, contact_ids: &[i64]) -> usize {
+    let members = group.members.iter().filter_map(|m| people.find(m));
+    let mut inside: HashSet<i64> = members.map(|p| p.id).collect();
     let mut added = 0;
     for &id in contact_ids {
-        let Some(person) = people.by_id(id) else {
-            continue;
-        };
-        let already = group
-            .members
-            .iter()
-            .any(|m| people.find(m).is_some_and(|p| p.id == id));
-        if already {
-            continue;
-        }
-        if let Some(member) = member_for(person) {
+        if let Some(person) = people.by_id(id)
+            && !inside.contains(&id)
+            && let Some(member) = member_for(person)
+        {
+            inside.insert(id);
             group.members.push(member);
             added += 1;
         }
@@ -275,22 +323,19 @@ fn add_members(group: &mut Contact, people: &BookPeople, contact_ids: &[i64]) ->
 /// Adds addresses to a group (as the contact with the address, when the
 /// address book has one); returns how many joined.
 fn add_addresses(group: &mut Contact, people: &BookPeople, emails: &[String]) -> usize {
+    let addresses = group.members.iter().filter_map(|m| vcard::member_email(m));
+    let mut inside: HashSet<String> = addresses.map(str::to_ascii_lowercase).collect();
+    let mut contacts = Vec::new();
     let mut added = 0;
     for email in emails.iter().map(|e| e.trim()).filter(|e| e.contains('@')) {
         if let Some(&i) = people.by_email.get(&email.to_lowercase()) {
-            added += add_members(group, people, &[people.people[i].id]);
-            continue;
-        }
-        let already = group
-            .members
-            .iter()
-            .any(|m| vcard::member_email(m).is_some_and(|a| a.eq_ignore_ascii_case(email)));
-        if !already {
+            contacts.push(people.people[i].id);
+        } else if inside.insert(email.to_ascii_lowercase()) {
             group.members.push(vcard::member_for_email(email));
             added += 1;
         }
     }
-    added
+    added + add_members(group, people, &contacts)
 }
 
 /// Stores a change to a group; returns whether it has to go to a server.
@@ -320,17 +365,13 @@ pub(crate) fn book_style(c: &Connection, book: &BookRow) -> Result<GroupStyle> {
     if on_icloud {
         return Ok(GroupStyle::Apple);
     }
-    let apple = cdb::book_groups(c, book.id)?.iter().any(|g| {
-        g.base
-            .as_deref()
-            .and_then(vcard::group_style)
-            .is_some_and(|s| s == GroupStyle::Apple)
-    });
-    Ok(if apple {
-        GroupStyle::Apple
-    } else {
-        GroupStyle::Standard
-    })
+    for id in cdb::group_ids(c, book.id)? {
+        let base = cdb::get_contact(c, id)?.base;
+        if base.as_deref().and_then(vcard::group_style) == Some(GroupStyle::Apple) {
+            return Ok(GroupStyle::Apple);
+        }
+    }
+    Ok(GroupStyle::Standard)
 }
 
 /// Points the groups of an address book that had `gone` (contacts merged
@@ -359,7 +400,8 @@ pub(crate) fn replace_members(
         return Ok(false);
     };
     let mut changed = false;
-    for row in cdb::book_groups(tx, book.id)? {
+    for id in cdb::group_ids(tx, book.id)? {
+        let row = cdb::get_contact(tx, id)?;
         let mut group = group_contact(&row);
         if !group.members.iter().any(|m| refers_to_gone(m)) {
             continue;
@@ -379,20 +421,31 @@ impl Engine {
         self.db
             .read_async(|c| {
                 let mut out = Vec::new();
+                let mut room = GROUPS_SIZE;
                 for book in cdb::list_books(c)? {
-                    let rows = cdb::book_groups(c, book.id)?;
-                    if rows.is_empty() {
+                    let ids = cdb::group_ids(c, book.id)?;
+                    if ids.is_empty() {
                         continue;
                     }
                     let people = BookPeople::load(c, book.id)?;
-                    for row in rows {
+                    for id in ids {
+                        let row = match cdb::get_contact(c, id) {
+                            // Deleted a moment ago.
+                            Err(Error::NotFound(_)) => continue,
+                            row => row?,
+                        };
                         let group = group_contact(&row);
+                        let mut members = Vec::new();
+                        if room > 0 {
+                            members = people.members(&group, &member_names(&row));
+                            fit(c, &mut members, &mut room)?;
+                        }
                         out.push(ContactGroup {
                             id: row.id,
                             book_id: book.id,
                             name: display_name(&group),
                             read_only: !editable(&book),
-                            members: people.members(&group, &member_names(&row)),
+                            members,
                         });
                     }
                 }
@@ -582,7 +635,11 @@ impl Engine {
         self.db.read(|c| {
             let mut books: HashMap<i64, BookPeople> = HashMap::new();
             let mut out = Vec::new();
-            for row in cdb::groups_matching(c, &q, 50)? {
+            for id in cdb::groups_matching(c, &q, 50)? {
+                let row = match cdb::get_contact(c, id) {
+                    Err(Error::NotFound(_)) => continue,
+                    row => row?,
+                };
                 let group = group_contact(&row);
                 let name = display_name(&group);
                 let folded = cdb::fold(&name);

@@ -189,6 +189,13 @@ impl DavError {
         }
     }
 
+    pub(crate) fn from_body(err: envelope_net::BodyError) -> Self {
+        match err {
+            envelope_net::BodyError::Http(err) => DavError::from_reqwest(err),
+            too_large => DavError::InvalidResponse(too_large.to_string()),
+        }
+    }
+
     pub(crate) fn invalid_url(url: impl Into<String>, reason: impl fmt::Display) -> Self {
         DavError::InvalidUrl {
             url: url.into(),

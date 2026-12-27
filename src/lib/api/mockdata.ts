@@ -57,6 +57,23 @@ if (single) {
   folders.splice(0, folders.length, ...folders.filter((f) => f.accountId === single));
 }
 
+/** An account that was just added: none of its mail is here (`sessionStorage['envelope.demo.new']`, by id). */
+const fresh = Number(globalThis.sessionStorage?.getItem('envelope.demo.new') ?? 0);
+/** One that Gmail lets in with an app password: only its mail (`envelope.demo.appPassword`, by id). */
+const appPassword = Number(globalThis.sessionStorage?.getItem('envelope.demo.appPassword') ?? 0);
+for (const a of accounts.filter((a) => a.id === appPassword)) {
+  Object.assign(a, { kind: 'gmail', provider: 'gmail', hasCalendar: false, hasContacts: false });
+  a.config.auth = 'password';
+}
+
+/** One whose calendars want a sign-in of their own (`envelope.demo.ownCalendar`, by id; negative: and refuse it). */
+const ownCalendar = Number(globalThis.sessionStorage?.getItem('envelope.demo.ownCalendar') ?? 0);
+for (const a of accounts.filter((a) => a.id === Math.abs(ownCalendar))) {
+  const url = 'https://sync.infomaniak.com/';
+  if (ownCalendar > 0) Object.assign(a, { provider: 'infomaniak', hasCalendar: false, hasContacts: false, davSignIn: url });
+  else Object.assign(a, { provider: 'infomaniak', davRefused: true, config: { ...a.config, caldavUrl: url, carddavUrl: url, davUsername: 'AB12345' } });
+}
+
 export function folderOf(accountId: number, role: Folder['role'] | string): Folder {
   return folders.find((f) => f.accountId === accountId && (f.role === role || f.name === role))!;
 }
@@ -294,7 +311,7 @@ let tid = 1;
 let mid = 1;
 let aid = 1;
 for (const s of seeds) {
-  if (single && s.account !== single) continue;
+  if ((single && s.account !== single) || s.account === fresh) continue;
   const id = tid++;
   const folderIds = s.folders
     .map((f) => (f === 'inbox' || f === 'Sent' || f === 'Archive' ? folderOf(s.account, f === 'inbox' ? 'inbox' : f === 'Sent' ? 'sent' : (s.account === 1 ? 'all' : 'archive')) : folderOf(s.account, f)))

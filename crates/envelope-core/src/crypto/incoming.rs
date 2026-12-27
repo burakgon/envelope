@@ -25,6 +25,11 @@ use crate::error::{Error, Result};
 use crate::mime::{self, ParsedBody};
 use crate::model::{AttachmentInfo, EngineEvent, MessageBody};
 
+/// The largest content decrypted on a server, where many are opened at once:
+/// messages to most servers of mail are at most 25 to 50 MB, a quarter of
+/// which is the encoding.
+const MAX_HOSTED_PLAINTEXT: u64 = 40 << 20;
+
 /// One checked signature, for the interface.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,7 +50,7 @@ pub struct SignatureView {
 }
 
 /// An encrypted or signed message, opened.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenedMessage {
     pub message_id: i64,
@@ -299,13 +304,13 @@ impl Engine {
             return match kind {
                 envelope_smime::Kind::Signed => Ok(None),
                 envelope_smime::Kind::Opaque => {
-                    let (shown, _) = self.smime_inner(raw.to_vec(), None)?;
+                    let (shown, _) = self.smime_inner(raw.to_vec(), None).await?;
                     Ok((shown != raw).then_some(shown))
                 }
                 envelope_smime::Kind::Encrypted => match self.smime_decrypt(&payload.cms).await {
-                    Ok(content) => Ok(Some(self.smime_inner(content, None)?.0)),
+                    Ok(content) => Ok(Some(self.smime_inner(content, None).await?.0)),
                     Err(Failure::NoCertificate) => Err(Error::Invalid(
-                        "This message is encrypted to a certificate whose private key is not on this computer.".into(),
+                        "This message is encrypted to a certificate whose private key is not in Envelope.".into(),
                     )),
                     Err(Failure::Error(e)) => Err(Error::Invalid(e)),
                     Err(_) => Ok(None),
@@ -318,7 +323,7 @@ impl Engine {
         match self.decrypt_payload(&payload).await {
             Ok(d) => Ok(Some(d.data)),
             Err(Failure::NoKey) => Err(Error::Invalid(
-                "This message is encrypted to a key that is not on this computer.".into(),
+                "This message is encrypted to a key that is not in Envelope.".into(),
             )),
             Err(Failure::Locked(..)) => Err(Error::Invalid(
                 "Your key is locked. Open an encrypted message in Envelope to enter its passphrase, then open this file again.".into(),
@@ -348,7 +353,11 @@ impl Engine {
             .ok_or_else(|| Error::Invalid(format!("unknown protected content {}", row.kind)))?;
         let raw = match row.raw {
             Some(raw) => raw,
-            None => self.message_source_bytes(message_id).await?,
+            None => {
+                let refused = "This message is too large to be opened. Save it instead.";
+                self.message_source_within(message_id, crate::mail_api::MAX_WHOLE_SOURCE, refused)
+                    .await?
+            }
         };
         let message = self.db.read(|c| mail::get_message(c, message_id))?;
         let sender = message.from.as_ref().map(|f| f.email.trim().to_lowercase());
@@ -374,15 +383,17 @@ impl Engine {
                 match self.decrypt_payload(&payload).await {
                     Ok(d) => {
                         let signatures = self.signature_views(d.signatures, sender);
-                        let shown = self.show_entity(
-                            message_id,
-                            message.date,
-                            &d.data,
-                            signatures,
-                            sender,
-                            &mut view,
-                        )?;
-                        entity = Some(Arc::new(shown));
+                        let show = || {
+                            self.show_entity(
+                                message_id,
+                                message.date,
+                                &d.data,
+                                signatures,
+                                sender,
+                                &mut view,
+                            )
+                        };
+                        entity = Some(Arc::new(self.heavy(show).await??));
                     }
                     Err(f) => self.failed(&mut view, f),
                 }
@@ -413,7 +424,9 @@ impl Engine {
             Kind::Signed => {
                 let parts = pgpmime::signed_parts(&raw)
                     .ok_or_else(|| Error::Invalid("The signed part is missing.".into()))?;
-                match ops::verify_detached(&parts.data, &parts.signature, &|i| self.certs_for(i)) {
+                let check =
+                    || ops::verify_detached(&parts.data, &parts.signature, &|i| self.certs_for(i));
+                match self.heavy(check).await? {
                     Ok(results) => {
                         view.signatures = self.signature_views(results, sender);
                         view.partially_signed = !parts.whole;
@@ -428,7 +441,10 @@ impl Engine {
                 let text = mime::parse_full(&raw)
                     .and_then(|(_, b)| b.text)
                     .unwrap_or_default();
-                match cleartext(&text, &|i| self.certs_for(i)) {
+                match self
+                    .heavy(|| cleartext(&text, &|i| self.certs_for(i)))
+                    .await?
+                {
                     Some((clear, results, partial)) => {
                         view.body = Some(MessageBody {
                             html: None,
@@ -452,13 +468,26 @@ impl Engine {
     fn remember(
         &self,
         message_id: i64,
-        view: OpenedMessage,
+        mut view: OpenedMessage,
         entity: Option<Arc<Vec<u8>>>,
         kept: bool,
     ) -> Result<Arc<Opened>> {
-        let opened = Arc::new(Opened { view, entity });
+        if let Some(body) = view.body.as_mut().filter(|_| self.hosted) {
+            mime::shorten_body(&mut body.html, &mut body.text);
+        }
+        let opened = Arc::new(Opened {
+            view,
+            entity,
+            let_go: false,
+        });
         if opened.view.status == "ok" {
-            self.crypto.remember_opened(message_id, opened.clone());
+            let most = if self.hosted {
+                super::HOSTED_OPENED_BYTES
+            } else {
+                super::OPENED_BYTES
+            };
+            self.crypto
+                .remember_opened(message_id, opened.clone(), most);
             if opened.view.encrypted
                 && !kept
                 && self.crypto_settings()?.keep_decrypted
@@ -490,7 +519,7 @@ impl Engine {
             Failure::NoCertificate => {
                 view.status = "noKey".into();
                 view.error = Some(
-                    "This message was encrypted to a certificate whose private key is not on this computer. Import that certificate with its private key (a .p12 or .pfx file) in Settings → Encryption to read it."
+                    "This message was encrypted to a certificate whose private key is not in Envelope. Import that certificate with its private key (a .p12 or .pfx file) in Settings → Encryption to read it."
                         .into(),
                 );
             }
@@ -528,19 +557,21 @@ impl Engine {
         }
         if keys.is_empty() {
             return Err(Failure::Error(
-                "Your secret key is missing from the keyring.".into(),
+                "Your secret key is missing in Envelope.".into(),
             ));
         }
-        let engine = self.clone();
-        let payload = payload.to_vec();
         let fingerprints: Vec<String> = rows.iter().map(|r| r.fingerprint.clone()).collect();
-        let result = tokio::task::spawn_blocking(move || {
-            let refs: Vec<(&SignedSecretKey, Option<&str>)> =
-                keys.iter().map(|(k, p)| (k, p.as_deref())).collect();
-            ops::decrypt(&payload, &refs, &|i| engine.certs_for(i))
-        })
-        .await
-        .map_err(|e| Failure::Error(e.to_string()))?;
+        let refs: Vec<(&SignedSecretKey, Option<&str>)> =
+            keys.iter().map(|(k, p)| (k, p.as_deref())).collect();
+        let most = if self.hosted {
+            MAX_HOSTED_PLAINTEXT
+        } else {
+            ops::MAX_PLAINTEXT
+        };
+        let result = self
+            .heavy(|| ops::decrypt_within(most, payload, &refs, &|i| self.certs_for(i)))
+            .await
+            .map_err(|e| Failure::Error(e.to_string()))?;
         match result {
             Ok(d) => Ok(d),
             Err(envelope_pgp::Error::Locked(fingerprint)) => {
@@ -670,7 +701,7 @@ impl Engine {
     /// Stores `Autocrypt-Gossip` keys from the protected headers of a
     /// message, for its recipients only.
     fn take_gossip(&self, message_id: i64, date: i64, entity: &[u8]) -> Result<()> {
-        let Some(msg) = mail_parser::MessageParser::new().parse(entity) else {
+        let Some(msg) = mime::headers_of(entity) else {
             return Ok(());
         };
         let headers: Vec<String> = msg
@@ -829,7 +860,7 @@ impl Engine {
             return;
         }
         let engine = self.clone();
-        tokio::spawn(async move {
+        self.spawn(async move {
             for id in message_ids {
                 let _ = engine.open_inner(id).await;
             }
@@ -841,7 +872,11 @@ impl Engine {
     pub(crate) async fn decrypted_attachment_file(&self, attachment_id: i64) -> Result<PathBuf> {
         let (message_id, index) = split_attachment_id(attachment_id)
             .ok_or_else(|| Error::NotFound(format!("attachment {attachment_id}")))?;
-        let opened = self.open_inner(message_id).await?;
+        let mut opened = self.open_inner(message_id).await?;
+        if opened.let_go {
+            self.crypto.forget_one(message_id);
+            opened = self.open_inner(message_id).await?;
+        }
         if let Some(key) = &opened.view.locked_key {
             return Err(Error::Locked(key.fingerprint.clone()));
         }
@@ -861,23 +896,9 @@ impl Engine {
             .join("decrypted")
             .join(format!("message-{message_id}"))
             .join(index.to_string());
-        let safe: String = att
-            .filename
-            .chars()
-            .map(|c| {
-                if matches!(c, '/' | '\\' | '\0') {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect();
-        let path = dir.join(if safe.trim().is_empty() {
-            "attachment".to_string()
-        } else {
-            safe
-        });
+        let path = dir.join(crate::uploads::safe_file_name(&att.filename));
         if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+            self.cache_used(&path);
             return Ok(path);
         }
         let data = mime::extract_part(&entity, &format!("mp:{index}"))
@@ -918,7 +939,8 @@ impl Engine {
 /// Writes a file only the user can read.
 async fn write_private(path: &std::path::Path, data: &[u8]) -> Result<()> {
     use tokio::io::AsyncWriteExt;
-    let tmp = path.with_extension("part");
+    // Two that ask for it at once write one each.
+    let tmp = path.with_file_name(format!(".{}.part", uuid::Uuid::new_v4().simple()));
     let mut options = tokio::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]

@@ -26,6 +26,7 @@
   import { vips } from '../stores/vips.svelte';
   import { blockSender, isBlocked, unblock } from '../stores/rules.svelte';
   import { modal } from '../actions/modal';
+  import { saved, showInFolder } from '../utils/saved';
 
   let { message, expanded, ontoggle }: { message: MessageView; expanded: boolean; ontoggle: () => void } = $props();
   const uid = $props.id();
@@ -102,9 +103,11 @@
     try {
       const paths = await api.attachmentsSaveAll(files.map((a) => a.id), dir);
       toasts.dismiss(progress);
+      // A browser shows its downloads itself.
+      if (api.platform === 'web') return;
       toasts.show(t('message.savedAll', { count: paths.length, folder: dir.split(/[\\/]/).filter(Boolean).pop() ?? dir }), {
         kind: 'success',
-        action: { label: t('message.showInFolder'), run: () => api.revealPath(paths[0] ?? dir).catch((e) => toasts.error(errorMessage(e))) },
+        action: showInFolder(paths[0] ?? dir),
         duration: 8000,
       });
     } catch (e) {
@@ -154,10 +157,7 @@
     if (!path) return;
     try {
       await api.messageSave(message.id, path);
-      toasts.show(t('attachment.saved', { file: path.split(/[\\/]/).pop() ?? path }), {
-        kind: 'success',
-        action: { label: t('message.showInFolder'), run: () => api.revealPath(path).catch((e) => toasts.error(errorMessage(e))) },
-      });
+      saved(path.split(/[\\/]/).pop() ?? path, path, t('message.showInFolder'));
     } catch (e) {
       toasts.error(errorMessage(e));
     }
@@ -255,6 +255,8 @@
           onimage={(items, index) => (bodyImages = { items, index })}
           onactivate={isDraft ? () => compose.editMessage(message) : undefined}
         />
+      {:else if message.tooLarge}
+        <p class="too-large">{t('message.tooLarge')}</p>
       {:else}
         <div class="loading">
           <span class="skeleton" style="width:72%;height:12px"></span>
@@ -554,6 +556,10 @@
     flex-direction: column;
     gap: 10px;
     padding: 6px 0;
+  }
+  .too-large {
+    margin: 0;
+    color: var(--text-muted);
   }
   .files {
     display: flex;

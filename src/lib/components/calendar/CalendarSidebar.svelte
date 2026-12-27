@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from '../../api';
   import type { CalendarInfo } from '../../api';
-  import { cal, addDays, span } from '../../stores/calendar.svelte';
+  import { cal, addDays, span, calendarName } from '../../stores/calendar.svelte';
   import { BIRTHDAY_COLOR } from '../../utils/birthdays';
   import { ui } from '../../stores/ui.svelte';
   import { mail } from '../../stores/mail.svelte';
@@ -22,7 +22,7 @@
       const account = c.accountId != null ? mail.accounts.find((a) => a.id === c.accountId) : null;
       const subscribed = c.kind === 'subscription';
       const key = account ? String(account.id) : subscribed ? 'subscribed' : 'local';
-      const label = account ? (account.label ?? account.email) : subscribed ? t('calendar.sidebar.subscribed') : t('calendar.sidebar.onThisComputer');
+      const label = account ? (account.label ?? account.email) : subscribed ? t('calendar.sidebar.subscribed') : t('calendar.sidebar.inEnvelope');
       if (!map.has(key)) map.set(key, { key, label, list: [] });
       map.get(key)!.list.push(c);
     }
@@ -90,7 +90,7 @@
         <div class="cal-row">
           <button class="toggle" role="checkbox" aria-checked={c.visible} onclick={() => cal.setVisible(c, !c.visible)}>
             <span class="box" class:on={c.visible} style:--c={c.color}>{#if c.visible}<Check size={11} strokeWidth={3} />{/if}</span>
-            <span class="name truncate" title={c.name}>{c.name}</span>
+            <span class="name truncate" title={calendarName(c)}>{calendarName(c)}</span>
           </button>
           <button
             class="icon-btn sm color"

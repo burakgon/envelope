@@ -492,7 +492,9 @@ impl EwsClient {
     }
 
     /// Like [`get_items_with`](Self::get_items_with), with the requests sent
-    /// in the given time zone (a Windows id) when there is one.
+    /// in the given time zone (a Windows id) when there is one. All of them
+    /// together count as one list, see [`call_page`](Self::call_page): very
+    /// many items are read a part at a time.
     pub(crate) async fn get_items_in_zone<T>(
         &self,
         ids: &[ItemRef],
@@ -502,12 +504,13 @@ impl EwsClient {
         parse: impl Fn(&Element) -> Option<T>,
     ) -> Result<Vec<Result<T, ResponseError>>, EwsError> {
         let mut results = Vec::with_capacity(ids.len());
+        let mut taken = 0;
         for chunk in ids.chunks(batch_size.max(1)) {
             let mut request = SoapRequest::read("GetItem", get_item_request(chunk, shape));
             if let Some(zone) = time_zone {
                 request = request.in_time_zone(zone);
             }
-            let response = self.call(&request).await?;
+            let response = self.call_page(&request, &mut taken).await?;
             let messages = soap::each(&response)?;
             if messages.len() != chunk.len() {
                 return Err(EwsError::InvalidResponse(format!(
@@ -536,8 +539,19 @@ impl EwsClient {
         query: &FindItemQuery<'_>,
         parse: impl Fn(&Element) -> Option<T>,
     ) -> Result<ItemPage<T>, EwsError> {
+        self.find_more_items(query, parse, &mut 0).await
+    }
+
+    /// [`find_items_with`](Self::find_items_with) as one of several queries
+    /// for one list; see [`call_page`](Self::call_page) for `taken`.
+    pub(crate) async fn find_more_items<T>(
+        &self,
+        query: &FindItemQuery<'_>,
+        parse: impl Fn(&Element) -> Option<T>,
+        taken: &mut usize,
+    ) -> Result<ItemPage<T>, EwsError> {
         let request = SoapRequest::read("FindItem", find_item_request(query));
-        let response = self.call(&request).await?;
+        let response = self.call_page(&request, taken).await?;
         parse_find_item(soap::single(&response)?, parse)
     }
 

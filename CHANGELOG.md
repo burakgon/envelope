@@ -4,6 +4,90 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+- Notifications of the web app and on phones: when two reports of new mail arrive at the same moment, all of the mail is counted, and no longer only that of one of them. Now and then a click on one of two such notifications did nothing.
+
+## [0.7.2] — 2026-12-27
+
+### Fixed
+- The app for Linux scrolls smoothly on computers with NVIDIA’s own driver. Everything was drawn by the processor there: nine frames a second for a newsletter, in a window as large as a 4K screen. Now the graphics card draws, and the same newsletter keeps up with the screen. This takes Wayland and version 555 of the driver or newer; elsewhere nothing changes. Should it fail on a computer, the next start draws as before.
+- The window has Envelope’s icon in the window switcher and the overview of Plasma, and no longer the one of Wayland. The icon also shows from the first start on, and not only after you log in again.
+
+## [0.7.1] — 2026-12-26
+
+### Added
+- The calendar, contacts and tasks of Infomaniak. They have another user name and password than the mail there, which you can enter when you add the account or later: the calendar, the contacts, the tasks and Settings → Accounts say what is missing and have a button for it. Any other calendar server that doesn’t accept the sign-in of the mail is offered in the same way, for example where each use has its own app password.
+- When the server of a calendar or address book doesn’t accept the sign-in any more, Envelope says so and asks for a new one. Until then it is asked less and less often, so that it doesn’t lock you out.
+
+### Changed
+- AI agents: a search says which message of a conversation matches, who wrote it and when, and the newest match comes first. Ask for the last mail from Ana, and it is found at once, also where somebody else answered since.
+
+### Fixed
+- The reading pane no longer flickers. A newsletter shrunk to fit the pane, and about as tall as it, went back and forth between two sizes until you resized the window. Messages with other styles for a short and a tall page did the same. ([#7](https://github.com/burakgon/envelope/issues/7))
+- A message made as tall as its window no longer grows when you open it, and has no empty space below it.
+- A search finds a conversation of which you deleted a message. Before, the messages that were still there were hidden as well.
+- “You’re all caught up” no longer shows for a moment while the first mail of a new account is on its way.
+- A calendar server whose address you change in the settings of an account is used at once. Before, Envelope went on with the calendars of the old one. Those of a server you take out go away.
+
+## [0.7.0] — 2026-12-26
+
+Envelope becomes one account with the same mailbox on every device. The app for Linux needs one now too, and begins with an empty mailbox: add your mail accounts to it once more.
+
+### Added
+- An Envelope account, and with it the same mail on every device. Sign in at https://envelope.bgnresearch.com with a passkey, Google or Microsoft, and add your mail accounts and calendars once. A server then syncs, searches and sends, also while your devices are off, and the app for Linux and every browser show the same mailbox, as it is at that moment. The server keeps a copy of your mail for this, encrypted with a key of your own. It has to be able to open that copy to do its work: this is not end-to-end encryption. New accounts are by invitation for now.
+- Envelope on phones, in the browser or installed from there as an app: one screen at a time, with Mail, Calendar, Contacts and Tasks at the bottom. A swipe archives a conversation or marks it read, or does what you choose in Settings, and notifications of new mail and reminders come also while Envelope is closed (on an iPhone or iPad once it is on the Home Screen).
+- The app for Linux keeps the lists and conversations you opened, and so does the web app on devices you call your own. They show at once, also without a connection, and what you archive, move, label, snooze or write meanwhile reaches the server when you are back. On any other device nothing is kept, and you are signed out when the browser closes.
+- Settings → Envelope account has your passkeys, a recovery code to write down for the day they are all lost, and a way to delete the account with everything kept for it. Settings → Devices lists where you are signed in, and signs you out there. Before you add a passkey, make a recovery code or a token, let an agent in or delete the account, Envelope asks you to confirm that it is you, if you signed in more than fifteen minutes ago.
+- AI agents such as Claude, ChatGPT and Hermes can work with the mailbox of an Envelope account, over MCP. A page asks you what each one may do (read mail, organize it, write drafts, send, see or change the calendar, contacts and tasks) and with which of your mail accounts. Sending is off unless you tick it, and mail from an agent waits a minute in the Outbox, where you can stop it. Settings → Agents shows what each one did, takes its access back, and makes tokens for scripts. How to connect them is in [docs/AGENTS.md](docs/AGENTS.md).
+- The server is in the repository, for those who would rather run it themselves: [docs/CLOUD.md](docs/CLOUD.md) and [infra/README.md](infra/README.md).
+- A draft that is open on several devices, or that an AI agent changes, shows what was written last. Written on two at once, both versions are kept.
+- While the history of a mailbox is fetched, a line above the list says how much of it is here, on phones too, and that it goes on when Envelope is closed. A list that is still empty says so as well, or what is in the way, and no longer that you are all caught up.
+- A Gmail account that was added with an app password brings its mail only. The calendar, the contacts, the tasks and Settings → Accounts say so, and offer Google’s own sign-in, which brings the rest. The mail that is here stays.
+
+### Changed
+- The app for Linux is one file, an AppImage that runs on every distribution. The first time you start it, it puts itself into your menu, and from then on it keeps itself up to date: it fetches newer versions, takes only those signed by this project, and offers to restart. Settings → About turns that off. There are no `.deb` and `.rpm` packages any more. If you have one, remove it (`sudo apt remove envelope`, `sudo dnf remove envelope`) after downloading the file.
+- The app for Linux signs in to an Envelope account, through your browser, and has no mailbox of its own any more. It no longer syncs on your computer, and uses no battery for that. A mailbox that an earlier version kept there is not moved: it stays where it is, in `~/.local/share/envelope`, and is not used. What was only in it (tasks and contacts that belong to no account, rules, templates, signatures) has to be made again.
+- When the pictures of a message are shown, all of them load at once. Before, each loaded as you came to it, which told the sender how far you had read.
+- Fonts and style sheets from the web are not loaded any more, also when pictures are shown. In a draft that was begun in another app, pictures from the web wait for a click.
+
+### Removed
+- Settings → Advanced, with OAuth clients of your own for Google and Microsoft: it is the server that signs in there. AI providers on your own computer, such as Ollama, can't be reached from a server; one you run yourself can be told to.
+
+### Fixed
+- Mail at Gmail shows in the inbox and under its labels. It was fetched, but Envelope did not understand how Gmail writes the labels, and no list had it.
+- An account at Gmail that was added as any other mail server, with an app password, is treated as Gmail’s. What was archived, moved or labeled in Envelope did not reach Gmail.
+- Gmail with “Show in IMAP” turned off for All Mail works: its labels are folders then, and Envelope says why archived mail is missing. No mail was fetched before.
+- Mail that is moved, marked or deleted right after it was moved ends up where you put it, also with mail servers that do not say what became of the first move. The second one was lost.
+- A draft or the copy of a sent message that waited for a connection reaches the server when it is back. It was dropped.
+- Yahoo and AOL: the inbox is fetched to its end and new mail arrives. Yahoo refuses to say what changed since the last time, though it seems to offer that, and Envelope left the inbox alone from then on.
+- A mail server that lets nobody sign in for a while, because there were too many sign-ins, gets the break it wants, and Envelope says so. It asked for the password again, and kept trying, which made the wait longer.
+- Yahoo and AOL end every connection after five minutes, and let nobody in who comes back too often. Envelope comes back every quarter of an hour, and at once when you look at it or change something, without calling the server out of reach.
+- What other apps mark as read or starred shows in old messages too, not only in the newest 2,000 of a folder, with mail servers that do not say what changed.
+- An address at Infomaniak, or at a domain whose mail is there, finds its servers by itself. For other domains the search for servers takes less time.
+- Which password a provider wants, as Yahoo, iCloud and Infomaniak want one of their own, is said in your language when you add an account. It was in English where the servers had been found by themselves.
+- An inbox that the mail server does not let Envelope read is no longer shown as up to date.
+- What you type right after R, A or F goes into the reply. While the reply was still opening, the first letters were lost or taken for shortcuts: E archived the conversation. And on a busy computer the cursor could jump to the start in the middle of a word.
+- A message opens after a long pause without an error: the connection for that had been closed by the server meanwhile.
+- A Microsoft 365 series that is kept in UTC, and moved to another day, no longer shifts by the hours between UTC and where you are.
+- A message could arrive twice. When Envelope or the computer stopped in the middle of sending it, or the connection broke off before the mail server had confirmed it, Envelope sent it again. Now it looks for the message in Sent for a while, and if it isn't there, leaves it to you whether it should go again. A slow mail server is given as long as mail servers may take, rather than a minute.
+- Deleting one day of a series on a Microsoft 365 calendar deletes that day only. The whole series was deleted there, for everybody invited to it.
+- Changing all events of a series from one that is not the first keeps the earlier ones. The series began anew at the one that was open, even if only its title was changed, and all events before it were lost. Calendars at Microsoft 365 and Exchange were not affected.
+- Moving one event of a series, or it and the following ones, to another calendar moves only those. The rest of the series was deleted.
+- An event that repeats on a weekday or a day of the month repeats on the new day when all of them, or this and the following ones, are moved to another day. Only the first one went there, and the others stayed.
+- Changing this and the following events of a series with a fixed number of events no longer makes it longer, and days that were taken out of it stay out.
+- Guests hear once of an event on a CalDAV server that tells them itself, as Nextcloud can. Invitations, changes, cancellations and answers went out twice, from the server and from Envelope.
+- An outgoing mail server that takes a message and then does not answer holds up the mail of its own account only. That of your other accounts waited with it, for up to 20 minutes.
+- A message shows on the page its sender made for it. A background, text colour, font or direction set for the message as a whole was lost, and white text could end up on white.
+- The plain text that goes along with a message you send reads as the message does: empty lines between paragraphs, marks and numbers for lists, `>` before what is quoted, and where links lead. It ran together before, and some mail programs show nothing else.
+
+### Security
+- Four things now keep a message from running a script, each of them enough by itself, and the tests show some hundreds of hostile messages to each one alone. A message's styles are gone over before they apply, so that which pictures load can't depend on what is written or quoted in it: that would tell its sender.
+- Names, subjects and text in desktop notifications show as they were written. Many desktops take them for markup, with which a sender could put links and pictures into the pop-up.
+- Calendars, contacts files, keys, certificates and encrypted messages made to keep Envelope busy, fill the memory or end it with a crash are read only up to limits that real ones don't reach.
+- A reply or a forward keeps the look of the message it quotes, and leaves behind what the sender hid in it: tracking pixels, hidden text, forms and scripts. The same goes for what AI agents write.
+- Envelope no longer follows a calendar or contacts server from an encrypted address to one that is not. Your password could have been read on the way.
+- The library that sends mail (lettre) is at 0.11.26, which closes five published holes. One of them let a text of nothing but short lines keep a processor busy for seconds.
+
 ## [0.6.1] — 2026-12-08
 
 ### Changed
@@ -228,7 +312,9 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/burakgon/envelope/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/burakgon/envelope/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/burakgon/envelope/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/burakgon/envelope/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/burakgon/envelope/compare/v0.4.0...v0.5.0

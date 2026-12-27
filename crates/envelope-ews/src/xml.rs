@@ -13,6 +13,8 @@
 //! included) is kept verbatim, so MIME content and message bodies keep
 //! their line endings.
 
+use std::sync::{Condvar, Mutex, PoisonError};
+
 use quick_xml::NsReader;
 use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesStart, Event};
@@ -208,13 +210,68 @@ pub(crate) fn parse_bool(text: &str) -> Option<bool> {
     }
 }
 
+/// Texts longer than this need a [`Place`] to become a tree.
+const LARGE: usize = 128 << 10;
+
+/// The right to hold a large answer as a tree. There are two in the whole
+/// process: a tree can take forty times the memory of its text, and on a
+/// server the mailboxes of many people are read at the same time.
+///
+/// Whoever has one lets go of it before waiting for anything else.
+#[derive(Debug)]
+pub(crate) struct Place(());
+
+static FREE: Mutex<usize> = Mutex::new(2);
+static LET_GO: Condvar = Condvar::new();
+
+impl Place {
+    /// Waits for a place to read a text of `length` bytes, if it needs one.
+    pub(crate) fn wait_for(length: usize) -> Option<Place> {
+        if length <= LARGE || !others_run() {
+            return None;
+        }
+        tokio::task::block_in_place(|| {
+            let mut free = FREE.lock().unwrap_or_else(PoisonError::into_inner);
+            while *free == 0 {
+                free = LET_GO.wait(free).unwrap_or_else(PoisonError::into_inner);
+            }
+            *free -= 1;
+        });
+        Some(Place(()))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        *FREE.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        LET_GO.notify_one();
+    }
+}
+
+/// Whether the thread's other tasks can go on elsewhere while it works.
+fn others_run() -> bool {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    Handle::try_current().is_ok_and(|h| h.runtime_flavor() == RuntimeFlavor::MultiThread)
+}
+
 /// Parses a complete XML document into a tree and returns its root element.
+/// A large one takes a second or more: the thread's other tasks, which belong
+/// to other people on a server, go on elsewhere meanwhile.
 pub(crate) fn parse(xml: &str) -> Result<Element, EwsError> {
+    if xml.len() > 1 << 20 && others_run() {
+        tokio::task::block_in_place(|| tree(xml))
+    } else {
+        tree(xml)
+    }
+}
+
+fn tree(xml: &str) -> Result<Element, EwsError> {
     // A UTF-8 byte order mark is legal before the XML declaration.
     let xml = xml.strip_prefix('\u{feff}').unwrap_or(xml);
     let mut reader = NsReader::from_str(xml);
     let mut stack: Vec<Element> = Vec::new();
     let mut root: Option<Element> = None;
+    let mut room = envelope_net::answer_limit().saturating_mul(2);
 
     loop {
         let position = reader.buffer_position();
@@ -227,10 +284,12 @@ pub(crate) fn parse(xml: &str) -> Result<Element, EwsError> {
                     return Err(EwsError::Xml("document is nested too deeply".into()));
                 }
                 let element = new_element(resolved, &start)?;
+                room = left(room, &element)?;
                 stack.push(element);
             }
             Event::Empty(start) => {
                 let element = new_element(resolved, &start)?;
+                room = left(room, &element)?;
                 attach(&mut stack, &mut root, element)?;
             }
             Event::End(_) => {
@@ -265,6 +324,16 @@ pub(crate) fn parse(xml: &str) -> Result<Element, EwsError> {
         ));
     }
     root.ok_or_else(|| EwsError::Xml("document has no root element".into()))
+}
+
+/// What is left of `room` (bytes) with one more element in the tree, and some
+/// text after it. Four letters (`<a/>`) make one, so that counting what was
+/// sent would not do.
+fn left(room: usize, element: &Element) -> Result<usize, EwsError> {
+    let attribute = 2 * (size_of::<String>() + 16);
+    let size = 2 * size_of::<Node>() + 16 + element.attributes.len() * attribute;
+    room.checked_sub(size)
+        .ok_or_else(|| EwsError::Xml("document has too many elements".into()))
 }
 
 fn new_element(resolved: ResolveResult<'_>, start: &BytesStart<'_>) -> Result<Element, EwsError> {
@@ -508,6 +577,17 @@ mod tests {
     }
 
     #[test]
+    fn elements_use_up_the_room() {
+        let bare = parse("<a/>").expect("parse");
+        let more = parse("<a b='1' c='2'/>").expect("parse");
+        let (one, other) = (left(10_000, &bare), left(10_000, &more));
+        assert!(other.expect("room") < one.expect("room"));
+        // Three million of them, 12 MB as sent, are more than a server takes.
+        let room = (0..3_000_000).try_fold(256 << 20, |room, _| left(room, &bare));
+        assert!(matches!(room, Err(EwsError::Xml(_))));
+    }
+
+    #[test]
     fn accepts_byte_order_mark() {
         let root = parse("\u{feff}<?xml version=\"1.0\"?><a/>").expect("parse");
         assert!(root.is("a"));
@@ -543,5 +623,18 @@ mod tests {
         let root = parse(&xml).expect("parse");
         assert_eq!(root.text(), original);
         assert_eq!(root.attr("v"), Some("x\"y"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_large_trees_at_once() {
+        assert!(Place::wait_for(1_000).is_none());
+        let first = Place::wait_for(1 << 20).expect("a place");
+        let second = Place::wait_for(1 << 20).expect("a place");
+        let third = tokio::spawn(async { Place::wait_for(1 << 20).is_some() });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!third.is_finished());
+        drop(first);
+        assert!(third.await.expect("no panic"));
+        drop(second);
     }
 }

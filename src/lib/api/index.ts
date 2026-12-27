@@ -12,6 +12,10 @@ export interface Pending {
 /** Everything the UI can ask of the backend. */
 export interface Api {
   readonly isDemo: boolean;
+  /** Where the interface runs: the desktop app, a browser (also installed on a phone), or the demo. */
+  readonly platform: 'desktop' | 'web' | 'demo';
+  /** The person's Envelope account (docs/CLOUD.md); the demo has none. */
+  readonly cloud: CloudApi | null;
   /** The window's interface has loaded: it shows. The main window gets what was asked of it meanwhile. */
   ready(): Promise<Pending[]>;
   info(): Promise<T.AppInfo>;
@@ -20,6 +24,13 @@ export interface Api {
    * within the last half day (`kept`, the default), or only what was found, without asking (`known`).
    */
   newerRelease(look?: 'now' | 'kept' | 'known'): Promise<T.Release | null>;
+  /**
+   * Fetches that release and puts it in the place of this one. Unless the person `asked` for it, nothing
+   * is fetched over a connection that is paid by what goes over it.
+   */
+  installRelease(asked: boolean): Promise<T.Release>;
+  /** Quits Envelope and starts it again. */
+  restart(): Promise<void>;
   /** Calls to the backend not answered yet. */
   busy(): number;
   /**
@@ -42,19 +53,20 @@ export interface Api {
 
   accounts(): Promise<T.Account[]>;
   discover(email: string): Promise<T.Discovery>;
-  /** Accounts set up in other mail programs on this computer, not added here yet. */
+  /** Accounts set up in other mail programs on this computer, not added here yet. A browser sees none. */
   accountsElsewhere(): Promise<T.FoundAccount[]>;
   addPasswordAccount(input: T.NewAccount): Promise<T.Account>;
   /** Adds an on-premises Exchange account (finds the server when no URL is given). */
   addExchangeAccount(input: T.NewExchangeAccount): Promise<T.Account>;
-  addOAuthAccount(provider: T.OAuthProvider, loginHint?: string | null): Promise<T.Account>;
+  /** `signal` ends the waiting for the provider's page (with an error of the kind `cancelled`). */
+  addOAuthAccount(provider: T.OAuthProvider, loginHint?: string | null, signal?: AbortSignal): Promise<T.Account>;
   updateAccount(id: number, patch: T.AccountPatch): Promise<T.Account>;
   /** Signs in with changed connection settings (and a new password, or the stored one) without saving them. */
-  verifyAccount(id: number, config: T.AccountConfig, password: string | null): Promise<void>;
+  verifyAccount(id: number, config: T.AccountConfig, password: string | null, davPassword: string | null): Promise<void>;
+  /** Signs in to the calendars and contacts of an account that want another user name and password than its mail. */
+  signInToCalendars(id: number, username: string, password: string): Promise<T.Account>;
   removeAccount(id: number): Promise<void>;
   reorderAccounts(ids: number[]): Promise<void>;
-  oauthClient(provider: T.OAuthProvider): Promise<T.OAuthClient>;
-  setOAuthClient(provider: T.OAuthProvider, client: T.OAuthClient): Promise<void>;
   syncNow(accountId?: number | null): Promise<void>;
 
   folders(): Promise<T.Folder[]>;
@@ -127,13 +139,14 @@ export interface Api {
   draft(id: number): Promise<T.Draft>;
   /** The draft to edit for a draft message: its local draft, or one made from it (written elsewhere). */
   draftForMessage(messageId: number): Promise<T.Draft>;
-  /** Saves a draft (a new one when `id` is gone); `upload` also stores it on the server. */
+  /** Saves a draft (a new one when `id` is gone, or somebody else wrote in it: `DraftInput.seen`); `upload` also stores it on the server. */
   saveDraft(id: number | null, data: T.DraftInput, upload: boolean): Promise<number>;
   /** Discards a draft and its server copy. */
   deleteDraft(id: number): Promise<void>;
   /** `quote`: the header above the quoted original, in the interface language. */
   composeReply(messageId: number, mode: 'reply' | 'replyAll' | 'forward', quote?: T.QuoteText): Promise<T.DraftInput>;
-  send(draftId: number | null, data: T.DraftInput, delayMs: number, sendAt: number | null): Promise<number>;
+  /** `key`: one for each message being written. Asked again with the same one, nothing is sent twice. */
+  send(draftId: number | null, data: T.DraftInput, delayMs: number, sendAt: number | null, key?: string): Promise<number>;
   cancelSend(outboxId: number): Promise<number | null>;
   retrySend(outboxId: number): Promise<void>;
   outbox(): Promise<T.OutboxItem[]>;
@@ -228,7 +241,7 @@ export interface Api {
     importEvents(path: string, calendarId: number, uids?: string[] | null): Promise<T.ImportResult>;
     /** Adds the file's contacts (or only those at `indices`) to an address book, skipping people already there. */
     importContacts(path: string, bookId: number, indices?: number[] | null): Promise<T.ImportResult>;
-    openPart(path: string, partId: string): Promise<void>;
+    openPart(path: string, partId: string, filename: string): Promise<void>;
     savePart(path: string, partId: string, target: string): Promise<void>;
   };
 
@@ -372,10 +385,75 @@ export interface Api {
   };
 }
 
+/** The Envelope account behind this interface: who is signed in where, and which agents may do what. */
+export interface CloudApi {
+  /** Who is signed in; null when nobody is (the sign-in page shows). */
+  session(): Promise<T.CloudSession | null>;
+  /** The ways to sign in that this server offers. */
+  methods(): Promise<T.SignInMethods>;
+  signOut(): Promise<void>;
+  /** Connects a Google or Microsoft mailbox, on a page of the provider's. `signal` ends the waiting for it. */
+  connect(provider: T.OAuthProvider, loginHint?: string | null, signal?: AbortSignal): Promise<T.Account>;
+  /** How that went when this very tab was at the provider's page and the app starts again: told once, else null. */
+  returned(): T.ReturnedMailbox | null;
+  /** Whether the server answers right now; what shows meanwhile comes from this device. */
+  online(): boolean;
+  onOnline(cb: (online: boolean) => void): () => void;
+  /** Changes made without the server that wait for it. */
+  waiting(): number;
+  onWaiting(cb: (count: number) => void): () => void;
+
+  rename(name: string): Promise<void>;
+  /** Deletes the Envelope account with everything kept for it, once `confirm` is typed. Mail stays with its providers. */
+  removeAccount(confirm: string): Promise<void>;
+
+  devices(): Promise<T.CloudDevice[]>;
+  signOutDevice(id: string): Promise<void>;
+
+  passkeys(): Promise<T.Passkey[]>;
+  /** Whether a passkey can be made here. */
+  canAddPasskey(): boolean;
+  addPasskey(name: string): Promise<T.Passkey>;
+  renamePasskey(id: string, name: string): Promise<void>;
+  removePasskey(id: string): Promise<void>;
+  /** A new recovery code (the earlier one stops working), to be written down. */
+  newRecoveryCode(): Promise<string>;
+  /** Google and Microsoft accounts that sign in to this Envelope account. */
+  signIns(): Promise<T.CloudIdentity[]>;
+  addSignIn(provider: T.OAuthProvider, signal?: AbortSignal): Promise<void>;
+  removeSignIn(id: string): Promise<void>;
+
+  /**
+   * Only where the app itself may not: shows these settings in the person's browser, where they sign in
+   * once more for what outlives a session (ways to sign in, the recovery code, tokens, deleting the account).
+   */
+  inBrowser?: (page: 'account' | 'agents') => Promise<void>;
+
+  /** Where agents connect (`https://…/mcp`). */
+  agentsUrl(): string;
+  agents(): Promise<T.Agent[]>;
+  removeAgent(id: string): Promise<void>;
+  /** What agents did in the mailbox, newest first; of one of them, or of all. */
+  agentLog(agent: string | null, limit: number): Promise<T.AgentEntry[]>;
+  /** A token for an agent that cannot sign in by itself; it is shown this once. */
+  createToken(input: T.NewAgentToken): Promise<{ agent: T.Agent; token: string }>;
+
+  push: {
+    /** Whether this browser can show notifications, and whether it does. */
+    state(): Promise<'unsupported' | 'shared' | 'denied' | 'off' | 'on'>;
+    enable(): Promise<void>;
+    disable(): Promise<void>;
+  };
+}
+
 const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 async function load(): Promise<Api> {
-  if (inTauri && !__DEMO__) {
+  if (__TARGET__ === 'web') {
+    const m = await import('./web');
+    return m.createWebApi();
+  }
+  if (inTauri && __TARGET__ === 'desktop') {
     const m = await import('./tauri');
     return m.createTauriApi();
   }

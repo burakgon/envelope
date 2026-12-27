@@ -256,11 +256,12 @@ pub(crate) fn parse_streaming_envelope(text: &str) -> Result<StreamingMessage, E
     })
 }
 
+const NEEDLE: &[u8] = b"Envelope>";
+
 /// Finds the end (exclusive) of the first complete SOAP envelope in
-/// `buffer`: the end of its closing `</…Envelope>` tag.
-pub(crate) fn envelope_end(buffer: &[u8]) -> Option<usize> {
-    const NEEDLE: &[u8] = b"Envelope>";
-    let mut from = 0;
+/// `buffer`: the end of its closing `</…Envelope>` tag, which does not end
+/// before `from`.
+pub(crate) fn envelope_end(buffer: &[u8], mut from: usize) -> Option<usize> {
     while let Some(found) = find(&buffer[from..], NEEDLE) {
         let at = from + found;
         // Walk back over an optional prefix to the `</`.
@@ -289,6 +290,10 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 pub struct StreamingEvents {
     live: Option<LiveResponse>,
     buffer: BytesMut,
+    /// How far `buffer` was searched for the end of an envelope: one that
+    /// comes in many pieces is not searched from its start for each.
+    searched: usize,
+    room: envelope_net::Room,
 }
 
 impl std::fmt::Debug for StreamingEvents {
@@ -304,8 +309,9 @@ impl StreamingEvents {
     /// The next message; `None` once the server ended the stream.
     pub async fn next(&mut self) -> Option<Result<StreamingMessage, EwsError>> {
         loop {
-            if let Some(end) = envelope_end(&self.buffer) {
+            if let Some(end) = envelope_end(&self.buffer, self.searched) {
                 let envelope: Bytes = self.buffer.split_to(end).freeze();
+                self.searched = 0;
                 let text = String::from_utf8_lossy(&envelope);
                 return Some(parse_streaming_envelope(text.trim_start()));
             }
@@ -315,13 +321,32 @@ impl StreamingEvents {
                     "notification envelope too large".into(),
                 )));
             }
+            // The last bytes may be the beginning of what the next complete.
+            self.searched = self.buffer.len().saturating_sub(NEEDLE.len() - 1);
             let live = self.live.as_mut()?;
-            match live.response.chunk().await {
-                Ok(Some(chunk)) => self.buffer.extend_from_slice(&chunk),
+            let more = match self.room.grow(self.buffer.len()).await {
+                Ok(()) => self.room.wait(live.response.chunk()).await,
+                Err(why) => Err(why),
+            };
+            let more = match more {
+                Ok(more) => more,
+                Err(why) => {
+                    self.live = None;
+                    self.buffer = BytesMut::new();
+                    self.room.clear();
+                    return Some(Err(EwsError::InvalidResponse(why.to_string())));
+                }
+            };
+            match more {
+                Ok(Some(chunk)) => {
+                    self.room.came(chunk.len());
+                    self.buffer.extend_from_slice(&chunk);
+                }
                 Ok(None) => {
                     self.live = None;
                     let rest = String::from_utf8_lossy(&self.buffer).trim().to_owned();
                     self.buffer.clear();
+                    self.searched = 0;
                     if rest.is_empty() {
                         return None;
                     }
@@ -420,8 +445,10 @@ impl EwsClient {
             .call_streaming(&request, Duration::from_secs(u64::from(minutes) * 60 + 120))
             .await?;
         Ok(StreamingEvents {
+            searched: 0,
             live: Some(live),
             buffer: BytesMut::new(),
+            room: envelope_net::Room::new(),
         })
     }
 }
@@ -511,14 +538,14 @@ mod tests {
     #[test]
     fn finds_envelope_boundaries() {
         let stream = format!("{EVENTS}{CLOSED}");
-        let first = envelope_end(stream.as_bytes()).unwrap();
+        let first = envelope_end(stream.as_bytes(), 0).unwrap();
         assert_eq!(first, EVENTS.len());
         assert_eq!(
-            envelope_end(&stream.as_bytes()[first..]),
+            envelope_end(&stream.as_bytes()[first..], 0),
             Some(CLOSED.len())
         );
-        assert_eq!(envelope_end(b"<s:Envelope xmlns:s=\"x\"><s:Body>"), None);
-        assert_eq!(envelope_end(b"<Envelope></Envelope>"), Some(21));
-        assert_eq!(envelope_end(b"<a:Envelope></a:Envelope>  "), Some(25));
+        assert_eq!(envelope_end(b"<s:Envelope xmlns:s=\"x\"><s:Body>", 0), None);
+        assert_eq!(envelope_end(b"<Envelope></Envelope>", 0), Some(21));
+        assert_eq!(envelope_end(b"<a:Envelope></a:Envelope>  ", 0), Some(25));
     }
 }

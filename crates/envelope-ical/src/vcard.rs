@@ -16,7 +16,7 @@
 //! [`Contact::members`], and new groups are written in either style
 //! ([`group_to_vcard`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, NaiveDate};
 
@@ -40,6 +40,11 @@ const MEMBER: &str = "MEMBER";
 const APPLE_MEMBER: &str = "X-ADDRESSBOOKSERVER-MEMBER";
 /// Apple's `KIND`, which makes a vCard 3.0 card a group.
 const APPLE_KIND: &str = "X-ADDRESSBOOKSERVER-KIND";
+
+/// How many e-mail addresses of a contact are read, and as many phone
+/// numbers, links and postal addresses. Changing a contact compares all its
+/// old ones with all its new ones.
+const MAX_FIELDS: usize = 1_000;
 
 fn parse_cards(text: &str) -> Vec<Component> {
     parse_with(
@@ -508,6 +513,7 @@ pub fn contact_from_vcard(card: &Component) -> Contact {
         ..Contact::default()
     };
     let mut structured: Vec<String> = Vec::new();
+    let mut members = HashSet::new();
     for property in &card.properties {
         match property.name.as_str() {
             "FN" => {
@@ -526,7 +532,7 @@ pub fn contact_from_vcard(card: &Component) -> Contact {
             }
             "EMAIL" => {
                 let value = field_value(property, Typed::Email);
-                if !value.is_empty() {
+                if !value.is_empty() && contact.emails.len() < MAX_FIELDS {
                     contact
                         .emails
                         .push(field(property, value, &labels, Typed::Email));
@@ -534,7 +540,7 @@ pub fn contact_from_vcard(card: &Component) -> Contact {
             }
             "TEL" => {
                 let value = field_value(property, Typed::Phone);
-                if !value.is_empty() {
+                if !value.is_empty() && contact.phones.len() < MAX_FIELDS {
                     contact
                         .phones
                         .push(field(property, value, &labels, Typed::Phone));
@@ -542,14 +548,16 @@ pub fn contact_from_vcard(card: &Component) -> Contact {
             }
             "URL" => {
                 let value = field_value(property, Typed::Url);
-                if !value.is_empty() {
+                if !value.is_empty() && contact.urls.len() < MAX_FIELDS {
                     contact
                         .urls
                         .push(field(property, value, &labels, Typed::Url));
                 }
             }
             "ADR" => {
-                if let Some(address) = parse_address(property, &labels) {
+                if contact.addresses.len() < MAX_FIELDS
+                    && let Some(address) = parse_address(property, &labels)
+                {
                     contact.addresses.push(address);
                 }
             }
@@ -569,7 +577,7 @@ pub fn contact_from_vcard(card: &Component) -> Contact {
             "PHOTO" if contact.photo.is_none() => contact.photo = parse_photo(property),
             MEMBER | APPLE_MEMBER => {
                 let member = text_of(property);
-                if !member.is_empty() && !contact.members.contains(&member) {
+                if !member.is_empty() && members.insert(member.clone()) {
                     contact.members.push(member);
                 }
             }
@@ -1091,16 +1099,23 @@ fn merge_members(card: &mut Component, wanted: &[String]) {
             MEMBER
         });
     }
+    let mut by_member: HashMap<String, Vec<&Property>> = HashMap::new();
+    for property in &existing {
+        by_member
+            .entry(text_of(property))
+            .or_default()
+            .push(property);
+    }
     let mut out = Vec::new();
+    // Once each: a card can have the same member any number of times.
+    let mut written = HashSet::new();
     for member in wanted {
-        let kept: Vec<&Property> = existing
-            .iter()
-            .filter(|p| text_of(p) == member.trim())
-            .collect();
-        if kept.is_empty() {
-            out.extend(names.iter().map(|name| Property::new(*name, member.trim())));
-        } else {
-            out.extend(kept.into_iter().cloned());
+        if !written.insert(member.trim()) {
+            continue;
+        }
+        match by_member.get(member.trim()) {
+            Some(kept) => out.extend(kept.iter().map(|p| (*p).clone())),
+            None => out.extend(names.iter().map(|name| Property::new(*name, member.trim()))),
         }
     }
     let position = card.properties.iter().position(is_member);
@@ -1124,16 +1139,9 @@ fn merge_lists(card: &mut Component, old: &Contact, contact: &Contact, version: 
     let mut next_group = card
         .properties
         .iter()
-        .filter_map(|p| {
-            p.group
-                .as_ref()?
-                .strip_prefix("item")?
-                .parse::<usize>()
-                .ok()
-        })
+        .filter_map(|p| p.group.as_ref()?.strip_prefix("item")?.parse::<u32>().ok())
         .max()
-        .unwrap_or(0)
-        + 1;
+        .map_or(1, |last| last as usize + 1);
     let mut changed = false;
     for (name, typed, old_list, wanted) in [
         ("EMAIL", Typed::Email, &old.emails, &contact.emails),
@@ -1167,7 +1175,7 @@ fn merge_lists(card: &mut Component, old: &Contact, contact: &Contact, version: 
         return;
     }
     // Drop labels whose group no longer has any other property.
-    let groups_in_use: Vec<String> = card
+    let groups_in_use: HashSet<String> = card
         .properties
         .iter()
         .filter(|p| p.name != "X-ABLABEL")
@@ -1191,7 +1199,9 @@ fn merge_property_list<T: PartialEq>(
     build: impl Fn(&T, &mut usize) -> Vec<Property>,
     next_group: &mut usize,
 ) {
-    let existing: Vec<Property> = card.properties_named(name).cloned().collect();
+    // More of them were not read either.
+    let existing = card.properties_named(name).take(MAX_FIELDS);
+    let existing: Vec<Property> = existing.cloned().collect();
     let parsed: Vec<Option<T>> = existing.iter().map(&parse).collect();
     let mut used = vec![false; existing.len()];
     let mut out = Vec::new();

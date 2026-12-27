@@ -1,5 +1,7 @@
 import { tick } from 'svelte';
 import { on } from 'svelte/events';
+import { nav } from '../stores/nav.svelte';
+import { ui } from '../stores/ui.svelte';
 import { restoreFocus, trapTab } from '../utils/focus';
 
 /**
@@ -7,6 +9,7 @@ import { restoreFocus, trapTab } from '../utils/focus';
  * the dialog put it on a field or button of its own, Tab and Shift+Tab go round inside it, and the
  * focus goes back where it was when it closes. Screen readers are told the rest of the window is out
  * of reach; the dialog is named by its title (aria-labelledby) or, without one, by aria-label.
+ * On a phone, back does what Escape does.
  */
 export function modal(node: HTMLElement) {
   let before: Element | null = document.activeElement;
@@ -24,10 +27,12 @@ export function modal(node: HTMLElement) {
 
   // After the handlers inside the dialog: a field that takes Tab itself (picking a suggestion) keeps it.
   const off = on(node, 'keydown', (e) => trapTab(e as KeyboardEvent, node));
+  const left = ui.phone ? nav.layer(() => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))) : null;
 
   return {
     destroy() {
       off();
+      left?.();
       restoreFocus(before);
     },
   };

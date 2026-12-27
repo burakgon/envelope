@@ -10,13 +10,16 @@
 //! apps: completing one moves its `DTSTART` and `DUE` to the next occurrence
 //! and leaves it open ([`Todo::next_occurrence`]).
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use chrono::{DateTime, TimeDelta, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
 use crate::component::{Component, Property};
 use crate::error::{Error, Result};
-use crate::events::{ExtractOptions, content_uid, instant_of, non_empty};
+use crate::events::{ExtractOptions, content_uid, instant_of, non_empty, repeat_rule};
 use crate::model::EventTime;
 use crate::mutate::{ensure_timezones, insert_after, new_calendar, set_text, touch};
 use crate::parser::parse_components;
@@ -300,17 +303,7 @@ pub fn todo_from_vtodo(vtodo: &Component, ctx: &TzContext, options: &ExtractOpti
         sort_order: vtodo
             .value("X-APPLE-SORT-ORDER")
             .and_then(|o| o.trim().parse::<i64>().ok()),
-        rrule: vtodo
-            .value("RRULE")
-            .map(|r| {
-                let r = r.trim();
-                match r.get(..6) {
-                    Some(prefix) if prefix.eq_ignore_ascii_case("RRULE:") => r[6..].trim(),
-                    _ => r,
-                }
-                .to_owned()
-            })
-            .filter(|r| !r.is_empty()),
+        rrule: repeat_rule(vtodo),
         created: instant_of(vtodo.property("CREATED"), ctx, tz),
         last_modified: instant_of(vtodo.property("LAST-MODIFIED"), ctx, tz),
     }
@@ -363,13 +356,21 @@ pub fn parse_todos(text: &str) -> Result<Vec<Todo>> {
         .collect();
     let options = ExtractOptions::default();
     let mut todos: Vec<(Todo, bool)> = Vec::new();
+    let mut places: HashMap<String, usize> = HashMap::new();
     for vtodo in vtodos {
         let master = vtodo.property("RECURRENCE-ID").is_none();
         let todo = todo_from_vtodo(vtodo, &ctx, &options);
-        match todos.iter_mut().find(|(t, _)| t.uid == todo.uid) {
-            Some(entry) if master && !entry.1 => *entry = (todo, true),
-            Some(_) => {}
-            None => todos.push((todo, master)),
+        match places.entry(todo.uid.clone()) {
+            Entry::Occupied(place) => {
+                let entry = &mut todos[*place.get()];
+                if master && !entry.1 {
+                    *entry = (todo, true);
+                }
+            }
+            Entry::Vacant(place) => {
+                place.insert(todos.len());
+                todos.push((todo, master));
+            }
         }
     }
     Ok(todos.into_iter().map(|(todo, _)| todo).collect())

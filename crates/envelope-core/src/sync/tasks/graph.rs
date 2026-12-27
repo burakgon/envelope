@@ -14,6 +14,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::Tz;
 use envelope_graph::{
     ChecklistItem, ChecklistItemPatch, DeltaCursor, GraphClient, GraphError, Importance,
     NewLinkedResource, NewTodoTask, TaskStatus, TodoTask, TodoTaskPatch,
@@ -21,7 +22,6 @@ use envelope_graph::{
 use serde::{Deserialize, Serialize};
 
 use super::{Done, Failure, Pulled, TaskService};
-use crate::calendar::local_tz;
 use crate::db::mail::AccountRow;
 use crate::db::now_ms;
 use crate::db::tasks::{
@@ -191,14 +191,16 @@ impl Graph {
         // Already a task on the server: changed in place (every property when
         // its copy is missing).
         if let Some(id) = row.remote_id.as_ref().filter(|id| !id.contains(SEPARATOR)) {
-            let before = base.as_ref().map(remote_task);
-            let patch = patch_for(row, before.as_ref());
+            let before = base
+                .as_ref()
+                .map(|t| remote_task(t, self.engine.time_zone()));
+            let patch = patch_for(row, before.as_ref(), self.engine.time_zone());
             match self
                 .client
                 .update_todo_task(&list.remote_id, id, &patch)
                 .await
             {
-                Ok(task) => return Ok(saved_task(task)),
+                Ok(task) => return Ok(saved_task(task, self.engine.time_zone())),
                 // Deleted there while edited here: the edit wins.
                 Err(e) if e.is_not_found() => {}
                 Err(e) => return Err(e.into()),
@@ -221,10 +223,10 @@ impl Graph {
         };
         let created = self
             .client
-            .create_todo_task(&list.remote_id, &task, local_tz())
+            .create_todo_task(&list.remote_id, &task, self.engine.time_zone())
             .await?;
         self.retire_old(list, row, &created.id, "").await;
-        Ok(saved_task(created))
+        Ok(saved_task(created, self.engine.time_zone()))
     }
 
     /// Removes what a row was on the server before it became something else
@@ -352,7 +354,7 @@ impl TaskService for Graph {
                 Err(e) if e.is_not_found() => continue,
                 Err(e) => return Err(err(e)),
             };
-            let remote = remote_task(task);
+            let remote = remote_task(task, self.engine.time_zone());
             listed.insert(remote.remote_id.clone());
             if !unchanged(&remote) {
                 pulled.changed.push(remote);
@@ -443,7 +445,7 @@ impl TaskService for Graph {
             return Some(remote_step(&step.task_id, step.checklist_item, None));
         }
         let copy = serde_json::from_str::<TodoTask>(data).ok()?;
-        Some(remote_task(&copy))
+        Some(remote_task(&copy, self.engine.time_zone()))
     }
 
     async fn create_list(&self, name: &str) -> Result<ListUpsert> {
@@ -526,7 +528,7 @@ fn importance(important: bool) -> Importance {
 }
 
 /// What Envelope stores of a To Do task.
-fn remote_task(task: &TodoTask) -> RemoteTask {
+fn remote_task(task: &TodoTask, tz: Tz) -> RemoteTask {
     let completed = task.status == TaskStatus::Completed;
     RemoteTask {
         remote_id: task.id.clone(),
@@ -534,9 +536,7 @@ fn remote_task(task: &TodoTask) -> RemoteTask {
         uid: task.id.clone(),
         title: task.title.clone(),
         notes: task.notes().trim().to_owned(),
-        due_date: task
-            .due_date(local_tz())
-            .map(|d| d.format("%Y-%m-%d").to_string()),
+        due_date: task.due_date(tz).map(|d| d.format("%Y-%m-%d").to_string()),
         due_at: None,
         completed_at: completed.then(|| task.completed_at().map_or_else(now_ms, ms)),
         important: task.importance == Importance::High,
@@ -585,8 +585,8 @@ fn remote_step(task_id: &str, item: ChecklistItem, position: Option<i64>) -> Rem
     }
 }
 
-fn saved_task(task: TodoTask) -> Done {
-    Done::Saved(Box::new(remote_task(&task)))
+fn saved_task(task: TodoTask, tz: Tz) -> Done {
+    Done::Saved(Box::new(remote_task(&task, tz)))
 }
 
 /// A step as uploaded; it keeps its place here (`position: None`).
@@ -596,7 +596,7 @@ fn saved_step(task_id: &str, item: ChecklistItem) -> Done {
 
 /// The properties of `row` that differ from `base`, the copy the changes
 /// made here started from (`None`: all of them).
-fn patch_for(row: &TaskRow, base: Option<&RemoteTask>) -> TodoTaskPatch {
+fn patch_for(row: &TaskRow, base: Option<&RemoteTask>, tz: Tz) -> TodoTaskPatch {
     let changed = |same: &dyn Fn(&RemoteTask) -> bool| base.is_none_or(|b| !same(b));
     let mut patch = TodoTaskPatch::new();
     if changed(&|b| b.title == row.title) {
@@ -609,7 +609,7 @@ fn patch_for(row: &TaskRow, base: Option<&RemoteTask>) -> TodoTaskPatch {
         patch = patch.importance(importance(row.important));
     }
     if changed(&|b| b.due_date == row.due_date) {
-        patch = patch.due_date(parse_day(row.due_date.as_deref()), local_tz());
+        patch = patch.due_date(parse_day(row.due_date.as_deref()), tz);
     }
     if changed(&|b| b.completed_at.is_some() == row.completed_at.is_some()) {
         patch = patch.completed(row.completed_at.map(instant));

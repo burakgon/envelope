@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import type { EditScope } from '../../api';
-  import { cal, ymd } from '../../stores/calendar.svelte';
+  import { cal, ymd, calendarName } from '../../stores/calendar.svelte';
   import { t } from '../../i18n';
   import { dateFormat } from '../../utils/format';
   import { DAY_CODES, dayOf, describeRule, firstDay, followStart, monthlyChoices, ruleNote, ruleProblem, untilFor } from '../../utils/rrule';
@@ -206,7 +206,7 @@
 </script>
 
 <div class="backdrop" role="presentation" onclick={close}>
-  <div class="editor" role="dialog" aria-label={t('calendar.editor.dialogLabel')} tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={key} style:--c={calendarColor} use:modal>
+  <div class="editor screen-dialog" role="dialog" aria-label={t('calendar.editor.dialogLabel')} tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={key} style:--c={calendarColor} use:modal>
     <header>
       <span class="sw"></span>
       <input bind:this={title} class="title" placeholder={t('calendar.editor.titlePlaceholder')} bind:value={input.summary} />
@@ -257,7 +257,7 @@
       <div class="row">
         <Calendar size={17} />
         <select class="input" bind:value={input.calendarId} aria-label={t('sidebar.modeCalendar')}>
-          {#each cal.writable as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+          {#each cal.writable as c (c.id)}<option value={c.id}>{calendarName(c)}</option>{/each}
         </select>
       </div>
 

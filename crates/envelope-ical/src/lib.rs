@@ -83,6 +83,7 @@ pub mod model;
 pub mod mutate;
 pub mod parser;
 pub mod recur;
+pub mod scheduling;
 pub mod text;
 pub mod todo;
 pub mod tz;
@@ -93,13 +94,13 @@ mod writer;
 pub use component::{Component, Param, Property};
 pub use error::Error;
 pub use events::{
-    CalendarData, ExtractOptions, event_from_vevent, events_from_calendar, parse_calendar,
-    parse_calendar_bytes, parse_calendar_with, parse_events,
+    CalendarData, ExtractOptions, MAX_RULE, event_from_vevent, events_from_calendar,
+    parse_calendar, parse_calendar_bytes, parse_calendar_with, parse_events,
 };
 pub use itip::{
     ItipMessage, ItipMethod, build_cancel, build_cancel_at, build_counter, build_counter_at,
     build_decline_counter, build_decline_counter_at, build_reply, build_reply_at, build_request,
-    build_request_at, my_partstat, parse_itip,
+    build_request_at, build_uninvite, build_uninvite_at, my_partstat, occurrence_of, parse_itip,
 };
 pub use model::*;
 pub use mutate::{
@@ -109,9 +110,10 @@ pub use mutate::{
 };
 pub use parser::{decode_bytes, parse_components, parse_components_bytes};
 pub use recur::{
-    EventOccurrence, EventsExpansion, ExpandOptions, Expansion, Frequency, Occurrence, RecurRule,
-    expand, expand_events, next_instance,
+    Budget, EventOccurrence, EventsExpansion, ExpandOptions, Expansion, Frequency, Occurrence,
+    RecurRule, expand, expand_events, expand_within, next_instance,
 };
+pub use scheduling::{ScheduleAgent, Scheduling, Told, scheduling, set_scheduling};
 pub use todo::{
     Todo, TodoStatus, create_todo, create_todo_at, parse_todos, todo_from_vtodo, upsert_todo,
     upsert_todo_at,

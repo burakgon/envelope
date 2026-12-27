@@ -1,0 +1,23 @@
+[Unit]
+Description=How this cell is, for CloudWatch
+
+[Service]
+Type=oneshot
+# systemd closes a socket whose service cannot even be tried (the volume is
+# missing, say). With all rights (+), as the rest here has none.
+ExecStartPre=+/usr/bin/systemctl --no-block start envelope-server.socket
+ExecStart=/opt/envelope/current/machine/envelope-health
+StandardOutput=append:/var/log/envelope/machine.log
+TimeoutStartSec=50
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressAllow=localhost
+IPAddressDeny=any
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

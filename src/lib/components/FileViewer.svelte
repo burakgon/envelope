@@ -86,9 +86,9 @@
     onclose();
   }
 
-  async function openPart(partId: string) {
+  async function openPart(partId: string, filename: string) {
     try {
-      await api.files.openPart(path, partId);
+      await api.files.openPart(path, partId, filename);
     } catch (e) {
       toasts.error(errorMessage(e));
     }
@@ -99,7 +99,7 @@
     if (!target) return;
     try {
       await api.files.savePart(path, partId, target);
-      toasts.show(t('attachment.saved', { file: filename }), { kind: 'success' });
+      if (api.platform !== 'web') toasts.show(t('attachment.saved', { file: filename }), { kind: 'success' });
     } catch (e) {
       toasts.error(errorMessage(e));
     }
@@ -207,7 +207,7 @@
 
 <div class="backdrop" role="presentation" onclick={onclose}>
   <div
-    class="window"
+    class="window screen-dialog"
     class:wide={file?.kind === 'message'}
     role="dialog"
     aria-labelledby="{dialogId}-title"
@@ -260,7 +260,7 @@
           <div class="parts">
             {#each m.attachments as a (a.partId)}
               <div class="part">
-                <button class="open" onclick={() => openPart(a.partId)} title={t('common.open')}>
+                <button class="open" onclick={() => openPart(a.partId, a.filename)} title={t('common.open')}>
                   <File size={15} />
                   <span class="fname">{a.filename}</span>
                   <span class="size">{fileSize(a.size)}</span>

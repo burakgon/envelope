@@ -7,8 +7,10 @@
 //! * `BYDAY` lists mixing plain and ordinal weekdays (`MO,1FR`) are a union
 //!   as the RFC requires (dateutil intersects them and yields nothing);
 //! * every array access is bounds-checked, so malformed rules never panic;
-//! * evaluation is bounded by a budget of processed periods, so rules that
-//!   can never match (`BYMONTH=2;BYMONTHDAY=30`) terminate.
+//! * evaluation is bounded by a budget (see [`Params::day_cost`]), so rules
+//!   that can never match (`BYMONTH=2;BYMONTHDAY=30`) terminate, and the
+//!   instances of a period are worked out one by one, as a rule of a few
+//!   hundred bytes can name every second of a year.
 //!
 //! Expansion happens in local wall-clock time; converting instances to UTC
 //! (and thereby preserving wall-clock times across DST transitions) is the
@@ -22,6 +24,15 @@ use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use super::rule::{Frequency, RecurRule};
 
 const MAX_YEAR: i64 = 9999;
+
+/// So many steps of a sub-daily rule, on the way to the next time that
+/// `BYHOUR` and the like allow, take about as long as one period.
+const STEPS_PER_PERIOD: u64 = 64;
+
+/// For each minute or second, the next one a rule steps to that its
+/// `BYMINUTE` or `BYSECOND` has: how many hours or minutes later, and which.
+/// Worked out once, as a rule may step through every second of a century.
+type Steps = Vec<Option<(i64, i64)>>;
 
 /// Immutable, defaults-applied rule parameters (dateutil's `rrule.__init__`).
 #[derive(Debug, Clone)]
@@ -40,8 +51,13 @@ struct Params {
     byminute: Vec<u32>,
     bysecond: Vec<u32>,
     bysetpos: Vec<i64>,
+    /// For minutes and for seconds, when the rule steps through them.
+    minute_steps: Steps,
+    second_steps: Steps,
     dtstart: NaiveDateTime,
-    fixed_timeset: Vec<NaiveTime>,
+    /// What looking at 16 days takes from the budget: each is compared with
+    /// every entry of the lists.
+    day_cost: u64,
 }
 
 impl Params {
@@ -95,23 +111,29 @@ impl Params {
         if bysecond.is_empty() && freq < Frequency::Secondly {
             bysecond.push(dtstart.second().min(59));
         }
-        let mut fixed_timeset = Vec::new();
-        if freq < Frequency::Hourly {
-            for &h in &byhour {
-                for &m in &byminute {
-                    for &s in &bysecond {
-                        if let Some(t) = NaiveTime::from_hms_opt(h, m, s) {
-                            fixed_timeset.push(t);
-                        }
-                    }
-                }
-            }
-            fixed_timeset.sort_unstable();
-            fixed_timeset.dedup();
+        for list in [&mut byhour, &mut byminute, &mut bysecond] {
+            list.sort_unstable();
+            list.dedup();
         }
+        let interval = i64::from(rule.interval.max(1));
+        let steps = |stepping: bool, listed: &[u32]| -> Steps {
+            if !stepping || listed.is_empty() {
+                return Vec::new();
+            }
+            (0..60)
+                .map(|value| mod_distance(value, listed, 60, interval))
+                .collect()
+        };
+        let entries = bymonth.len()
+            + rule.by_week_no.len()
+            + 2 * rule.by_year_day.len()
+            + rule.by_month_day.len()
+            + rule.by_day.len();
         Params {
             freq,
-            interval: i64::from(rule.interval.max(1)),
+            interval,
+            minute_steps: steps(freq == Frequency::Minutely, &byminute),
+            second_steps: steps(freq == Frequency::Secondly, &bysecond),
             wkst: rule.week_start.num_days_from_monday(),
             bymonth,
             byweekno: rule.by_week_no.iter().map(|&w| i64::from(w)).collect(),
@@ -125,7 +147,7 @@ impl Params {
             bysecond,
             bysetpos: rule.by_set_pos.iter().map(|&p| i64::from(p)).collect(),
             dtstart,
-            fixed_timeset,
+            day_cost: 4 + entries as u64 / 4,
         }
     }
 }
@@ -442,7 +464,17 @@ pub(crate) struct RuleIter {
     minute: i64,
     second: i64,
     weekday: u32,
-    timeset: Vec<NaiveTime>,
+    /// Whether `BYHOUR`, `BYMINUTE` or `BYSECOND` rule out the time that a
+    /// sub-daily rule starts at.
+    excluded: bool,
+    /// The current period: its days, the hour, minute and second it is in
+    /// (when the rule is sub-daily), how many times each day has, and which
+    /// instance is next.
+    days: Vec<NaiveDate>,
+    clock: [u32; 3],
+    times: usize,
+    at: usize,
+    /// Its instances instead when `BYSETPOS` picks a few.
     pending: VecDeque<NaiveDateTime>,
     finished: bool,
     budget: u64,
@@ -451,8 +483,10 @@ pub(crate) struct RuleIter {
 }
 
 impl RuleIter {
-    /// Creates an iterator that processes at most `budget` periods (years,
-    /// months, weeks, days, … depending on `FREQ`).
+    /// Creates an iterator that does at most `budget` work: a period (a year,
+    /// month, week, day, … depending on `FREQ`) takes one, or more when there
+    /// is much to look at in it or to step over after it, and so does each
+    /// instance besides the first of its period.
     pub(crate) fn new(rule: &RecurRule, dtstart: NaiveDateTime, budget: u64) -> Self {
         let params = Params::new(rule, dtstart);
         let mut iter = RuleIter {
@@ -465,7 +499,11 @@ impl RuleIter {
             weekday: dtstart.weekday().num_days_from_monday(),
             params,
             info: YearInfo::default(),
-            timeset: Vec::new(),
+            excluded: false,
+            days: Vec::new(),
+            clock: [0; 3],
+            times: 0,
+            at: 0,
             pending: VecDeque::new(),
             finished: false,
             budget,
@@ -473,33 +511,36 @@ impl RuleIter {
             stop_after: None,
         };
         iter.info.rebuild(iter.year, iter.month, &iter.params);
-        iter.timeset = iter.initial_timeset();
+        iter.excluded = iter.starts_excluded();
         iter
     }
 
-    /// Time set of the first sub-daily period: empty when the current time
-    /// itself is excluded by `BYHOUR`/`BYMINUTE`/`BYSECOND`.
-    fn initial_timeset(&self) -> Vec<NaiveTime> {
+    /// Whether the time of a first sub-daily period is itself excluded by
+    /// `BYHOUR`/`BYMINUTE`/`BYSECOND`.
+    fn starts_excluded(&self) -> bool {
         let p = &self.params;
-        if p.freq < Frequency::Hourly {
-            return Vec::new();
-        }
-        let allowed = |list: &[u32], value: i64| {
-            list.is_empty() || u32::try_from(value).is_ok_and(|v| list.contains(&v))
+        let excluded = |freq: Frequency, list: &[u32], value: i64| {
+            p.freq >= freq
+                && !list.is_empty()
+                && !u32::try_from(value).is_ok_and(|v| list.contains(&v))
         };
-        let hour_ok = allowed(&p.byhour, self.hour);
-        let minute_ok = p.freq < Frequency::Minutely || allowed(&p.byminute, self.minute);
-        let second_ok = p.freq < Frequency::Secondly || allowed(&p.bysecond, self.second);
-        if hour_ok && minute_ok && second_ok {
-            self.current_timeset()
-        } else {
-            Vec::new()
-        }
+        excluded(Frequency::Hourly, &p.byhour, self.hour)
+            || excluded(Frequency::Minutely, &p.byminute, self.minute)
+            || excluded(Frequency::Secondly, &p.bysecond, self.second)
     }
 
-    /// True if iteration stopped because the period budget ran out.
+    /// True if iteration stopped because the budget ran out.
     pub(crate) fn exhausted(&self) -> bool {
         self.exhausted
+    }
+
+    /// What is left of the budget.
+    pub(crate) fn budget(&self) -> u64 {
+        self.budget
+    }
+
+    fn spend(&mut self, work: u64) {
+        self.budget = self.budget.saturating_sub(work);
     }
 
     /// Ends iteration once a period would start after `date`, so that rules
@@ -612,7 +653,7 @@ impl RuleIter {
                 self.hour = i64::from(next.hour());
                 self.minute = i64::from(next.minute());
                 self.second = i64::from(next.second());
-                self.timeset = self.initial_timeset();
+                self.excluded = self.starts_excluded();
             }
         }
     }
@@ -632,38 +673,67 @@ impl RuleIter {
         )
     }
 
-    fn current_timeset(&self) -> Vec<NaiveTime> {
-        let p = &self.params;
-        let (Ok(hour), Ok(minute), Ok(second)) = (
-            u32::try_from(self.hour),
-            u32::try_from(self.minute),
-            u32::try_from(self.second),
-        ) else {
-            return Vec::new();
-        };
-        let mut set = Vec::new();
-        match p.freq {
-            Frequency::Hourly => {
-                for &m in &p.byminute {
-                    for &s in &p.bysecond {
-                        set.extend(NaiveTime::from_hms_opt(hour, m, s));
-                    }
-                }
+    /// The hours, minutes and seconds of the current period: every time of a
+    /// day is one of each.
+    fn clock_lists(&self) -> [&[u32]; 3] {
+        fn pick<'a>(every: bool, listed: &'a [u32], now: &'a u32) -> &'a [u32] {
+            if every {
+                listed
+            } else {
+                std::slice::from_ref(now)
             }
-            Frequency::Minutely => {
-                for &s in &p.bysecond {
-                    set.extend(NaiveTime::from_hms_opt(hour, minute, s));
-                }
-            }
-            _ => set.extend(NaiveTime::from_hms_opt(hour, minute, second)),
         }
-        set.sort_unstable();
-        set
+        let p = &self.params;
+        let [hour, minute, second] = &self.clock;
+        [
+            pick(p.freq < Frequency::Hourly, &p.byhour, hour),
+            pick(p.freq < Frequency::Minutely, &p.byminute, minute),
+            pick(p.freq < Frequency::Secondly, &p.bysecond, second),
+        ]
+    }
+
+    /// The time of day at `index`, in order.
+    fn time_at(&self, index: usize) -> Option<NaiveTime> {
+        let [hours, minutes, seconds] = self.clock_lists();
+        let (rest, second) = (index / seconds.len(), index % seconds.len());
+        let (hour, minute) = (rest / minutes.len(), rest % minutes.len());
+        NaiveTime::from_hms_opt(
+            *hours.get(hour)?,
+            *minutes.get(minute)?,
+            *seconds.get(second)?,
+        )
+    }
+
+    /// The next instance of the current period.
+    fn next_of_period(&mut self) -> Option<NaiveDateTime> {
+        while let Some(&day) = self
+            .at
+            .checked_div(self.times)
+            .and_then(|day| self.days.get(day))
+        {
+            if self.budget == 0 {
+                self.exhausted = true;
+                self.finished = true;
+                return None;
+            }
+            // The first is paid for with the period.
+            if self.at > 0 {
+                self.spend(1);
+            }
+            let time = self.time_at(self.at % self.times);
+            self.at += 1;
+            if let Some(instance) = time.map(|t| day.and_time(t))
+                && instance >= self.params.dtstart
+            {
+                return Some(instance);
+            }
+        }
+        None
     }
 
     /// Indices (day of year, possibly past the end for weekly sets) of the
     /// current period, and whether any day was filtered out.
-    fn period_days(&self) -> (Vec<usize>, bool) {
+    fn period_days(&mut self) -> (Vec<usize>, bool) {
         let info = &self.info;
         let candidates: Vec<usize> = match self.params.freq {
             // Days outside BYMONTH can never match: only look at those months.
@@ -710,6 +780,7 @@ impl RuleIter {
             .filter(|&i| self.day_matches(i))
             .collect();
         let filtered = kept.len() != total;
+        self.spend(total as u64 * self.params.day_cost / 16);
         (kept, filtered)
     }
 
@@ -762,17 +833,20 @@ impl RuleIter {
         true
     }
 
-    /// Emits the instances of the current period and advances to the next.
+    /// Looks up the days of the current period and advances to the next.
     fn step(&mut self) {
         let (days, filtered) = self.period_days();
-        let timeset: &[NaiveTime] = if self.params.freq < Frequency::Hourly {
-            &self.params.fixed_timeset
+        let part = |value: i64| u32::try_from(value).unwrap_or(u32::MAX);
+        self.clock = [part(self.hour), part(self.minute), part(self.second)];
+        self.at = 0;
+        self.times = if std::mem::take(&mut self.excluded) {
+            0
         } else {
-            &self.timeset
+            self.clock_lists().iter().map(|list| list.len()).product()
         };
-        let mut results: Vec<NaiveDateTime> = Vec::new();
-        if !self.params.bysetpos.is_empty() && !timeset.is_empty() {
-            let n = timeset.len() as i64;
+        if !self.params.bysetpos.is_empty() && self.times > 0 {
+            let mut results: Vec<NaiveDateTime> = Vec::new();
+            let n = self.times as i64;
             for &pos in &self.params.bysetpos {
                 let (daypos, timepos) = if pos < 0 {
                     (pos.div_euclid(n), pos.rem_euclid(n))
@@ -787,28 +861,27 @@ impl RuleIter {
                 let Some(&day_index) = usize::try_from(index).ok().and_then(|i| days.get(i)) else {
                     continue;
                 };
-                let (Some(date), Some(&time)) = (
+                let (Some(date), Some(time)) = (
                     self.info.date_at(day_index),
-                    usize::try_from(timepos).ok().and_then(|t| timeset.get(t)),
+                    usize::try_from(timepos).ok().and_then(|t| self.time_at(t)),
                 ) else {
                     continue;
                 };
-                let instance = date.and_time(time);
-                if !results.contains(&instance) {
-                    results.push(instance);
-                }
+                results.push(date.and_time(time));
             }
             results.sort_unstable();
+            results.dedup();
+            self.spend(self.params.bysetpos.len() as u64);
+            let dtstart = self.params.dtstart;
+            self.pending
+                .extend(results.into_iter().filter(|r| *r >= dtstart));
+            self.days.clear();
         } else {
-            for &day_index in &days {
-                if let Some(date) = self.info.date_at(day_index) {
-                    results.extend(timeset.iter().map(|&t| date.and_time(t)));
-                }
-            }
+            self.days = days
+                .iter()
+                .filter_map(|&index| self.info.date_at(index))
+                .collect();
         }
-        let dtstart = self.params.dtstart;
-        self.pending
-            .extend(results.into_iter().filter(|r| *r >= dtstart));
         self.advance(filtered);
     }
 
@@ -873,7 +946,6 @@ impl RuleIter {
                     self.day += ndays;
                     fixday = true;
                 }
-                self.timeset = self.current_timeset();
             }
             Frequency::Minutely => {
                 if filtered {
@@ -881,13 +953,15 @@ impl RuleIter {
                 }
                 let repeat = 1440 / gcd(interval, 1440);
                 let mut valid = false;
+                let mut steps = 0;
                 for _ in 0..repeat {
+                    steps += 1;
                     let nhours = if self.params.byminute.is_empty() {
                         let total = self.minute + interval;
                         self.minute = total.rem_euclid(60);
                         total.div_euclid(60)
                     } else {
-                        match mod_distance(self.minute, &self.params.byminute, 60, interval) {
+                        match next_step(&self.params.minute_steps, self.minute) {
                             Some((hours, minute)) => {
                                 self.minute = minute;
                                 hours
@@ -909,10 +983,10 @@ impl RuleIter {
                         break;
                     }
                 }
+                self.spend(steps / STEPS_PER_PERIOD);
                 if !valid {
                     return self.finish();
                 }
-                self.timeset = self.current_timeset();
             }
             Frequency::Secondly => {
                 if filtered {
@@ -923,13 +997,15 @@ impl RuleIter {
                 }
                 let repeat = 86_400 / gcd(interval, 86_400);
                 let mut valid = false;
+                let mut steps = 0;
                 for _ in 0..repeat {
+                    steps += 1;
                     let nminutes = if self.params.bysecond.is_empty() {
                         let total = self.second + interval;
                         self.second = total.rem_euclid(60);
                         total.div_euclid(60)
                     } else {
-                        match mod_distance(self.second, &self.params.bysecond, 60, interval) {
+                        match next_step(&self.params.second_steps, self.second) {
                             Some((minutes, second)) => {
                                 self.second = second;
                                 minutes
@@ -958,10 +1034,10 @@ impl RuleIter {
                         break;
                     }
                 }
+                self.spend(steps / STEPS_PER_PERIOD);
                 if !valid {
                     return self.finish();
                 }
-                self.timeset = self.current_timeset();
             }
         }
         if fixday && self.day > 28 {
@@ -988,17 +1064,33 @@ impl RuleIter {
 /// Smallest step count (in units of `interval`) after which `value` lands on
 /// an element of `allowed`, modulo `base`: returns `(carry, new_value)`.
 fn mod_distance(value: i64, allowed: &[u32], base: i64, interval: i64) -> Option<(i64, i64)> {
+    let allowed = allowed
+        .iter()
+        .filter(|v| **v < 64)
+        .fold(0u64, |mask, v| mask | 1 << v);
+    let (carry, step) = (interval / base, interval % base);
     let mut accumulator = 0;
     let mut value = value;
     for _ in 0..base {
-        let total = value + interval;
-        accumulator += total.div_euclid(base);
-        value = total.rem_euclid(base);
-        if u32::try_from(value).is_ok_and(|v| allowed.contains(&v)) {
+        accumulator += carry;
+        value += step;
+        if value >= base {
+            value -= base;
+            accumulator += 1;
+        }
+        if allowed >> value & 1 == 1 {
             return Some((accumulator, value));
         }
     }
     None
+}
+
+/// Looks up where a rule steps to from `value`, which may be past the hour or
+/// minute when the rest of a day was passed over.
+fn next_step(steps: &Steps, value: i64) -> Option<(i64, i64)> {
+    let from = usize::try_from(value % 60).ok()?;
+    let (carry, next) = steps.get(from).copied().flatten()?;
+    Some((value / 60 + carry, next))
 }
 
 fn gcd(a: i64, b: i64) -> i64 {
@@ -1014,7 +1106,7 @@ impl Iterator for RuleIter {
 
     fn next(&mut self) -> Option<NaiveDateTime> {
         loop {
-            if let Some(next) = self.pending.pop_front() {
+            if let Some(next) = self.pending.pop_front().or_else(|| self.next_of_period()) {
                 return Some(next);
             }
             if self.finished {
@@ -1029,7 +1121,7 @@ impl Iterator for RuleIter {
                 self.finished = true;
                 return None;
             }
-            self.budget -= 1;
+            self.spend(1);
             self.step();
         }
     }

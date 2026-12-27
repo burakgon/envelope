@@ -15,15 +15,19 @@ import type {
   OutboxItem,
   SortOrder,
   ThreadDetail,
+  ThreadPage,
   ThreadSummary,
-  ToastStep,
+  ToastStep, SyncState,
 } from '../api';
-import { errorMessage, toasts } from './toasts.svelte';
+import { errorMessage, outOfReach, toasts } from './toasts.svelte';
 import { dialogs } from './dialogs.svelte';
 import { ui } from './ui.svelte';
 import { windows } from './windows.svelte';
 import { t, type MessageKey } from '../i18n';
 import { dateFormat } from '../utils/format';
+import { writer } from '../utils/writer';
+
+type MailChanged = Extract<EngineEvent, { type: 'mailChanged' }>;
 
 const PAGE = 150;
 
@@ -99,6 +103,8 @@ function debounce(fn: () => void, ms: number) {
   };
 }
 
+const isUnderWay = (sync: SyncState) => sync.state === 'connecting' || sync.state === 'syncing';
+
 class Mail {
   accounts = $state<Account[]>([]);
   folders = $state<Folder[]>([]);
@@ -115,6 +121,9 @@ class Mail {
   items = $state<ThreadSummary[]>([]);
   total = $state(0);
   loading = $state(true);
+  /** The list could not be asked for, and none is kept here. */
+  away = $state(false);
+  /** The accounts are known. */
   ready = $state(false);
 
   selectedId = $state<number | null>(null);
@@ -125,10 +134,19 @@ class Mail {
   detailLoading = $state(false);
 
   private seq = 0;
+  /** That the list shows none says that there is none: it was read when no mail was on its way into it. */
+  certain = $state(false);
+  /** Counts how often it became uncertain. */
+  private doubts = 0;
+  /** What was said last of an account's sync, and how often the accounts had been asked for by then. */
+  private heard = new Map<number, { sync: SyncState; asked: number }>();
+  private asked = 0;
   /** How often a conversation was selected: one opened during a folder change keeps it open. */
   private selections = 0;
   /** Conversations opened, counted: one closed while it was still loading stays closed. */
   private opening = 0;
+  /** What changed while a conversation was loading: what comes of it may be from before that. */
+  private changedMeanwhile: MailChanged[] = [];
   private markReadTimer: ReturnType<typeof setTimeout> | null = null;
 
   meEmails = $derived(new Set([...this.accounts.map((a) => a.email), ...this.identities.map((i) => i.email)].map((e) => e.toLowerCase())));
@@ -142,6 +160,39 @@ class Mail {
         (this.mailbox.kind === 'folder' && this.folderById.get(this.mailbox.id)?.role === 'inbox')),
   );
   splitActive = $derived(this.isInboxView && ui.settings.splitInbox);
+  /** The mailbox shows a folder, of one account or of all. */
+  isMailView = $derived(!this.search && (this.mailbox.kind === 'unified' || this.mailbox.kind === 'folder'));
+  isArchiveView = $derived(
+    !this.search &&
+      ((this.mailbox.kind === 'unified' && this.mailbox.role === 'archive') ||
+        (this.mailbox.kind === 'folder' && this.folderById.get(this.mailbox.id)?.role === 'archive')),
+  );
+  /** The accounts whose mail the mailbox shows. */
+  shownAccounts = $derived.by(() => {
+    const folder = this.mailbox.kind === 'folder' ? this.folderById.get(this.mailbox.id) : undefined;
+    return this.accounts.filter((a) => a.enabled && (!folder || folder.accountId === a.id));
+  });
+  /** How much of their mail is here, while part of it is still to come. */
+  coming = $derived.by(() => {
+    let [fetched, total] = [0, 0];
+    for (const { sync } of this.shownAccounts) {
+      if (sync.state !== 'syncing' || !sync.total) continue;
+      fetched += Math.min(sync.fetched ?? 0, sync.total);
+      total += sync.total;
+    }
+    return total ? { fetched, total } : null;
+  });
+  /** Mail is on its way into the list: that it shows none says nothing yet. */
+  fetching = $derived(
+    this.isMailView &&
+      !this.away &&
+      (!!this.coming ||
+        this.shownAccounts.some(({ id, sync }) => {
+          // Without a folder it has not begun.
+          if (sync.state === 'idle') return !this.folders.some((f) => f.accountId === id);
+          return isUnderWay(sync) && !this.hasMail(id);
+        })),
+  );
 
   /** Drafts are listed: drafts only on this computer join the server's. */
   inDrafts = $derived(
@@ -216,8 +267,9 @@ class Mail {
       if (key === 'conversationView') this.relist();
       else if (key === 'sortOrders') this.refresh();
     });
-    await this.refresh();
+    api.cloud?.onOnline((online) => online && this.away && this.refresh());
     this.ready = true;
+    await this.refresh();
     this.loadOutbox();
     this.loadFollowUps();
   }
@@ -243,17 +295,47 @@ class Mail {
   }
 
   async loadAccounts() {
+    const asked = ++this.asked;
     const [accounts, identities] = await Promise.all([api.accounts(), api.identities()]);
+    for (const a of accounts) {
+      const heard = this.heard.get(a.id);
+      // Said since it was asked: the answer may be from before.
+      if (heard && heard.asked >= asked) a.sync = heard.sync;
+    }
+    const added = accounts.some((a) => !this.accountById.has(a.id));
     this.accounts = accounts;
     this.identities = identities;
+    this.reconsider(added);
   }
 
   async loadFolders() {
     this.folders = await api.folders();
+    this.reconsider();
+  }
+
+  /**
+   * A list that was read while mail was on its way, or before there was an account, is read again
+   * when that is over. Until then one without rows does not say that everything is dealt with.
+   */
+  private reconsider(doubt = false) {
+    if (doubt || this.fetching) {
+      this.certain = false;
+      this.doubts++;
+    }
+    if (!this.certain && !this.fetching && !this.loading) this.refresh();
   }
 
   async loadOutbox() {
-    this.outbox = await api.outbox();
+    try {
+      this.outbox = await api.outbox();
+    } catch {
+      /* without a network: what waits to be sent is as it was */
+    }
+  }
+
+  /** Whether a change is about a conversation. One that names none may be about any of its account. */
+  private changes(e: MailChanged, thread: ThreadSummary): boolean {
+    return e.threadIds.length ? e.threadIds.includes(this.conversationOf(thread)) : e.accountId === thread.accountId;
   }
 
   private onEvent(e: EngineEvent) {
@@ -270,15 +352,22 @@ class Mail {
         this.refreshSoon();
         this.foldersSoon();
         if (this.followUpCount) this.followUpsSoon();
-        if (this.detail && e.threadIds.includes(this.conversationOf(this.detail.thread))) this.reloadDetail();
+        if (this.detail && this.changes(e, this.detail.thread)) this.reloadDetail();
+        if (this.detailLoading) this.changedMeanwhile.push(e);
         break;
       case 'syncStatus': {
+        this.heard.set(e.accountId, { sync: e.sync, asked: this.asked });
         const a = this.accounts.find((x) => x.id === e.accountId);
         if (a) a.sync = e.sync;
+        this.reconsider();
         break;
       }
       case 'outboxChanged':
         this.loadOutbox();
+        break;
+      case 'draftChanged':
+        // Whoever wrote it has said so already.
+        if (e.writer !== writer()) this.draftsChanged();
         break;
       case 'followUpDue':
         this.followUpsSoon();
@@ -287,7 +376,11 @@ class Mail {
       case 'sendFailed':
         // Out of reach for now: no alarm, the outbox sends it when it can.
         if (e.retrying) toasts.show(t('mail.sendWaiting'), { duration: 6000 });
-        else toasts.error(t('mail.sendFailed', { error: e.error }));
+        else toasts.error(t('mail.sendFailed', { error: errorMessage(e.error) }));
+        break;
+      case 'sendUnclear':
+        this.loadOutbox();
+        toasts.show(t('mail.sendUnclear', { subject: e.subject || t('common.noSubject') }), { kind: 'error', duration: 0 });
         break;
     }
   }
@@ -345,6 +438,11 @@ class Mail {
   /** A row's conversation in a window of its own (Shift+Enter, a double click, the reader's button). */
   openWindow(row: ThreadSummary) {
     if (row.id < 0) return;
+    // A phone has one window.
+    if (ui.phone) {
+      this.showConversation(this.conversationOf(row));
+      return;
+    }
     api.windows.open('thread', this.conversationOf(row), row.subject || t('common.noSubject')).catch((e) => toasts.error(errorMessage(e)));
   }
 
@@ -406,6 +504,8 @@ class Mail {
   async refresh() {
     if (!this.listed) return;
     const seq = ++this.seq;
+    const doubts = this.doubts;
+    const quiet = !this.fetching;
     const want = Math.max(this.items.filter((t) => t.id > 0).length, PAGE);
     try {
       const [page, local] = await Promise.all([this.query(0, want), this.localDrafts()]);
@@ -416,23 +516,31 @@ class Mail {
       this.items = !local.length ? page.items : order === 'sender' ? [...local.sort(byDate), ...page.items] : [...local, ...page.items].sort(byDate);
       this.total = page.total + local.length;
       this.loading = false;
+      this.away = false;
+      this.certain = quiet && doubts === this.doubts;
+      this.reconsider();
       if (this.splitActive) this.loadCategoryCounts();
     } catch (e) {
       if (seq === this.seq) {
         this.loading = false;
-        toasts.error(errorMessage(e));
+        this.away = outOfReach(e);
+        if (!this.away) toasts.error(errorMessage(e));
       }
     }
   }
 
   private async loadCategoryCounts() {
     const counts: Record<string, number> = {};
-    await Promise.all(
-      ['people', 'newsletters', 'notifications'].map(async (c) => {
-        const p = await api.threads({ mailbox: this.mailbox, filter: { category: c, unread: true }, messages: this.byMessage, offset: 0, limit: 1 });
-        counts[c] = p.total;
-      }),
-    );
+    try {
+      await Promise.all(
+        ['people', 'newsletters', 'notifications'].map(async (c) => {
+          const p = await api.threads({ mailbox: this.mailbox, filter: { category: c, unread: true }, messages: this.byMessage, offset: 0, limit: 1 });
+          counts[c] = p.total;
+        }),
+      );
+    } catch {
+      return; // Without a network the counts stay as they were.
+    }
     this.categoryUnread = counts;
   }
 
@@ -440,7 +548,14 @@ class Mail {
     if (this.items.length >= this.total) return;
     const seq = this.seq;
     const local = this.items.filter((t) => t.id < 0).length;
-    const page = await this.query(this.items.length - local, PAGE);
+    let page: ThreadPage;
+    try {
+      page = await this.query(this.items.length - local, PAGE);
+    } catch (e) {
+      // Asked for again when the list is scrolled further.
+      if (seq === this.seq && !outOfReach(e)) toasts.error(errorMessage(e));
+      return;
+    }
     if (seq !== this.seq) return;
     const known = new Set(this.items.map((t) => t.id));
     this.items = [...this.items, ...page.items.filter((t) => !known.has(t.id))];
@@ -614,13 +729,15 @@ class Mail {
     if (this.markReadTimer) clearTimeout(this.markReadTimer);
     const opening = ++this.opening;
     this.detailLoading = this.detail?.thread.id !== id;
+    this.changedMeanwhile = [];
     try {
       const d = await this.load(id);
       if (this.selectedId !== id || this.opening !== opening) return;
       this.detail = d;
       this.detailLoading = false;
-      const missing = d.messages.filter((m) => !m.body).map((m) => m.id);
+      const missing = d.messages.filter((m) => !m.body && !m.tooLarge).map((m) => m.id);
       if (missing.length) this.fetchBodies(id, missing);
+      if (this.changedMeanwhile.some((e) => this.changes(e, d.thread))) this.reloadDetail();
       const delay = ui.settings.markReadDelayMs;
       if (!reopened && d.thread.unreadCount > 0 && delay >= 0) {
         this.markReadTimer = setTimeout(() => {
@@ -646,10 +763,13 @@ class Mail {
 
   private async fetchBodies(threadId: number, ids: number[]) {
     try {
-      const updated = await api.loadBodies(ids);
-      if (this.detail?.thread.id !== threadId) return;
-      const byId = new Map(updated.map((m) => [m.id, m]));
-      this.detail = { ...this.detail, messages: this.detail.messages.map((m) => byId.get(m.id) ?? m) };
+      // A long conversation comes in parts, the newest first: a server gives out only so much at once.
+      for (let end = ids.length; end > 0; end -= 100) {
+        const updated = await api.loadBodies(ids.slice(Math.max(0, end - 100), end));
+        if (this.detail?.thread.id !== threadId) return;
+        const byId = new Map(updated.map((m) => [m.id, m]));
+        this.detail = { ...this.detail, messages: this.detail.messages.map((m) => byId.get(m.id) ?? m) };
+      }
     } catch (e) {
       toasts.error(t('mail.downloadFailed', { error: errorMessage(e) }));
     }
@@ -665,6 +785,8 @@ class Mail {
       const old = new Map(this.detail.messages.map((m) => [m.id, m]));
       d.messages = d.messages.map((m) => (m.body ? m : { ...m, body: old.get(m.id)?.body ?? null }));
       this.detail = d;
+      const missing = d.messages.filter((m) => !m.body && !m.tooLarge && !old.has(m.id)).map((m) => m.id);
+      if (missing.length) this.fetchBodies(id, missing);
     } catch (e) {
       // Gone (a draft saved again is a new message): not shown as if it were still there.
       if ((e as { kind?: string })?.kind === 'notFound' && this.detail?.thread.id === id) this.detail = null;
@@ -692,7 +814,11 @@ class Mail {
     this.items = this.items.filter((t) => !set.has(t.id));
     this.total = Math.max(0, this.total - ids.length);
     for (const id of ids) this.checked.delete(id);
-    if (wasSelected) {
+    if (wasSelected && ui.phone) {
+      // Back to the list, as mail apps on phones do: the next one is a tap away.
+      this.closeThread();
+      this.selectedId = null;
+    } else if (wasSelected) {
       const next = this.items[Math.min(idx, this.items.length - 1)];
       this.select(next ? next.id : null, { open: !this.listing });
     }
@@ -981,6 +1107,24 @@ class Mail {
 
   foldersOf(accountId: number): Folder[] {
     return this.folders.filter((f) => f.accountId === accountId && !f.hidden);
+  }
+
+  /** Whether any mail of an account has ever come. */
+  hasMail(accountId: number): boolean {
+    return this.folders.some((f) => f.accountId === accountId && f.totalCount > 0);
+  }
+
+  /**
+   * Whether mail is sorted by labels, as at Gmail. Someone who hides All Mail there from other apps
+   * has folders, as on any other server.
+   */
+  byLabel(account: Account | undefined): boolean {
+    return account?.kind === 'gmail' && !!this.roleFolder(account.id, 'all');
+  }
+
+  /** Whether mail can have labels: Gmail's, or categories of Outlook. */
+  hasLabels(account: Account | undefined): boolean {
+    return account?.kind === 'microsoft' || account?.kind === 'exchange' || this.byLabel(account);
   }
 
   roleFolder(accountId: number, role: FolderRole): Folder | undefined {

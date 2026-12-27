@@ -206,14 +206,9 @@ impl Engine {
     ) -> Result<KeyInfo> {
         let email = email.trim().to_lowercase();
         let passphrase = passphrase.filter(|p| !p.is_empty());
-        let (n, e, p) = (
-            name.to_string(),
-            email.clone(),
-            passphrase.map(str::to_string),
-        );
-        let key = tokio::task::spawn_blocking(move || cert::generate(&n, &e, p.as_deref()))
-            .await
-            .map_err(|e| Error::Other(format!("key generation failed: {e}")))??;
+        let key = self
+            .heavy(|| cert::generate(name, &email, passphrase))
+            .await??;
         let row = self
             .add_own_secret(&key, std::slice::from_ref(&email), Some(&email))
             .await?;
@@ -270,7 +265,7 @@ impl Engine {
         passphrase: Option<&str>,
         own_email: Option<&str>,
     ) -> Result<Vec<KeyInfo>> {
-        let certs = cert::parse(data)?;
+        let certs = self.heavy(|| cert::parse(data)).await??;
         let passphrase = passphrase.filter(|p| !p.is_empty());
         let own_email = own_email
             .map(|e| e.trim().to_lowercase())
@@ -282,7 +277,7 @@ impl Engine {
                 Some(secret) => {
                     let protected = cert::is_protected(secret);
                     if protected && let Some(p) = passphrase {
-                        cert::check_passphrase(secret, p)?;
+                        self.heavy(|| cert::check_passphrase(secret, p)).await??;
                     }
                     let extra: Vec<String> = own_email.iter().cloned().collect();
                     let row = self
@@ -316,7 +311,9 @@ impl Engine {
     ) -> Result<String> {
         let key = self.load_secret(fingerprint).await?;
         let key = match passphrase.filter(|p| !p.is_empty()) {
-            Some(p) if !cert::is_protected(&key) => cert::set_passphrase(&key, p)?,
+            Some(p) if !cert::is_protected(&key) => {
+                self.heavy(|| cert::set_passphrase(&key, p)).await??
+            }
             _ => key,
         };
         Ok(cert::secret_armored(&key)?)
@@ -363,7 +360,8 @@ impl Engine {
     pub async fn unlock_key(&self, fingerprint: &str, passphrase: &str) -> Result<()> {
         let key = self.load_secret(fingerprint).await?;
         if cert::is_protected(&key) {
-            cert::check_passphrase(&key, passphrase)?;
+            self.heavy(|| cert::check_passphrase(&key, passphrase))
+                .await??;
         }
         self.crypto.remember_passphrase(fingerprint, passphrase);
         self.crypto.forget_opened();
@@ -397,7 +395,7 @@ impl Engine {
             .await?
             .ok_or_else(|| {
                 Error::NotFound(format!(
-                    "The secret key {fingerprint} is missing from the keyring."
+                    "The secret key {fingerprint} is missing in Envelope."
                 ))
             })?;
         Ok(cert::parse_secret(armored.as_bytes())?)
@@ -436,7 +434,7 @@ impl Engine {
         if !explicit && !settings.wkd_lookup {
             return Ok(Vec::new());
         }
-        let client = reqwest::Client::builder()
+        let client = envelope_net::http()
             .timeout(Duration::from_secs(10))
             .connect_timeout(Duration::from_secs(5))
             .build()?;
@@ -519,9 +517,6 @@ pub(crate) async fn fetch_key(client: &reqwest::Client, url: &str) -> Option<Vec
     if !resp.status().is_success() {
         return None;
     }
-    if resp.content_length().is_some_and(|l| l > 1_048_576) {
-        return None;
-    }
-    let data = resp.bytes().await.ok()?;
-    (!data.is_empty() && data.len() <= 1_048_576).then(|| data.to_vec())
+    let data = envelope_net::read_limited(resp, 1_048_576).await.ok()?;
+    (!data.is_empty()).then(|| data.to_vec())
 }

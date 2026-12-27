@@ -18,8 +18,6 @@ use parking_lot::Mutex;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder};
 
-use crate::AppState;
-
 const LABEL: &str = "main";
 /// How long the window stays hidden before it is let go of. Coming back
 /// sooner finds it as it was, at once.
@@ -187,6 +185,63 @@ pub fn ready(app: &AppHandle) -> Vec<Pending> {
     pending
 }
 
+/// A page shows before the interface has loaded, for somebody to sign in: the
+/// window shows if it was asked to, and what it was asked to do waits for the
+/// interface.
+pub fn page_shown(app: &AppHandle) {
+    let show = {
+        let mut main = MAIN.lock();
+        if !matches!(main.phase, Phase::Loading | Phase::Ready) {
+            return;
+        }
+        wait_for_interface(&mut main);
+        main.show.take()
+    };
+    match show {
+        Some(token) => present(app, token.as_deref()),
+        // Made only for its texts, which it has given by now.
+        None if !visible(app) => {
+            if let Some(window) = app.get_webview_window(LABEL) {
+                MAIN.lock().phase = Phase::Releasing;
+                if let Err(e) = window.destroy() {
+                    tracing::warn!("could not let go of the main window: {e}");
+                    MAIN.lock().phase = Phase::Loading;
+                }
+            }
+        }
+        None => {}
+    }
+}
+
+/// Loads the page of the main window anew, on screen as it is.
+pub fn reload(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window(LABEL) else {
+            return;
+        };
+        {
+            let mut main = MAIN.lock();
+            if !matches!(main.phase, Phase::Loading | Phase::Ready) {
+                return;
+            }
+            wait_for_interface(&mut main);
+        }
+        if let Err(e) = window.reload() {
+            tracing::warn!("could not load the main window anew: {e}");
+        }
+    });
+}
+
+/// The window is there without its interface: asked for, it shows as it is.
+fn wait_for_interface(main: &mut Main) {
+    main.phase = Phase::Loading;
+    main.late = true;
+    // Whoever waited for this load has seen something of it.
+    main.loads += 1;
+    main.hidings += 1;
+}
+
 /// What the main window showed when it was let go of, once.
 pub fn restored() -> Option<serde_json::Value> {
     MAIN.lock().view.take()
@@ -321,9 +376,7 @@ fn make(app: &AppHandle) -> tauri::Result<()> {
             .cloned()
             .unwrap_or_default();
         // The title bar as chosen (the window-state plugin keeps size and place only).
-        let native = app
-            .try_state::<AppState>()
-            .and_then(|s| s.engine.get_setting("nativeTitlebar").ok().flatten())
+        let native = crate::state::setting(app, "nativeTitlebar")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         WebviewWindowBuilder::from_config(app, &config)?
@@ -334,7 +387,10 @@ fn make(app: &AppHandle) -> tauri::Result<()> {
     match made {
         Ok(_window) => {
             #[cfg(target_os = "linux")]
-            crate::enable_spell_checking(&_window);
+            {
+                crate::drawing::window_made(&_window);
+                crate::enable_spell_checking(&_window);
+            }
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(LOAD_WAIT).await;
@@ -379,6 +435,8 @@ fn present(app: &AppHandle, token: Option<&str>) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = token;
+    #[cfg(target_os = "linux")]
+    crate::drawing::window_shown();
     let _ = w.unminimize();
     let _ = w.show();
     let _ = w.set_focus();

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use bytes::Bytes;
+use envelope_net::{HttpOptions, Reach, drain};
 use reqwest::header::{
     AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue, WWW_AUTHENTICATE,
 };
@@ -49,6 +50,8 @@ pub(crate) struct HttpRequest {
     pub(crate) body: Bytes,
     /// Overrides the default request timeout (long-running streams).
     pub(crate) timeout: Option<Duration>,
+    /// The largest answer to take, in bytes.
+    pub(crate) max_answer: usize,
 }
 
 impl HttpRequest {
@@ -60,6 +63,7 @@ impl HttpRequest {
             content_type: Some(content_type),
             body: body.into(),
             timeout: None,
+            max_answer: envelope_net::answer_limit(),
         }
     }
 
@@ -71,6 +75,7 @@ impl HttpRequest {
             content_type: None,
             body: Bytes::new(),
             timeout: None,
+            max_answer: envelope_net::answer_limit(),
         }
     }
 }
@@ -184,11 +189,9 @@ impl Transport {
         let live = self.send_live(request).await?;
         let status = live.response.status();
         let headers = live.response.headers().clone();
-        let body = live
-            .response
-            .bytes()
+        let body = envelope_net::read_limited(live.response, request.max_answer)
             .await
-            .map_err(EwsError::from_reqwest)?;
+            .map_err(EwsError::from_body)?;
         Ok(HttpResponse {
             status,
             headers,
@@ -228,7 +231,9 @@ impl Transport {
         let response = self.raw(&self.shared, request, None, false).await?;
         let status = response.status();
         let headers = response.headers().clone();
-        let body = response.bytes().await.map_err(EwsError::from_reqwest)?;
+        let body = envelope_net::read_limited(response, request.max_answer)
+            .await
+            .map_err(EwsError::from_body)?;
         Ok(HttpResponse {
             status,
             headers,
@@ -514,20 +519,19 @@ impl NtlmPool {
 }
 
 fn build_client(settings: &HttpSettings, for_ntlm: bool) -> Result<reqwest::Client, EwsError> {
-    let mut builder = reqwest::Client::builder()
-        .user_agent(settings.user_agent.clone())
-        // Redirects are handled explicitly where they are expected
-        // (Autodiscover); credentials never follow them silently.
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(settings.connect_timeout)
-        .tls_danger_accept_invalid_certs(settings.accept_invalid_certs);
+    // NTLM is bound to one HTTP/1.1 connection: IIS refuses Windows
+    // authentication over HTTP/2.
+    let mut builder = envelope_net::http_with(HttpOptions {
+        accept_invalid_certs: settings.accept_invalid_certs,
+        http1_only: for_ntlm,
+    })
+    .user_agent(settings.user_agent.clone())
+    // Redirects are handled explicitly where they are expected
+    // (Autodiscover); credentials never follow them silently.
+    .redirect(reqwest::redirect::Policy::none())
+    .connect_timeout(settings.connect_timeout);
     if for_ntlm {
-        // NTLM is bound to one HTTP/1.1 connection: IIS refuses Windows
-        // authentication over HTTP/2.
-        builder = builder
-            .http1_only()
-            .pool_max_idle_per_host(1)
-            .tls_info(true);
+        builder = builder.pool_max_idle_per_host(1).tls_info(true);
     }
     builder.build().map_err(EwsError::Transport)
 }
@@ -603,11 +607,6 @@ fn bearer_error(headers: &HeaderMap) -> Option<String> {
     param("error_description").or_else(|| param("error"))
 }
 
-/// Reads and discards a response body so the connection can be reused.
-async fn drain(response: reqwest::Response) {
-    let _ = response.bytes().await;
-}
-
 fn is_loopback(url: &Url) -> bool {
     match url.host() {
         Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
@@ -617,8 +616,12 @@ fn is_loopback(url: &Url) -> bool {
     }
 }
 
-/// The NetBIOS-style name of this machine, sent as NTLM workstation.
+/// The NetBIOS-style name of this machine, sent as NTLM workstation. A
+/// server keeps its own name from the servers of people it does not know.
 fn workstation_name() -> String {
+    if envelope_net::reach() == Reach::Public {
+        return "ENVELOPE".into();
+    }
     std::fs::read_to_string("/proc/sys/kernel/hostname")
         .or_else(|_| std::fs::read_to_string("/etc/hostname"))
         .map(|name| {

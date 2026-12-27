@@ -224,6 +224,8 @@ impl DavClient {
                 .prop(ns, name)
                 .map(Element::hrefs)
                 .unwrap_or_default()
+                .into_iter()
+                .take(MOST)
             {
                 match href::resolve(&reply.url, &raw) {
                     Ok(url) => {
@@ -293,6 +295,10 @@ fn candidate_urls(start: &Url, service: ServiceType) -> Vec<Url> {
     candidates
 }
 
+/// How many homes and addresses of a person are looked at. Most servers have
+/// one or two; a million of them would be compared with each other.
+const MOST: usize = 100;
+
 /// E-mail addresses from `calendar-user-address-set` (preferred first) and
 /// Apple's `email-address-set`.
 fn user_addresses(response: &Response) -> Vec<String> {
@@ -325,7 +331,7 @@ fn user_addresses(response: &Response) -> Vec<String> {
         );
     }
     let mut addresses: Vec<String> = Vec::new();
-    for address in preferred.into_iter().chain(others) {
+    for address in preferred.into_iter().chain(others).take(MOST) {
         if !addresses
             .iter()
             .any(|known| known.eq_ignore_ascii_case(&address))
@@ -431,6 +437,20 @@ mod tests {
                 "jane@me.com"
             ]
         );
+    }
+
+    #[test]
+    fn addresses_have_an_end() {
+        let many: String = (0..100_000)
+            .map(|n| format!("<href>mailto:{n}@example.com</href>"))
+            .collect();
+        let ms = parse_multistatus(&format!(
+            r#"<multistatus xmlns="DAV:"><response><href>/p/</href><propstat><prop>
+                <C:calendar-user-address-set xmlns:C="urn:ietf:params:xml:ns:caldav">{many}</C:calendar-user-address-set>
+              </prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>"#
+        ))
+        .unwrap();
+        assert_eq!(user_addresses(&ms.responses[0]).len(), MOST);
     }
 
     #[test]

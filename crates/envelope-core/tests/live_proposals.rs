@@ -79,6 +79,7 @@ async fn account(dir: &Path, email: &str, name: &str, caldav: bool) -> Engine {
             name: name.into(),
             provider: "generic".into(),
             password: "password".into(),
+            dav_password: None,
             config: AccountConfig {
                 imap: Some(ServerConfig {
                     host: "127.0.0.1".into(),
@@ -300,7 +301,7 @@ async fn scenario(sam: &Engine, alex: &Engine, dav: &DavClient, calendar_href: &
         envelope_core::envelope_ical::to_utc(
             &event.start,
             &Default::default(),
-            envelope_core::calendar::local_tz()
+            envelope_core::calendar::system_time_zone()
         )
         .timestamp_millis(),
         at(11, 0)

@@ -335,7 +335,7 @@ async fn respond(socket: &mut TcpStream, reply: &Reply, state: &State) {
 
 /// An HTTP client that never uses a system proxy.
 pub fn http() -> reqwest::Client {
-    reqwest::Client::builder()
+    envelope_net::http()
         .no_proxy()
         .build()
         .expect("http client")

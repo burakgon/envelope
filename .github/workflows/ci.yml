@@ -1,3 +1,5 @@
+# Every check of a change, in jobs that run beside each other and take about as long. On a computer of one's own
+# `bun run check:all` does the same.
 name: CI
 
 on:
@@ -9,9 +11,19 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Most tests wait for something, so there are more of them at once than processors.
+  NEXTEST_TEST_THREADS: 8
+  # The protocols, and the engine on them. What is named nowhere here is tested with the service.
+  ENGINE: >-
+    -p envelope-core -p envelope-ai -p envelope-dav -p envelope-ews -p envelope-google -p envelope-graph
+    -p envelope-ical -p envelope-imap -p envelope-pgp -p envelope-smime
+  DESKTOP: -p envelope -p envelope-client
 
 jobs:
   frontend:
@@ -33,12 +45,77 @@ jobs:
       - run: bun run test:mail
       # Repeat rules in words, the custom repeat editor and times in other zones.
       - run: bun run test:rrule
-      # Walks through the main screens of the demo build.
       - run: bunx --bun playwright install --with-deps chromium
-      - run: bun run e2e
+      # Walks through the main screens of the demo build, then on a phone.
+      - run: JOBS=4 bun run e2e
+      - run: JOBS=6 bun run e2e:phone
 
-  rust:
-    name: Rust
+  web:
+    name: Web app
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run build:web
+      - run: bunx --bun playwright install --with-deps chromium
+      # The app in a browser and on a phone, against a stand-in for Envelope Cloud.
+      - run: JOBS=4 bun run e2e:web
+      - run: bun run e2e:web:phone
+      # Offline, updates and notifications.
+      - run: bun run test:worker
+
+  # Mail that tries to run scripts or to reach out, in both engines.
+  hostile:
+    name: Hostile mail
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bunx --bun playwright install --with-deps chromium webkit
+      - run: bun run test:hostile quick
+
+  # The tests of each crate are in one of the three jobs below, and so are the lints of the desktop app, for which
+  # one has the libraries.
+  lints:
+    name: Rust, lints
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --exclude envelope --all-targets -- -D warnings
+
+  engine:
+    name: Rust, engine
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust
+      - run: cargo nextest run $ENGINE --no-run
+      - run: cargo nextest run $ENGINE
+      - run: cargo test --doc $ENGINE
+
+  service:
+    name: Rust, service
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # Without PostgreSQL most tests of the accounts would pass without having looked at anything.
+      - run: ls /usr/lib/postgresql/*/bin/initdb
+      - uses: ./.github/actions/rust
+      - run: echo "REST=--workspace ${ENGINE//-p /--exclude } ${DESKTOP//-p /--exclude }" >>"$GITHUB_ENV"
+      - run: cargo nextest run $REST --no-run
+      - run: cargo nextest run $REST
+      - run: cargo test --doc $REST
+
+  desktop:
+    name: Rust, desktop app
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -47,15 +124,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
       # The desktop shell embeds the built interface at compile time.
       - run: bun install --frozen-lockfile && bun run build
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo clippy -p envelope --all-targets -- -D warnings
+      - run: cargo nextest run $DESKTOP
+      - run: cargo test --doc $DESKTOP

@@ -13,6 +13,10 @@
 
   const items = $derived([...mail.outbox].filter((i) => i.state !== 'sent').sort((a, b) => a.sendAt - b.sendAt));
 
+  /** It has gone out, or is about to: nothing can be done with it. */
+  const going = (i: OutboxItem) => i.state === 'sending' || i.state === 'checking';
+  const wrong = (i: OutboxItem) => i.state === 'failed' || i.state === 'unsure';
+
   /** Queued again after it could not reach the server (the reason is kept for it). */
   const waiting = (i: OutboxItem) => i.state === 'queued' && i.error != null;
 
@@ -36,7 +40,7 @@
   async function sendNow(i: OutboxItem) {
     try {
       await api.retrySend(i.id);
-      toasts.show(i.state === 'failed' ? t('outbox.retrying') : t('outbox.sendingNow'));
+      toasts.show(wrong(i) ? t('outbox.retrying') : t('outbox.sendingNow'));
     } catch (e) {
       toasts.error(errorMessage(e));
     }
@@ -47,20 +51,20 @@
   <div class="menu-label">{t('mailbox.outbox')}</div>
   {#each items as i (i.id)}
     {@const recipients = i.to.map((a) => displayName(a)).join(', ')}
-    <div class="item" class:failed={i.state === 'failed'}>
+    <div class="item" class:failed={wrong(i)}>
       <span class="ico">
-        {#if i.state === 'failed'}<AlertCircle size={16} />{:else if i.state === 'sending'}<span class="spin"><Spinner size={15} /></span>{:else if waiting(i)}<WifiOff size={16} />{:else}<Clock size={16} />{/if}
+        {#if wrong(i)}<AlertCircle size={16} />{:else if going(i)}<span class="spin"><Spinner size={15} /></span>{:else if waiting(i)}<WifiOff size={16} />{:else}<Clock size={16} />{/if}
       </span>
       <div class="txt">
         <b class="truncate">{i.subject || t('common.noSubject')}</b>
         <span class="truncate">{recipients ? t('outbox.toRecipients', { recipients }) : t('outbox.toNobody')}</span>
-        <span class="state truncate" title={waiting(i) ? (i.error ?? undefined) : undefined}>
-          {#if i.state === 'failed'}{i.error != null ? t('outbox.notSent', { error: i.error }) : t('outbox.notSentUnknown')}{:else if i.state === 'sending'}{t('outbox.sending')}{:else if waiting(i)}{t('outbox.waiting', { when: when(i) })}{:else}{t('outbox.scheduledFor', { when: when(i) })}{/if}
+        <span class="state" class:truncate={i.state !== 'unsure'} title={waiting(i) ? (i.error ?? undefined) : undefined}>
+          {#if i.state === 'failed'}{i.error != null ? t('outbox.notSent', { error: errorMessage(i.error) }) : t('outbox.notSentUnknown')}{:else if i.state === 'unsure'}{t('outbox.unsure')}{:else if i.state === 'checking'}{t('outbox.checking')}{:else if i.state === 'sending'}{t('outbox.sending')}{:else if waiting(i)}{t('outbox.waiting', { when: when(i) })}{:else}{t('outbox.scheduledFor', { when: when(i) })}{/if}
         </span>
       </div>
-      {#if i.state !== 'sending'}
+      {#if !going(i)}
         <div class="acts">
-          <button class="icon-btn sm" title={i.state === 'failed' ? t('outbox.tryAgain') : t('outbox.sendNow')} onclick={() => sendNow(i)}><Send size={14} /></button>
+          <button class="icon-btn sm" title={i.state === 'failed' ? t('outbox.tryAgain') : i.state === 'unsure' ? t('outbox.sendAgain') : t('outbox.sendNow')} onclick={() => sendNow(i)}><Send size={14} /></button>
           <button class="icon-btn sm" title={t('outbox.editBackToDrafts')} onclick={() => edit(i)}><Pen size={14} /></button>
         </div>
       {/if}

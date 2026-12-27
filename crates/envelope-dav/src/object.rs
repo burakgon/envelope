@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use reqwest::header::{HeaderValue, IF_MATCH, IF_NONE_MATCH};
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
-use tracing::{debug, warn};
+use tracing::debug;
 use url::Url;
 
 use crate::client::{
@@ -81,7 +81,7 @@ impl DavClient {
         Ok(DavObject {
             href: href::normalize(response.url.clone()).into(),
             etag: response.etag(),
-            data: response.body,
+            data: response.body.into(),
         })
     }
 
@@ -129,7 +129,7 @@ impl DavClient {
         match self.fetch_etag(&response.url).await {
             Ok(etag) => Ok(etag),
             Err(err) => {
-                warn!(url = %response.url, error = %err, "could not fetch the ETag after PUT");
+                debug!(url = %response.url, error = %err, "could not fetch the ETag after PUT");
                 Ok(None)
             }
         }
@@ -328,7 +328,7 @@ pub(crate) fn objects_from_reply(
             None if response.is_collection() || href::looks_like_collection(&url) => {}
             None => {
                 if !response.all_propstats_missing() {
-                    warn!(href = %url, "server returned no data for a requested resource");
+                    debug!(href = %url, "server returned no data for a requested resource");
                 }
                 missing.push(url.into());
             }
@@ -387,6 +387,7 @@ END:VCALENDAR&#13;
         let reply = MultiStatusReply {
             url: collection.clone(),
             multistatus: parse_multistatus(body).unwrap(),
+            _place: None,
         };
         let (objects, missing) =
             objects_from_reply(&reply, &collection, data_prop(ObjectKind::Calendar));

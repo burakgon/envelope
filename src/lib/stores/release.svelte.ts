@@ -32,6 +32,48 @@ function shown(): Shown {
   }) as Shown;
 }
 
+/** Where the app is, kept in this tab for when the page is loaded again (a phone drops it whenever it needs the memory). */
+const PLACE = 'envelope.place';
+
+/** Where the app was before the page was loaded again, for `showAgain`; null where it starts anew. */
+export function keptPlace(): unknown {
+  if (__TARGET__ === 'desktop' || !(ui.phone || api.platform === 'web')) return null;
+  try {
+    return JSON.parse(sessionStorage.getItem(PLACE) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps where the app is from now on. Returns how to stop. */
+export function keepPlace(): () => void {
+  if (__TARGET__ === 'desktop') return () => {};
+  let place: string | null = null;
+  const write = () => {
+    if (place == null) return;
+    try {
+      sessionStorage.setItem(PLACE, place);
+    } catch {
+      /* no room, or not allowed: it starts in the inbox */
+    }
+    place = null;
+  };
+  // Also what changed a moment before the page goes.
+  window.addEventListener('pagehide', write);
+  const off = $effect.root(() => {
+    $effect(() => {
+      if (!ui.phone && api.platform !== 'web') return;
+      place = JSON.stringify(shown());
+      const timer = setTimeout(write, 150);
+      return () => clearTimeout(timer);
+    });
+  });
+  return () => {
+    off();
+    window.removeEventListener('pagehide', write);
+  };
+}
+
 /** Text fields that can be typed in (not checkboxes, dates and the like). */
 const TYPED = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number']);
 
@@ -53,7 +95,7 @@ function typed(): boolean {
  * Whether the window can go without anything being lost: nothing written, asked, edited, being
  * done (a call not answered yet) or with an Undo (every toast), and no dialog open.
  */
-function quiet(): boolean {
+export function quiet(): boolean {
   return (
     api.busy() === 0 &&
     ui.overlay === null &&

@@ -1,0 +1,38 @@
+[package]
+name = "envelope-net"
+description = "Outgoing connections: shared HTTP clients and TLS, and the guard that keeps a server's away from private networks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# For tests only, turned on by dev-dependencies: `testing.rs`, which can let
+# single addresses past the guard, so that a server on loopback can play one on
+# the internet.
+testing = ["dep:rcgen", "dep:tokio-rustls"]
+
+[dependencies]
+bytes = { workspace = true }
+hickory-resolver = { version = "0.26.3", features = ["tokio"] }
+http = { workspace = true }
+hyper-util = { version = "0.1.21", features = ["client-legacy", "tokio"] }
+parking_lot = "0.13.0"
+rcgen = { version = "0.14.11", default-features = false, features = ["aws_lc_rs", "pem"], optional = true }
+reqwest = { workspace = true }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+rustls-platform-verifier = "0.7"
+tokio = { workspace = true }
+tokio-rustls = { version = "0.26.6", default-features = false, optional = true }
+tower-layer = "0.3.3"
+tower-service = "0.3.3"
+tracing = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+envelope-net = { path = ".", features = ["testing"] }
+flate2 = "1.1"
+tokio = { workspace = true, features = ["test-util"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
+wiremock = "0.6.5"

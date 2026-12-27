@@ -9,6 +9,7 @@ use envelope_ews::{
     self as ews, Autodiscover, AutodiscoverEndpoint, AutodiscoverOptions, AutodiscoverResult,
     DistinguishedFolder, EwsClient, EwsError, ExchangeVersion, RetryPolicy,
 };
+use envelope_net::HttpOptions;
 
 use super::{Scheme, certificate_problem, ews_error, ntlm_not_offered};
 use crate::db::mail;
@@ -105,9 +106,9 @@ pub(super) fn explain(e: EwsError, url: &str) -> Error {
             "{host} answered with HTTP status {status}. Is this the address of an Exchange \
              server?"
         )),
-        EwsError::InvalidResponse(_) | EwsError::Xml(_) => Error::Invalid(format!(
-            "{url} did not answer like an Exchange server. Check the server address."
-        )),
+        EwsError::InvalidResponse(_) | EwsError::Xml(_) | EwsError::TooLarge(_) => Error::Invalid(
+            format!("{url} did not answer like an Exchange server. Check the server address."),
+        ),
         _ => ews_error(e),
     }
 }
@@ -229,7 +230,7 @@ where
                 unauthorized,
                 ..
             }) => {
-                tracing::info!(
+                tracing::debug!(
                     "Autodiscover for {domain} failed ({}): {}",
                     scheme_name(*scheme),
                     attempts.join("; ")
@@ -494,6 +495,7 @@ impl Engine {
         }
         self.start_worker(id);
         self.calendar_wake.notify_one();
+        self.contacts_wake.notify_one();
         self.tasks_wake.notify_one();
         self.emit(EngineEvent::AccountsChanged);
         self.account(id)
@@ -540,10 +542,7 @@ pub(crate) async fn exchange_hint(domain: &str) -> ExchangeHint {
 
 async fn cname(host: &str) -> Option<String> {
     use hickory_resolver::proto::rr::{RData, RecordType};
-    let resolver = hickory_resolver::TokioResolver::builder_tokio()
-        .ok()?
-        .build()
-        .ok()?;
+    let resolver = envelope_net::dns().ok()?;
     let lookup = tokio::time::timeout(
         Duration::from_secs(3),
         resolver.lookup(host, RecordType::CNAME),
@@ -570,13 +569,14 @@ async fn cname(host: &str) -> Option<String> {
 pub(super) async fn probe_url(url: &str) -> bool {
     // Only headers are read and nothing is sent, so a self-signed
     // certificate (common on-premises) does no harm here.
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(Duration::from_secs(4))
-        .danger_accept_invalid_certs(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(concat!("Envelope/", env!("CARGO_PKG_VERSION")))
-        .build()
-    else {
+    let Ok(client) = envelope_net::http_with(HttpOptions {
+        accept_invalid_certs: true,
+        ..HttpOptions::default()
+    })
+    .timeout(Duration::from_secs(4))
+    .redirect(reqwest::redirect::Policy::none())
+    .user_agent(concat!("Envelope/", env!("CARGO_PKG_VERSION")))
+    .build() else {
         return false;
     };
     match client.get(url).send().await {

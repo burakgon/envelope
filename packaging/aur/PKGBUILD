@@ -1,6 +1,6 @@
 # Maintainer: Envelope contributors <https://github.com/burakgon/envelope>
 pkgname=envelope-mail
-pkgver=0.6.1
+pkgver=0.7.2
 pkgrel=1
 pkgdesc='A fast, beautiful mail and calendar client'
 arch=('x86_64' 'aarch64')
@@ -8,8 +8,8 @@ url='https://github.com/burakgon/envelope'
 license=('GPL-3.0-or-later')
 depends=('webkit2gtk-4.1' 'gtk3' 'hicolor-icon-theme')
 makedepends=('bun' 'cargo')
-optdepends=('gnome-keyring: store passwords and tokens in a keyring'
-            'kwallet: store passwords and tokens in KWallet'
+optdepends=('gnome-keyring: keep the sign-in in a keyring'
+            'kwallet: keep the sign-in in KWallet'
             'hunspell-en_us: spell checking (or another hunspell dictionary)'
             'libayatana-appindicator: tray icon and running in the background')
 options=('!lto')
@@ -35,9 +35,9 @@ build() {
 check() {
   cd "envelope-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
-  # The test profile rather than release, where linking each test program with
-  # cross-crate optimization takes longer than building the libraries again.
-  cargo test --frozen --workspace --exclude envelope
+  # What the app is besides its windows. The engine and the server have tests of
+  # their own in the repository's CI, and none of the two is in this package.
+  cargo test --frozen -p envelope-client
 }
 
 package() {

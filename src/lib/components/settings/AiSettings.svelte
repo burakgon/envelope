@@ -113,7 +113,7 @@
   {#if preset?.local || settings.provider === 'custom' || !preset}
     <div>
       <label class="label" for="ai-url">{t('settings.ai.baseUrl')}</label>
-      <input id="ai-url" class="input" bind:value={settings.baseUrl} placeholder="http://localhost:11434/v1" spellcheck="false" />
+      <input id="ai-url" class="input" bind:value={settings.baseUrl} placeholder={preset?.baseUrl || 'https://example.com/v1'} spellcheck="false" />
     </div>
   {/if}
   {#if preset?.requiresKey !== false}

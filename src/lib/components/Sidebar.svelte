@@ -3,14 +3,16 @@
   import { compose } from '../stores/compose.svelte';
   import { mail, roleLabel, roleOrder } from '../stores/mail.svelte';
   import { ui } from '../stores/ui.svelte';
+  import { health } from '../stores/accountHealth.svelte';
   import { toasts } from '../stores/toasts.svelte';
   import {
     AlertCircle, Archive, Calendar, ChevronDown, Clock, Compose, File, Folder as FolderIcon, Inbox, Mail,
     Mails, PanelLeft, Plus, Send, Settings, ShieldAlert, Spinner, Star, Tag, Trash, WifiOff, Flag, BookUser, UserPlus, Users, BellRing, ListChecks,
-    Bookmark, Pen, Crown, UsersRound,
+    Bookmark, Newspaper, Pen, Crown, UsersRound, Smartphone,
   } from '../icons';
   import { vips } from '../stores/vips.svelte';
   import { updates } from '../stores/updates.svelte';
+  import { install } from '../utils/install.svelte';
   import Popover from './Popover.svelte';
   import { deleteSearch, renameSearch, runSearch } from '../stores/searches.svelte';
   import type { SavedSearch } from '../stores/ui.svelte';
@@ -31,8 +33,12 @@
   import { modal } from '../actions/modal';
   import type { View } from '../stores/ui.svelte';
 
-  /** A narrow window: a rail of icons, with the whole sidebar opening over the window from it. */
-  let { rail = false }: { rail?: boolean } = $props();
+  /**
+   * A narrow window: a rail of icons, with the whole sidebar opening over the window from it. On a
+   * phone (`drawer`) only that: the tabs and the round button do what the rail does.
+   */
+  let { rail: narrow = false, drawer = false }: { rail?: boolean; drawer?: boolean } = $props();
+  const rail = $derived(narrow || drawer);
 
   const roleIcon: Record<FolderRole, typeof Inbox> = {
     inbox: Inbox, sent: Send, drafts: File, trash: Trash, junk: ShieldAlert, archive: Archive, all: Mails, starred: Star, important: Flag,
@@ -93,7 +99,7 @@
   const ALL_INBOXES = -1;
   const singleRoles = $derived.by(() => {
     if (!single) return [];
-    const roles: FolderRole[] = single.kind === 'gmail' ? ['all', 'junk', 'trash'] : ['archive', 'junk', 'trash'];
+    const roles: FolderRole[] = mail.byLabel(single) ? ['all', 'junk', 'trash'] : ['archive', 'junk', 'trash'];
     return roles.map((r) => mail.roleFolder(single.id, r)).filter((f): f is Folder => !!f);
   });
 
@@ -216,23 +222,6 @@
     window.addEventListener('pointerup', up);
   }
 
-  function syncLabel(a: Account): string {
-    switch (a.sync.state) {
-      case 'connecting':
-        return t('sidebar.syncConnecting');
-      case 'syncing':
-        return a.sync.progress != null ? t('sidebar.syncPercent', { percent: Math.round(a.sync.progress * 100) }) : t('sidebar.syncRunning');
-      case 'offline':
-        return t('sidebar.syncOffline');
-      case 'authError':
-        return t('sidebar.syncSignInNeeded');
-      case 'error':
-        return a.sync.message;
-      default:
-        return t('sidebar.syncUpToDate');
-    }
-  }
-
   function accountAlert(a: Account) {
     ui.open('settings', 'accounts');
     if (a.sync.state === 'authError') toasts.show(t('sidebar.signInAgain', { email: a.email }));
@@ -276,6 +265,7 @@
 </script>
 
 {#if rail}
+  {#if !drawer}
   <nav class="rail">
     <div class="rail-head" data-tauri-drag-region>
       <button
@@ -331,6 +321,7 @@
     <span class="rail-grow" data-tauri-drag-region></span>
     <button class="rail-item" title={t('sidebar.settings')} aria-label={t('sidebar.settings')} onclick={() => ui.open('settings')}><Settings size={17} /></button>
   </nav>
+  {/if}
   {#if ui.railOpen}
     <div class="scrim" role="presentation" onclick={() => (ui.railOpen = false)}></div>
     <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -490,14 +481,14 @@
       {#if pending.length}
         <button
           class="item"
-          class:alert={pending.some((i) => i.state === 'failed')}
+          class:alert={pending.some((i) => i.state === 'failed' || i.state === 'unsure')}
           onclick={(e) => {
             const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
             outboxAt = { x: r.right + 6, y: r.top };
           }}
         >
           <!-- A message waiting for the server again (it keeps the reason) is not one scheduled for later. -->
-          {#if pending.some((i) => i.state === 'failed')}<AlertCircle size={16} />{:else if pending.some((i) => i.state === 'queued' && i.error != null)}<WifiOff size={16} />{:else}<Clock size={16} />{/if}
+          {#if pending.some((i) => i.state === 'failed' || i.state === 'unsure')}<AlertCircle size={16} />{:else if pending.some((i) => i.state === 'queued' && i.error != null)}<WifiOff size={16} />{:else}<Clock size={16} />{/if}
           <span class="name">{pending.every((i) => i.state === 'queued' && i.error == null && i.sendAt > Date.now() + 60_000) ? t('mailbox.scheduled') : t('mailbox.outbox')}</span>
           <span class="count">{pending.length}</span>
         </button>
@@ -574,17 +565,17 @@
           </button>
           <button
             class="add-folder"
-            title={t(account.kind === 'gmail' ? 'folders.newLabel' : 'folders.newFolder')}
-            aria-label={t(account.kind === 'gmail' ? 'folders.newLabel' : 'folders.newFolder')}
+            title={t(mail.byLabel(account) ? 'folders.newLabel' : 'folders.newFolder')}
+            aria-label={t(mail.byLabel(account) ? 'folders.newLabel' : 'folders.newFolder')}
             onclick={() => newFolder(account)}
           ><Plus size={14} /></button>
-          <span class="status" title={syncLabel(account)}>
+          <span class="status" title={health.doing(account)}>
             {#if account.sync.state === 'syncing' || account.sync.state === 'connecting'}
               <span class="spin"><Spinner size={13} /></span>
             {:else if account.sync.state === 'offline'}
               <WifiOff size={13} />
             {:else if account.sync.state === 'authError' || account.sync.state === 'error'}
-              <button class="alert" onclick={() => accountAlert(account)}><AlertCircle size={14} /></button>
+              <button class="trouble" onclick={() => accountAlert(account)}><AlertCircle size={14} /></button>
             {/if}
           </span>
         </div>
@@ -598,7 +589,7 @@
                 class:drop={dragOver === folder.id}
                 class:dragging={draggedFolder?.id === folder.id}
                 style:padding-left="{10 + depth * 14}px"
-                draggable={!isFixed(folder) && !isCategory(folder)}
+                draggable={!isFixed(folder) && !isCategory(folder) && !ui.touch}
                 onclick={() => go({ kind: 'folder', id: folder.id })}
                 oncontextmenu={(e) => openFolderMenu(e, account, folder)}
                 onkeydown={(e) => openFolderMenu(e, account, folder)}
@@ -637,6 +628,17 @@
   <UpdateBanner />
   {#if api.isDemo}<DemoBanner />{/if}
   <footer>
+    {#if ui.phone && install.possible}
+      <button class="item" onclick={() => install.start()}>
+        <Smartphone size={16} /><span class="name">{t('phone.install')}</span>
+      </button>
+    {/if}
+    <!-- Elsewhere in the command palette, which needs a keyboard. -->
+    {#if ui.phone}
+      <button class="item" onclick={() => ui.open('subscriptions')}>
+        <Newspaper size={16} /><span class="name">{t('palette.subscriptions')}</span>
+      </button>
+    {/if}
     <button class="item" title="{t('sidebar.settings')} (Ctrl+,)" onclick={() => ui.open('settings')}>
       <Settings size={16} /><span class="name">{t('sidebar.settings')}</span>
     </button>
@@ -1076,7 +1078,7 @@
   .item.in-book {
     padding-left: 24px;
   }
-  .alert {
+  .trouble {
     display: grid;
     color: var(--amber-text);
   }

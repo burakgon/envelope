@@ -51,6 +51,10 @@ pub const OFFICE365_AUTODISCOVER_V2: &str =
 /// Default time limit for one Autodiscover probe.
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Settings are a few kilobytes; a server that sends more than this (bytes)
+/// is not sending settings.
+const MAX_ANSWER: usize = 1024 * 1024;
+
 /// Redirects (address and URL) followed before giving up.
 const MAX_REDIRECTS: usize = 10;
 
@@ -630,6 +634,7 @@ impl Autodiscover {
         let mut request =
             HttpRequest::post(url.clone(), "text/xml; charset=utf-8", pox_request(email));
         request.timeout = Some(self.probe_timeout);
+        request.max_answer = MAX_ANSWER;
         let response = self.transport.send(&request).await?;
         if response.status.is_redirection() {
             let location = location(&response)
@@ -651,6 +656,7 @@ impl Autodiscover {
     async fn redirect_target(&self, url: &Url) -> Result<Option<Url>, EwsError> {
         let mut request = HttpRequest::get(url.clone());
         request.timeout = Some(self.probe_timeout);
+        request.max_answer = MAX_ANSWER;
         let response = self.transport.send_unauthenticated(&request).await?;
         if !response.status.is_redirection() {
             return Ok(None);
@@ -686,6 +692,7 @@ impl Autodiscover {
         loop {
             let mut request = HttpRequest::get(url.clone());
             request.timeout = Some(self.probe_timeout);
+            request.max_answer = MAX_ANSWER;
             request.headers.insert(
                 reqwest::header::ACCEPT,
                 reqwest::header::HeaderValue::from_static("application/json"),
@@ -761,10 +768,7 @@ fn is_acceptable_endpoint_str(url: &str) -> bool {
 /// POX endpoints named by the domain's `_autodiscover._tcp` SRV records,
 /// by priority and weight.
 async fn srv_endpoints(domain: &str) -> Vec<Url> {
-    let Ok(builder) = hickory_resolver::TokioResolver::builder_tokio() else {
-        return Vec::new();
-    };
-    let Ok(resolver) = builder.build() else {
+    let Ok(resolver) = envelope_net::dns() else {
         return Vec::new();
     };
     let name = format!("_autodiscover._tcp.{domain}.");

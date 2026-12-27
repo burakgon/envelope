@@ -15,5 +15,6 @@ pub use client::{Auth, Client, Config, Done, IdleEnd, Part, QresyncParams, Selec
 pub use error::{Error, Result};
 pub use stream::Security;
 pub use types::{
-    BodyPart, Code, FetchItem, ListEntry, MailboxStatus, Status, Untagged, uid_set_string,
+    BodyPart, Changes, Code, FetchItem, FlagSet, ListEntry, MailboxStatus, Status, Untagged,
+    uid_set_string,
 };

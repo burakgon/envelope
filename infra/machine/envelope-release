@@ -1,0 +1,157 @@
+#!/bin/bash
+# Puts a release of Envelope Cloud on this machine, and the one before it back
+# when it does not come up. Run by the "deploy" command of Systems Manager
+# (scripts/cloud/deploy.sh) and at every start of the machine.
+#
+#   envelope-release deploy <version> <sha256>
+#   envelope-release current                    what this cell is meant to run
+#
+# Ends with 3 when the new release did not come up and has to stay all the same.
+set -euo pipefail
+
+# shellcheck source=/dev/null
+. /etc/envelope/machine.env # ENVELOPE_CELL AWS_REGION PARAMETERS RELEASES VOLUME
+ROOT=/opt/envelope
+READY=http://127.0.0.1:8080/readyz
+LOG=/var/log/envelope/server.log
+KEEP=3
+
+say() { echo "envelope-release: $*"; }
+
+# What runs now, by the link everything on the machine goes through.
+running() { basename "$(readlink "$ROOT/current" 2>/dev/null)" 2>/dev/null || true; }
+
+# Downloads and unpacks a release, unless it is here. Nothing of a package is
+# looked at before its checksum is right.
+fetch() {
+  local version=$1 sha256=$2 new
+  [[ $(cat "$ROOT/releases/$version/.sha256" 2>/dev/null) == "$sha256" ]] && return
+  # Leftovers of a download that was cut off.
+  rm -rf "$ROOT"/releases/.new-*
+  new=$(mktemp -d "$ROOT/releases/.new-XXXXXX")
+  aws s3 cp --region "$AWS_REGION" --only-show-errors \
+    "s3://$RELEASES/releases/envelope-$version-arm64.tar.gz" "$new/package"
+  if ! echo "$sha256  $new/package" | sha256sum --check --quiet; then
+    say "the package of $version is not the one that was built" >&2
+    rm -rf "$new"
+    return 1
+  fi
+  mkdir "$new/release"
+  tar -xzf "$new/package" -C "$new/release" --no-same-owner --no-same-permissions
+  echo "$sha256" >"$new/release/.sha256"
+  rm -rf "${ROOT:?}/releases/$version"
+  mv "$new/release" "$ROOT/releases/$version"
+  rm -rf "$new"
+}
+
+# The service says that it and everything it needs answers. Until it accepts,
+# connections wait in systemd's socket, so one patient request can be enough.
+ready() {
+  local until=$((SECONDS + 90))
+  while ((SECONDS < until)); do
+    curl --silent --fail --output /dev/null --max-time 15 "$READY" && return
+    sleep 1
+  done
+  return 1
+}
+
+# Two numbers of a release (pack.sh): the schema it gives a mailbox, and the
+# oldest one whose server can go on with that. The first releases say neither:
+# theirs is 18, and they open nothing newer.
+schema() { cat "$ROOT/releases/$1/schema" 2>/dev/null || echo 18; }
+
+# The same two for the mailboxes here, which going back does not change back.
+mailboxes() { cat "$ROOT/schema" 2>/dev/null || schema "$(running)"; }
+
+# A server that cannot open a mailbox says that it is ready all the same, and
+# everybody is without their mail. So this is asked before it is put on.
+opens() {
+  local its knows now from
+  read -r its knows <<<"$(schema "$1")"
+  read -r now from <<<"$(mailboxes)"
+  ((its >= now)) && return
+  [[ -n $knows && -n $from ]] && ((its >= from))
+}
+
+# A release sets the machine up for itself, so going back is the same thing.
+# From its start on the mailboxes are of its schema, whether it gets ready or not.
+use() {
+  local its now
+  its=$(schema "$1") now=$(mailboxes)
+  ((${its%% *} < ${now%% *})) || now=$its
+  echo "$now" >"$ROOT/schema.new" && mv "$ROOT/schema.new" "$ROOT/schema" || return
+  "$ROOT/releases/$1/machine/install.sh" && ready
+}
+
+deploy() {
+  local version=$1 sha256=$2 before began logged
+  [[ $version =~ ^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$ && $sha256 =~ ^[0-9a-f]{64}$ ]] || {
+    say "usage: envelope-release deploy <version> <sha256>" >&2
+    return 2
+  }
+  before=$(running)
+  fetch "$version" "$sha256"
+  if ! opens "$version"; then
+    say "refused: $version cannot open the mailboxes, a newer release has changed them. $before stays" >&2
+    return 1
+  fi
+  began=$(date +%s)
+  logged=$(stat --format=%s "$LOG" 2>/dev/null || echo 0)
+  if use "$version"; then
+    say "$version is ready"
+    # Older ones go, by the time they last ran.
+    touch "$ROOT/releases/$version"
+    find "$ROOT/releases" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%T@ %f\n' |
+      sort -rn | tail -n +$((KEEP + 1)) | cut -d' ' -f2- |
+      while read -r old; do rm -rf "${ROOT:?}/releases/$old"; done
+    return
+  fi
+  # Systems Manager shows 2,500 characters of all this, and what became of it
+  # has to be among them. CloudWatch has the rest.
+  say "$version did not come up:" >&2
+  journalctl --sync || true
+  journalctl --unit=envelope-server.service --unit=envelope-settings.service --since="@$began" \
+    --no-pager --output=cat | tail -n 6 | cut -c1-160 >&2 || true
+  tail --bytes="+$((logged + 1))" "$LOG" 2>/dev/null | grep -v '"_aws"' | tail -n 6 | cut -c1-200 >&2 || true
+  if [[ -n $before && $before != "$version" ]]; then
+    if ! opens "$before"; then
+      say "NOT going back: $before cannot open the mailboxes any more. $version stays and keeps trying" >&2
+      return 3
+    fi
+    if use "$before"; then
+      say "back on $before" >&2
+      rm -rf "${ROOT:?}/releases/$version"
+    else
+      say "and $before does not come up either" >&2
+    fi
+  fi
+  return 1
+}
+
+current() {
+  local wanted
+  wanted=$(aws ssm get-parameter --region "$AWS_REGION" --name "$PARAMETERS/cells/$ENVELOPE_CELL/release" \
+    --query Parameter.Value --output text)
+  if [[ $wanted == unset ]]; then
+    say "nothing has been deployed to cell $ENVELOPE_CELL yet"
+  elif [[ $(running) == "${wanted% *}" ]]; then
+    say "${wanted% *} is what runs"
+  else
+    # shellcheck disable=SC2086 # two words: version and checksum
+    deploy $wanted
+  fi
+}
+
+mkdir -p "$ROOT/releases"
+# One at a time: a deployment can meet the start of the machine.
+exec 9>/run/envelope-release.lock
+flock --wait 600 9
+
+case ${1:-} in
+deploy) deploy "${2:-}" "${3:-}" ;;
+current) current ;;
+*)
+  say "usage: envelope-release deploy <version> <sha256> | current" >&2
+  exit 2
+  ;;
+esac

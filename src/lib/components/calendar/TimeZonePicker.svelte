@@ -111,7 +111,7 @@
           >
             <span class="check">{#if chosen}<Check size={14} />{/if}</span>
             <span class="names">
-              <span class="city truncate">{z.city}{#if z.id === here}<span class="here">{t('calendar.timeZone.thisComputer')}</span>{/if}</span>
+              <span class="city truncate">{z.city}{#if z.id === here}<span class="here">{t('calendar.timeZone.thisDevice')}</span>{/if}</span>
               <span class="name truncate">{z.name}</span>
             </span>
             <span class="off">{z.offset}</span>

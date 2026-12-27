@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import { kindInWords } from '../utils/refusals';
 
 export interface Toast {
   id: number;
@@ -53,6 +54,9 @@ class Toasts {
   }
 
   error(message: string): number {
+    // The same trouble again while it still shows is no news.
+    const there = this.items.find((x) => x.kind === 'error' && x.message === message);
+    if (there) return there.id;
     return this.show(message, { kind: 'error', duration: 7000 });
   }
 
@@ -74,12 +78,30 @@ class Toasts {
 
 export const toasts = new Toasts();
 
+/** The server is out of reach. Where nobody waits for what was asked, the notice about that says enough. */
+export const outOfReach = (e: unknown) => !!e && typeof e === 'object' && (e as { kind?: unknown }).kind === 'network';
+
+/** The engine's words for a mailbox on a server that has reached its size; it has no kind of its own for it. */
+export const MAILBOX_FULL = 'Your mailbox on the server is full. Delete some mail in Envelope to make room.';
+
+/** And for a mail server that answers nobody for a while (`NotNow` in `envelope-imap`). */
+export const SERVER_WAITS = 'The mail server wants a break, which can take an hour or more. Envelope goes on by itself after it.';
+
+/** What it says before the reason why a server of a provider could not be reached. */
+const UNREACHABLE = /^network error: /i;
+
 export function errorMessage(e: unknown): string {
-  if (typeof e === 'string') return e;
+  if (typeof e === 'string') {
+    if (e === MAILBOX_FULL) return t('accountAlert.full');
+    if (e === SERVER_WAITS) return t('accountAlert.serverWaits');
+    return UNREACHABLE.test(e) ? t('common.serverUnreachable', { error: e.replace(UNREACHABLE, '') }) : e;
+  }
   // Errors that mean one thing only are said in the interface language.
   const kind = e && typeof e === 'object' && 'kind' in e ? (e as { kind: unknown }).kind : null;
   if (kind === 'badPassphrase') return t('crypto.passphrase.wrong');
   if (kind === 'badPassword') return t('settings.encryption.wrongPassword');
-  if (e && typeof e === 'object' && 'message' in e) return String((e as { message: unknown }).message);
+  const said = kindInWords(kind);
+  if (said) return said;
+  if (e && typeof e === 'object' && 'message' in e) return errorMessage(String((e as { message: unknown }).message));
   return t('common.somethingWentWrong');
 }

@@ -1,5 +1,6 @@
 //! `RRULE` value representation and tolerant parsing (RFC 5545 §3.3.10).
 
+use std::collections::HashSet;
 use std::fmt;
 
 use chrono::Weekday;
@@ -148,7 +149,16 @@ impl RecurRule {
                 "BYSECOND" => rule.by_second = parse_list(val, 0, 59),
                 "BYMINUTE" => rule.by_minute = parse_list(val, 0, 59),
                 "BYHOUR" => rule.by_hour = parse_list(val, 0, 23),
-                "BYDAY" => rule.by_day = val.split(',').filter_map(parse_weekday_num).collect(),
+                "BYDAY" => {
+                    // Like the other lists, each entry once: there are only
+                    // so many different ones.
+                    let mut seen = HashSet::new();
+                    rule.by_day = val
+                        .split(',')
+                        .filter_map(parse_weekday_num)
+                        .filter(|day| seen.insert(*day))
+                        .collect();
+                }
                 "BYMONTHDAY" => rule.by_month_day = parse_signed_list(val, 31),
                 "BYYEARDAY" => rule.by_year_day = parse_signed_list(val, 366),
                 "BYWEEKNO" => rule.by_week_no = parse_signed_list(val, 53),
@@ -239,14 +249,14 @@ fn parse_list(value: &str, min: u8, max: u8) -> Vec<u8> {
     out
 }
 
-fn parse_signed_list<T>(value: &str, max_abs: i16) -> Vec<T>
+fn parse_signed_list<T>(value: &str, max_abs: u16) -> Vec<T>
 where
     T: TryFrom<i16> + Ord + Copy,
 {
     let mut out: Vec<T> = value
         .split(',')
         .filter_map(|v| v.trim().trim_start_matches('+').parse::<i16>().ok())
-        .filter(|v| *v != 0 && v.abs() <= max_abs)
+        .filter(|v| *v != 0 && v.unsigned_abs() <= max_abs)
         .filter_map(|v| T::try_from(v).ok())
         .collect();
     out.sort_unstable();
@@ -293,7 +303,7 @@ fn parse_weekday_num(item: &str) -> Option<WeekdayNum> {
         None
     } else {
         let n: i16 = number.trim_start_matches('+').parse().ok()?;
-        if n == 0 || n.abs() > 53 {
+        if n == 0 || n.unsigned_abs() > 53 {
             return None;
         }
         Some(n)

@@ -9,7 +9,9 @@ import { limitNativeMenu } from './lib/utils/contextmenu';
 limitNativeMenu(window);
 
 // Load the catalog remembered from the last run before the first paint; the
-// saved setting is applied again once the settings store has loaded.
-Promise.all([apiPromise, setLanguage(storedLanguage())]).then(() => {
+// saved setting is applied again once the settings store has loaded. On the
+// desktop somebody may have to sign in first.
+const begun = __TARGET__ === 'desktop' ? import('./desktop/start').then((m) => m.begin()) : import('./phone.css');
+Promise.all([apiPromise, setLanguage(storedLanguage()), begun]).then(() => {
   mount(App, { target: document.getElementById('app')! });
 });

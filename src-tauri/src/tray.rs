@@ -2,13 +2,12 @@
 
 use std::sync::OnceLock;
 
+use tauri::AppHandle;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager};
 
-use crate::AppState;
-use crate::strings;
+use crate::{state, strings};
 
 const TRAY_ID: &str = "main";
 
@@ -93,11 +92,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => crate::main_window::show(app, None),
             "compose" => crate::main_window::deliver(app, "mailto", "mailto:"),
-            "sync" => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    state.engine.sync_now(None);
-                }
-            }
+            "sync" => state::run(app, "sync_now", serde_json::json!({})),
             "quit" => crate::windows::quit(app),
             _ => {}
         })
@@ -137,9 +132,7 @@ pub fn set_unread(app: &AppHandle, count: i64) {
 /// Whether closing the window should keep Envelope running in the tray.
 pub fn close_to_tray(app: &AppHandle) -> bool {
     available()
-        && app
-            .try_state::<AppState>()
-            .and_then(|s| s.engine.get_setting("closeToTray").ok().flatten())
+        && state::setting(app, "closeToTray")
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
 }

@@ -1,0 +1,84 @@
+# The same as dovecot.conf.in for Dovecot 2.3, which writes much of it
+# differently (Debian 12, Ubuntu 24.04).
+base_dir = @ROOT@/run
+state_dir = @ROOT@/state
+log_path = @ROOT@/dovecot.log
+default_internal_user = @USER@
+default_internal_group = @GROUP@
+default_login_user = @USER@
+
+protocols = imap @SIEVE_PROTOCOL@
+listen = 127.0.0.1
+
+ssl = yes
+ssl_cert = <@ROOT@/cert.pem
+ssl_key = <@ROOT@/key.pem
+
+auth_mechanisms = plain login
+disable_plaintext_auth = no
+
+passdb {
+  driver = passwd-file
+  args = @ROOT@/users
+}
+userdb {
+  driver = passwd-file
+  args = @ROOT@/users
+}
+
+mail_home = @ROOT@/home/%u
+mail_location = maildir:~/Maildir
+
+service imap-login {
+  chroot =
+  inet_listener imap {
+    port = @IMAP_PORT@
+  }
+  inet_listener imaps {
+    port = @IMAPS_PORT@
+    ssl = yes
+  }
+}
+
+namespace inbox {
+  inbox = yes
+  separator = /
+  mailbox Drafts {
+    special_use = \Drafts
+    auto = subscribe
+  }
+  mailbox Sent {
+    special_use = \Sent
+    auto = subscribe
+  }
+  mailbox Trash {
+    special_use = \Trash
+    auto = subscribe
+  }
+  mailbox Junk {
+    special_use = \Junk
+    auto = subscribe
+  }
+  mailbox Archive {
+    special_use = \Archive
+    auto = subscribe
+  }
+}
+
+service anvil {
+  chroot =
+}
+
+# ManageSieve, for automatic replies (left out without Pigeonhole).
+#SIEVE_BEGIN
+service managesieve-login {
+  chroot =
+  inet_listener sieve {
+    port = @SIEVE_PORT@
+  }
+}
+
+plugin {
+  sieve = file:~/sieve;active=~/.dovecot.sieve
+}
+#SIEVE_END

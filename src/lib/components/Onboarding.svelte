@@ -1,38 +1,55 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api } from '../api';
-  import type { AccountConfig, AppInfo, Discovery, FoundAccount, OAuthProvider, Security, ServerConfig } from '../api';
+  import type { AccountConfig, AppInfo, Discovery, FoundAccount, OAuthProvider, ReturnedMailbox, Security, ServerConfig } from '../api';
   import { mail } from '../stores/mail.svelte';
   import { ui } from '../stores/ui.svelte';
   import { errorMessage } from '../stores/toasts.svelte';
-  import { t, tParts, type MessageKey } from '../i18n';
+  import { t, type MessageKey } from '../i18n';
+  import { WELCOMED } from '../../desktop/marks';
+  import CalendarFields from './CalendarFields.svelte';
   import Logo from './Logo.svelte';
   import WindowControls from './WindowControls.svelte';
   import { modal } from '../actions/modal';
   import { ArrowLeft, ArrowRight, Check, ChevronDown, ExternalLink, Lock, Moon, Spinner, Sun, X, ShieldCheck, Sparkles, Zap } from '../icons';
 
-  let { first = false }: { first?: boolean } = $props();
+  let {
+    first = false,
+    returned = null,
+  }: {
+    first?: boolean;
+    /** This tab was at a provider's page meanwhile, and that is how it went. */
+    returned?: ReturnedMailbox | null;
+  } = $props();
   const uid = $props.id();
 
   type Step = 'welcome' | 'providers' | 'oauth' | 'password' | 'exchange' | 'done';
-  let step = $state<Step>(untrack(() => (first ? 'welcome' : 'providers')));
+  /** The page to sign in has said welcome a moment ago (src/desktop/SignIn.svelte). */
+  const welcomed = __TARGET__ === 'desktop' && sessionStorage.getItem(WELCOMED) === '1';
+  let step = $state<Step>(untrack(() => (returned ? (returned.account ? 'done' : 'oauth') : first && !welcomed ? 'welcome' : 'providers')));
   let info = $state<AppInfo | null>(null);
   let email = $state('');
   let name = $state('');
   let password = $state('');
   let busy = $state(false);
-  let error = $state<string | null>(null);
+  let error = $state<string | null>(untrack(() => returned?.error ?? null));
   let discovery = $state<Discovery | null>(null);
   let provider = $state('generic');
-  let oauthProvider = $state<OAuthProvider>('google');
+  let oauthProvider = $state<OAuthProvider>(untrack(() => returned?.provider ?? 'google'));
   let advanced = $state(false);
   let imap = $state<ServerConfig>({ host: '', port: 993, security: 'tls', username: '' });
   let smtp = $state<ServerConfig>({ host: '', port: 465, security: 'tls', username: '' });
   let caldav = $state('');
+  /** Of calendars and contacts that have a sign-in of their own (`discovery.davSignIn`). */
+  let davUser = $state('');
+  let davPassword = $state('');
   let insecure = $state(false);
   let ewsUrl = $state('');
   let ewsUser = $state('');
-  let added = $state<string | null>(null);
+  let added = $state<string | null>(untrack(() => returned?.account?.email ?? null));
+  /** Ends the waiting for the provider's page. */
+  let waiting: AbortController | null = null;
+  onDestroy(() => waiting?.abort());
   /** Accounts set up in other mail programs on this computer, offered on the provider list. */
   let elsewhere = $state<FoundAccount[]>([]);
   /** The program the form's settings were taken from. */
@@ -65,6 +82,8 @@
     imap = blankServer(993);
     smtp = blankServer(465);
     caldav = '';
+    davUser = '';
+    davPassword = '';
     insecure = false;
     ewsUrl = '';
     ewsUser = '';
@@ -74,12 +93,16 @@
   }
 
   function back() {
+    waiting?.abort();
     reset();
     step = 'providers';
   }
 
   onMount(async () => {
     info = await api.info().catch(() => null);
+    // They have told Envelope their name already.
+    const known = (await api.cloud?.session().catch(() => null))?.user.name;
+    if (known) name ||= known;
   });
 
   // Looked for again each time the list shows: an account just added drops out.
@@ -91,9 +114,11 @@
       .catch(() => (elsewhere = []));
   });
 
+  /** Offered by Envelope, and not by this server: there is no other way in at Microsoft. */
+  const closed = (id: string) => id === 'outlook' && info?.microsoftConfigured === false;
   const providers = $derived([
     { id: 'gmail', name: 'Google', sub: 'Gmail & Workspace' },
-    { id: 'outlook', name: 'Microsoft', sub: 'Outlook & Microsoft 365' },
+    { id: 'outlook', name: 'Microsoft', sub: closed('outlook') ? t('cloud.connect.notOffered', { provider: 'Microsoft' }) : 'Outlook & Microsoft 365' },
     { id: 'exchange', name: 'Exchange', sub: t('onboarding.providerExchangeSub') },
     { id: 'icloud', name: 'iCloud', sub: 'iCloud Mail' },
     { id: 'yahoo', name: 'Yahoo', sub: 'Yahoo & AOL' },
@@ -101,10 +126,8 @@
     { id: 'generic', name: t('onboarding.providerOther'), sub: 'IMAP / SMTP' },
   ]);
 
-  function close() {
-    if (mail.accounts.length === 0 && !api.isDemo) return;
-    ui.close();
-  }
+  // Also without any mail account: signing out is behind it, for one.
+  const close = () => ui.close();
 
   /**
    * Opens a provider's form with nothing left from the one before. `detected` is what discovery found
@@ -119,6 +142,8 @@
       // Never suggest an address of another provider to Google or Microsoft.
       const kind = id === 'gmail' ? 'gmail' : 'microsoft';
       if (detected?.kind !== kind && !signInDomains[oauthProvider].test(domainOf(typed))) email = '';
+      // The server has no sign-in for Google: the way that works, at once.
+      if (id === 'gmail' && info?.googleConfigured === false) return useAppPassword();
       step = 'oauth';
     } else if (id === 'exchange') {
       step = 'exchange';
@@ -153,7 +178,8 @@
       const d = await api.discover(typed);
       // The address changed while discovery ran: its answer is for another one.
       if (email.trim() !== typed) return;
-      if (d.kind === 'gmail' && provider !== 'generic') return pick('gmail', d);
+      // Google's own page, unless another way was chosen: an app password is for whoever asks for one.
+      if (d.kind === 'gmail' && (step === 'providers' || provider !== 'generic')) return pick('gmail', d);
       if (d.kind === 'microsoft') return pick('outlook', d);
       if (d.kind === 'exchange') return pick('exchange', d);
       applyDiscovery(d);
@@ -167,6 +193,8 @@
 
   /** Takes servers, provider and hints from discovery, replacing whatever was there. */
   function applyDiscovery(d: Discovery) {
+    // Neither do these go to another provider.
+    if (d.davSignIn !== discovery?.davSignIn) davUser = davPassword = '';
     discovery = d;
     googleAppPassword = false;
     provider = d.provider;
@@ -187,15 +215,18 @@
   async function startOAuth() {
     busy = true;
     error = null;
+    waiting = new AbortController();
     try {
-      const account = await api.addOAuthAccount(oauthProvider, email.trim() || null);
+      const account = await api.addOAuthAccount(oauthProvider, email.trim() || null, waiting.signal);
       added = account.email;
       await mail.loadAccounts();
       step = 'done';
     } catch (e) {
-      error = errorMessage(e);
+      // Given up by the person: no error.
+      if ((e as { kind?: string })?.kind !== 'cancelled') error = errorMessage(e);
     } finally {
       busy = false;
+      waiting = null;
     }
   }
 
@@ -210,6 +241,13 @@
     step = 'password';
   }
 
+  /** From the form for an app password to Google's own page, with the address typed. */
+  function useGoogle() {
+    const typed = email;
+    pick('gmail');
+    email = typed;
+  }
+
   async function submitPassword() {
     if (!email.includes('@') || !password) {
       error = t('onboarding.errorMissingCredentials');
@@ -220,23 +258,32 @@
     try {
       // Servers detected for another address never get this one's password.
       if (serversStale()) applyDiscovery(await api.discover(email.trim()));
+      const davUsername = davUser.trim();
+      if (!!davUsername !== !!davPassword) {
+        error = t('calendarSignIn.incomplete');
+        return;
+      }
+      const own = davUsername ? (discovery?.davSignIn ?? null) : null;
       const config: AccountConfig = {
         auth: 'password',
         imap: { ...imap },
         smtp: smtp.host ? { ...smtp } : null,
-        caldavUrl: caldav.trim() || null,
-        carddavUrl: discovery?.carddavUrl ?? null,
+        caldavUrl: caldav.trim() || own,
+        carddavUrl: discovery?.carddavUrl ?? own,
+        ...(own && { davUsername }),
         acceptInvalidCerts: insecure,
         saveSentCopy: null,
         bodySyncDays: null,
       };
-      const account = await api.addPasswordAccount({ email: email.trim(), name: name.trim(), provider: discovery?.provider ?? provider, password, config });
+      const account = await api.addPasswordAccount({ email: email.trim(), name: name.trim(), provider: discovery?.provider ?? provider, password, ...(own && { davPassword }), config });
       added = account.email;
       await mail.loadAccounts();
       step = 'done';
     } catch (e) {
-      error = errorMessage(e);
-      advanced = advanced || /connect|host|server|timed out|network|tls/i.test(error);
+      const { kind, message = '' } = (e ?? {}) as { kind?: string; message?: string };
+      const refused = kind === 'auth';
+      error = refused ? t('onboarding.errorRefused') : errorMessage(e);
+      advanced = advanced || (!refused && /connect|host|server|timed out|network|tls/i.test(message));
     } finally {
       busy = false;
     }
@@ -280,28 +327,38 @@
     }
   }
 
-  // Where to get an app password, for providers that need one when discovery brings no hint.
+  /** The server settings open above it, and on a phone it would stand below the screen. */
+  const seen = (node: HTMLElement) => void tick().then(() => node.scrollIntoView({ block: 'nearest' }));
+
+  // Which password a provider wants. Of any other the engine may say something, in English.
   const providerHints: Record<string, MessageKey> = {
     icloud: 'onboarding.hintIcloud',
     yahoo: 'onboarding.hintYahoo',
     fastmail: 'onboarding.hintFastmail',
+    infomaniak: 'onboarding.hintInfomaniak',
+    aol: 'onboarding.hintAppPassword',
+    yandex: 'onboarding.hintAppPassword',
+    mailru: 'onboarding.hintAppPassword',
+    zoho: 'onboarding.hintTwoFactor',
+    gmx: 'onboarding.hintImapFirst',
+    webde: 'onboarding.hintImapFirst',
+    qq: 'onboarding.hintAuthCode',
+    netease: 'onboarding.hintAuthCode',
   };
-  const hint = $derived.by(() => {
-    if (discovery?.passwordHint != null) return discovery.passwordHint;
-    if (googleAppPassword) return t('onboarding.hintGoogleAppPassword');
-    const key: MessageKey | undefined = providerHints[provider];
-    return key ? t(key) : null;
-  });
   const providerName = $derived(providers.find((p) => p.id === provider)?.name ?? discovery?.providerName ?? 'IMAP');
+  const hint = $derived.by(() => {
+    // Without Google's page it is the only way; what the engine says of it speaks of another one.
+    if (googleAppPassword || (discovery?.provider === 'gmail' && !info?.googleConfigured)) return t('onboarding.hintGoogleAppPassword');
+    const key: MessageKey | undefined = providerHints[discovery?.provider ?? provider];
+    return key ? t(key, { provider: providerName }) : (discovery?.passwordHint ?? null);
+  });
   const oauthConfigured = $derived(oauthProvider === 'google' ? info?.googleConfigured : info?.microsoftConfigured);
 </script>
 
 <div class="screen" class:first role="dialog" aria-labelledby="{uid}-title" tabindex="-1" use:modal>
   <div class="drag" data-tauri-drag-region>
     <span class="grow" data-tauri-drag-region></span>
-    {#if !first || mail.accounts.length}
-      <button class="icon-btn" aria-label={t('common.close')} onclick={close}><X size={18} /></button>
-    {/if}
+    <button class="icon-btn" aria-label={t('common.close')} onclick={close}><X size={18} /></button>
     <WindowControls />
   </div>
 
@@ -340,36 +397,33 @@
       {/if}
       <div class="grid">
         {#each providers as p (p.id)}
-          <button class="prov" onclick={() => pick(p.id)}>
+          <button class="prov" onclick={() => pick(p.id)} disabled={closed(p.id)}>
             <span class="pname">{p.name}</span>
             <span class="psub">{p.sub}</span>
           </button>
         {/each}
       </div>
-      {#if error}<p class="error">{error}</p>{/if}
+      {#if error}<p class="error" role="alert" use:seen>{error}</p>{/if}
     {:else if step === 'oauth'}
       <button class="back" onclick={back}><ArrowLeft size={15} /> {t('common.back')}</button>
       <h2 id="{uid}-title">{t('onboarding.oauthTitle', { provider: oauthProvider === 'google' ? 'Google' : 'Microsoft' })}</h2>
-      <p class="sub">{importedFrom ? t('onboarding.importedSignIn', { source: importedFrom }) : t('onboarding.oauthIntro')}</p>
+      <p class="sub">{importedFrom ? t('onboarding.importedSignIn', { source: importedFrom }) : t('cloud.connect.intro', { provider: oauthProvider === 'google' ? 'Google' : 'Microsoft' })}</p>
       <label class="label" for="ob-email">{t('onboarding.oauthEmailLabel')}</label>
       <input id="ob-email" class="input" type="email" placeholder={oauthProvider === 'google' ? t('onboarding.oauthEmailPlaceholderGoogle') : t('onboarding.oauthEmailPlaceholderMicrosoft')} bind:value={email} />
       {#if oauthConfigured === false}
-        <div class="note">
-          <Lock size={15} />
-          <span>
-            {#each tParts(oauthProvider === 'google' ? 'onboarding.oauthNoClientGoogle' : 'onboarding.oauthNoClientMicrosoft') as part, i (i)}{#if typeof part === 'string'}{part}{:else}<button class="inline-link" onclick={() => ui.open('settings', 'advanced')}>{t('settings.title')} → {t('settings.tab.advanced')}</button>{/if}{/each}
-          </span>
-        </div>
+        <div class="note"><Lock size={15} /><span>{t('cloud.connect.notOffered', { provider: oauthProvider === 'google' ? 'Google' : 'Microsoft' })}</span></div>
       {/if}
       <div class="actions">
-        <button class="btn primary lg" disabled={busy} onclick={startOAuth}>
-          {#if busy}<span class="spin"><Spinner size={16} /></span> {t('onboarding.oauthWaiting')}{:else}{t('onboarding.oauthContinue')} <ExternalLink size={15} />{/if}
+        <button class="btn primary lg" disabled={busy || oauthConfigured === false} onclick={startOAuth}>
+          {#if busy}<span class="spin"><Spinner size={16} /></span> {t('cloud.connect.waiting', { provider: oauthProvider === 'google' ? 'Google' : 'Microsoft' })}{:else}{api.platform === 'web' ? t('common.continue') : t('onboarding.oauthContinue')} <ExternalLink size={15} />{/if}
         </button>
-        {#if oauthProvider === 'google'}
+        {#if busy}
+          <button class="btn" onclick={() => waiting?.abort()}>{t('common.cancel')}</button>
+        {:else if oauthProvider === 'google'}
           <button class="btn ghost" onclick={useAppPassword}>{t('onboarding.useAppPassword')}</button>
         {/if}
       </div>
-      {#if error}<p class="error">{error}</p>{/if}
+      {#if error}<p class="error" role="alert" use:seen>{error}</p>{/if}
     {:else if step === 'password'}
       <button class="back" onclick={back}><ArrowLeft size={15} /> {t('common.back')}</button>
       <h2 id="{uid}-title">{provider === 'generic' ? t('onboarding.passwordTitleGeneric') : t('onboarding.passwordTitle', { provider: providerName })}</h2>
@@ -381,6 +435,9 @@
             {#if discovery?.passwordHelpUrl}<button class="inline-link" onclick={() => api.openUrl(discovery!.passwordHelpUrl!)}>{t('common.open')}</button>{/if}
           </span>
         </div>
+      {/if}
+      {#if provider === 'gmail' && info?.googleConfigured}
+        <button class="btn google" onclick={useGoogle}>{t('onboarding.oauthTitle', { provider: 'Google' })} <ArrowRight size={14} /></button>
       {/if}
       <form class="form" onsubmit={(e) => { e.preventDefault(); submitPassword(); }}>
         <div>
@@ -395,6 +452,13 @@
           <label class="label" for="pw-pass">{provider === 'generic' ? t('onboarding.passwordLabel') : t('onboarding.appPasswordLabel')}</label>
           <input id="pw-pass" class="input" type="password" bind:value={password} autocomplete="current-password" />
         </div>
+
+        {#if discovery?.davSignIn}
+          <div class="adv" role="group" aria-labelledby="{uid}-dav">
+            <span class="srv-title" id="{uid}-dav">{t('calendarSignIn.optional')}</span>
+            <CalendarFields server={discovery.davSignIn} bind:username={davUser} bind:password={davPassword} />
+          </div>
+        {/if}
 
         <button type="button" class="adv-toggle" onclick={() => (advanced = !advanced)}>
           <span class="chev" class:open={advanced}><ChevronDown size={14} /></span> {t('onboarding.serverSettings')}
@@ -427,7 +491,7 @@
           </div>
         {/if}
 
-        {#if error}<p class="error">{error}</p>{/if}
+        {#if error}<p class="error" role="alert" use:seen>{error}</p>{/if}
         <div class="actions">
           <button class="btn primary lg" type="submit" disabled={busy}>
             {#if busy}<span class="spin"><Spinner size={16} /></span> {t('onboarding.connecting')}{:else}{t('onboarding.addAccount')}{/if}
@@ -474,7 +538,7 @@
           </div>
         {/if}
 
-        {#if error}<p class="error">{error}</p>{/if}
+        {#if error}<p class="error" role="alert" use:seen>{error}</p>{/if}
         <div class="actions">
           <button class="btn primary lg" type="submit" disabled={busy}>
             {#if busy}<span class="spin"><Spinner size={16} /></span> {ewsUrl.trim() ? t('onboarding.signingIn') : t('onboarding.findingServer')}{:else}{t('onboarding.addAccount')}{/if}
@@ -510,6 +574,9 @@
     background: color-mix(in oklab, var(--overlay) 100%, transparent);
     animation: fade-in var(--dur);
     overflow: auto;
+  }
+  .google {
+    margin-bottom: 18px;
   }
   .screen.first {
     background: var(--bg-app);
@@ -755,7 +822,7 @@
     grid-template-columns: 1fr 80px 120px;
     gap: 8px;
   }
-  .srv .srv-title {
+  .srv-title {
     grid-column: 1 / -1;
     font-weight: 600;
     font-size: var(--text-sm);

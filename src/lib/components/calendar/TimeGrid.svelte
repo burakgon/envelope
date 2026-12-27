@@ -59,7 +59,9 @@
     return { placed, rows: rows.length };
   });
   // A day column has room for more of them than a week's.
-  const laneMax = $derived(days.length === 1 ? 8 : 4);
+  const laneMax = $derived(days.length === 1 ? (ui.phone ? 50 : 8) : 4);
+  /** How tall a row of the lane is: as a finger needs it on a phone's day, where the lane scrolls. */
+  const LANE = $derived(ui.phone && days.length === 1 ? 47 : 26);
   /** Rows shown; when some do not fit, the last row says how many more each day has. */
   const laneShown = $derived(laneItems.rows > laneMax ? laneMax - 1 : laneMax);
   const laneMore = $derived(days.map((_, i) => laneItems.placed.filter((p) => p.row >= laneShown && p.first <= i && i <= p.last).length));
@@ -120,6 +122,17 @@
     return () => clearInterval(timer);
   });
 
+  $effect(() => {
+    const at = cal.showAt;
+    if (at == null) return;
+    // Once its day is laid out, with the hour before it above.
+    const frame = requestAnimationFrame(() => {
+      if (scroller) scroller.scrollTop = Math.max(0, new Date(at).getHours() - 1) * HOUR;
+      cal.showAt = null;
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
   // ----- pointer interactions -----------------------------------------------------
 
   type Drag =
@@ -140,15 +153,39 @@
     return Math.max(0, Math.min(days.length - 1, Math.floor((clientX - r.left) / w)));
   }
 
+  /**
+   * With a finger the grid scrolls: a tap on a free half hour marks it, a second one there writes the
+   * event; a tap on an event opens it. Moving and stretching are for the mouse.
+   */
+  let touched = false;
+  let slot = $state<{ day: number; at: number } | null>(null);
+  $effect(() => {
+    void rangeStart;
+    slot = null;
+  });
+  function onGridTap(e: MouseEvent, day: number) {
+    if (!touched) return;
+    const at = Math.min(23.5 * 60, Math.floor(minutesAt(e.clientY) / 30) * 30);
+    slot = slot ? null : { day, at };
+  }
+  function takeSlot() {
+    if (!slot) return;
+    const from = dayStarts[slot.day] + slot.at * 60_000;
+    slot = null;
+    cal.newEvent(from, from + 60 * 60_000);
+  }
+
   function onGridDown(e: PointerEvent, day: number) {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('.ev')) return;
+    touched = e.pointerType !== 'mouse';
+    if (touched || e.button !== 0 || (e.target as HTMLElement).closest('.ev')) return;
     const m = minutesAt(e.clientY);
     drag = { kind: 'create', day, a: m, b: m + 30 };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
 
   function onEventDown(e: PointerEvent, o: Occurrence, resize = false) {
-    if (e.button !== 0 || (resize && o.readOnly)) return;
+    touched = e.pointerType !== 'mouse';
+    if (touched || e.button !== 0 || (resize && o.readOnly)) return;
     e.stopPropagation();
     const target = (e.currentTarget as HTMLElement).closest('.ev') as HTMLElement;
     if (resize) drag = { kind: 'resize', o, minutes: 0, startY: e.clientY };
@@ -227,7 +264,7 @@
   });
 </script>
 
-<div class="grid-wrap" class:zones={!!second} style:--n={days.length}>
+<div class="grid-wrap" class:zones={!!second} class:many={days.length > 1} style:--n={days.length}>
   <div class="head">
     <div class="gutter">
       {#if second}
@@ -239,7 +276,7 @@
     </div>
     {#each days as d, i (i)}
       {@const today = sameDay(d, now)}
-      <button class="dayhead" class:today onclick={() => { cal.view = 'day'; cal.goto(d.getTime()); }}>
+      <button class="dayhead" class:today onclick={() => cal.openDay(d.getTime())}>
         <span class="dow">{dateFormat({ weekday: 'short' }).format(d)}</span>
         <span class="num">{d.getDate()}</span>
       </button>
@@ -247,12 +284,19 @@
   </div>
 
   {#if laneItems.rows > 0}
-    <div class="lane" style:height="{Math.min(laneItems.rows, laneMax) * 26 + 6}px">
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div
+      class="lane"
+      style:height="{Math.min(laneItems.rows, laneMax) * LANE + 6}px"
+      onclick={(e) => {
+        // On a phone the days of a week are too narrow for what is in them: a tap opens the day.
+        if (ui.phone && days.length > 1) cal.openDay(dayStarts[dayAt(e.clientX)]);
+      }}>
       <div class="gutter lane-label" title={t('calendar.timeGrid.allDay')}>{t('calendar.timeGrid.allDay')}</div>
       <div class="lane-body">
         {#each laneItems.placed.filter((p) => p.row < laneShown) as p (p.o ? p.o.key : `task-${p.task.id}`)}
           {#if p.task}
-            <div class="lane-task" style:left="calc({p.first} * 100% / var(--n) + 2px)" style:width="calc(100% / var(--n) - 4px)" style:top="{p.row * 26 + 3}px">
+            <div class="lane-task" style:left="calc({p.first} * 100% / var(--n) + 2px)" style:width="calc(100% / var(--n) - 4px)" style:top="{p.row * LANE + 3}px">
               <TaskChip task={p.task} variant="lane" />
             </div>
           {:else}
@@ -261,7 +305,7 @@
               class="lane-ev"
               style:left="calc({p.first} * 100% / var(--n) + 2px)"
               style:width="calc({p.last - p.first + 1} * 100% / var(--n) - 4px)"
-              style:top="{p.row * 26 + 3}px"
+              style:top="{p.row * LANE + 3}px"
               style:--c={o.color}
               onclick={(e) => onopen(o, (e.currentTarget as HTMLElement).getBoundingClientRect())}
             >
@@ -276,9 +320,9 @@
               class="lane-more"
               style:left="calc({i} * 100% / var(--n) + 2px)"
               style:width="calc(100% / var(--n) - 4px)"
-              style:top="{laneShown * 26 + 3}px"
+              style:top="{laneShown * LANE + 3}px"
               title={label}
-              onclick={() => { cal.view = 'day'; cal.goto(days[i].getTime()); }}>{label}</button>
+              onclick={() => cal.openDay(days[i].getTime())}>{label}</button>
           {/if}
         {/each}
       </div>
@@ -306,6 +350,8 @@
             class:weekend={d.getDay() === 0 || d.getDay() === 6}
             style:left="calc({i} * 100% / var(--n))"
             onpointerdown={(e) => onGridDown(e, i)}
+            onclick={(e) => onGridTap(e, i)}
+            onkeydown={() => {}}
             role="gridcell"
             tabindex="-1"
           ></div>
@@ -314,6 +360,16 @@
             <div class="now" style:left="calc({i} * 100% / var(--n))" style:top="{mins * pxPerMin}px"><span></span></div>
           {/if}
         {/each}
+        {#if slot}
+          <button
+            class="slot"
+            style:left="calc({slot.day} * 100% / var(--n) + 2px)"
+            style:width="calc(100% / var(--n) - 6px)"
+            style:top="{slot.at * pxPerMin}px"
+            style:height="{HOUR - 2}px"
+            aria-label={t('sidebar.newEvent')}
+            onclick={takeSlot}>+{#if days.length === 1} {fmtTime(slot.at)}{/if}</button>
+        {/if}
         {#each laidOut as dayItems, i (i)}
           {#each dayItems as p (p.o.key)}
             {@const pv = preview(p, i)}
@@ -324,6 +380,8 @@
               style:width="calc((100% / var(--n) - 8px) / {p.cols} - 2px + {p.col === p.cols - 1 ? 4 : 0}px)"
               style:top="{pv.top}px"
               style:height="{pv.height}px"
+              role="presentation"
+              onclick={(e) => touched && onopen(p.o, e.currentTarget.getBoundingClientRect())}
             >
               <EventChip occurrence={p.o} compact={pv.height < 34} onpointerdown={(e) => onEventDown(e, p.o)} />
               {#if !p.o.readOnly}
@@ -538,6 +596,15 @@
   }
   .col.today {
     background: color-mix(in oklab, var(--accent) 3%, transparent);
+  }
+  .slot {
+    position: absolute;
+    z-index: 3;
+    border-radius: var(--r-sm);
+    font-weight: 600;
+    color: var(--accent-text);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1.5px var(--accent);
   }
   .now {
     position: absolute;

@@ -1,0 +1,17 @@
+# Held by systemd, not by the service, so that connections wait while the
+# service restarts instead of being refused.
+[Unit]
+Description=Where cloudflared reaches Envelope Cloud
+
+[Socket]
+ListenStream=127.0.0.1:8080
+# As long as a restart takes (up to 90 s), for everyone who calls.
+Backlog=4096
+NoDelay=yes
+FileDescriptorName=http
+# The rules of the service do not cover a socket that systemd opened.
+IPAddressAllow=localhost
+IPAddressDeny=any
+
+[Install]
+WantedBy=sockets.target

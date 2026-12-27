@@ -542,7 +542,7 @@ impl GraphClientBuilder {
         base.set_fragment(None);
         let http = match self.http {
             Some(http) => http,
-            None => reqwest::Client::builder()
+            None => envelope_net::http()
                 .user_agent(self.user_agent)
                 .connect_timeout(Duration::from_secs(30))
                 .read_timeout(Duration::from_secs(120))
@@ -668,7 +668,7 @@ impl GraphClient {
                 "Graph request"
             );
             if status.is_success() {
-                match response.bytes().await {
+                match envelope_net::read_limited(response, envelope_net::answer_limit()).await {
                     Ok(body) => {
                         return Ok(GraphResponse {
                             status,
@@ -676,7 +676,10 @@ impl GraphClient {
                             body,
                         });
                     }
-                    Err(err) => {
+                    Err(too_large @ envelope_net::BodyError::TooLarge(_)) => {
+                        return Err(GraphError::TooLarge(too_large.to_string()));
+                    }
+                    Err(envelope_net::BodyError::Http(err)) => {
                         if attempt < retry.max_retries && is_replayable(&request.method) {
                             tokio::time::sleep(retry.backoff(attempt)).await;
                             attempt += 1;
@@ -686,7 +689,7 @@ impl GraphClient {
                     }
                 }
             }
-            let body = response.bytes().await.unwrap_or_default();
+            let body = error_body(response).await;
             if status == StatusCode::NOT_FOUND && attempt > 0 && request.method == Method::DELETE {
                 // An earlier attempt that timed out or got a 5xx may have
                 // deleted the item already; the requested state holds.
@@ -760,7 +763,7 @@ impl GraphClient {
             return Ok(());
         }
         let headers = response.headers().clone();
-        let body = response.bytes().await.unwrap_or_default();
+        let body = error_body(response).await;
         Err(GraphError::Api(Box::new(ApiError::from_response(
             status, &headers, &body,
         ))))
@@ -926,6 +929,14 @@ fn is_retryable_status(status: StatusCode, method: &Method) -> bool {
         StatusCode::GATEWAY_TIMEOUT => is_replayable(method),
         _ => false,
     }
+}
+
+/// What an error says about itself: a few hundred bytes of JSON. One that
+/// cannot be read or goes on and on is as good as none.
+async fn error_body(response: reqwest::Response) -> Bytes {
+    envelope_net::read_limited(response, 1024 * 1024)
+        .await
+        .unwrap_or_default()
 }
 
 /// Methods whose repetition has no additional effect. Graph `PATCH` requests

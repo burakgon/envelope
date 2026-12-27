@@ -1,0 +1,34 @@
+#!/bin/bash
+# Gets the logs to CloudWatch: installs its agent and gives it this release's
+# configuration. Started by install.sh, which does not wait for it, and tried
+# again until it works.
+set -euo pipefail
+
+HERE=$(dirname "$(readlink -f "$0")")
+CONFIG=/etc/envelope/cloudwatch-agent.json
+LOGS=/var/log/envelope
+
+# shellcheck source=/dev/null
+. /etc/envelope/machine.env # ENVELOPE_CELL AWS_REGION PARAMETERS RELEASES VOLUME
+
+missing=()
+rpm --quiet -q amazon-cloudwatch-agent || missing+=(amazon-cloudwatch-agent)
+rpm --quiet -q dnf-plugins-core || missing+=(dnf-plugins-core) # envelope-update asks it what to restart
+((${#missing[@]} == 0)) || dnf --assumeyes --quiet --releasever=latest install "${missing[@]}"
+
+# It reads with a user of its own.
+usermod --append --groups systemd-journal cwagent
+chgrp cwagent "$LOGS"/{server,machine}.log
+chmod 640 "$LOGS"/{server,machine}.log
+
+new=$(mktemp)
+trap 'rm -f "$new"' EXIT
+sed "s|@CELL@|$ENVELOPE_CELL|g; s|@REGION@|$AWS_REGION|g; s|@LOGS@|$PARAMETERS|g" "$HERE/cloudwatch-agent.json" >"$new"
+if ! cmp --silent "$new" "$CONFIG" || ! systemctl --quiet is-active amazon-cloudwatch-agent; then
+  install -m 644 "$new" "$CONFIG"
+  if ! /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+    -a fetch-config -m ec2 -s -c "file:$CONFIG" >/dev/null; then
+    rm "$CONFIG" # not in use: the next try must not take it for done
+    exit 1
+  fi
+fi

@@ -1,16 +1,13 @@
 //! Desktop notifications (freedesktop.org) with click-to-open.
 
-use envelope_core::model::{FlagChange, ThreadSummary};
+use envelope_model::ThreadSummary;
+use serde_json::json;
 use tauri::{AppHandle, Manager};
 
-use crate::main_window;
-
-use crate::AppState;
-use crate::strings;
+use crate::{main_window, state, strings};
 
 fn enabled(app: &AppHandle, key: &str) -> bool {
-    app.try_state::<AppState>()
-        .and_then(|s| s.engine.get_setting(key).ok().flatten())
+    state::setting(app, key)
         .and_then(|v| v.as_bool())
         .unwrap_or(true)
 }
@@ -57,9 +54,14 @@ fn show_with(
 ) {
     let app = app.clone();
     std::thread::spawn(move || {
+        // Many desktops take the text for markup, with links and pictures.
+        let markup = notify_rust::get_capabilities()
+            .map_or(true, |all| all.iter().any(|c| c == "body-markup"));
+        let body = straight(&body);
+        let body = if markup { plain(&body) } else { body };
         let mut n = notify_rust::Notification::new();
         n.appname("Envelope")
-            .summary(&summary)
+            .summary(&straight(&summary))
             .body(&body)
             .icon("io.github.burakgon.Envelope")
             .hint(notify_rust::Hint::DesktopEntry(
@@ -132,29 +134,24 @@ pub fn new_mail(app: &AppHandle, account_id: i64, threads: &[ThreadSummary]) {
         Vec::new()
     };
     let sound = sound(app, "message-new-email");
-    show_with(app, summary, body, buttons, sound, move |app, action| {
-        let Some(state) = app.try_state::<AppState>() else {
-            return;
-        };
-        let result = match (action, thread) {
-            ("archive", Some(id)) => state.engine.archive_from_inbox(&[id]).map(|_| ()),
-            ("read", Some(id)) => state.engine.set_flags(
-                &[id],
-                &[],
-                &FlagChange {
-                    seen: Some(true),
-                    flagged: None,
-                },
-            ),
-            _ => {
-                main_window::deliver(app, "open-thread", thread);
-                Ok(())
+    show_with(
+        app,
+        summary,
+        body,
+        buttons,
+        sound,
+        move |app, action| match (action, thread) {
+            ("archive", Some(id)) => {
+                state::run(app, "archive_from_inbox", json!({ "threadIds": [id] }));
             }
-        };
-        if let Err(e) = result {
-            tracing::warn!("notification action {action} failed: {e}");
-        }
-    });
+            ("read", Some(id)) => {
+                let read =
+                    json!({ "threadIds": [id], "messageIds": [], "change": { "seen": true } });
+                state::run(app, "set_flags", read);
+            }
+            _ => main_window::deliver(app, "open-thread", thread),
+        },
+    );
 }
 
 /// A sent message got no reply before its follow-up reminder.
@@ -201,19 +198,12 @@ pub fn task_due(app: &AppHandle, task_id: i64, title: &str, due_at: i64) {
         buttons,
         sound(app, "alarm-clock-elapsed"),
         move |app, action| {
-            if action != "complete" {
+            if action == "complete" {
+                let done = json!({ "id": task_id, "completed": true });
+                state::run(app, "task_complete", done);
+            } else {
                 main_window::deliver(app, "open-task", task_id);
-                return;
             }
-            let Some(state) = app.try_state::<AppState>() else {
-                return;
-            };
-            let engine = state.engine.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = engine.complete_task(task_id, true).await {
-                    tracing::warn!("completing task {task_id} from its notification failed: {e}");
-                }
-            });
         },
     );
 }
@@ -229,11 +219,7 @@ pub fn reminder(app: &AppHandle, event_id: i64, title: &str, start: i64, locatio
     };
     let sound = sound(app, "alarm-clock-elapsed");
     show(app, title.to_string(), body, sound, move |app| {
-        main_window::deliver(
-            app,
-            "open-event",
-            serde_json::json!({ "id": event_id, "start": start }),
-        );
+        main_window::deliver(app, "open-event", json!({ "id": event_id, "start": start }));
     });
 }
 
@@ -250,6 +236,64 @@ pub fn send_failed(app: &AppHandle, error: &str) {
         None,
         |_| {},
     );
+}
+
+/// A message may have gone out or not, and Envelope could not find out. It is
+/// not sent again unless the person says so.
+pub fn send_unclear(app: &AppHandle, subject: &str) {
+    if crate::windows::main_shown(app) || !enabled(app, "notifications") {
+        return;
+    }
+    let advice = strings::get(
+        "native.notify.unclearText",
+        "Look in Sent before you send it again.",
+    );
+    let body = match subject.trim() {
+        "" => advice,
+        subject => format!("{subject}\n{advice}"),
+    };
+    show(
+        app,
+        strings::get("native.notify.unclear", "Message may not have been sent"),
+        body,
+        None,
+        |_| {},
+    );
+}
+
+/// The server has ended the session of this computer. Without a word, nobody
+/// would know why no mail comes any more.
+pub fn signed_out(app: &AppHandle) {
+    if crate::windows::main_shown(app) || !enabled(app, "notifications") {
+        return;
+    }
+    show(
+        app,
+        strings::get("native.notify.signedOut", "Signed out of Envelope"),
+        strings::get(
+            "native.notify.signedOutText",
+            "Sign in again to get your mail on this computer.",
+        ),
+        None,
+        |_| {},
+    );
+}
+
+/// Text as markup that says just that: what a stranger wrote in a message must
+/// not become a link or fetch a picture.
+fn plain(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Without the marks that turn the direction of text around, with which one
+/// line can be made to read like another. Letters have a direction of their
+/// own.
+fn straight(text: &str) -> String {
+    text.chars()
+        .filter(|c| !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .collect()
 }
 
 fn now_ms() -> i64 {
@@ -282,5 +326,24 @@ fn chrono_like(start_ms: i64) -> String {
                 ("minutes", &(m % 60).to_string()),
             ],
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mail_is_not_markup() {
+        assert_eq!(
+            plain("Sale & <a href=\"https://example.org\">more</a> &lt;3"),
+            "Sale &amp; &lt;a href=\"https://example.org\"&gt;more&lt;/a&gt; &amp;lt;3"
+        );
+    }
+
+    #[test]
+    fn a_line_reads_as_it_is_written() {
+        assert_eq!(straight("Invoice\u{202e}fdp.exe\u{2069}"), "Invoicefdp.exe");
+        assert_eq!(straight("שלום, Dana"), "שלום, Dana");
     }
 }

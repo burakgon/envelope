@@ -1,30 +1,35 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { api } from '../../api';
-  import type { Account, AppInfo, Identity, OAuthClient, Vip } from '../../api';
+  import type { Account, AppInfo, Identity, Vip } from '../../api';
   import { mail } from '../../stores/mail.svelte';
   import { ui } from '../../stores/ui.svelte';
   import { errorMessage, toasts } from '../../stores/toasts.svelte';
   import { dialogs } from '../../stores/dialogs.svelte';
   import AiSettings from './AiSettings.svelte';
   import EncryptionSettings from './EncryptionSettings.svelte';
+  import AccountSettings from '../cloud/AccountSettings.svelte';
+  import AgentSettings from '../cloud/AgentSettings.svelte';
+  import DeviceSettings from '../cloud/DeviceSettings.svelte';
+  import PushSettings from '../cloud/PushSettings.svelte';
   import AutoReplyDialog from './AutoReplyDialog.svelte';
   import AccountDialog from './AccountDialog.svelte';
   import { autoReplies } from '../../stores/autoReplies.svelte';
   import RulesSettings from './RulesSettings.svelte';
-  import { health } from '../../stores/accountHealth.svelte';
+  import { accountName, health } from '../../stores/accountHealth.svelte';
   import { blockedSenders, unblock } from '../../stores/rules.svelte';
   import { vips } from '../../stores/vips.svelte';
   import { updates } from '../../stores/updates.svelte';
   import Toggle from './Toggle.svelte';
   import Logo from '../Logo.svelte';
   import { modal } from '../../actions/modal';
-  import {
-    Away, Bell, Calendar, FileText, Filter, Info, Keyboard, Mail, Palette, Pen, Settings as Gear, ShieldCheck, Sparkles, Users, X, Plus, Trash, Moon, Sun, Lock, ExternalLink, Code, Download,
+  import { ArrowLeft, ChevronRight,
+    Away, Bell, Calendar, FileText, Filter, Info, Keyboard, Mail, Palette, Pen, Settings as Gear, ShieldCheck, Sparkles, Users, X, Plus, Trash, Moon, Sun, Lock, ExternalLink, Download, RotateCw, Spinner, Bot, Laptop, UserRound,
   } from '../../icons';
-  import { cal } from '../../stores/calendar.svelte';
+  import { cal, calendarName } from '../../stores/calendar.svelte';
   import TimeZonePicker from '../calendar/TimeZonePicker.svelte';
-  import type { Template } from '../../stores/ui.svelte';
+  import type { SwipeAction, Template } from '../../stores/ui.svelte';
+  import { nav } from '../../stores/nav.svelte';
   import { htmlToText } from '../../utils/html';
   import { dateFormat } from '../../utils/format';
   import Editor from '../Editor.svelte';
@@ -32,6 +37,13 @@
   import { zoomLevels, zoomPercent } from '../../utils/zoom';
 
   const uid = $props.id();
+  // On a phone a section is a screen over the list of them, and back goes to the list.
+  $effect(() => {
+    if (ui.settingsTab === 'accounts') health.look();
+  });
+  $effect(() => {
+    if (ui.phone && ui.settingsInside) return nav.layer(() => (ui.settingsInside = false));
+  });
   /** Takes someone off the VIPs, keeping the focus in the list: on the next one, else the window. */
   async function removeVip(v: Vip, e: MouseEvent) {
     const list = (e.currentTarget as HTMLElement).closest<HTMLElement>('.blocked-list');
@@ -63,6 +75,13 @@
     { id: 'general', label: t('settings.tab.general'), icon: Gear },
     { id: 'appearance', label: t('settings.tab.appearance'), icon: Palette },
     { id: 'accounts', label: t('settings.tab.accounts'), icon: Users },
+    ...(api.cloud
+      ? [
+          { id: 'cloud', label: t('cloud.account.title'), icon: UserRound },
+          { id: 'devices', label: t('cloud.devices.title'), icon: Laptop },
+          { id: 'agents', label: t('cloud.agents.title'), icon: Bot },
+        ]
+      : []),
     { id: 'signatures', label: t('settings.tab.signatures'), icon: Pen },
     { id: 'templates', label: t('settings.tab.templates'), icon: FileText },
     { id: 'rules', label: t('settings.tab.rules'), icon: Filter },
@@ -71,14 +90,11 @@
     { id: 'privacy', label: t('settings.tab.privacy'), icon: ShieldCheck },
     { id: 'encryption', label: t('settings.tab.encryption'), icon: Lock },
     { id: 'ai', label: t('settings.tab.ai'), icon: Sparkles },
-    { id: 'shortcuts', label: t('settings.tab.shortcuts'), icon: Keyboard },
-    { id: 'advanced', label: t('settings.tab.advanced'), icon: Code },
+    ...(ui.phone ? [] : [{ id: 'shortcuts', label: t('settings.tab.shortcuts'), icon: Keyboard }]),
     { id: 'about', label: t('settings.tab.about'), icon: Info },
   ]);
 
   let info = $state<AppInfo | null>(null);
-  let google = $state<OAuthClient>({ clientId: '', clientSecret: '' });
-  let microsoft = $state<OAuthClient>({ clientId: '', tenant: '' });
   let editing = $state<Identity | null>(null);
 
   let autostart = $state(false);
@@ -89,8 +105,6 @@
     if (!cal.calendars.length) cal.loadCalendars();
     api.autostart.get().then((v) => (autostart = v)).catch(() => {});
     info = await api.info().catch(() => null);
-    google = { clientSecret: '', ...(await api.oauthClient('google').catch(() => ({ clientId: '' }))) };
-    microsoft = { tenant: '', ...(await api.oauthClient('microsoft').catch(() => ({ clientId: '' }))) };
   });
 
   const hues = [250, 220, 195, 160, 140, 45, 25, 350, 320, 280];
@@ -140,6 +154,15 @@
 
   const reauth = (a: Account) => health.signIn(a);
 
+  /** Asks the browser to open links to e-mail addresses here (`?mailto=`, src/lib/utils/launch.ts). */
+  function handleMailto() {
+    try {
+      navigator.registerProtocolHandler('mailto', `${location.origin}/?mailto=%s`);
+    } catch (e) {
+      toasts.error(errorMessage(e));
+    }
+  }
+
   async function saveIdentity() {
     if (!editing) return;
     try {
@@ -152,16 +175,6 @@
     }
   }
 
-  async function saveOAuth() {
-    try {
-      await api.setOAuthClient('google', $state.snapshot(google));
-      await api.setOAuthClient('microsoft', $state.snapshot(microsoft));
-      toasts.show(t('settings.advanced.oauthSaved'), { kind: 'success' });
-    } catch (e) {
-      toasts.error(errorMessage(e));
-    }
-  }
-
   const shortcutList = $derived([
     ['C', t('settings.shortcuts.compose')], ['R / A / F', t('settings.shortcuts.reply')], ['E', t('settings.shortcuts.archive')], ['#', t('common.delete')], ['S', t('settings.shortcuts.star')], ['U', t('settings.shortcuts.readUnread')],
     ['H', t('settings.shortcuts.snooze')], ['V', t('settings.shortcuts.move')], ['L', t('settings.shortcuts.label')], ['J / K', t('settings.shortcuts.nextPrevious')], ['/', t('common.search')], [`${t('keys.ctrl')} K`, t('settings.shortcuts.commandPalette')], ['Z', t('common.undo')], ['G I', t('settings.shortcuts.goToInbox')],
@@ -169,17 +182,23 @@
 </script>
 
 <div class="backdrop" role="presentation" onclick={() => ui.close()}>
-  <div class="window" role="dialog" aria-labelledby="{uid}-title" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.key === 'Escape' && ui.close()} use:modal>
+  <div class="window screen-dialog" class:inside={ui.settingsInside} role="dialog" aria-labelledby="{uid}-title" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.key === 'Escape' && ui.close()} use:modal>
     <nav>
+      {#if ui.phone}<button class="icon-btn" aria-label={t('settings.close')} onclick={() => ui.close()}><X size={21} /></button>{/if}
       <div class="nav-title" id="{uid}-title">{t('settings.title')}</div>
       {#each tabs as tab (tab.id)}
-        <button class="tab" class:on={ui.settingsTab === tab.id} title={tab.label} onclick={() => (ui.settingsTab = tab.id)}>
+        <button class="tab" class:on={ui.settingsTab === tab.id} title={tab.label} onclick={() => { ui.settingsTab = tab.id; ui.settingsInside = true; }}>
           <tab.icon size={16} /><span class="truncate">{tab.label}</span>
+          {#if ui.phone}<span class="grow"></span><ChevronRight size={17} />{/if}
         </button>
       {/each}
     </nav>
     <section class="content">
+      {#if ui.phone}
+        <button class="icon-btn close" aria-label={t('common.back')} onclick={() => (ui.settingsInside = false)}><ArrowLeft size={21} /></button>
+      {:else}
       <button class="icon-btn close" aria-label={t('settings.close')} onclick={() => ui.close()}><X size={18} /></button>
+      {/if}
 
       {#if ui.settingsTab === 'general'}
         <h2>{t('settings.tab.general')}</h2>
@@ -228,29 +247,63 @@
             <Toggle label={t('settings.general.sendAndArchive')} checked={ui.settings.sendAndArchive} onchange={(v) => ui.set('sendAndArchive', v)} />
           </div>
         </div>
-        <div class="group">
-          {#if info?.trayAvailable}
-            <div class="row">
-              <div class="txt"><b>{t('settings.general.closeToTray')}</b><span>{t('settings.general.closeToTrayDesc')}</span></div>
-              <Toggle label={t('settings.general.closeToTray')} checked={ui.settings.closeToTray} onchange={(v) => ui.set('closeToTray', v)} />
-            </div>
-          {/if}
-          <div class="row">
-            <div class="txt"><b>{t('settings.general.autostart')}</b><span>{info?.trayAvailable ? t('settings.general.autostartTrayDesc') : t('settings.general.autostartDesc')}</span></div>
-            <Toggle label={t('settings.general.autostart')}
-              checked={autostart}
-              onchange={async (v) => {
-                try {
-                  await api.autostart.set(v);
-                  autostart = v;
-                  if (v && info?.trayAvailable && !ui.settings.closeToTray) ui.set('closeToTray', true);
-                } catch (e) {
-                  toasts.error(errorMessage(e));
-                }
-              }}
-            />
+        {#if ui.touch}
+          <div class="group">
+            {#each [['swipeRight', 'phone.swipeRight'], ['swipeLeft', 'phone.swipeLeft']] as const as [key, label] (key)}
+              <div class="row">
+                <div class="txt"><b>{t(label)}</b><span>{t('phone.swipeDesc')}</span></div>
+                <select aria-label={t(label)} class="input sel" value={ui.settings[key]} onchange={(e) => ui.set(key, (e.currentTarget as HTMLSelectElement).value as SwipeAction)}>
+                  <option value="archive">{t('threadList.archive')}</option>
+                  <option value="read">{t('phone.swipeRead')}</option>
+                  <option value="trash">{t('common.delete')}</option>
+                  <option value="star">{t('threadList.star')}</option>
+                  <option value="snooze">{t('threadList.snooze')}</option>
+                  <option value="move">{t('threadList.move')}</option>
+                  <option value="none">{t('phone.swipeNone')}</option>
+                </select>
+              </div>
+            {/each}
           </div>
-        </div>
+        {/if}
+        {#if api.platform !== 'web' && !ui.phone}
+          <div class="group">
+            {#if info?.trayAvailable}
+              <div class="row">
+                <div class="txt"><b>{t('settings.general.closeToTray')}</b><span>{t('settings.general.closeToTrayDesc')}</span></div>
+                <Toggle label={t('settings.general.closeToTray')} checked={ui.settings.closeToTray} onchange={(v) => ui.set('closeToTray', v)} />
+              </div>
+            {/if}
+            <div class="row">
+              <div class="txt"><b>{t('settings.general.autostart')}</b><span>{info?.trayAvailable ? t('settings.general.autostartTrayDesc') : t('settings.general.autostartDesc')}</span></div>
+              <Toggle label={t('settings.general.autostart')}
+                checked={autostart}
+                onchange={async (v) => {
+                  try {
+                    await api.autostart.set(v);
+                    autostart = v;
+                    if (v && info?.trayAvailable && !ui.settings.closeToTray) ui.set('closeToTray', true);
+                  } catch (e) {
+                    toasts.error(errorMessage(e));
+                  }
+                }}
+              />
+            </div>
+          </div>
+        {/if}
+        {#if api.platform === 'web' && !ui.phone}
+          <div class="group">
+            <div class="row">
+              <div class="txt"><b>{t('cloud.mailto.title')}</b><span>{t('cloud.mailto.desc')}</span></div>
+              <button class="btn" onclick={handleMailto}>{t('cloud.mailto.set')}</button>
+            </div>
+          </div>
+        {/if}
+      {:else if ui.settingsTab === 'cloud'}
+        <AccountSettings />
+      {:else if ui.settingsTab === 'devices'}
+        <DeviceSettings />
+      {:else if ui.settingsTab === 'agents'}
+        <AgentSettings />
       {:else if ui.settingsTab === 'rules'}
         <RulesSettings />
       {:else if ui.settingsTab === 'templates'}
@@ -307,7 +360,7 @@
               value={String(cal.defaultCalendar()?.id ?? '')}
               onchange={(e) => ui.set('defaultCalendarId', Number((e.currentTarget as HTMLSelectElement).value) || null)}
             >
-              {#each cal.writable as c (c.id)}<option value={String(c.id)}>{c.name}</option>{:else}<option value="">{t('settings.calendar.noCalendars')}</option>{/each}
+              {#each cal.writable as c (c.id)}<option value={String(c.id)}>{calendarName(c)}</option>{:else}<option value="">{t('settings.calendar.noCalendars')}</option>{/each}
             </select>
           </div>
           <div class="row">
@@ -387,22 +440,26 @@
               <button class:on={ui.settings.density === 'compact'} onclick={() => ui.set('density', 'compact')}>{t('settings.appearance.densityCompact')}</button>
             </div>
           </div>
-          <div class="row">
-            <div class="txt"><b>{t('settings.appearance.zoom')}</b><span>{t('settings.appearance.zoomDesc')}</span></div>
-            <select aria-label={t('settings.appearance.zoom')} class="input sel" value={String(ui.settings.zoom)} onchange={(e) => ui.set('zoom', Number((e.currentTarget as HTMLSelectElement).value))}>
-              {#each zoomLevels as level (level)}
-                <option value={String(level)}>{zoomPercent(level)}</option>
-              {/each}
-            </select>
-          </div>
-          <div class="row">
-            <div class="txt"><b>{t('view.readingPane')}</b><span>{t('settings.appearance.readingPaneDesc')}</span></div>
-            <div class="seg" role="radiogroup" aria-label={t('view.readingPane')}>
-              <button role="radio" aria-checked={ui.settings.readingPane === 'right'} class:on={ui.settings.readingPane === 'right'} onclick={() => ui.set('readingPane', 'right')}>{t('view.paneRight')}</button>
-              <button role="radio" aria-checked={ui.settings.readingPane === 'bottom'} class:on={ui.settings.readingPane === 'bottom'} onclick={() => ui.set('readingPane', 'bottom')}>{t('view.paneBottom')}</button>
-              <button role="radio" aria-checked={ui.settings.readingPane === 'off'} class:on={ui.settings.readingPane === 'off'} onclick={() => ui.set('readingPane', 'off')}>{t('view.paneOff')}</button>
+          {#if !ui.phone && api.platform !== 'web'}
+            <div class="row">
+              <div class="txt"><b>{t('settings.appearance.zoom')}</b><span>{t('settings.appearance.zoomDesc')}</span></div>
+              <select aria-label={t('settings.appearance.zoom')} class="input sel" value={String(ui.settings.zoom)} onchange={(e) => ui.set('zoom', Number((e.currentTarget as HTMLSelectElement).value))}>
+                {#each zoomLevels as level (level)}
+                  <option value={String(level)}>{zoomPercent(level)}</option>
+                {/each}
+              </select>
             </div>
-          </div>
+          {/if}
+          {#if !ui.phone}
+            <div class="row">
+              <div class="txt"><b>{t('view.readingPane')}</b><span>{t('settings.appearance.readingPaneDesc')}</span></div>
+              <div class="seg" role="radiogroup" aria-label={t('view.readingPane')}>
+                <button role="radio" aria-checked={ui.settings.readingPane === 'right'} class:on={ui.settings.readingPane === 'right'} onclick={() => ui.set('readingPane', 'right')}>{t('view.paneRight')}</button>
+                <button role="radio" aria-checked={ui.settings.readingPane === 'bottom'} class:on={ui.settings.readingPane === 'bottom'} onclick={() => ui.set('readingPane', 'bottom')}>{t('view.paneBottom')}</button>
+                <button role="radio" aria-checked={ui.settings.readingPane === 'off'} class:on={ui.settings.readingPane === 'off'} onclick={() => ui.set('readingPane', 'off')}>{t('view.paneOff')}</button>
+              </div>
+            </div>
+          {/if}
           <div class="row">
             <div class="txt"><b>{t('view.groupConversations')}</b><span>{t('settings.appearance.groupConversationsDesc')}</span></div>
             <Toggle label={t('view.groupConversations')} checked={ui.settings.conversationView} onchange={(v) => mail.setGrouped(v)} />
@@ -415,7 +472,7 @@
             <div class="txt"><b>{t('settings.appearance.darkEmails')}</b><span>{t('settings.appearance.darkEmailsDesc')}</span></div>
             <Toggle label={t('settings.appearance.darkEmails')} checked={ui.settings.darkEmails} onchange={(v) => ui.set('darkEmails', v)} />
           </div>
-          {#if !api.isDemo}
+          {#if api.platform === 'desktop'}
             <div class="row">
               <div class="txt"><b>{t('settings.appearance.systemTitlebar')}</b><span>{t('settings.appearance.systemTitlebarDesc')}</span></div>
               <Toggle label={t('settings.appearance.systemTitlebar')} checked={ui.settings.nativeTitlebar} onchange={(v) => ui.set('nativeTitlebar', v)} />
@@ -435,12 +492,21 @@
                 {#if problem}
                   <span class="acct-problem" class:sign-in={problem === 'signIn'}>
                     {health.text(a)}
-                    {#if problem !== 'signIn'}
+                    {#if problem !== 'signIn' && problem !== 'full' && problem !== 'waits'}
                       <button class="inline-link" onclick={() => health.retry(a)}>{t('accountAlert.retry')}</button>
                       <button class="inline-link" onclick={() => health.details(a)}>{t('accountAlert.details')}</button>
                     {/if}
                   </span>
+                {:else if a.sync.state === 'connecting' || a.sync.state === 'syncing'}
+                  <span class="acct-sub">{health.doing(a)}</span>
                 {/if}
+                {#if health.lacks(a)}
+                  <span class={health.lacks(a) === 'again' ? 'acct-problem sign-in' : 'acct-sub'}>
+                    {health.lackText(a)}
+                    <button class="inline-link" onclick={() => health.fill(a)}>{health.lackButton(a)}</button>
+                  </span>
+                {/if}
+                {#if health.hidesArchive(a)}<span class="acct-sub">{t('coming.hidden', { name: accountName(a) })}</span>{/if}
               </div>
               <Toggle label={t('settings.accounts.syncAccount', { email: a.email })} checked={a.enabled} onchange={(v) => saveAccount(a, { enabled: v })} />
               <button class="icon-btn" class:active={autoReplies.on[a.id]} title={t('autoReply.title')} aria-label={t('autoReply.title')} onclick={() => (autoReplyFor = a)}><Away size={16} /></button>
@@ -501,20 +567,23 @@
         {/if}
       {:else if ui.settingsTab === 'notifications'}
         <h2>{t('settings.tab.notifications')}</h2>
+        {#if api.platform === 'web'}<PushSettings />{/if}
         <div class="group">
           <div class="row">
             <div class="txt"><b>{t('settings.notifications.newMail')}</b><span>{t('settings.notifications.newMailDesc')}</span></div>
             <Toggle label={t('settings.notifications.newMail')} checked={ui.settings.notifications} onchange={(v) => ui.set('notifications', v)} />
           </div>
-          <div class="row">
-            <div class="txt"><b>{t('settings.notifications.sound')}</b><span>{t('settings.notifications.soundDesc')}</span></div>
-            <Toggle
-              label={t('settings.notifications.sound')}
-              checked={ui.settings.notificationSound}
-              disabled={!ui.settings.notifications && !ui.settings.calendarNotifications && !ui.settings.taskNotifications}
-              onchange={(v) => ui.set('notificationSound', v)}
-            />
-          </div>
+          {#if api.platform !== 'web'}
+            <div class="row">
+              <div class="txt"><b>{t('settings.notifications.sound')}</b><span>{t('settings.notifications.soundDesc')}</span></div>
+              <Toggle
+                label={t('settings.notifications.sound')}
+                checked={ui.settings.notificationSound}
+                disabled={!ui.settings.notifications && !ui.settings.calendarNotifications && !ui.settings.taskNotifications}
+                onchange={(v) => ui.set('notificationSound', v)}
+              />
+            </div>
+          {/if}
           <div class="row">
             <div class="txt"><b>{t('settings.calendar.eventReminders')}</b><span>{t('settings.calendar.eventRemindersDesc')}</span></div>
             <Toggle label={t('settings.calendar.eventReminders')} checked={ui.settings.calendarNotifications} onchange={(v) => ui.set('calendarNotifications', v)} />
@@ -580,30 +649,6 @@
           {/each}
         </div>
         <button class="btn" onclick={() => ui.open('shortcuts')}><Keyboard size={15} />{t('settings.shortcuts.all')}</button>
-      {:else if ui.settingsTab === 'advanced'}
-        <h2>{t('settings.tab.advanced')}</h2>
-        <h3>{t('settings.advanced.signInClients')}</h3>
-        <p class="desc">
-          {t('settings.advanced.signInClientsDesc')}
-          <button class="inline-link" onclick={() => api.openUrl('https://github.com/burakgon/envelope/blob/main/docs/OAUTH.md')}>{t('settings.advanced.howTo')} <ExternalLink size={12} /></button>
-        </p>
-        <div class="editor-card">
-          <b>Google</b>
-          <div class="two">
-            <div><label class="label" for="g-id">{t('settings.advanced.clientId')}</label><input id="g-id" class="input" bind:value={google.clientId} spellcheck="false" /></div>
-            <div><label class="label" for="g-secret">{t('settings.advanced.clientSecret')}</label><input id="g-secret" class="input" bind:value={google.clientSecret} spellcheck="false" /></div>
-          </div>
-          <b>Microsoft</b>
-          <div class="two">
-            <div><label class="label" for="m-id">{t('settings.advanced.applicationId')}</label><input id="m-id" class="input" bind:value={microsoft.clientId} spellcheck="false" /></div>
-            <div><label class="label" for="m-tenant">{t('settings.advanced.tenant')}</label><input id="m-tenant" class="input" bind:value={microsoft.tenant} placeholder="common" spellcheck="false" /></div>
-          </div>
-          <div class="btns"><span class="grow"></span><button class="btn primary" onclick={saveOAuth}>{t('common.save')}</button></div>
-        </div>
-        {#if info}
-          <h3>{t('settings.advanced.storage')}</h3>
-          <p class="desc">{t('settings.advanced.dataFolder')} <code class="selectable">{info.dataDir}</code></p>
-        {/if}
       {:else}
         <div class="about">
           <Logo size={72} />
@@ -612,20 +657,28 @@
           <p class="desc">{t('settings.about.desc')}</p>
           {#if updates.available}
             {@const release = updates.available}
-            <p class="desc newer">{t('updates.available', { version: release.version })} <button class="btn sm primary" onclick={() => api.openUrl(release.url)}><Download size={14} />{t('updates.download')}</button></p>
+            <p class="desc newer">
+              {t(release.installed ? 'updates.ready' : 'updates.available', { version: release.version })}
+              <button class="btn sm primary" disabled={!!updates.fetching} onclick={() => updates.act(release)}>
+                {#if updates.fetching}<span class="spin"><Spinner size={14} /></span>{:else if release.installed}<RotateCw size={14} />{:else}<Download size={14} />{/if}
+                {t(updates.fetching ? 'updates.fetching' : release.installed ? 'updates.restart' : release.installs ? 'updates.install' : 'updates.download')}
+              </button>
+            </p>
           {/if}
           <div class="btns center">
             <button class="btn" onclick={() => api.openUrl('https://github.com/burakgon/envelope')}><ExternalLink size={14} />GitHub</button>
             <button class="btn" onclick={() => api.openUrl('https://github.com/burakgon/envelope/issues/new')}><Mail size={14} />{t('settings.about.reportProblem')}</button>
           </div>
         </div>
-        <div class="group">
-          <div class="row">
-            <div class="txt"><b>{t('updates.check')}</b><span>{t('updates.checkDesc')}</span></div>
-            <button class="btn sm" disabled={updates.checking} onclick={() => updates.check(true)}>{t('updates.checkNow')}</button>
-            <Toggle label={t('updates.check')} checked={ui.settings.checkUpdates} onchange={(v) => ui.set('checkUpdates', v)} />
+        {#if api.platform !== 'web'}
+          <div class="group">
+            <div class="row">
+              <div class="txt"><b>{t(info?.updatesItself ? 'updates.keep' : 'updates.check')}</b><span>{t(info?.updatesItself ? 'updates.keepDesc' : 'updates.checkDesc')}</span></div>
+              <button class="btn sm" disabled={updates.checking} onclick={() => updates.check(true)}>{t('updates.checkNow')}</button>
+              <Toggle label={t(info?.updatesItself ? 'updates.keep' : 'updates.check')} checked={ui.settings.checkUpdates} onchange={(v) => ui.set('checkUpdates', v)} />
+            </div>
           </div>
-        </div>
+        {/if}
       {/if}
     </section>
   </div>
@@ -874,6 +927,7 @@
   .acct-problem.sign-in {
     color: var(--accent-text);
   }
+  .acct-sub .inline-link,
   .acct-problem .inline-link {
     font-size: var(--text-sm);
   }
@@ -934,13 +988,6 @@
     color: var(--accent-text);
     font-weight: 600;
   }
-  code {
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    padding: 2px 6px;
-    border-radius: var(--r);
-    background: var(--bg-active);
-  }
   .about {
     display: flex;
     flex-direction: column;
@@ -954,6 +1001,10 @@
     gap: 10px;
     color: var(--text);
     font-weight: 600;
+  }
+  .spin {
+    display: inline-grid;
+    animation: spin 0.9s linear infinite;
   }
   .about + .group {
     margin-top: 28px;

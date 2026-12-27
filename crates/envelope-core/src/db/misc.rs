@@ -27,6 +27,11 @@ pub fn kv_set<T: Serialize>(tx: &Transaction<'_>, key: &str, value: &T) -> Resul
     Ok(())
 }
 
+pub fn kv_delete(tx: &Transaction<'_>, key: &str) -> Result<()> {
+    tx.execute("DELETE FROM kv WHERE key = ?", [key])?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Identities
 
@@ -78,9 +83,11 @@ pub fn upsert_identity(tx: &Transaction<'_>, identity: &Identity) -> Result<i64>
         )?;
         Ok(identity.id)
     } else {
+        let id = super::new_id(tx, "identities")?;
         tx.execute(
-            "INSERT INTO identities (account_id, name, email, reply_to, signature, is_default) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO identities (id, account_id, name, email, reply_to, signature, is_default) VALUES (?, ?, ?, ?, ?, ?, ?)",
             params![
+                id,
                 identity.account_id,
                 identity.name,
                 identity.email,
@@ -89,11 +96,23 @@ pub fn upsert_identity(tx: &Transaction<'_>, identity: &Identity) -> Result<i64>
                 identity.is_default as i64
             ],
         )?;
-        Ok(tx.last_insert_rowid())
+        Ok(id)
     }
 }
 
+/// What all identities hold, in bytes: their signatures, mostly.
+pub fn identities_size(c: &Connection) -> Result<usize> {
+    Ok(c.query_row(
+        "SELECT coalesce(sum(octet_length(name) + octet_length(email)
+                             + coalesce(octet_length(reply_to), 0)
+                             + coalesce(octet_length(signature), 0)), 0) FROM identities",
+        [],
+        |r| r.get::<_, i64>(0),
+    )? as usize)
+}
+
 pub fn delete_identity(tx: &Transaction<'_>, id: i64) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute(
         "DELETE FROM identities WHERE id = ? AND is_default = 0",
         [id],
@@ -285,6 +304,8 @@ pub struct OpItem {
     pub message_id: i64,
     pub folder: String,
     pub uid: Option<u32>,
+    /// What the server calls it. Without a number and an id of the server's
+    /// own, its Message-ID.
     pub remote_id: Option<String>,
 }
 
@@ -302,6 +323,7 @@ pub fn queue_op(
     op: &PendingOp,
     delay_ms: i64,
 ) -> Result<i64> {
+    super::use_reserve(tx)?;
     tx.execute(
         "INSERT INTO pending_ops (account_id, kind, payload, created_at, not_before) VALUES (?, ?, ?, ?, ?)",
         params![
@@ -319,7 +341,8 @@ pub fn due_ops(c: &Connection, account_id: i64) -> Result<Vec<PendingRow>> {
     let mut st = c.prepare_cached(
         "SELECT id, account_id, payload, attempts FROM pending_ops WHERE account_id = ? AND not_before <= ? ORDER BY id LIMIT 200",
     )?;
-    let rows = st.query_map(params![account_id, now_ms()], |r| {
+    // Where they are too large, the rest comes once these are done.
+    let rows = super::gather(st.query(params![account_id, now_ms()])?, |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, i64>(1)?,
@@ -328,8 +351,7 @@ pub fn due_ops(c: &Connection, account_id: i64) -> Result<Vec<PendingRow>> {
         ))
     })?;
     let mut out = Vec::new();
-    for row in rows {
-        let (id, account_id, payload, attempts) = row?;
+    for (id, account_id, payload, attempts) in rows {
         match serde_json::from_str(&payload) {
             Ok(op) => out.push(PendingRow {
                 id,
@@ -343,18 +365,30 @@ pub fn due_ops(c: &Connection, account_id: i64) -> Result<Vec<PendingRow>> {
     Ok(out)
 }
 
-/// Every queued operation of an account, due or not, oldest first.
-pub fn queued_ops(c: &Connection, account_id: i64) -> Result<Vec<PendingOp>> {
+/// Goes through every queued operation of an account, due or not, oldest
+/// first. Not all at once: each names every message it is about, which can be
+/// the whole mailbox.
+pub fn each_queued_op(
+    c: &Connection,
+    account_id: i64,
+    mut see: impl FnMut(PendingOp),
+) -> Result<()> {
     let mut st =
         c.prepare_cached("SELECT payload FROM pending_ops WHERE account_id = ? ORDER BY id")?;
-    let rows = st.query_map([account_id], |r| r.get::<_, String>(0))?;
-    let mut out = Vec::new();
-    for row in rows {
-        if let Ok(op) = serde_json::from_str(&row?) {
-            out.push(op);
+    let mut rows = st.query([account_id])?;
+    while let Some(row) = rows.next()? {
+        if let Ok(op) = serde_json::from_str(&row.get::<_, String>(0)?) {
+            see(op);
         }
     }
-    Ok(out)
+    Ok(())
+}
+
+/// All of them at once, for tests.
+pub fn queued_ops(c: &Connection, account_id: i64) -> Result<Vec<PendingOp>> {
+    let mut ops = Vec::new();
+    each_queued_op(c, account_id, |op| ops.push(op))?;
+    Ok(ops)
 }
 
 pub fn next_op_time(c: &Connection, account_id: i64) -> Result<Option<i64>> {
@@ -366,11 +400,13 @@ pub fn next_op_time(c: &Connection, account_id: i64) -> Result<Option<i64>> {
 }
 
 pub fn complete_op(tx: &Transaction<'_>, id: i64) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute("DELETE FROM pending_ops WHERE id = ?", [id])?;
     Ok(())
 }
 
 pub fn fail_op(tx: &Transaction<'_>, id: i64, error: &str, retry_in_ms: i64) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute(
         "UPDATE pending_ops SET attempts = attempts + 1, last_error = ?, not_before = ? WHERE id = ?",
         params![error, now_ms() + retry_in_ms, id],
@@ -379,6 +415,7 @@ pub fn fail_op(tx: &Transaction<'_>, id: i64, error: &str, retry_in_ms: i64) -> 
 }
 
 pub fn cancel_op(tx: &Transaction<'_>, id: i64) -> Result<bool> {
+    super::use_reserve(tx)?;
     Ok(tx.execute("DELETE FROM pending_ops WHERE id = ?", [id])? > 0)
 }
 
@@ -455,6 +492,15 @@ pub struct OutboxMeta {
     pub message_id: String,
 }
 
+/// A message in the outbox. Its state is one of
+///
+/// * `queued`: waits for its time (the undo window, a scheduled one) or for another try;
+/// * `sending`: is being handed to the server, which may have it from now on;
+/// * `sent`: the server has it, the copy in Sent is still to be made;
+/// * `failed`: the server did not take it;
+/// * `checking`: may have been sent (Envelope stopped or the connection broke at the wrong
+///   moment); it is being looked for in Sent;
+/// * `unsure`: may have been sent, and is not in Sent: only the person can decide.
 #[derive(Debug, Clone)]
 pub struct OutboxRow {
     pub id: i64,
@@ -465,6 +511,7 @@ pub struct OutboxRow {
     pub send_at: i64,
     pub state: String,
     pub attempts: i64,
+    pub error: Option<String>,
 }
 
 pub fn outbox_add(
@@ -475,11 +522,12 @@ pub fn outbox_add(
     meta: &OutboxMeta,
     send_at: i64,
 ) -> Result<i64> {
+    let id = super::new_id(tx, "outbox")?;
     tx.execute(
-        "INSERT INTO outbox (account_id, draft_id, mime, meta, send_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        params![account_id, draft_id, mime, serde_json::to_string(meta)?, send_at, now_ms()],
+        "INSERT INTO outbox (id, account_id, draft_id, mime, meta, send_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        params![id, account_id, draft_id, mime, serde_json::to_string(meta)?, send_at, now_ms()],
     )?;
-    Ok(tx.last_insert_rowid())
+    Ok(id)
 }
 
 fn outbox_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OutboxRow> {
@@ -493,6 +541,7 @@ fn outbox_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OutboxRow> {
         send_at: r.get("send_at")?,
         state: r.get("state")?,
         attempts: r.get("attempts")?,
+        error: r.get("error")?,
     })
 }
 
@@ -503,38 +552,57 @@ pub fn outbox_get(c: &Connection, id: i64) -> Result<Option<OutboxRow>> {
     )
 }
 
-pub fn outbox_due(c: &Connection, now: i64) -> Result<Vec<OutboxRow>> {
-    let mut st = c.prepare_cached(
-        "SELECT * FROM outbox WHERE state = 'queued' AND send_at <= ? ORDER BY send_at LIMIT 20",
-    )?;
-    let rows = st.query_map([now], outbox_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+/// A message whose time has come.
+#[derive(Debug, Clone, Copy)]
+pub struct Due {
+    pub id: i64,
+    pub account_id: i64,
+    /// Its length in bytes.
+    pub size: usize,
 }
 
-pub fn outbox_next_time(c: &Connection) -> Result<Option<i64>> {
+/// The messages whose time has come, the longest waiting first.
+pub fn outbox_due(c: &Connection, now: i64) -> Result<Vec<Due>> {
+    let mut st = c.prepare_cached(
+        "SELECT id, account_id, length(mime) AS size FROM outbox
+         WHERE state = 'queued' AND send_at <= ? ORDER BY send_at, id",
+    )?;
+    let due = st.query_map([now], |r| {
+        Ok(Due {
+            id: r.get("id")?,
+            account_id: r.get("account_id")?,
+            size: r.get::<_, u32>("size")? as usize,
+        })
+    })?;
+    Ok(due.collect::<rusqlite::Result<_>>()?)
+}
+
+/// When the first message is due whose time has not come yet.
+pub fn outbox_next_time(c: &Connection, now: i64) -> Result<Option<i64>> {
     Ok(c.query_row(
-        "SELECT min(send_at) FROM outbox WHERE state = 'queued'",
-        [],
+        "SELECT min(send_at) FROM outbox WHERE state = 'queued' AND send_at > ?",
+        [now],
         |r| r.get(0),
     )?)
 }
 
 pub fn outbox_list(c: &Connection) -> Result<Vec<OutboxItem>> {
-    let mut st = c.prepare_cached("SELECT * FROM outbox ORDER BY send_at")?;
-    let rows = st.query_map([], |r| {
-        let row = outbox_from_row(r)?;
-        let error: Option<String> = r.get("error")?;
+    let mut st = c.prepare_cached(
+        "SELECT id, account_id, meta, send_at, state, error FROM outbox ORDER BY send_at",
+    )?;
+    super::gather(st.query([])?, |r| {
+        let meta: String = r.get("meta")?;
+        let meta: OutboxMeta = serde_json::from_str(&meta).unwrap_or_default();
         Ok(OutboxItem {
-            id: row.id,
-            account_id: row.account_id,
-            subject: row.meta.subject,
-            to: row.meta.to,
-            send_at: row.send_at,
-            state: row.state,
-            error,
+            id: r.get("id")?,
+            account_id: r.get("account_id")?,
+            subject: meta.subject,
+            to: meta.to,
+            send_at: r.get("send_at")?,
+            state: r.get("state")?,
+            error: r.get("error")?,
         })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })
 }
 
 pub fn outbox_set_state(
@@ -543,6 +611,7 @@ pub fn outbox_set_state(
     state: &str,
     error: Option<&str>,
 ) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute(
         "UPDATE outbox SET state = ?, error = ?, attempts = attempts + (CASE WHEN ? = 'failed' THEN 1 ELSE 0 END) WHERE id = ?",
         params![state, error, state, id],
@@ -550,8 +619,22 @@ pub fn outbox_set_state(
     Ok(())
 }
 
+/// Takes a message for sending. False when it was stopped, or moved to another time, since `row`
+/// was read: then it must not go out.
+///
+/// Like every change of its state this writes the whole row again, with the message in it, before
+/// the old one is let go: a full mailbox has to have that much in reserve.
+pub fn outbox_claim(tx: &Transaction<'_>, row: &OutboxRow) -> Result<bool> {
+    super::use_reserve(tx)?;
+    Ok(tx.execute(
+        "UPDATE outbox SET state = 'sending', error = NULL WHERE id = ? AND state = 'queued' AND send_at = ?",
+        params![row.id, row.send_at],
+    )? > 0)
+}
+
 /// A message that could not reach the server waits for its next try, keeping the reason.
 pub fn outbox_wait(tx: &Transaction<'_>, id: i64, send_at: i64, error: &str) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute(
         "UPDATE outbox SET state = 'queued', send_at = ?, error = ?, attempts = attempts + 1 WHERE id = ?",
         params![send_at, error, id],
@@ -559,24 +642,194 @@ pub fn outbox_wait(tx: &Transaction<'_>, id: i64, send_at: i64, error: &str) -> 
     Ok(())
 }
 
+/// A message that was taken for sending but has not left waits again. That does not count as an
+/// attempt: it is never given up for it.
+pub fn outbox_hold(tx: &Transaction<'_>, id: i64, send_at: i64, why: Option<&str>) -> Result<()> {
+    super::use_reserve(tx)?;
+    tx.execute(
+        "UPDATE outbox SET state = 'queued', send_at = ?, error = ? WHERE id = ? AND state IN ('queued', 'sending')",
+        params![send_at, why, id],
+    )?;
+    Ok(())
+}
+
+/// Nobody knows whether these went out: they were being sent when Envelope stopped, or it could
+/// not be written down.
+pub fn outbox_interrupted(tx: &Transaction<'_>, ids: &[i64], why: &str) -> Result<()> {
+    super::use_reserve(tx)?;
+    let mut st = tx.prepare_cached(
+        "UPDATE outbox SET state = 'checking', error = ? WHERE id = ? AND state = 'sending'",
+    )?;
+    for id in ids {
+        st.execute(params![why, id])?;
+    }
+    Ok(())
+}
+
+/// A message that may have been sent.
+#[derive(Debug, Clone)]
+pub struct Unclear {
+    pub id: i64,
+    pub account_id: i64,
+    pub state: String,
+    pub meta: OutboxMeta,
+    /// It is in the account's Sent folder (on Gmail in All Mail).
+    pub arrived: bool,
+}
+
+/// The messages that may have been sent. Those that are being sent right now are among them.
+pub fn outbox_unclear(c: &Connection) -> Result<Vec<Unclear>> {
+    let mut st = c.prepare_cached(
+        "SELECT id, account_id, state, meta FROM outbox
+         WHERE state IN ('sending', 'checking', 'unsure') ORDER BY id",
+    )?;
+    let mut rows = st
+        .query_map([], |r| {
+            let meta: String = r.get("meta")?;
+            Ok(Unclear {
+                id: r.get("id")?,
+                account_id: r.get("account_id")?,
+                state: r.get("state")?,
+                meta: serde_json::from_str(&meta).unwrap_or_default(),
+                arrived: false,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut found = c.prepare_cached(
+        "SELECT EXISTS (
+             SELECT 1 FROM messages m
+             JOIN message_folders mf ON mf.message_id = m.id
+             JOIN folders f ON f.id = mf.folder_id
+             WHERE m.account_id = ?1 AND m.message_id = ?2 AND m.flags & ?3 = 0
+               AND f.role IN ('sent', 'all'))",
+    )?;
+    for row in &mut rows {
+        let id = row.meta.message_id.trim().trim_matches(['<', '>']);
+        if !id.is_empty() {
+            row.arrived =
+                found.query_row(params![row.account_id, id, Flags::DRAFT], |r| r.get(0))?;
+        }
+    }
+    Ok(rows)
+}
+
+/// A message that was looked for is not in Sent: the person decides. False when that has changed.
+pub fn outbox_give_up_checking(tx: &Transaction<'_>, id: i64) -> Result<bool> {
+    super::use_reserve(tx)?;
+    Ok(tx.execute(
+        "UPDATE outbox SET state = 'unsure' WHERE id = ? AND state = 'checking'",
+        [id],
+    )? > 0)
+}
+
 /// The messages of an account waiting for another try after failing to reach the server are due
 /// now; scheduled ones keep their time. How many there were.
 pub fn outbox_retry_waiting(tx: &Transaction<'_>, account_id: i64, now: i64) -> Result<usize> {
+    super::use_reserve(tx)?;
     Ok(tx.execute(
         "UPDATE outbox SET send_at = ? WHERE account_id = ? AND state = 'queued' AND attempts > 0 AND send_at > ?",
         params![now, account_id, now],
     )?)
 }
 
-pub fn outbox_reschedule(tx: &Transaction<'_>, id: i64, send_at: i64) -> Result<()> {
-    tx.execute(
-        "UPDATE outbox SET state = 'queued', send_at = ?, error = NULL WHERE id = ?",
+/// What the outbox lists of its messages, in bytes: subjects and recipients.
+pub fn outbox_size(c: &Connection) -> Result<usize> {
+    Ok(c.query_row(
+        "SELECT coalesce(sum(octet_length(meta)), 0) FROM outbox",
+        [],
+        |r| r.get::<_, i64>(0),
+    )? as usize)
+}
+
+/// Sends a message (again) at `send_at`, as the person asked. False when that is not theirs to
+/// decide: it is being sent, or was, or that is being found out.
+pub fn outbox_reschedule(tx: &Transaction<'_>, id: i64, send_at: i64) -> Result<bool> {
+    super::use_reserve(tx)?;
+    Ok(tx.execute(
+        "UPDATE outbox SET state = 'queued', send_at = ?, error = NULL
+         WHERE id = ? AND state IN ('queued', 'failed', 'unsure')",
         params![send_at, id],
+    )? > 0)
+}
+
+/// Makes way for a draft that is sent once more, as happens when the answer to the first time got
+/// lost on its way to the interface: what still waits is replaced. An error when it has left, or
+/// may have.
+pub fn outbox_replace(tx: &Transaction<'_>, draft_id: i64) -> Result<()> {
+    let waiting = tx
+        .query_row(
+            "SELECT * FROM outbox WHERE draft_id = ?",
+            [draft_id],
+            outbox_from_row,
+        )
+        .optional()?;
+    match waiting {
+        Some(r) if r.state == "queued" || r.state == "failed" => {
+            outbox_delete(tx, r.id)?;
+            return followup_remove(tx, &r.meta.message_id);
+        }
+        Some(_) => {
+            return Err(Error::Invalid(
+                "The message is in the outbox already, and may have been sent.".into(),
+            ));
+        }
+        None => {}
+    }
+    let sent: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sent_drafts WHERE id = ?)",
+        [draft_id],
+        |r| r.get(0),
+    )?;
+    if sent {
+        return Err(Error::Invalid("The message has been sent already.".into()));
+    }
+    Ok(())
+}
+
+/// The message that a call with this key put into the outbox before, sent since or not.
+pub fn sent_with_key(c: &Connection, key: &str) -> Result<Option<i64>> {
+    Ok(c.query_row(
+        "SELECT outbox_id FROM send_keys WHERE key = ?",
+        [key],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+/// Remembers for a day which message a call with this key put into the outbox.
+pub fn send_key_add(tx: &Transaction<'_>, key: &str, outbox_id: i64) -> Result<()> {
+    let now = now_ms();
+    tx.execute("DELETE FROM send_keys WHERE at < ?", [now - 86_400_000])?;
+    tx.execute(
+        "INSERT INTO send_keys (key, outbox_id, at) VALUES (?, ?, ?)",
+        params![key, outbox_id, now],
+    )?;
+    Ok(())
+}
+
+/// The message is a draft again: it may be sent once more, with the same key.
+pub fn send_key_forget(tx: &Transaction<'_>, outbox_id: i64) -> Result<()> {
+    tx.execute("DELETE FROM send_keys WHERE outbox_id = ?", [outbox_id])?;
+    Ok(())
+}
+
+/// Remembers for a while that a draft was sent (see [`outbox_replace`]).
+pub fn draft_sent(tx: &Transaction<'_>, id: i64) -> Result<()> {
+    super::use_reserve(tx)?;
+    let now = now_ms();
+    tx.execute(
+        "DELETE FROM sent_drafts WHERE at < ?",
+        [now - 7 * 86_400_000],
+    )?;
+    tx.execute(
+        "INSERT OR REPLACE INTO sent_drafts (id, at) VALUES (?, ?)",
+        [id, now],
     )?;
     Ok(())
 }
 
 pub fn outbox_delete(tx: &Transaction<'_>, id: i64) -> Result<Option<OutboxRow>> {
+    super::use_reserve(tx)?;
     let row = tx
         .query_row("SELECT * FROM outbox WHERE id = ?", [id], outbox_from_row)
         .optional()?;
@@ -607,6 +860,16 @@ impl DraftRow {
         self.remote_uid.is_some() || self.remote_id.is_some() || self.message_id.is_some()
     }
 
+    /// Whether `data` has nothing new, whoever wrote it.
+    fn says(&self, data: &DraftInput) -> bool {
+        let text = |d: &DraftInput| DraftInput {
+            writer: None,
+            seen: None,
+            ..d.clone()
+        };
+        text(&self.data) == text(data)
+    }
+
     /// The operation that deletes its server copy, if it has one.
     pub fn delete_op(&self) -> Option<PendingOp> {
         self.uploaded().then(|| PendingOp::DeleteDraft {
@@ -632,10 +895,21 @@ fn draft_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DraftRow> {
 }
 
 /// Saves a draft and returns its id: a new one when `id` is none, or when the
-/// draft is gone meanwhile (deleted with its server copy elsewhere) and what
-/// is still being written must not be lost.
+/// draft is gone meanwhile (deleted with its server copy elsewhere) or was
+/// changed by somebody else ([`DraftInput::seen`]), and what is still being
+/// written must not be lost.
 pub fn draft_save(tx: &Transaction<'_>, id: Option<i64>, data: &DraftInput) -> Result<i64> {
     Ok(draft_store(tx, id, data)?.id)
+}
+
+/// What all drafts hold, in bytes, and what `id` does. Their text is not read for it.
+pub fn drafts_size(c: &Connection, id: i64) -> Result<(usize, usize)> {
+    Ok(c.query_row(
+        "SELECT coalesce(sum(octet_length(data)), 0),
+                coalesce(sum(octet_length(data)) FILTER (WHERE id = ?), 0) FROM drafts",
+        [id],
+        |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize)),
+    )?)
 }
 
 /// What saving a draft did.
@@ -654,13 +928,30 @@ pub fn draft_store(
     data: &DraftInput,
 ) -> Result<DraftStored> {
     let json = serde_json::to_string(data)?;
-    if let Some(id) = id.filter(|id| *id > 0) {
+    let mut old = match id.filter(|id| *id > 0) {
+        Some(id) => tx
+            .query_row("SELECT * FROM drafts WHERE id = ?", [id], draft_from_row)
+            .optional()?,
+        None => None,
+    };
+    if let Some(theirs) = old.as_ref().filter(|d| d.data.writer != data.writer) {
+        // Closed again as it was: it stays theirs, or their next words would
+        // seem to be written from an older one.
+        if theirs.says(data) {
+            return Ok(DraftStored {
+                id: theirs.id,
+                left: None,
+            });
+        }
+        if data.seen.is_some_and(|seen| seen != theirs.updated_at) {
+            old = None;
+        }
+    }
+    if let Some(old) = old {
+        let id = old.id;
         let mut left = None;
         // From another account now: the copy on the old account's server goes.
-        if let Some(old) = tx
-            .query_row("SELECT * FROM drafts WHERE id = ?", [id], draft_from_row)
-            .optional()?
-            .filter(|old| old.account_id != data.account_id)
+        if old.account_id != data.account_id
             && let Some(op) = old.delete_op()
         {
             let mut threads = BTreeSet::new();
@@ -677,22 +968,18 @@ pub fn draft_store(
             super::mail::refresh_folder_counts(tx, &folders)?;
             left = Some((old.account_id, threads));
         }
-        let n = tx.execute(
+        tx.execute(
             "UPDATE drafts SET data = ?, account_id = ?, updated_at = ? WHERE id = ?",
-            params![json, data.account_id, now_ms(), id],
+            params![json, data.account_id, now_ms().max(old.updated_at + 1), id],
         )?;
-        if n > 0 {
-            return Ok(DraftStored { id, left });
-        }
+        return Ok(DraftStored { id, left });
     }
+    let id = super::new_id(tx, "drafts")?;
     tx.execute(
-        "INSERT INTO drafts (account_id, data, updated_at) VALUES (?, ?, ?)",
-        params![data.account_id, json, now_ms()],
+        "INSERT INTO drafts (id, account_id, data, updated_at) VALUES (?, ?, ?, ?)",
+        params![id, data.account_id, json, now_ms()],
     )?;
-    Ok(DraftStored {
-        id: tx.last_insert_rowid(),
-        left: None,
-    })
+    Ok(DraftStored { id, left: None })
 }
 
 /// A new local draft for a copy that is on the server already (written
@@ -705,10 +992,12 @@ pub fn draft_adopt(
     message_id: Option<&str>,
 ) -> Result<i64> {
     let now = now_ms();
+    let id = super::new_id(tx, "drafts")?;
     tx.execute(
-        "INSERT INTO drafts (account_id, data, remote_uid, remote_id, message_id, synced_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO drafts (id, account_id, data, remote_uid, remote_id, message_id, synced_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         params![
+            id,
             data.account_id,
             serde_json::to_string(data)?,
             remote_uid,
@@ -718,7 +1007,7 @@ pub fn draft_adopt(
             now
         ],
     )?;
-    Ok(tx.last_insert_rowid())
+    Ok(id)
 }
 
 pub fn draft_get(c: &Connection, id: i64) -> Result<DraftRow> {
@@ -891,6 +1180,7 @@ pub fn draft_uploaded(
 }
 
 pub fn draft_delete(tx: &Transaction<'_>, id: i64) -> Result<Option<DraftRow>> {
+    super::use_reserve(tx)?;
     let row = tx
         .query_row("SELECT * FROM drafts WHERE id = ?", [id], draft_from_row)
         .optional()?;
@@ -902,6 +1192,7 @@ pub fn draft_delete(tx: &Transaction<'_>, id: i64) -> Result<Option<DraftRow>> {
 /// deleted on the server and, when synced, here right away so that it leaves
 /// Drafts at once. Returns the draft and the conversations that changed.
 pub fn draft_discard(tx: &Transaction<'_>, id: i64) -> Result<Option<(DraftRow, BTreeSet<i64>)>> {
+    super::use_reserve(tx)?;
     let Some(d) = tx
         .query_row("SELECT * FROM drafts WHERE id = ?", [id], draft_from_row)
         .optional()?
@@ -941,6 +1232,7 @@ pub fn followup_add(
 }
 
 pub fn followup_remove(tx: &Transaction<'_>, message_id: &str) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute(
         "DELETE FROM followups WHERE message_id = ?",
         [message_id.trim_matches(['<', '>'])],
@@ -976,13 +1268,23 @@ pub fn followups_to_check(c: &Connection, now: i64) -> Result<Vec<FollowUp>> {
     let rows = st.query_map([now], |r| {
         Ok(FollowUp {
             message_id: r.get(0)?,
-            subject: r.get(1)?,
+            subject: super::beginning(r.get_ref(1)?.as_str()?).to_owned(),
             notified: r.get::<_, i64>(2)? != 0,
             thread_id: r.get(3)?,
             replied: r.get::<_, Option<bool>>(4)?.unwrap_or(false),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// When the next follow-up is due after `now` (one that is due already waits
+/// for its message to be synced).
+pub fn followup_next_due(c: &Connection, now: i64) -> Result<Option<i64>> {
+    Ok(c.query_row(
+        "SELECT min(due_at) FROM followups WHERE notified = 0 AND due_at > ?",
+        [now],
+        |r| r.get(0),
+    )?)
 }
 
 /// States of a follow-up reminder (`followups.notified`): not due yet.

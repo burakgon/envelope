@@ -1,0 +1,21 @@
+# How `cargo nextest run` runs the tests: every test in a process of its own, as many at once as there are
+# processors, from all the programs together. `cargo test` runs one program after the other.
+nextest-version = { recommended = "0.9.100" }
+
+[profile.default]
+fail-fast = false
+status-level = "fail"
+final-status-level = "slow"
+# None of them takes half a minute. One that hangs is ended, and says so.
+slow-timeout = { period = "30s", terminate-after = 6 }
+
+# Works on many processors by itself, and is the longest of all: it goes first.
+[[profile.default.overrides]]
+filter = "test(whatever_happens_what_comes_back_was_committed)"
+threads-required = 8
+priority = 100
+
+# The other long ones are in good company at the start, not alone at the end.
+[[profile.default.overrides]]
+filter = "package(envelope-rooms) | test(hostile_html_is_given_up_on) | binary(public_reach)"
+priority = 50

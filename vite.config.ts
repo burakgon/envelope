@@ -1,12 +1,15 @@
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { pwa } from './vite.pwa.ts';
+import { web } from './vite.web.ts';
 
 // Tauri expects a fixed dev server port.
 export default defineConfig(({ mode }) => ({
-  plugins: [svelte()],
+  plugins: [svelte(), ...(mode === 'web' ? [web()] : []), pwa(mode)],
   clearScreen: false,
   define: {
-    __DEMO__: JSON.stringify(mode === 'demo'),
+    // What the interface is built for: the desktop app, Envelope Cloud's web app, or the demo.
+    __TARGET__: JSON.stringify(mode === 'demo' || mode === 'web' ? mode : 'desktop'),
   },
   server: {
     port: 1420,

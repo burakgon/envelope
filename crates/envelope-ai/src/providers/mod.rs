@@ -322,9 +322,17 @@ pub(crate) async fn get_json(
 /// truncated or the connection failed midway.
 pub(crate) async fn read_limited(mut response: reqwest::Response, limit: usize) -> (Vec<u8>, bool) {
     let mut body = Vec::new();
+    let mut held = envelope_net::Room::new();
     loop {
-        match response.chunk().await {
+        if held.grow(body.len()).await.is_err() {
+            return (body, false);
+        }
+        let Ok(more) = held.wait(response.chunk()).await else {
+            return (body, false);
+        };
+        match more {
             Ok(Some(chunk)) => {
+                held.came(chunk.len());
                 let room = limit.saturating_sub(body.len());
                 if chunk.len() > room {
                     body.extend_from_slice(&chunk[..room]);

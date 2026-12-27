@@ -4,7 +4,7 @@ import { birthdayOccurrences } from '../utils/birthdays';
 import { t } from '../i18n';
 import { dateFormat } from '../utils/format';
 import { tasks } from './tasks.svelte';
-import { errorMessage, toasts } from './toasts.svelte';
+import { errorMessage, outOfReach, toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 
 export type CalView = 'day' | 'workweek' | 'week' | 'month' | 'agenda';
@@ -54,10 +54,17 @@ export interface EditorState {
   input: EventInput;
 }
 
+/** A calendar's name; the one that Envelope made itself is named in the interface language. */
+export const calendarName = (c: { kind: string; name: string }) => (c.kind === 'local' && c.name === 'Personal' ? t('calendar.own') : c.name);
+
 class Cal {
   calendars = $state<CalendarInfo[]>([]);
-  view = $state<CalView>('week');
+  view = $state<CalView>(ui.phone ? 'day' : 'week');
+  /** The view a day was opened from: back returns to it on a phone. */
+  cameFrom = $state<CalView | null>(null);
   focus = $state(startOfDay(new Date()).getTime());
+  /** The time the day view scrolls to next: that of an event just made. */
+  showAt = $state<number | null>(null);
   occurrences = $state<Occurrence[]>([]);
   /** Open tasks due in the range, shown on their day (unless turned off in the settings). */
   dueTasks = $state<Task[]>([]);
@@ -149,7 +156,7 @@ class Cal {
     try {
       this.calendars = await api.calendar.list();
     } catch (e) {
-      toasts.error(errorMessage(e));
+      if (ui.view === 'calendar' || !outOfReach(e)) toasts.error(errorMessage(e));
     }
   }
 
@@ -164,7 +171,7 @@ class Cal {
       const birthdays = ui.settings.calendarBirthdays ? birthdayOccurrences(this.birthdays, from - DAY, to + DAY) : [];
       if (seq === this.seq) this.occurrences = [...(ui.settings.showDeclined ? list : list.filter((o) => o.myStatus !== 'declined')), ...birthdays];
     } catch (e) {
-      toasts.error(errorMessage(e));
+      if (ui.view === 'calendar' || !outOfReach(e)) toasts.error(errorMessage(e));
     } finally {
       if (seq === this.seq) this.loading = false;
     }
@@ -196,7 +203,26 @@ class Cal {
 
   setView(v: CalView) {
     this.view = v;
+    this.cameFrom = null;
     this.load();
+  }
+
+  /** Shows one day of a view that shows more of them. */
+  openDay(at: number) {
+    if (this.view !== 'day') this.cameFrom = this.view;
+    this.view = 'day';
+    this.goto(at);
+  }
+
+  /** Back from a day to the view it was opened from. */
+  back() {
+    if (this.cameFrom) this.setView(this.cameFrom);
+  }
+
+  /** When a new event begins, asked for without a time: at the next hour of the day on screen, if that is another than today. */
+  slot(): number | undefined {
+    if (this.view !== 'day' || sameDay(this.focus, Date.now())) return undefined;
+    return new Date(this.focus).setHours(Math.min(20, new Date().getHours() + 1), 0, 0, 0);
   }
 
   goto(at: number) {
@@ -443,6 +469,12 @@ class Cal {
       if (state.eventId == null) {
         await api.calendar.create($state.snapshot(state.input) as EventInput);
         toasts.show(t('calendar.toast.created'), { kind: 'success' });
+        // A phone shows a single day: an event for another one would be nowhere to be seen.
+        if (ui.phone && ui.view === 'calendar' && this.view === 'day') {
+          const { startDate, start } = state.input;
+          this.focus = startOfDay(startDate ? new Date(`${startDate}T00:00:00`) : start).getTime();
+          this.showAt = startDate ? null : start;
+        }
       } else {
         await api.calendar.update(state.eventId, state.recurrenceId, scope, $state.snapshot(state.input) as EventInput);
         toasts.show(t('calendar.toast.saved'), { kind: 'success' });

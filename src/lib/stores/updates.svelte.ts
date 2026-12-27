@@ -1,9 +1,11 @@
 // Newer versions of Envelope: looked for a little after start and then once a day, unless turned off
-// in Settings → About. Only GitHub's public list of releases is asked; nothing about the user goes out.
+// in Settings → About. Only GitHub is asked for the latest release; nothing about the user goes out.
+// Where Envelope can put it in its own place it does so meanwhile, and a restart is all that is left.
 
 import { api } from '../api';
 import type { Release } from '../api';
 import { t } from '../i18n';
+import { compose } from './compose.svelte';
 import { errorMessage, toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 
@@ -12,10 +14,14 @@ const DAY = 86_400_000;
 class Updates {
   available = $state<Release | null>(null);
   checking = $state(false);
+  /** It is being fetched: because the person said so, or by itself. */
+  fetching = $state<'asked' | 'quietly' | null>(null);
   private started = false;
 
-  /** The notice for the sidebar: a newer version that was not put away. */
-  notice = $derived(this.available && ui.settings.dismissedUpdate !== this.available.version ? this.available : null);
+  /** The notice for the sidebar: a newer version that was not put away, once there is something to do about it. */
+  notice = $derived(
+    this.available && this.fetching !== 'quietly' && ui.settings.dismissedUpdate !== this.available.version ? this.available : null,
+  );
 
   start() {
     if (this.started) return;
@@ -38,6 +44,37 @@ class Updates {
     } finally {
       this.checking = false;
     }
+    if (ui.settings.checkUpdates) await this.install(false);
+  }
+
+  /** Puts it in the place of this Envelope. What went wrong is said to who asked for it. */
+  async install(asked = true) {
+    if (!this.available?.installs || this.available.installed) return;
+    if (this.fetching) {
+      if (asked) this.fetching = 'asked';
+      return;
+    }
+    this.fetching = asked ? 'asked' : 'quietly';
+    try {
+      this.available = await api.installRelease(asked);
+    } catch (e) {
+      if (this.fetching === 'asked') toasts.error(t('updates.installFailed', { error: errorMessage(e) }));
+    } finally {
+      this.fetching = null;
+    }
+  }
+
+  /** Starts Envelope anew, with what is being written saved. */
+  async restart() {
+    await compose.closeAll();
+    await api.restart();
+  }
+
+  /** What there is to do about it. */
+  act(release: Release) {
+    if (release.installed) return this.restart();
+    if (release.installs) return this.install();
+    return api.openUrl(release.url);
   }
 }
 

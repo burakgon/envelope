@@ -5,13 +5,15 @@
 //! background by [`crate::sync::contacts`], so they never wait on the network
 //! and work offline.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{BuildHasher as _, RandomState};
 
 use base64::Engine as _;
 use chrono::{Datelike, NaiveDate};
 use envelope_ical::vcard::NO_YEAR;
 use envelope_ical::{Contact, ContactAddress, ContactField};
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncWriteExt as _;
 
 use crate::db::contacts::{self as cdb, ContactRow, Photo, PhotoEdit};
 use crate::engine::Engine;
@@ -22,12 +24,12 @@ pub mod csv;
 pub mod groups;
 
 /// Name of the address book used when no account can store contacts.
-pub const LOCAL_BOOK_NAME: &str = "On this computer";
+pub const LOCAL_BOOK_NAME: &str = "In Envelope";
 
 /// Side of the square list thumbnails, in pixels.
 const THUMB_SIZE: u32 = 72;
 /// Largest photo accepted from the editor.
-const MAX_PHOTO_BYTES: usize = 10 << 20;
+pub(crate) const MAX_PHOTO_BYTES: usize = 10 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +54,19 @@ pub struct ContactSummary {
     pub organization: Option<String>,
     /// Small `data:` URL thumbnail.
     pub photo: Option<String>,
+}
+
+impl From<cdb::SummaryRow> for ContactSummary {
+    fn from(row: cdb::SummaryRow) -> ContactSummary {
+        ContactSummary {
+            id: row.id,
+            book_id: row.book_id,
+            name: row.name,
+            email: row.email,
+            organization: row.organization,
+            photo: row.thumb,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -622,44 +637,47 @@ fn photo_edit(input: Option<&str>, current: Option<&Photo>) -> Result<PhotoEdit>
     }
 }
 
-/// Whether a contact with one of `emails` (lower-case) or with `uid` is
-/// already in an address book.
-fn already_known(c: &rusqlite::Connection, uid: &str, emails: &[String]) -> Result<bool> {
-    let mut st = c.prepare_cached(
-        "SELECT 1 FROM contacts WHERE local_state != ?1 AND (
-           (?2 != '' AND uid = ?2)
-           OR instr(char(10) || lower(emails) || char(10), char(10) || ?3 || char(10)) > 0)
-         LIMIT 1",
-    )?;
-    if !uid.is_empty() && st.exists(rusqlite::params![cdb::DELETED, uid, "\u{1}"])? {
-        return Ok(true);
-    }
-    for email in emails {
-        if st.exists(rusqlite::params![cdb::DELETED, "", email])? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 impl Engine {
     /// Whether these contacts are already in an address book (same e-mail
     /// address or UID), in order.
     pub fn contacts_known(&self, contacts: &[Contact]) -> Result<Vec<bool>> {
+        let address = |e: &ContactField| e.value.trim().to_lowercase();
+        // Whether each address and each UID of them is there. One look through
+        // the address books is enough for all: a file can have thousands.
+        let mut emails: HashMap<String, bool> = contacts
+            .iter()
+            .flat_map(|c| &c.emails)
+            .map(|e| (address(e), false))
+            .collect();
+        let mut uids: HashMap<&str, bool> =
+            contacts.iter().map(|c| (c.uid.trim(), false)).collect();
+        emails.remove("");
+        uids.remove("");
         self.db.read(|c| {
-            contacts
-                .iter()
-                .map(|contact| {
-                    let emails: Vec<String> = contact
-                        .emails
+            let mut st =
+                c.prepare("SELECT uid, lower(emails) FROM contacts WHERE local_state != ?1")?;
+            let mut rows = st.query([cdb::DELETED])?;
+            while let Some(row) = rows.next()? {
+                if let Some(known) = uids.get_mut(row.get_ref(0)?.as_str().unwrap_or_default()) {
+                    *known = true;
+                }
+                for email in row.get_ref(1)?.as_str().unwrap_or_default().split('\n') {
+                    if let Some(known) = emails.get_mut(email) {
+                        *known = true;
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        Ok(contacts
+            .iter()
+            .map(|c| {
+                uids.get(c.uid.trim()) == Some(&true)
+                    || c.emails
                         .iter()
-                        .map(|e| e.value.trim().to_lowercase())
-                        .filter(|e| !e.is_empty())
-                        .collect();
-                    already_known(c, contact.uid.trim(), &emails)
-                })
-                .collect()
-        })
+                        .any(|e| emails.get(&address(e)) == Some(&true))
+            })
+            .collect())
     }
 
     /// Adds contacts (from a vCard file) to an address book, leaving out the
@@ -811,17 +829,7 @@ impl Engine {
             .await?;
         Ok(ContactPage {
             total,
-            items: rows
-                .into_iter()
-                .map(|r| ContactSummary {
-                    id: r.id,
-                    book_id: r.book_id,
-                    name: r.name,
-                    email: r.email,
-                    organization: r.organization,
-                    photo: r.thumb,
-                })
-                .collect(),
+            items: rows.into_iter().map(ContactSummary::from).collect(),
         })
     }
 
@@ -854,27 +862,37 @@ impl Engine {
         book_id: Option<i64>,
         path: &std::path::Path,
     ) -> Result<usize> {
-        let cards = self.db.read(|c| {
+        let ids = self.db.read(|c| {
             let mut st = c.prepare(
                 "SELECT id FROM contacts WHERE local_state != ?1 AND is_group = 0
                        AND (?2 IS NULL OR book_id = ?2)
                      ORDER BY sort_key, id",
             )?;
-            let ids = st
-                .query_map(rusqlite::params![cdb::DELETED, book_id], |r| {
-                    r.get::<_, i64>(0)
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            ids.into_iter()
-                .map(|id| {
-                    let mut contact = cdb::get_contact(c, id)?.contact;
-                    contact.photo = cdb::contact_photo(c, id)?.map(|p| data_url(&p));
-                    Ok(envelope_ical::vcard::contact_to_vcard(&contact))
-                })
-                .collect::<Result<Vec<String>>>()
+            let ids = st.query_map(rusqlite::params![cdb::DELETED, book_id], |r| {
+                r.get::<_, i64>(0)
+            })?;
+            Ok(ids.collect::<rusqlite::Result<Vec<_>>>()?)
         })?;
-        tokio::fs::write(path, cards.concat()).await?;
-        Ok(cards.len())
+        // One after the other: with their photos all of them together can be
+        // larger than the memory.
+        let mut file = tokio::io::BufWriter::new(tokio::fs::File::create(path).await?);
+        let mut written = 0;
+        for id in ids {
+            let card = self.db.read(|c| {
+                let mut contact = cdb::get_contact(c, id)?.contact;
+                contact.photo = cdb::contact_photo(c, id)?.map(|p| data_url(&p));
+                Ok(envelope_ical::vcard::contact_to_vcard(&contact))
+            });
+            match card {
+                Ok(card) => file.write_all(card.as_bytes()).await?,
+                // Deleted in the meantime.
+                Err(Error::NotFound(_)) => continue,
+                Err(e) => return Err(e),
+            }
+            written += 1;
+        }
+        file.flush().await?;
+        Ok(written)
     }
 
     /// People who are in one address book more than once: the same e-mail
@@ -884,30 +902,32 @@ impl Engine {
         self.db
             .read_async(|c| {
                 let mut st = c.prepare(
-                    "SELECT c.id, c.book_id, c.name, c.email, c.organization, nullif(c.thumb, ''), c.data,
-                       c.photo_hash IS NOT NULL
+                    "SELECT c.id, c.book_id, c.name, c.data, c.photo_hash IS NOT NULL
                      FROM contacts c JOIN address_books b ON b.id = c.book_id
                      WHERE c.local_state != ?1 AND c.is_group = 0 AND b.read_only = 0
                      ORDER BY c.id",
                 )?;
-                let rows = st
+                let hash = RandomState::new();
+                let people = st
                     .query_map([cdb::DELETED], |r| {
-                        let data: String = r.get(6)?;
-                        Ok((
-                            ContactSummary {
-                                id: r.get(0)?,
-                                book_id: r.get(1)?,
-                                name: r.get(2)?,
-                                email: r.get(3)?,
-                                organization: r.get(4)?,
-                                photo: r.get(5)?,
-                            },
-                            serde_json::from_str::<Contact>(&data).unwrap_or_default(),
-                            r.get::<_, bool>(7)?,
-                        ))
+                        let data = r.get_ref(3)?.as_str()?;
+                        let contact = serde_json::from_str::<Contact>(data).unwrap_or_default();
+                        let name = r.get_ref(2)?.as_str()?;
+                        let (book, photo) = (r.get(1)?, r.get(4)?);
+                        Ok(Likeness::of(r.get(0)?, book, name, &contact, photo, &hash))
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(duplicate_groups(rows))
+                let groups = duplicate_groups(&people);
+                let rows = cdb::contacts_shown(c, &groups.concat())?;
+                let mut rows: HashMap<i64, ContactSummary> =
+                    rows.into_iter().map(|r| (r.id, r.into())).collect();
+                let mut groups: Vec<Vec<ContactSummary>> = groups
+                    .iter()
+                    .map(|ids| ids.iter().filter_map(|id| rows.remove(id)).collect())
+                    .filter(|group: &Vec<_>| group.len() > 1)
+                    .collect();
+                groups.sort_by_cached_key(|group| cdb::sort_key(&group[0].name));
+                Ok(groups)
             })
             .await
     }
@@ -1016,12 +1036,69 @@ impl Engine {
     }
 }
 
-/// Groups contacts that are the same person (see
-/// [`Engine::contact_duplicates`]): `rows` are each contact's summary, its
-/// details and whether it has a photo.
-fn duplicate_groups(rows: Vec<(ContactSummary, Contact, bool)>) -> Vec<Vec<ContactSummary>> {
+/// What a contact is compared with others by. Its details are not kept for
+/// that: there can be many contacts, and long ones.
+struct Likeness {
+    id: i64,
+    /// What identifies a person within an address book, hashed.
+    keys: Vec<u64>,
+    /// How much the contact holds, to keep the most complete one.
+    filled: usize,
+}
+
+impl Likeness {
+    fn of(
+        id: i64,
+        book: i64,
+        name: &str,
+        contact: &Contact,
+        photo: bool,
+        hash: &RandomState,
+    ) -> Likeness {
+        // Nobody has more addresses than that.
+        const MOST: usize = 100;
+        let emails = contact.emails.iter().take(MOST);
+        let mut keys: Vec<u64> = emails
+            .map(|e| e.value.trim().to_lowercase())
+            .filter(|e| e.contains('@'))
+            .map(|e| hash.hash_one((book, 'e', e)))
+            .collect();
+        // The last nine digits: "+44 20 7946 0001" and "020 7946 0001" alike.
+        keys.extend(contact.phones.iter().take(MOST).filter_map(|p| {
+            let digits = cdb::phone_digits(&p.value);
+            (digits.len() >= 7)
+                .then(|| hash.hash_one((book, 'p', &digits[digits.len().saturating_sub(9)..])))
+        }));
+        let name = cdb::fold(name.trim());
+        let words: Vec<&str> = name.split_whitespace().collect();
+        if words.len() >= 2 {
+            keys.push(hash.hash_one((book, 'n', words)));
+        }
+        let texts = [
+            &contact.organization,
+            &contact.title,
+            &contact.note,
+            &contact.nickname,
+        ];
+        let filled = contact.emails.len()
+            + contact.phones.len()
+            + contact.addresses.len()
+            + contact.urls.len()
+            + texts
+                .iter()
+                .filter(|v| v.as_deref().is_some_and(|v| !v.trim().is_empty()))
+                .count()
+            + usize::from(contact.birthday.is_some())
+            + usize::from(photo);
+        Likeness { id, keys, filled }
+    }
+}
+
+/// The ids of contacts that are the same person (see
+/// [`Engine::contact_duplicates`]), the most complete first.
+fn duplicate_groups(people: &[Likeness]) -> Vec<Vec<i64>> {
     // Union-find over what identifies a person within an address book.
-    let mut parent: Vec<usize> = (0..rows.len()).collect();
+    let mut parent: Vec<usize> = (0..people.len()).collect();
     fn root(parent: &mut [usize], mut i: usize) -> usize {
         while parent[i] != i {
             parent[i] = parent[parent[i]];
@@ -1029,30 +1106,9 @@ fn duplicate_groups(rows: Vec<(ContactSummary, Contact, bool)>) -> Vec<Vec<Conta
         }
         i
     }
-    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for (i, (summary, contact, _)) in rows.iter().enumerate() {
-        let book = summary.book_id;
-        let mut keys: Vec<String> = contact
-            .emails
-            .iter()
-            .map(|e| e.value.trim().to_lowercase())
-            .filter(|e| e.contains('@'))
-            .map(|e| format!("{book} e {e}"))
-            .collect();
-        // The last nine digits: "+44 20 7946 0001" and "020 7946 0001" alike.
-        keys.extend(contact.phones.iter().filter_map(|p| {
-            let digits = cdb::phone_digits(&p.value);
-            (digits.len() >= 7)
-                .then(|| format!("{book} p {}", &digits[digits.len().saturating_sub(9)..]))
-        }));
-        let name = cdb::fold(summary.name.trim());
-        if name.split_whitespace().count() >= 2 {
-            keys.push(format!(
-                "{book} n {}",
-                name.split_whitespace().collect::<Vec<_>>().join(" ")
-            ));
-        }
-        for key in keys {
+    let mut seen: HashMap<u64, usize> = HashMap::new();
+    for (i, person) in people.iter().enumerate() {
+        for &key in &person.keys {
             match seen.get(&key) {
                 Some(&j) => {
                     let (a, b) = (root(&mut parent, i), root(&mut parent, j));
@@ -1064,35 +1120,18 @@ fn duplicate_groups(rows: Vec<(ContactSummary, Contact, bool)>) -> Vec<Vec<Conta
             }
         }
     }
-    let mut groups: std::collections::BTreeMap<usize, Vec<usize>> =
-        std::collections::BTreeMap::new();
-    for i in 0..rows.len() {
-        let r = root(&mut parent, i);
-        groups.entry(r).or_default().push(i);
+    let mut groups: BTreeMap<usize, Vec<&Likeness>> = BTreeMap::new();
+    for (i, person) in people.iter().enumerate() {
+        groups.entry(root(&mut parent, i)).or_default().push(person);
     }
-    // How much a contact holds, to keep the most complete one.
-    let filled = |(_, c, photo): &(ContactSummary, Contact, bool)| {
-        c.emails.len()
-            + c.phones.len()
-            + c.addresses.len()
-            + c.urls.len()
-            + [&c.organization, &c.title, &c.note, &c.nickname]
-                .iter()
-                .filter(|v| v.as_deref().is_some_and(|v| !v.trim().is_empty()))
-                .count()
-            + usize::from(c.birthday.is_some())
-            + usize::from(*photo)
-    };
-    let mut out: Vec<Vec<ContactSummary>> = groups
+    groups
         .into_values()
         .filter(|members| members.len() > 1)
         .map(|mut members| {
-            members.sort_by_key(|&i| (std::cmp::Reverse(filled(&rows[i])), rows[i].0.id));
-            members.into_iter().map(|i| rows[i].0.clone()).collect()
+            members.sort_by_key(|p| (std::cmp::Reverse(p.filled), p.id));
+            members.into_iter().map(|p| p.id).collect()
         })
-        .collect();
-    out.sort_by(|a, b| cdb::sort_key(&a[0].name).cmp(&cdb::sort_key(&b[0].name)));
-    out
+        .collect()
 }
 
 /// Adds to `contact` what `other` knows that it doesn't.

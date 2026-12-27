@@ -14,7 +14,7 @@ Ada,,Lovelace,,,Analytical Engines,Analyst,--12-10,\"Met at the \"\"Royal\"\" So
 ,,,,,,,,,* myContacts,,,,,,,,,,,,,\r\n\
 Charles,,Babbage,,Charlie,,,1791-12-26,,,,,,,Work,+44 20 7946 0001,Work,,1 Engine Lane,London,EC1A 1AA,,\r\n";
     assert!(looks_like_contacts(text));
-    let people = parse(text);
+    let people = parse(text, 100);
     assert_eq!(people.len(), 2, "{people:#?}");
 
     let ada = &people[0];
@@ -57,7 +57,7 @@ fn reads_outlook_exports_in_windows_1252() {
     bytes.extend_from_slice(b"Ren\xe9e,,M\xfcller,Ms.,renee@firma.example,Ren\xe9e M\xfcller (renee@firma.example),,+49 30 1234567,+49 170 1234567,+49 30 7654321,Leiterin,Firma GmbH,\"Hauptstra\xdfe 1\r\nAufgang B\",Berlin,10115,Deutschland,www.firma.example,5/17/1990,\x93Wichtig\x94\r\n");
     bytes.extend_from_slice(b"Max,,Mustermann,,max@firma.example,,,,,,,,,,,,,0/0/00,\r\n");
     let text = decode(&bytes);
-    let people = parse(&text);
+    let people = parse(&text, 100);
     assert_eq!(people.len(), 2);
     let renee = &people[0];
     assert_eq!(renee.name, "Ren\u{e9}e M\u{fc}ller");
@@ -90,7 +90,7 @@ fn reads_outlook_exports_in_windows_1252() {
 fn reads_thunderbird_exports_with_semicolons() {
     let text = "First Name;Last Name;Display Name;Nickname;Primary Email;Secondary Email;Screen Name;Work Phone;Home Phone;Fax Number;Pager Number;Mobile Number;Home Address;Home Address 2;Home City;Home State;Home ZipCode;Home Country;Work Address;Work Address 2;Work City;Work State;Work ZipCode;Work Country;Job Title;Department;Organization;Web Page 1;Web Page 2;Birth Year;Birth Month;Birth Day;Custom 1;Custom 2;Custom 3;Custom 4;Notes\n\
 Grace;Hopper;Grace Hopper;Amazing Grace;grace@navy.example;grace@home.example;;;;;;+1 202 555 0100;;;;;;;;;;;;;Rear Admiral;;US Navy;;;1906;12;9;;;;;Wrote the first compiler.\n";
-    let people = parse(text);
+    let people = parse(text, 100);
     assert_eq!(people.len(), 1);
     let grace = &people[0];
     assert_eq!(grace.name, "Grace Hopper");
@@ -113,7 +113,7 @@ fn decodes_utf16_with_a_byte_order_mark() {
     for unit in text.encode_utf16() {
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
-    let people = parse(&decode(&bytes));
+    let people = parse(&decode(&bytes), 100);
     assert_eq!(people.len(), 1);
     assert_eq!(people[0].name, "Zo\u{eb} \u{5c71}\u{7530}");
     assert_eq!(people[0].emails[0].value, "zoe@example.com");
@@ -125,4 +125,14 @@ fn other_csv_files_are_not_contacts() {
         "date,amount,payee\n2026-10-01,12.50,Bakery\n"
     ));
     assert!(!looks_like_contacts("just one line of text"));
+}
+
+/// Four million cells and two million rows, in a few megabytes.
+#[test]
+fn reads_no_more_than_was_asked_for() {
+    let wide = format!("Name,E-mail\nAnna,a@example.com{}\n", ",".repeat(4_000_000));
+    let tall = format!("Name,E-mail\n{}", "Anna,a@b\n".repeat(2_000_000));
+    assert_eq!(records(&wide).nth(1).unwrap().len(), MAX_COLUMNS);
+    assert_eq!(parse(&wide, 100).len(), 1);
+    assert_eq!(parse(&tall, 100).len(), 100);
 }

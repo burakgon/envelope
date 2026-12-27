@@ -8,6 +8,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+envelope-net = { path = "../envelope-net" }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -19,4 +20,5 @@ bytes = { workspace = true }
 chrono = { workspace = true }
 
 [dev-dependencies]
+envelope-net = { path = "../envelope-net", features = ["testing"] }
 tokio = { workspace = true }

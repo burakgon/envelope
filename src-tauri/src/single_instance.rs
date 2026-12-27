@@ -7,6 +7,8 @@
 //! one runs reaches it, and the other way round: two would sync the same
 //! accounts and could send the same outgoing mail twice.
 
+use std::sync::OnceLock;
+
 use tokio::sync::mpsc;
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 
@@ -61,6 +63,16 @@ impl Listener {
     }
 }
 
+/// The connection that has the name.
+static HOLDS: OnceLock<zbus::Connection> = OnceLock::new();
+
+/// Gives the name away, for an Envelope that is about to start.
+pub async fn step_down() {
+    if let Some(bus) = HOLDS.get() {
+        let _ = bus.release_name(NAME).await;
+    }
+}
+
 /// Takes the name, or hands this launch to the Envelope that has it.
 pub async fn claim() -> Result<Instance, String> {
     let bus = match zbus::Connection::session().await {
@@ -81,6 +93,7 @@ pub async fn claim() -> Result<Instance, String> {
         .await
     {
         Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => {
+            let _ = HOLDS.set(bus.clone());
             Ok(Instance::First { bus, launches })
         }
         // zbus reports a name another process owns as the error NameTaken.
@@ -101,10 +114,8 @@ async fn hand_over(bus: &zbus::Connection) -> zbus::Result<()> {
     let args: Vec<String> = std::env::args_os()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    let cwd = std::env::current_dir()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
+    let cwd = crate::appimage::started_in();
+    let cwd = cwd.to_string_lossy().into_owned();
     let token = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
         .iter()
         .find_map(|name| std::env::var(name).ok().filter(|t| !t.is_empty()))

@@ -13,18 +13,20 @@
   let { account, onclose }: { account: Account; onclose: () => void } = $props();
 
   const blank = (port: number): ServerConfig => ({ host: '', port, security: 'tls', username: '' });
-  const servers = (c: AccountConfig) => JSON.stringify([c.imap, c.smtp, c.exchange, c.acceptInvalidCerts]);
+  /** Calendars and contacts count when they have a sign-in of their own: only that one is tried. */
+  const servers = (c: AccountConfig) => JSON.stringify([c.imap, c.smtp, c.exchange, c.acceptInvalidCerts, c.davUsername && [c.davUsername, c.caldavUrl, c.carddavUrl]]);
 
   // A copy of the account as the dialog opened, with empty server fields to fill in; the
   // account itself changes once saved.
   const initial: AccountConfig = untrack(() => {
     const c = structuredClone($state.snapshot(account.config));
     c.notify ??= 'all';
-    // Unset, the engine keeps a year.
-    c.bodySyncDays ??= 365;
+    // No more than a year is fetched ahead, whatever is set.
+    if (!c.bodySyncDays || c.bodySyncDays > 365) c.bodySyncDays = 365;
     if (account.kind === 'imap') {
       c.imap ??= blank(993);
       c.smtp ??= blank(465);
+      c.davUsername ??= null;
     }
     return c;
   });
@@ -33,6 +35,7 @@
   let name = $state(openedName);
   let config = $state<AccountConfig>(structuredClone(initial));
   let password = $state('');
+  let davPassword = $state('');
   let busy = $state<'test' | 'save' | null>(null);
   let failure = $state<string | null>(null);
   /** The settings Envelope last signed in with, as text: a test passed for exactly these. */
@@ -40,10 +43,11 @@
 
   // Gmail and Microsoft 365 sign in on their own pages: only the name and what to keep apply.
   const withServers = $derived(account.kind === 'imap' || account.kind === 'exchange');
-  const changed = $derived(JSON.stringify({ name, config }) !== original || password !== '');
+  const typed = $derived(password + (config.davUsername ? davPassword : ''));
+  const changed = $derived(JSON.stringify({ name, config }) !== original || typed !== '');
   /** The connection itself changes: Envelope signs in with it before it replaces a working one. */
-  const reconnects = $derived(servers(config) !== servers(initial) || password !== '');
-  const current = $derived(servers(config) + password);
+  const reconnects = $derived(servers(config) !== servers(initial) || typed !== '');
+  const current = $derived(servers(config) + typed);
 
   let first: HTMLInputElement | undefined = $state();
   onMount(() => first?.focus());
@@ -59,7 +63,6 @@
     { days: 30, label: 'accountSettings.downloadMonth' },
     { days: 90, label: 'accountSettings.downloadThreeMonths' },
     { days: 365, label: 'accountSettings.downloadYear' },
-    { days: 0, label: 'accountSettings.downloadAll' },
   ] as const;
 
   // Switching security moves a standard port to its counterpart; a custom port stays.
@@ -72,11 +75,11 @@
     busy = 'test';
     failure = null;
     try {
-      await api.verifyAccount(account.id, settings(), password || null);
+      await api.verifyAccount(account.id, settings(), password || null, davPassword || null);
       tested = current;
       return true;
     } catch (e) {
-      failure = errorMessage(e);
+      failure = account.kind === 'imap' && (e as { kind?: string })?.kind === 'auth' ? t('onboarding.errorRefused') : errorMessage(e);
       return false;
     } finally {
       busy = null;
@@ -92,6 +95,7 @@
       const patch: AccountPatch = { config: settings() };
       if (name.trim() && name !== openedName) patch.name = name.trim();
       if (password) patch.password = password;
+      if (davPassword && config.davUsername) patch.davPassword = davPassword;
       await api.updateAccount(account.id, patch);
       await mail.loadAccounts();
       toasts.show(t('accountSettings.saved'), { kind: 'success' });
@@ -129,7 +133,7 @@
 {/snippet}
 
 <div class="backdrop" role="presentation" onclick={close}>
-  <div class="dialog" role="dialog" aria-labelledby="acct-title" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={key} use:modal>
+  <div class="dialog screen-dialog" role="dialog" aria-labelledby="acct-title" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={key} use:modal>
     <header>
       <span class="icon"><Settings size={18} /></span>
       <div>
@@ -151,11 +155,11 @@
       </select>
       <span class="hint">{config.notify === 'vips' && !vips.list.length ? t('accountSettings.notifyVipsNone') : t('accountSettings.notifyDesc')}</span>
 
-      <label class="label" for="acct-keep">{t('accountSettings.download')}</label>
+      <label class="label" for="acct-keep">{t('accountSettings.fetch')}</label>
       <select id="acct-keep" class="input" bind:value={config.bodySyncDays}>
         {#each keep as k (k.days)}<option value={k.days}>{t(k.label)}</option>{/each}
       </select>
-      <span class="hint">{t('accountSettings.downloadDesc')}</span>
+      <span class="hint">{t('accountSettings.fetchDesc')}</span>
 
       {#if account.kind === 'imap'}
         <label class="label" for="acct-sent">{t('accountSettings.sentCopy')}</label>
@@ -178,6 +182,15 @@
           <input id="acct-caldav" class="input" placeholder="https://caldav.example.com" value={config.caldavUrl ?? ''} oninput={(e) => (config.caldavUrl = (e.currentTarget as HTMLInputElement).value.trim() || null)} spellcheck="false" />
           <label class="label" for="acct-carddav">{t('accountSettings.carddav')}</label>
           <input id="acct-carddav" class="input" placeholder="https://carddav.example.com" value={config.carddavUrl ?? ''} oninput={(e) => (config.carddavUrl = (e.currentTarget as HTMLInputElement).value.trim() || null)} spellcheck="false" />
+          {#if config.caldavUrl || config.carddavUrl}
+            <label class="label" for="acct-dav-user">{t('accountSettings.davUser')}</label>
+            <input id="acct-dav-user" class="input" placeholder={t('accountSettings.davUserSame')} value={config.davUsername ?? ''} oninput={(e) => (config.davUsername = (e.currentTarget as HTMLInputElement).value.trim() || null)} autocomplete="off" autocapitalize="off" spellcheck="false" />
+            {#if config.davUsername}
+              <label class="label" for="acct-dav-pass">{t('accountSettings.davPassword')}</label>
+              <input id="acct-dav-pass" class="input" type="password" bind:value={davPassword} autocomplete="new-password" />
+              {#if initial.davUsername}<span class="hint">{t('accountSettings.newPasswordHint')}</span>{/if}
+            {/if}
+          {/if}
         {:else if account.kind === 'exchange' && config.exchange}
           <label class="label" for="acct-ews">{t('onboarding.serverLabel')}</label>
           <input id="acct-ews" class="input" bind:value={config.exchange.ewsUrl} placeholder="https://mail.company.com/EWS/Exchange.asmx" spellcheck="false" />

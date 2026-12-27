@@ -9,7 +9,7 @@ use envelope_pgp::ops;
 use envelope_pgp::pgpmime::{self, Kind};
 use parking_lot::Mutex;
 
-use super::CryptoSettings;
+use super::{CryptoSettings, HOSTED_OPENED_BYTES, Opened, Session};
 use crate::db::crypto as store;
 use crate::db::mail::{self, FolderUpsert};
 use crate::engine::{Engine, EventSink, Paths};
@@ -596,7 +596,7 @@ async fn keys_found_in_directories() {
         .respond_with(ResponseTemplate::new(200).set_body_bytes(both.clone()))
         .mount(&server)
         .await;
-    let client = reqwest::Client::new();
+    let client = envelope_net::http().build().unwrap();
     let data = super::keys::fetch_key(
         &client,
         &format!("{}/.well-known/openpgpkey/hu/zoe", server.uri()),
@@ -683,6 +683,71 @@ async fn verified_and_imported_keys_win() {
     assert_eq!(pick(), fc);
     e.set_key_verified(&fb, true).unwrap();
     assert_eq!(pick(), fb);
+}
+
+/// 135 KB of mail can hold 100 MB, and 300 messages used to be kept.
+#[test]
+fn opened_messages_take_a_few_megabytes() {
+    let session = Session::default();
+    let keep = |id: i64, megabytes: usize| {
+        let opened = Opened {
+            view: Default::default(),
+            entity: Some(Arc::new(vec![0; megabytes << 20])),
+            let_go: false,
+        };
+        session.remember_opened(id, Arc::new(opened), HOSTED_OPENED_BYTES);
+    };
+    for id in 0..20 {
+        keep(id, 3);
+    }
+    let kept = |id: i64| session.opened(id).is_some();
+    assert!(!(0..18).any(kept) && kept(18) && kept(19));
+    // One that is too large leaves the others and stays without its content.
+    keep(20, 100);
+    assert!(kept(18) && kept(19));
+    let large = session.opened(20).unwrap();
+    assert!(large.entity.is_none() && large.let_go);
+}
+
+/// The attachments of a message whose content was not kept.
+#[tokio::test]
+async fn large_messages_are_opened_again() {
+    let f = Fixture::new(&[("Alex Morgan", "alex@envelope.test")]);
+    let e = &f.engine;
+    let (alex, _) = f.account("alex@envelope.test");
+    e.generate_key("alex@envelope.test", "Alex Morgan", None)
+        .await
+        .unwrap();
+    let file = f.dir.join("notes.txt");
+    let notes = "secret notes\n".repeat(1_000);
+    std::fs::write(&file, &notes).unwrap();
+    let mut d = draft(
+        alex,
+        &["alex@envelope.test"],
+        "Large",
+        "<p>See the notes.</p>",
+    );
+    d.encrypt = Some(true);
+    d.attachments.push(DraftAttachment {
+        filename: "notes.txt".into(),
+        mime_type: "text/plain".into(),
+        size: notes.len() as i64,
+        path: Some(file.to_string_lossy().into_owned()),
+        attachment_id: None,
+        message_id: None,
+        content_id: None,
+        inline: false,
+    });
+    let raw = f.render(&d, false).await;
+    let id = f.deliver("alex@envelope.test", &raw);
+    let opened = e.open_inner(id).await.unwrap();
+    assert!(opened.entity.is_some());
+    e.crypto.forget_opened();
+    e.crypto.remember_opened(id, opened.clone(), 5_000);
+    assert!(e.open_inner(id).await.unwrap().let_go);
+    let attachment = opened.view.attachments[0].id;
+    let path = e.decrypted_attachment_file(attachment).await.unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), notes);
 }
 
 #[tokio::test]
