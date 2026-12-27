@@ -147,8 +147,10 @@ const releases = createServer((ask, answer) => {
 
 // ----- the app ---------------------------------------------------------------------
 
-const display = spawn('Xvfb', [':94', '-screen', '0', '1300x850x24', '-nolisten', 'tcp'], { stdio: 'ignore' });
-await until(() => existsSync('/tmp/.X11-unix/X94'), 'no display');
+// A screen in memory: Xvfb takes the first free one, and says which.
+const said = join(root, 'screen');
+const display = spawn('sh', ['-c', `exec Xvfb -displayfd 3 -screen 0 1300x850x24 -nolisten tcp 3>'${said}'`], { stdio: 'ignore' });
+const screen = `:${await until(() => existsSync(said) && readFileSync(said, 'utf8').trim(), 'no screen')}`;
 mkdirSync(join(root, 'runtime'), { mode: 0o700 });
 const theirs = {
   ...process.env,
@@ -158,7 +160,7 @@ const theirs = {
   ENVELOPE_RELEASES: `http://127.0.0.1:${PORT}`,
   // Nobody signs in here.
   ENVELOPE_SERVER: `http://localhost:${PORT + 1}`,
-  DISPLAY: ':94', GDK_BACKEND: 'x11', LIBGL_ALWAYS_SOFTWARE: '1', NO_AT_BRIDGE: '1', GSETTINGS_BACKEND: 'memory', LANG: 'en_US.UTF-8',
+  DISPLAY: screen, GDK_BACKEND: 'x11', LIBGL_ALWAYS_SOFTWARE: '1', NO_AT_BRIDGE: '1', GSETTINGS_BACKEND: 'memory', LANG: 'en_US.UTF-8',
   ENVELOPE_LOG: 'info', TAURI_AUTOMATION: 'true', TAURI_WEBVIEW_AUTOMATION: 'true',
 };
 /** The programs that run from the file: which one, and since when. */
@@ -209,7 +211,7 @@ class InTray {
     for (const stream of [this.process.stdout, this.process.stderr]) stream.on('data', (d) => (this.log += d));
   }
 }
-const picture = (name) => spawnSync('sh', ['-c', `xwd -root -display :94 -silent | magick xwd:- '${join(out, name)}.png'`]);
+const picture = (name) => spawnSync('sh', ['-c', `xwd -root -display ${screen} -silent | magick xwd:- '${join(out, name)}.png'`]);
 const content = (of = file) => execFileSync('sha256sum', [of], { encoding: 'utf8' }).split(' ')[0].replace('\\', '');
 const kept = () => {
   try {
