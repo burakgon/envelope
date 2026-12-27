@@ -4,21 +4,28 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
-What agents can do with your mailbox, asked for by one of them. There are still 24 tools.
+## [0.9.0] — 2026-12-27
+
+Shared mailboxes and aliases of Microsoft 365, what’s new for everybody to read, and more that AI agents can do with your mailbox. They still have 24 tools.
 
 ### Added
+- Shared mailboxes at Microsoft 365, such as `info@company.com`, open with your own account: Settings → Accounts → Add a shared mailbox. You read, search and sort their mail like your own and write from their address, and so can your agents. Their calendars and contacts are not shown. An administrator has to have given you access to the mailbox: “Read and manage” and “Send as” in the Microsoft 365 admin center.
+- The aliases of a mailbox at Microsoft 365 are there to write from by themselves, as those of Gmail already were, and Envelope looks for new ones once a day. Microsoft puts the main address in the place of an alias unless your organization has turned on sending from aliases. The composer says so, Envelope looks at the first message you send from one, and it tells you when that has happened.
+- What each version brought can be read in Envelope, under Settings → About → What’s new, and [on the web](https://envelope.bgnresearch.com/changelog), also without an account. In a browser and on a phone, too, Envelope now says once that it was updated.
 - AI agents read PDF, Word, Excel, PowerPoint and OpenDocument attachments, page by page. What you would not see in a document, such as white words on a white page, is left out and counted. Each document is read in a process of its own that can take only little memory and time.
 - They can fetch an attachment as the file it is, to work on it on their own computer, and put files from there into a draft. Both go by an address that is good for 15 minutes and for that one thing only. It ends with the agent’s access, and Activity lists each use.
 - They get a message as it came: its original headers, and all of it as `.eml`, to archive it or as evidence.
 - A search can list messages one by one instead of conversations, and says how many of both there are in all. “How many times has Ana written to me?” takes one call.
 - They see whether each account is in step with its server: when it last was, how far behind it is, and what went wrong. While an account is still being imported, a search says that it doesn’t have everything yet.
 - They can write from any of your addresses, aliases too, and change the sender of a draft. An alias you added in Gmail a moment ago is found.
-- The aliases of a mailbox at Microsoft 365 are there to write from by themselves, as those of Gmail already were, and Envelope looks for new ones once a day. Microsoft puts the main address in the place of an alias unless your organization has turned on sending from aliases. Envelope looks at the first message you send from one, and tells you when that happens.
 
 ### Fixed
 - A search in one mailbox is about the message that was found. A conversation no longer counts because another message of it is in there, or unread, while the one found is in the trash.
 - The size of an attachment is right before it is fetched, for Office files too.
 - A draft with files too large for the Drafts folder at your provider is offered to it once, and no longer five times. It stays in Envelope.
+
+### Security
+- Another program running on your computer could cut the app for Linux off from the desktop with a single message, and its notifications and tray icon stopped working until the next start ([RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724), in the library zbus).
 
 ## [0.8.0] — 2026-12-27
 
@@ -331,7 +338,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/burakgon/envelope/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/burakgon/envelope/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/burakgon/envelope/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/burakgon/envelope/compare/v0.6.1...v0.7.0

@@ -38,7 +38,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url.workspace = true
 # The session bus: one Envelope per session, the file manager. Version 6, which
 # oo7 and ashpd already bring.
-zbus = { version = "6.6.0", default-features = false, features = ["tokio", "service"] }
+zbus = { version = "6.9.0", default-features = false, features = ["tokio", "service"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19.0"

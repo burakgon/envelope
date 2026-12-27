@@ -85,7 +85,7 @@ number, or a string of up to 64 characters). Lines may begin with spaces (they k
 ```
 id: 6f1c9a20b7d3e455.41
 event: hello
-data: {"epoch":"6f1c9a20b7d3e455","seq":41,"version":"0.8.0","stream":"5d0c…","resumed":true}
+data: {"epoch":"6f1c9a20b7d3e455","seq":41,"version":"0.9.0","stream":"5d0c…","resumed":true}
 
 id: 6f1c9a20b7d3e455.42
 event: engine
@@ -171,6 +171,11 @@ Closing the connection cancels the run. At most 4 at a time per person (429).
 `POST /api/connect/{google|microsoft}` `{"hint": "someone@example.com"}` (or `{}`) → `{"url":"https://…","state":"…"}`. Open
 `url` in a window of its own (open the window in the click, before asking for the url). It works for ten minutes, once, and
 in the browser that asked for it; for the desktop app, in a browser where the same person is signed in.
+
+A mailbox at Microsoft 365 that is shared with the person opens with an account of theirs that is here: the command
+`account_add_shared` `{"id": 1, "mailbox": {"email": "info@example.com", "name": "Example"}}` answers with the account, or with
+`null` as long as Microsoft has not asked them whether Envelope may open such mailboxes. Then it is this route, with the same
+`mailbox` and the address of their account as the `hint`.
 
 The provider comes back to `GET /connect/callback`, a page that shows a check mark or a cross, says how it went, and closes
 itself:
