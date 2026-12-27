@@ -20,6 +20,12 @@ type Lack = 'google' | 'signIn' | 'again';
 /** What the interface calls an account. */
 export const accountName = (a: Account) => a.label ?? a.email;
 
+/** Mail domains of Microsoft for everybody. */
+export const OUTLOOK = /^(outlook|hotmail|live|msn|passport)\.[a-z.]+$/;
+
+/** Whether an account can open mailboxes that are shared with its owner: those are at Microsoft 365, for organizations. */
+export const opensShared = (a: Account) => a.kind === 'microsoft' && !a.config.sharedThrough && !OUTLOOK.test(a.email.split('@')[1]?.toLowerCase() ?? '');
+
 /** The server an account syncs with, for "can't reach …". */
 export function serverOf(a: Account): string {
   if (a.kind === 'exchange') {
@@ -61,8 +67,16 @@ class AccountHealth {
     const p = this.problem(a);
     // All accounts share the room there is: that is said once.
     if (p === 'full' && a !== mail.accounts.find((x) => this.problem(x) === 'full')) return false;
+    // One sign-in opens both.
+    const opener = this.openerOf(a);
+    if (p === 'signIn' && opener && this.problem(opener) === p) return false;
     return p != null && this.dismissed[a.id] !== p;
   }));
+
+  /** The account that opens a mailbox which is shared with the person. */
+  openerOf(a: Account): Account | undefined {
+    return a.config.sharedThrough ? mail.accountById.get(a.config.sharedThrough) : undefined;
+  }
 
   /** Whether Google's own sign-in is there to be offered; `null` before anybody asked. */
   private google = $state<boolean | null>(null);
@@ -218,7 +232,7 @@ class AccountHealth {
         if (!pw) return;
         await api.updateAccount(a.id, { password: pw });
       } else {
-        await api.addOAuthAccount(a.config.auth === 'oAuthGoogle' ? 'google' : 'microsoft', a.email);
+        await api.addOAuthAccount(a.config.auth === 'oAuthGoogle' ? 'google' : 'microsoft', (this.openerOf(a) ?? a).email);
       }
       await mail.loadAccounts();
       toasts.show(t('settings.accounts.signedInAgain'), { kind: 'success' });

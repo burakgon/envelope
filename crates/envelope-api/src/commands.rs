@@ -12,6 +12,7 @@ use envelope_core::envelope_ical::{EventTime, PartStat};
 use envelope_core::mail_api::FollowUpChange;
 use envelope_core::model::*;
 use envelope_core::rules::{MailRule, RuleUndo};
+use envelope_core::shared::SharedMailbox;
 use envelope_core::tasks::{TaskInput, TaskView};
 use envelope_core::{AccountPatch, Engine, UndoToken};
 use serde_json::value::RawValue;
@@ -120,6 +121,13 @@ commands! { engine;
             auth: auth.unwrap_or_default(),
         };
         engine.add_exchange_account(input).await?
+    }
+    // A mailbox at Microsoft 365 that is shared with the person and opens with
+    // their account `id`. `null`: Microsoft has to ask them first, which a
+    // sign-in for the mailbox does.
+    account_add_shared(id: i64, mailbox: SharedMailbox) write async {
+        hosted::check_new_account(&engine, None)?;
+        engine.add_shared_mailbox(id, &mailbox).await?
     }
     account_verify(
         id: i64,

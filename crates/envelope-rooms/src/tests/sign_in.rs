@@ -38,6 +38,27 @@ async fn accounts(server: &Server, who: &Who) -> usize {
     all.as_array().unwrap().len()
 }
 
+/// Microsoft is asked about shared mailboxes only for one of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_may_be_for_a_shared_mailbox() {
+    let server = Server::new();
+    let who = server.people.join();
+    let asks = async |body: &'static str| {
+        let got = server.post(&who, "/api/connect/microsoft", body).await;
+        assert_eq!(got.status(), StatusCode::OK, "{body}");
+        let url: url::Url = json_of(got).await["url"].as_str().unwrap().parse().unwrap();
+        let scope = url.query_pairs().find(|(k, _)| k == "scope").unwrap();
+        scope.1.contains(".Shared")
+    };
+    assert!(!asks(r#"{"hint":"alex@example.com"}"#).await);
+    assert!(!asks(r#"{"hint":"alex@example.com","mailbox":null}"#).await);
+    let shared = r#"{"hint":"alex@example.com","mailbox":{"email":"info@example.com"}}"#;
+    assert!(asks(shared).await);
+    let wrong = r#"{"mailbox":{"name":"Info"}}"#;
+    let refused = server.post(&who, "/api/connect/microsoft", wrong).await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_is_added_where_it_was_asked_for_and_once() {
     let server = Server::new();

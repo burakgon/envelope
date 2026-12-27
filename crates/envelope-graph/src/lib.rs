@@ -71,7 +71,7 @@ pub use messages::{
 };
 pub use profile::{
     AutomaticRepliesSetting, AutomaticRepliesStatus, ExternalAudienceScope, LocaleInfo,
-    MailboxSettings, UserProfile,
+    MailboxAddresses, MailboxSettings, UserProfile,
 };
 pub use recurrence::{
     DayOfWeek, PatternedRecurrence, RecurrencePattern, RecurrencePatternType, RecurrenceRange,

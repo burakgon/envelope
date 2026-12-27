@@ -36,6 +36,7 @@ export function createEngineApi(call: Call, openUrl: Api['openUrl']): EngineApi 
         acceptInvalidCerts: input.acceptInvalidCerts ?? false,
         auth: input.auth ?? null,
       }),
+    addSharedMailbox: (through, mailbox) => call('account_add_shared', { id: through, mailbox }),
     updateAccount: (id, patch) => call('account_update', { id, patch }),
     verifyAccount: (id, config, password, davPassword) => call('account_verify', { id, config, password, davPassword }),
     signInToCalendars: (id, username, password) => call('account_dav_sign_in', { id, username, password }),

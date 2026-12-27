@@ -20,6 +20,7 @@ export function createMockApi(): Api {
   const threads = data.threads;
   const messages = data.messages;
   let autostart = false;
+  let askedAboutShared = false;
   // A newer version, as the backend finds it: it comes by itself, over a phone's connection only when
   // asked for (`metered`), or not at all (`fails`, `page`, `refused`).
   const kindOfRelease = () => sessionStorage.getItem('envelope.demo.release');
@@ -403,7 +404,7 @@ export function createMockApi(): Api {
         return true;
       },
     },
-    info: async () => ({ version: '0.8.0', googleConfigured: true, microsoftConfigured: true, trayAvailable: true, updatesItself: true }),
+    info: async () => ({ version: '0.9.0', googleConfigured: true, microsoftConfigured: true, trayAvailable: true, updatesItself: true }),
     // Up to date, unless a test asks for a newer release: `page` has it only on its page, `metered`
     // when the person asks for it, `fails` never arrives.
     updates: {
@@ -475,7 +476,25 @@ export function createMockApi(): Api {
       await delay(null, 900);
       throw { message: 'Adding accounts is disabled in the demo', kind: 'invalid' };
     },
-    addOAuthAccount: async (provider, hint) => {
+    // One that is shared: `closed@` may not be opened, and `nobody@` is not there. Microsoft asks before the first one.
+    addSharedMailbox: async (through, mailbox) => {
+      await delay(null, 300);
+      if (!data.accounts.some((a) => a.config.sharedThrough) && !askedAboutShared) return null;
+      if (/^(closed|nobody)@/.test(mailbox.email)) throw { message: 'It does not open.', kind: mailbox.email.startsWith('closed') ? 'notShared' : 'notFound' } satisfies T.ApiError;
+      const opener = data.accounts.find((a) => a.id === through)!;
+      const id = Math.max(...data.accounts.map((a) => a.id)) + 1;
+      const name = mailbox.name || mailbox.email.split('@')[0];
+      const account: T.Account = { ...structuredClone(opener), id, email: mailbox.email, name, label: null, color: '#3e9a6a', hasCalendar: false, hasContacts: false };
+      account.config = { ...account.config, sharedThrough: through };
+      data.accounts.push(account);
+      emit({ type: 'accountsChanged' });
+      return structuredClone(account);
+    },
+    addOAuthAccount: async (provider, hint, _signal, mailbox) => {
+      if (mailbox) {
+        askedAboutShared = true;
+        return (await api.addSharedMailbox(data.accounts.find((a) => a.email === hint)!.id, mailbox))!;
+      }
       // One that is here with an app password goes over to Google's sign-in.
       const a = data.accounts.find((x) => x.email === hint && x.kind === 'gmail' && x.config.auth === 'password');
       if (provider !== 'google' || !a) throw { message: 'Adding accounts is disabled in the demo', kind: 'invalid' };

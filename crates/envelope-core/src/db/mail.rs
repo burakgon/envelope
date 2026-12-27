@@ -36,7 +36,9 @@ impl AccountRow {
     pub fn has_everything(&self) -> bool {
         match self.kind {
             AccountKind::Gmail => self.config.auth == AuthMethod::OAuthGoogle,
-            AccountKind::Microsoft | AccountKind::Exchange => true,
+            // Of a mailbox that is shared, only the mail.
+            AccountKind::Microsoft => self.config.shared_through.is_none(),
+            AccountKind::Exchange => true,
             AccountKind::Imap => false,
         }
     }
@@ -1972,38 +1974,6 @@ pub fn list_sql(
     sort: SortOrder,
     messages: bool,
 ) -> Result<ListSql> {
-    build_list(c, mailbox, filter, search, sort, messages, false)
-}
-
-/// The threads of a mailbox in which a search finds something, and what:
-/// `found.message` is the newest message that matches, `found.date` its date,
-/// and `found.older` how many others match.
-pub fn found_sql(
-    c: &Connection,
-    mailbox: &Mailbox,
-    filter: &ListFilter,
-    search: Condition,
-) -> Result<ListSql> {
-    build_list(
-        c,
-        mailbox,
-        filter,
-        Some(search),
-        SortOrder::Newest,
-        false,
-        true,
-    )
-}
-
-fn build_list(
-    c: &Connection,
-    mailbox: &Mailbox,
-    filter: &ListFilter,
-    search: Option<Condition>,
-    sort: SortOrder,
-    messages: bool,
-    found: bool,
-) -> Result<ListSql> {
     let mut wheres: Vec<String> = Vec::new();
     let mut values: Vec<rusqlite::types::Value> = Vec::new();
     // A row, its date and its sender, as a list that isn't a folder's reads them.
@@ -2200,31 +2170,16 @@ fn build_list(
         values.push(cat.clone().into());
         folder_only = false;
     }
-    let mut matches = String::new();
     if let Some((mut cond, vals)) = search {
         if !messages && matches!(mailbox, Mailbox::Everything) {
             cond = format!("({cond}) AND {NOT_TRASH_MESSAGE}");
         }
-        if found {
-            // SQLite takes the id from the row with the latest date. A copy in
-            // another folder is no other message. CROSS has it begin with what
-            // was found, however much there is in the mailbox.
-            matches = format!(
-                "(SELECT m.thread_id AS thread, m.id AS message, max(m.date) AS date,
-                         count(DISTINCT coalesce(m.message_id, m.id)) - 1 AS older
-                  FROM messages m WHERE {cond} GROUP BY m.thread_id) found CROSS JOIN "
-            );
-            wheres.push(format!("found.thread = {key}"));
-            values.splice(0..0, vals);
-            folder_only = false;
-        } else {
-            // Applies to the folder row's thread or message, so it works for counting too.
-            wheres.push(format!(
-                "{key} IN (SELECT {} FROM messages m WHERE {cond})",
-                if messages { "m.id" } else { "m.thread_id" }
-            ));
-            values.extend(vals);
-        }
+        // Applies to the folder row's thread or message, so it works for counting too.
+        wheres.push(format!(
+            "{key} IN (SELECT {} FROM messages m WHERE {cond})",
+            if messages { "m.id" } else { "m.thread_id" }
+        ));
+        values.extend(vals);
     }
     let conditions = if wheres.is_empty() {
         String::new()
@@ -2238,7 +2193,7 @@ fn build_list(
     };
     Ok(ListSql {
         count_from_where: folder_only.then(|| format!("{folder_table}{conditions}")),
-        from_where: format!("{matches}{from}{conditions}"),
+        from_where: format!("{from}{conditions}"),
         values,
         order,
         messages,
@@ -2484,6 +2439,13 @@ pub struct AttachmentRow {
     pub size: i64,
     pub content_id: Option<String>,
     pub encoding: Option<String>,
+}
+
+/// How large a file turned out to be. Before it was fetched, that was only
+/// known from how much of it is sent.
+pub fn set_attachment_size(tx: &Transaction<'_>, id: i64, size: i64) -> Result<()> {
+    tx.execute("UPDATE attachments SET size = ? WHERE id = ?", [size, id])?;
+    Ok(())
 }
 
 pub fn get_attachment(c: &Connection, id: i64) -> Result<AttachmentRow> {

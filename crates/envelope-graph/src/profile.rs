@@ -40,6 +40,45 @@ impl UserProfile {
     }
 }
 
+/// The addresses of a mailbox at Exchange Online (`proxyAddresses`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MailboxAddresses {
+    /// The one that mail goes out from, unless another one is asked for.
+    pub main: Option<String>,
+    /// The others that mail arrives at: its aliases.
+    pub others: Vec<String>,
+}
+
+impl MailboxAddresses {
+    /// Exchange writes `SMTP:` before the main address and `smtp:` before the
+    /// others. What else is there (`SIP:`, `X500:`) is none for mail.
+    fn read(entries: &[String]) -> MailboxAddresses {
+        let mut found = MailboxAddresses::default();
+        for entry in entries {
+            let Some((kind, address)) = entry.split_once(':') else {
+                continue;
+            };
+            let address = address.trim();
+            if !kind.eq_ignore_ascii_case("smtp") || !address.contains('@') {
+                continue;
+            }
+            if kind == "SMTP" && found.main.is_none() {
+                found.main = Some(address.to_owned());
+            } else {
+                found.others.push(address.to_owned());
+            }
+        }
+        found
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProxyAddresses {
+    #[serde(default, deserialize_with = "null_default")]
+    proxy_addresses: Vec<String>,
+}
+
 graph_enum! {
     /// Whether automatic replies (out-of-office) are on.
     pub enum AutomaticRepliesStatus {
@@ -141,6 +180,14 @@ impl GraphClient {
         self.send_json(&request).await
     }
 
+    /// The addresses of the signed-in user's mailbox. A personal Microsoft
+    /// account does not tell, and has none here.
+    pub async fn mailbox_addresses(&self) -> Result<MailboxAddresses, GraphError> {
+        let request = GraphRequest::get(["me"]).query("$select", "proxyAddresses");
+        let told: ProxyAddresses = self.send_json(&request).await?;
+        Ok(MailboxAddresses::read(&told.proxy_addresses))
+    }
+
     /// All mailbox settings the crate understands.
     pub async fn mailbox_settings(&self) -> Result<MailboxSettings, GraphError> {
         self.send_json(&GraphRequest::get(["me", "mailboxSettings"]))
@@ -190,6 +237,23 @@ impl GraphClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aliases_are_told_from_the_main_address() {
+        let entries = [
+            "smtp:b@contoso.com",
+            "SMTP:megan@contoso.com",
+            "SIP:megan@contoso.com",
+            "X500:/o=Contoso/ou=Exchange/cn=megan",
+            "smtp: spaces@contoso.com ",
+            "smtp:nonsense",
+            "nonsense",
+        ];
+        let found = MailboxAddresses::read(&entries.map(String::from));
+        assert_eq!(found.main.as_deref(), Some("megan@contoso.com"));
+        assert_eq!(found.others, ["b@contoso.com", "spaces@contoso.com"]);
+        assert_eq!(MailboxAddresses::read(&[]), MailboxAddresses::default());
+    }
 
     #[test]
     fn email_falls_back_to_upn() {

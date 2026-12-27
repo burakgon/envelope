@@ -319,19 +319,21 @@ fn listed<T>(
     }
     let page = access.engine().db.read(|c| {
         let (rows, conversations, messages, left) = if single || search.is_some() {
-            let (sql, columns, group) = if single {
+            // Both ways begin with the messages, so that they find the same: it
+            // is the message found that has to be in the mailbox, or unread,
+            // not just another one of its conversation. A copy in another
+            // folder is no other message.
+            let sql = mdb::list_sql(c, &list, &filter, search, SortOrder::Newest, true)?;
+            const ONE: &str = "coalesce(m.message_id, m.id)";
+            let (columns, group) = if single {
                 (
-                    mdb::list_sql(c, &list, &filter, search, SortOrder::Newest, true)?,
-                    "m.id AS id, max(m.date) AS date, NULL AS message, 0 AS older, m.thread_id AS thread",
-                    // A copy in another folder is no other message. SQLite
-                    // takes the id from the row with the latest date.
-                    " GROUP BY m.thread_id, coalesce(m.message_id, m.id)",
+                    "m.id AS id, NULL AS message, 0 AS older".to_string(),
+                    format!("m.thread_id, {ONE}"),
                 )
             } else {
                 (
-                    mdb::found_sql(c, &list, &filter, search.unwrap_or_default())?,
-                    "t.id AS id, found.date AS date, found.message AS message, found.older AS older, t.id AS thread",
-                    "",
+                    format!("m.thread_id AS id, m.id AS message, count(DISTINCT {ONE}) - 1 AS older"),
+                    "m.thread_id".to_string(),
                 )
             };
             let order = Order {
@@ -340,9 +342,11 @@ fn listed<T>(
                 id: "id",
             };
             let (after, order) = (order.after(end), order.sql());
+            // SQLite takes the other columns from the row with the latest date.
             let mut found = c.prepare(&format!(
                 "WITH hits AS MATERIALIZED (
-                     SELECT {columns}, t.snoozed_until AS back FROM {}{only}{group}
+                     SELECT {columns}, max(m.date) AS date, m.thread_id AS thread, t.snoozed_until AS back
+                     FROM {}{only} GROUP BY {group}
                  )
                  SELECT every.conversations, every.messages, every.left, id, date, back, message, older
                  FROM (SELECT count(DISTINCT thread) AS conversations, total(older + 1) AS messages,
@@ -584,6 +588,7 @@ pub struct Attached {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: String,
+    // To a byte or two, and exact once the file was read or fetched.
     pub bytes: i64,
 }
 

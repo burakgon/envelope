@@ -117,7 +117,7 @@ person = 'bert';
 const answers = await page.evaluate((paths) => Promise.all(paths.map((p) => fetch(p).then((r) => r.text()))), PRIVATE);
 check('answers for one person never reach the next', answers.every((a) => a.includes('bert')), answers.join(' '));
 const everywhere = Object.values(await kept()).flat();
-check('nothing private is in a cache', !everywhere.some((p) => /^\/(api|auth|oauth|connect|mcp|\.well-known|healthz|readyz|privacy|terms)/.test(p)), everywhere.join(' '));
+check('nothing private is in a cache', !everywhere.some((p) => /^\/(api|auth|oauth|connect|mcp|\.well-known|healthz|readyz|privacy|terms|changelog)/.test(p)), everywhere.join(' '));
 
 asked.length = 0;
 await page.goto(`${base}/oauth/authorize?client_id=x`);

@@ -285,7 +285,10 @@ async fn deliver(engine: &Engine, row: &OutboxRow) -> Result<()> {
             }
         }
         AccountKind::Microsoft => {
-            crate::sync::graph::send(engine, account.id, &row.mime, &row.meta.recipients).await
+            let (mime, meta) = (&row.mime, &row.meta);
+            crate::sync::graph::send(engine, account.id, mime, &meta.recipients).await?;
+            crate::sync::graph::check_sender(engine, &account, &meta.from, &meta.message_id);
+            Ok(())
         }
         // `SendAndSaveCopy` files the sent copy in Sent Items.
         AccountKind::Exchange => {

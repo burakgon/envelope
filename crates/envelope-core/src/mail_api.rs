@@ -1630,11 +1630,13 @@ impl Engine {
             .join(format!("account-{account_id}"))
             .join(format!("att-{attachment_id}"));
         let path = dir.join(safe_file_name(&att.filename));
-        if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+        if let Ok(kept) = tokio::fs::metadata(&path).await {
+            self.has_size(&att, kept.len());
             self.cache_used(&path);
             return Ok(path);
         }
         let data = self.attachment_data(&att, account_id).await?;
+        self.has_size(&att, data.len() as u64);
         tokio::fs::create_dir_all(&dir).await?;
         // Two that ask for it at once write one each.
         let tmp = dir.join(format!(".{}.part", uuid::Uuid::new_v4().simple()));
@@ -1642,6 +1644,19 @@ impl Engine {
         tokio::fs::rename(&tmp, &path).await?;
         self.cache_grew(data.len());
         Ok(path)
+    }
+
+    /// Writes down how large a file is, now that it is here.
+    fn has_size(&self, att: &mail::AttachmentRow, len: u64) {
+        let Some(size) = i64::try_from(len).ok().filter(|size| *size != att.size) else {
+            return;
+        };
+        let written = self
+            .db
+            .write(|tx| mail::set_attachment_size(tx, att.id, size));
+        if let Err(e) = written {
+            tracing::debug!("the size of an attachment is not written down: {e}");
+        }
     }
 
     async fn attachment_data(&self, att: &mail::AttachmentRow, account_id: i64) -> Result<Vec<u8>> {

@@ -27,6 +27,8 @@ export interface AccountConfig {
   notify?: NotifyMode;
   /** Exchange Web Services settings (Exchange accounts only). */
   exchange?: ExchangeConfig | null;
+  /** Of a mailbox at Microsoft 365 that is shared with the person: the account that opens it. */
+  sharedThrough?: number;
 }
 
 /** Which new mail of an account notifies: all of it, conversations with people (no newsletters or automatic notifications), or none. */
@@ -84,6 +86,15 @@ export interface Account {
   davSignIn?: string;
   /** Their server refuses the sign-in. */
   davRefused?: boolean;
+  /** Whether Microsoft leaves an alias as the sender, or puts the main address there; missing before that was seen. */
+  keepsAliases?: boolean;
+}
+
+/** A mailbox at Microsoft 365 that is shared with the person, to be added. */
+export interface SharedMailbox {
+  email: string;
+  /** The name people see when mail comes from it. */
+  name: string;
 }
 
 export interface Identity {
@@ -718,15 +729,18 @@ export type EngineEvent =
   /** Not sent: for good, or (`retrying`, said once) the server could not be reached and it waits in the outbox. */
   | { type: 'sendFailed'; outboxId: number; error: string; retrying: boolean }
   | { type: 'sendUnclear'; outboxId: number; subject: string }
+  /** The server sent a message from another address than the one chosen: the main one for an alias. */
+  | { type: 'senderReplaced'; accountId: number; wanted: string; used: string }
   | { type: 'reminder'; eventId: number; title: string; start: number; location: string | null };
 
 export interface ApiError {
   message: string;
   /**
-   * `calendarAuth`: refused is the sign-in that calendars and contacts have of their own; `badPassword`: the password of a
-   * certificate file is wrong; `badPassphrase`: the passphrase of an OpenPGP key.
+   * `calendarAuth`: refused is the sign-in that calendars and contacts have of their own; `notShared`: a shared mailbox that
+   * the person may not open; `badPassword`: the password of a certificate file is wrong; `badPassphrase`: the passphrase of an
+   * OpenPGP key.
    */
-  kind: 'auth' | 'calendarAuth' | 'notFound' | 'invalid' | 'network' | 'badPassword' | 'badPassphrase' | 'error';
+  kind: 'auth' | 'calendarAuth' | 'notShared' | 'notFound' | 'invalid' | 'network' | 'badPassword' | 'badPassphrase' | 'error';
 }
 
 // ----- AI --------------------------------------------------------------------
@@ -1282,9 +1296,11 @@ export interface ReturnedMailbox {
   provider: OAuthProvider;
   /** Of an account that was there, signed in to anew. */
   again: boolean;
+  /** It was for this shared mailbox, which the account with the address `through` opens. */
+  shared?: { mailbox: SharedMailbox; through: string };
   account?: Account;
   /** Left out, too, when the person said no there. */
-  error?: string;
+  error?: ApiError;
 }
 
 /** What an agent may do. Sending is never part of what is asked for by default. */

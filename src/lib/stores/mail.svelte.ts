@@ -382,6 +382,9 @@ class Mail {
         this.loadOutbox();
         toasts.show(t('mail.sendUnclear', { subject: e.subject || t('common.noSubject') }), { kind: 'error', duration: 0 });
         break;
+      case 'senderReplaced':
+        toasts.show(t('mail.senderReplaced', { wanted: e.wanted, used: e.used }), { duration: 0 });
+        break;
     }
   }
 

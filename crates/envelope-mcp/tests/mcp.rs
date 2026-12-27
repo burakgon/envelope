@@ -1971,6 +1971,86 @@ async fn a_search_says_which_message_it_found() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_search_in_a_mailbox_is_about_the_message_found() {
+    let w = new_world();
+    w.grant("a", "mail.read", None);
+    let (ana, ben) = ("Ana <ana@example.com>", "Ben <ben@example.com>");
+    let answer = |folder: i64, n: u32, to: u32, from: &str| {
+        let first = format!("<m{to}.{}@example.com>", w.home.account);
+        let raw = format!(
+            "From: {from}\nTo: alex@example.com\nSubject: Re: Plan\nMessage-ID: <answer{n}@example.com>\n\
+             In-Reply-To: {first}\nReferences: {first}\nDate: {}\nContent-Type: text/plain\n\nWords\n",
+            world::date(n)
+        );
+        w.mail(&w.home, folder, &raw)
+    };
+    // Of one conversation, her first words are in the inbox and her last in
+    // the trash. Of the other, only what Ben wrote is still in the inbox.
+    let (kept, mixed) = w.letter(&w.home, 1, ana, "Plan", "What do you think?");
+    let (gone, same) = answer(w.home.trash, 3, 1, ana);
+    assert_eq!(same, mixed);
+    let (_, bens) = w.letter(&w.home, 5, ben, "Rent", "Due in May");
+    let (deleted, same) = answer(w.home.trash, 7, 5, ana);
+    assert_eq!(same, bens);
+    w.engine
+        .db
+        .write(|tx| {
+            let read = "UPDATE messages SET flags = flags | 1 WHERE id = ?";
+            tx.execute(read, [kept])?;
+            let both = std::collections::BTreeSet::from([mixed, bens]);
+            envelope_core::db::mail::refresh_threads(tx, &both)?;
+            Ok(())
+        })
+        .unwrap();
+
+    // Both ways find the same messages, and count them alike.
+    let found = async |more: Value| {
+        let mut both = Vec::new();
+        for by in ["conversation", "message"] {
+            let mut args = json!({ "query": "from:ana", "group_by": by });
+            for (key, value) in more.as_object().unwrap() {
+                args[key] = value.clone();
+            }
+            let a = call(&w, "a", "search_mail", args).await;
+            let a = a.ok();
+            let ids = |list: &Value, of: &dyn Fn(&Value) -> Value| -> Vec<String> {
+                let list = list.as_array().unwrap();
+                list.iter()
+                    .map(|i| of(i).as_str().unwrap().to_string())
+                    .collect()
+            };
+            let newest = if by == "message" {
+                ids(&a["messages"], &|m| m["id"].clone())
+            } else {
+                ids(&a["conversations"], &|c| c["match"]["id"].clone())
+            };
+            both.push((
+                a["total_conversations"].as_u64().unwrap(),
+                a["total_matching_messages"].as_u64().unwrap(),
+                newest,
+            ));
+        }
+        let messages = both.pop().unwrap();
+        let conversations = both.pop().unwrap();
+        assert_eq!(conversations.0, messages.0, "{more}");
+        assert_eq!(conversations.1, messages.1, "{more}");
+        (messages.0, messages.1, conversations.2, messages.2)
+    };
+    let id = |m: i64| format!("msg_{m}");
+    let inbox = found(json!({ "mailbox": "inbox" })).await;
+    assert_eq!(inbox, (1, 1, vec![id(kept)], vec![id(kept)]));
+    let trash = found(json!({ "mailbox": "trash" })).await;
+    let two = vec![id(deleted), id(gone)];
+    assert_eq!(trash, (2, 2, two.clone(), two));
+    // Unread is the message found as well, not another one of its conversation.
+    let unread = found(json!({ "mailbox": "inbox", "unread": true })).await;
+    assert_eq!(unread, (0, 0, vec![], vec![]));
+    // Without a mailbox, what is in the trash is left out.
+    let all = found(json!({})).await;
+    assert_eq!(all, (1, 1, vec![id(kept)], vec![id(kept)]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_search_that_is_not_understood_finds_nothing() {
     let w = new_world();
     w.grant("a", ALL, None);

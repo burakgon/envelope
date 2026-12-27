@@ -128,8 +128,9 @@ export function pwa(mode: string): Plugin | false {
         const language = file.type === 'chunk' && /\/locales\/([\w-]+)\.json$/.exec(file.facadeModuleId ?? '')?.[1];
         if (language) languages[language] = path;
         if (file.type === 'chunk' && file.isEntry) entry = path;
+        const notes = file.type === 'chunk' && !!file.facadeModuleId?.includes('/CHANGELOG.md');
         // Pictures are on the page to sign in, which people who use the app do not see.
-        (language || path.endsWith('.webp') || (path.endsWith('.woff2') && !LATIN.test(path)) ? later : files).push(path);
+        (language || notes || path.endsWith('.webp') || (path.endsWith('.woff2') && !LATIN.test(path)) ? later : files).push(path);
       }
       const page = bundle['index.html'];
       if (!entry || page?.type !== 'asset') this.error('The service worker needs the page and its script.');

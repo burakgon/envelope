@@ -307,7 +307,7 @@ impl GraphClient {
             prepared.push(WireRequest {
                 id: request.id.clone(),
                 method: request.request.method().as_str().to_owned(),
-                url: request.request.relative_url()?,
+                url: self.relative_url(&request.request)?,
                 headers,
                 body,
             });

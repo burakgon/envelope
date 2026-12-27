@@ -97,6 +97,17 @@
     <color type="primary" scheme_preference="dark">#16304d</color>
   </branding>
   <releases>
+    <release version="0.9.0" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Shared mailboxes at Microsoft 365, such as info@company.com, open with your own account</li>
+          <li>The aliases of a mailbox at Microsoft 365 are there to write from by themselves</li>
+          <li>What each version brought can be read in Envelope, under Settings → About</li>
+          <li>AI agents read PDF and office files, fetch and attach files, list single messages, and write from any of your addresses</li>
+          <li>A search in one mailbox is about the message that was found, and no longer about others of its conversation</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.0" date="2026-12-27">
       <description>
         <ul>

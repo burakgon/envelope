@@ -3,3 +3,6 @@
 
 /** What the interface is built for (vite.config.ts). */
 declare const __TARGET__: 'desktop' | 'web' | 'demo';
+
+/** Envelope's version, as package.json has it. */
+declare const __VERSION__: string;

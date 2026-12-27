@@ -19,6 +19,10 @@ pub enum Error {
     /// while the one of the mail may be fine.
     #[error("{0}")]
     CalendarAuth(String),
+    /// Somebody may not open a mailbox that is meant to be shared with them:
+    /// only an administrator can change that.
+    #[error("{0}")]
+    NotShared(String),
     #[error("network error: {0}")]
     Network(String),
     #[error("not found: {0}")]
@@ -129,6 +133,7 @@ impl From<Error> for CallError {
         let kind = match &e {
             Error::Auth(_) => "auth",
             Error::CalendarAuth(_) => "calendarAuth",
+            Error::NotShared(_) => "notShared",
             Error::NotFound(_) => "notFound",
             // `Full`: nothing broke, and the person can do something about it.
             Error::Invalid(_) | Error::Full => "invalid",

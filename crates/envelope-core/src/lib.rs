@@ -31,6 +31,7 @@ pub(crate) mod quoted;
 pub mod rules;
 pub mod search;
 pub mod secrets;
+pub mod shared;
 pub mod sieve;
 pub mod smtp;
 pub mod subscriptions;

@@ -314,6 +314,9 @@ pub struct Shown {
     address: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
+    /// Other people use this mailbox too.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    shared: bool,
     /// Addresses the person can write from, aliases too: for `from` of `create_draft`.
     writes_from: Vec<String>,
     /// Whether its mail here is up to date.
@@ -376,6 +379,7 @@ async fn accounts(cx: Arc<Cx>, _: Nothing) -> Result<Accounts> {
                 id: Kind::Account.id(a.id),
                 address: line(&a.email, 200),
                 name: Some(show::account_name(a)).filter(|n| *n != a.email),
+                shared: a.config.shared_through.is_some(),
                 writes_from: identities
                     .iter()
                     .filter(|i| i.account_id == a.id)

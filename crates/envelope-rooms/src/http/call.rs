@@ -311,6 +311,7 @@ impl Call {
         match self.command.as_str() {
             "account_add_password"
             | "account_add_exchange"
+            | "account_add_shared"
             | "account_verify"
             | "account_dav_sign_in" => !limits.tries.again(),
             // With these the engine signs in anew.

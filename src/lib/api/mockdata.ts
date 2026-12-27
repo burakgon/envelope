@@ -66,6 +66,13 @@ for (const a of accounts.filter((a) => a.id === appPassword)) {
   a.config.auth = 'password';
 }
 
+/** One at Microsoft 365 (`envelope.demo.microsoft`, by id). */
+const microsoft = Number(globalThis.sessionStorage?.getItem('envelope.demo.microsoft') ?? 0);
+for (const a of accounts.filter((a) => a.id === microsoft)) {
+  Object.assign(a, { kind: 'microsoft', provider: 'outlook' });
+  a.config.auth = 'oAuthMicrosoft';
+}
+
 /** One whose calendars want a sign-in of their own (`envelope.demo.ownCalendar`, by id; negative: and refuse it). */
 const ownCalendar = Number(globalThis.sessionStorage?.getItem('envelope.demo.ownCalendar') ?? 0);
 for (const a of accounts.filter((a) => a.id === Math.abs(ownCalendar))) {

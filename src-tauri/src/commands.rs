@@ -137,18 +137,19 @@ pub async fn accounts_elsewhere(state: State<'_, AppState>) -> R<Vec<FoundAccoun
     state.cloud().accounts_elsewhere().await
 }
 
-/// Adds a Google or Microsoft account: the person signs in in the browser.
-/// Answers with the account.
+/// Adds a Google or Microsoft account, or the `mailbox` that is shared with one:
+/// the person signs in in the browser. Answers with the account.
 #[tauri::command]
 pub async fn account_add_oauth(
     app: AppHandle,
     state: State<'_, AppState>,
     provider: Provider,
     login_hint: Option<String>,
+    mailbox: Option<serde_json::Value>,
 ) -> R<Box<RawValue>> {
     let open = |page: &str| crate::desktop::open_link(&app, page);
     let cloud = state.cloud();
-    let connect = cloud.connect(provider, login_hint, open);
+    let connect = cloud.connect(provider, login_hint, mailbox, open);
     let account = state.in_browser(connect).await?;
     crate::account::bring_back(&app);
     Ok(account)

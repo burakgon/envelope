@@ -34,6 +34,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::imap::folder_priority;
 use super::{AccountTokens, TokenFailure};
+use crate::db::contacts as cdb;
 use crate::db::mail::{self, AccountRow, FolderRow, FolderSyncState, FolderUpsert, MessageMeta};
 use crate::db::misc::{self, OpItem, PendingOp};
 use crate::db::now_ms;
@@ -78,12 +79,20 @@ pub(crate) struct GraphMail {
 }
 
 impl GraphMail {
-    /// A client for an account, authenticating with its stored OAuth tokens.
+    /// A client for the mailbox of an account, authenticating with the stored
+    /// OAuth tokens: its own, or those of the account it is shared with.
     pub(crate) fn for_account(engine: &Engine, account_id: i64) -> Result<GraphMail> {
-        let tokens = AccountTokens::new(engine, account_id);
+        #[cfg(test)]
+        if engine.api_base.lock().is_some() {
+            let client = super::calendar::graph_client(engine, account_id)?;
+            return Ok(GraphMail::with_client(client));
+        }
+        let account = engine.account_row(account_id)?;
+        let tokens = AccountTokens::new(engine, account.signs_in_with());
         let source: Arc<dyn envelope_graph::TokenSource> = tokens.clone();
         let client = GraphClient::builder(source)
-            .http_client(shared_http())
+            .http_client(one_http())
+            .mailbox(account.shared_address())
             .build()
             .map_err(|e| Error::Other(e.to_string()))?;
         Ok(GraphMail {
@@ -125,7 +134,7 @@ impl GraphMail {
 }
 
 /// One HTTP connection pool for every Graph mail client.
-fn shared_http() -> reqwest::Client {
+fn one_http() -> reqwest::Client {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
     HTTP.get_or_init(|| {
         envelope_net::http()
@@ -162,6 +171,13 @@ fn graph_error(e: GraphError, token_failure: Option<TokenFailure>) -> Error {
             ]
             .iter()
             .any(|c| api.code.eq_ignore_ascii_case(c));
+            if api.code.eq_ignore_ascii_case("ErrorSendAsDenied") {
+                return Error::Invalid(
+                    "Your account at Microsoft 365 may not write from this address. An \
+                     administrator allows it in the settings of the mailbox, with “Send as”."
+                        .into(),
+                );
+            }
             if unsupported {
                 return Error::Other(
                     "This mailbox cannot be reached through Microsoft Graph \
@@ -453,8 +469,14 @@ async fn run_with(
         };
         engine.set_sync_state(account_id, SyncState::Connecting);
         let started = Instant::now();
-        let mut session = Session::new(engine.clone(), account, graph.clone(), stop.clone());
-        let result = crate::heavy::guarded(session.run(&wake)).await;
+        let result = match crate::shared::is_allowed(&engine, &account).await {
+            Ok(()) => {
+                let mut session =
+                    Session::new(engine.clone(), account, graph.clone(), stop.clone());
+                crate::heavy::guarded(session.run(&wake)).await
+            }
+            Err(e) => Err(e),
+        };
         if started.elapsed() > Duration::from_secs(120) {
             backoff = Duration::from_secs(2);
         }
@@ -673,10 +695,13 @@ impl Session {
                 if e.is_transient() || e.is_auth() {
                     return Err(e);
                 }
-                tracing::warn!(
-                    account_id = self.id(),
-                    "cannot read Outlook categories: {e}"
-                );
+                // Those of a shared mailbox are its own business.
+                if !self.account.is_shared() {
+                    tracing::warn!(
+                        account_id = self.id(),
+                        "cannot read Outlook categories: {e}"
+                    );
+                }
                 None
             }
         };
@@ -1907,6 +1932,92 @@ pub(crate) async fn send(
 ) -> Result<()> {
     let graph = GraphMail::for_account(engine, account_id)?;
     send_with(&graph, mime, recipients).await
+}
+
+/// Account state key: whether mail from an alias keeps it as the sender.
+const KEEPS_ALIASES: &str = "keepsAliases";
+/// When a message is looked for in Sent Items after it went out, in seconds
+/// after the time before.
+const LOOK_AFTER: [u64; 4] = if cfg!(test) {
+    [0, 0, 0, 0]
+} else {
+    [4, 15, 60, 300]
+};
+
+/// Whether mail from the aliases of an account goes out from them, as far as
+/// it is known.
+pub(crate) fn keeps_aliases(account: &AccountRow) -> Option<bool> {
+    account.state.get(KEEPS_ALIASES)?.as_bool()
+}
+
+/// Exchange puts the main address of the mailbox in the place of an alias,
+/// unless the organization turned on sending from those, and does not say so.
+/// Its copy in Sent Items shows it: that is looked at after each message from
+/// another address than the account's, for the person to hear of it.
+pub(crate) fn check_sender(engine: &Engine, account: &AccountRow, from: &str, message_id: &str) {
+    if from.eq_ignore_ascii_case(&account.email) {
+        return;
+    }
+    let (engine, account_id) = (engine.clone(), account.id);
+    let (from, message_id) = (from.to_owned(), message_id.to_owned());
+    let task = {
+        let engine = engine.clone();
+        async move {
+            let graph = GraphMail::for_account(&engine, account_id)?;
+            sender_seen(&engine, &graph, account_id, &from, &message_id).await
+        }
+    };
+    engine.spawn(async move {
+        if let Err(e) = task.await {
+            tracing::info!(account_id, "the sender of a message is not known: {e}");
+        }
+    });
+}
+
+async fn sender_seen(
+    engine: &Engine,
+    graph: &GraphMail,
+    account_id: i64,
+    from: &str,
+    message_id: &str,
+) -> Result<()> {
+    let id = message_id.trim_matches(['<', '>']).replace('\'', "''");
+    let options = MessageListOptions {
+        top: 1,
+        select: vec!["id".into(), "from".into()],
+        filter: Some(format!("internetMessageId eq '<{id}>'")),
+        // Graph takes no order by something the filter is not about.
+        order_by: None,
+        ..MessageListOptions::default()
+    };
+    for after in LOOK_AFTER {
+        tokio::time::sleep(Duration::from_secs(after)).await;
+        let page = graph.client.list_messages("sentitems", &options).await;
+        let page = page.map_err(|e| graph.err(e))?;
+        let sender = page.items.into_iter().find_map(|m| m.from);
+        let Some(used) = sender.and_then(|s| s.email_address.address) else {
+            // Not filed yet.
+            continue;
+        };
+        let kept = used.eq_ignore_ascii_case(from);
+        tracing::info!(account_id, kept, "a message from an alias");
+        let before = keeps_aliases(&engine.account_row(account_id)?);
+        if before != Some(kept) {
+            engine.db.write(|tx| {
+                cdb::set_account_state_value(tx, account_id, KEEPS_ALIASES, &kept.into())
+            })?;
+            engine.emit(EngineEvent::AccountsChanged);
+        }
+        if !kept {
+            engine.emit(EngineEvent::SenderReplaced {
+                account_id,
+                wanted: from.to_owned(),
+                used,
+            });
+        }
+        return Ok(());
+    }
+    Ok(())
 }
 
 /// Raw MIME that fits in one `sendMail` request (base64 adds a third; Graph

@@ -111,7 +111,7 @@ apps send `Authorization: Bearer`. Errors at this level are `{"message","kind"}`
 | `GET /api/devices` · `DELETE /api/devices/{id}` | Browsers and apps signed in |
 | `GET /api/agents` · `DELETE /api/agents/{id}` · `GET /api/agents/log?agent=&limit=` | Agents connected, and what they did |
 | `POST /api/agents/tokens` `{name,scopes,accounts,expiresInDays}` | A token for agents without OAuth, shown once |
-| `POST /api/connect/{google\|microsoft}` `{hint}` → `{url}` · `GET /connect/callback` | Adds a mail account; the page closes itself |
+| `POST /api/connect/{google\|microsoft}` `{hint, mailbox?}` → `{url}` · `GET /connect/callback` | Adds a mail account; the page closes itself |
 | `PATCH /api/account` `{name}` · `DELETE /api/account` `{confirm}` | |
 | `POST /api/call/{command}` body: arguments | `{"ok":…}` or `{"err":{"message","kind"}}`, status 200; `"download"` beside `ok` when a file was made. Spaces precede the JSON while a slow command runs |
 | `POST /api/call` `{"calls":[{"id","command","args","key"?}]}` | One line of JSON each, `{"id","ok"\|"err"}`, as they finish. What changes something waits for the calls before it, and those after it wait for it |
@@ -126,7 +126,7 @@ apps send `Authorization: Bearer`. Errors at this level are `{"message","kind"}`
 | `/.well-known/oauth-authorization-server` · `/.well-known/oauth-protected-resource[/mcp]` | |
 | `/mcp` | MCP, Streamable HTTP |
 | `GET /mcp/files/{key}/{name}` · `PUT\|POST /mcp/files/{key}/{name}` body: bytes | A file for an agent's computer · one from it into a draft: `{result,bytes,draft,version,attachments}`. The key is the only credential: tools give it out for one attachment, message or draft, it is good for 15 minutes, and its grant is asked each time. Errors are `{"error"}` |
-| `/healthz` · `/readyz` · `/privacy` · `/terms` | |
+| `/healthz` · `/readyz` · `/privacy` · `/terms` · `/changelog` | |
 
 Types are those of `src/lib/api/types.ts` (`CloudDevice`, `Agent`, `Passkey`…); times are unix milliseconds.
 

@@ -97,6 +97,11 @@ pub struct AccountConfig {
     /// Exchange Web Services settings (Exchange accounts only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exchange: Option<ExchangeConfig>,
+    /// Of a mailbox at Microsoft 365 that is shared with the person: the
+    /// account that opens it with its own sign-in. It says itself which one
+    /// it was added with, whatever an [`AccountPatch`] holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared_through: Option<i64>,
 }
 
 impl AccountConfig {
@@ -239,6 +244,11 @@ pub struct Account {
     /// The server of its calendars or contacts refuses the sign-in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dav_refused: bool,
+    /// At Microsoft 365: whether mail written from an alias goes out from it,
+    /// or people see the main address of the mailbox. Only a message shows
+    /// it, so it is not known before the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keeps_aliases: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -836,6 +846,13 @@ pub enum EngineEvent {
     SendUnclear {
         outbox_id: i64,
         subject: String,
+    },
+    /// A message went out from another address than the one it was written
+    /// from: the server put the main one of the mailbox there.
+    SenderReplaced {
+        account_id: i64,
+        wanted: String,
+        used: String,
     },
     /// An event reminder is due.
     Reminder {

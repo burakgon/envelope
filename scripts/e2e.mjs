@@ -1192,6 +1192,34 @@ await step('an update waits for what is being written while nobody is here, and 
   p = await fresh({}, { 'envelope.demo.settings': JSON.stringify({ lastVersion: '0.6.1' }) });
   try {
     await toast(p, 'Envelope was updated to');
+    await p.locator('.toast button', { hasText: 'See what’s new' }).click();
+    await p.getByRole('dialog', { name: 'What’s new' }).waitFor({ timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+});
+
+await step('what each version brought is there to read, from the settings and the command palette', async () => {
+  const p = await fresh();
+  try {
+    const news = p.getByRole('dialog', { name: 'What’s new' });
+    await p.keyboard.press('Control+,');
+    await p.locator('.window .tab', { hasText: 'About' }).click();
+    await p.locator('.window button', { hasText: 'What’s new' }).click();
+    await news.locator('article li').first().waitFor({ timeout: 5000 });
+    if (/unreleased/i.test(await news.innerText())) throw new Error('it tells of what is not out yet');
+    // The earlier ones open one by one; the first of all is the last.
+    const first = news.locator('details').last();
+    await first.locator('summary', { hasText: '0.1.0' }).click();
+    await first.locator('li').first().waitFor({ timeout: 5000 });
+    const leads = await news.locator('a').evaluateAll((all) => all.map((a) => a.getAttribute('href')));
+    if (leads.some((href) => !href?.startsWith('https://'))) throw new Error(`links lead to ${leads}`);
+    await p.keyboard.press('Escape');
+    await news.waitFor({ state: 'detached', timeout: 5000 });
+    await p.keyboard.press('Control+k');
+    await p.keyboard.type('What’s new');
+    await p.keyboard.press('Enter');
+    await news.waitFor({ timeout: 5000 });
   } finally {
     await p.close();
   }
@@ -1510,6 +1538,78 @@ await step('an Infomaniak address asks for its calendar as well, and goes withou
     await p.locator('.card .back').click();
     await go('someone@example.org');
     if (await own.count()) throw new Error('another provider is asked for it, too');
+  } finally {
+    await p.close();
+  }
+});
+
+await step('a shared mailbox opens with the own account at Microsoft 365, once Microsoft has asked', async () => {
+  const p = await fresh({ 'envelope.demo.microsoft': '1' });
+  try {
+    const [email, name] = [p.getByLabel('Address of the shared mailbox'), p.getByLabel('Name that recipients see')];
+    const error = (text) => p.locator('.card .error', { hasText: text }).waitFor({ timeout: 5000 });
+    const add = async (address) => {
+      await email.fill(address);
+      await p.keyboard.press('Enter');
+    };
+    await p.locator('.sidebar .item.add').click();
+    await p.locator('.prov', { hasText: 'Shared mailbox' }).click();
+    if (await p.getByLabel('Opens with').count()) throw new Error('it asks which account opens it, though there is one');
+    await add('alex.morgan@icloud.com');
+    await error('alex.morgan@icloud.com is already in Envelope.');
+    await add('nobody@lumen.example');
+    await p.locator('.card .note', { hasText: 'Microsoft asks you once' }).waitFor({ timeout: 5000 });
+    if (await p.locator('.card .error').count()) throw new Error('the question looks like an error');
+    await p.getByRole('button', { name: 'Continue at Microsoft' }).click();
+    await error('There is no mailbox nobody@lumen.example');
+    // It has asked: from now on this is a matter of a moment.
+    await add('closed@lumen.example');
+    await error('may not open closed@lumen.example');
+    await name.fill('Lumen Info');
+    await add('info@lumen.example');
+    await p.getByRole('heading', { name: 'You’re all set' }).waitFor({ timeout: 5000 });
+    await p.getByRole('button', { name: 'Open Envelope' }).click();
+    await p.locator('.sidebar .account', { hasText: 'info@lumen.example' }).waitFor({ timeout: 5000 });
+    // Its settings say with which account it opens, and that one takes it along when it goes.
+    await p.keyboard.press('Control+,');
+    await p.locator('.window .tab', { hasText: 'Accounts' }).click();
+    const shared = p.locator('.acct', { hasText: 'info@lumen.example' });
+    await shared.getByText(/ · Shared mailbox · opens with /).waitFor({ timeout: 5000 });
+    await p.locator('.acct').getByRole('button', { name: 'Add a shared mailbox' }).click();
+    await email.waitFor({ timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+});
+
+await step('without an own account at Microsoft 365, its page says what a shared mailbox needs', async () => {
+  const p = await fresh();
+  try {
+    await p.locator('.sidebar .item.add').click();
+    if (await p.locator('.prov', { hasText: 'Shared mailbox' }).count()) throw new Error('it is offered, and nothing opens it');
+    await p.locator('.prov', { hasText: 'Microsoft' }).click();
+    await p.getByText('Add your own account first, then the shared mailbox.').waitFor({ timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+});
+
+await step('writing from an alias at Microsoft 365 says which address people will see', async () => {
+  const p = await fresh({ 'envelope.demo.microsoft': '1' });
+  try {
+    await p.keyboard.press('Control+,');
+    await p.locator('.window .tab', { hasText: 'Signatures' }).click();
+    await p.locator('.window button', { hasText: 'Add alias' }).click();
+    await p.locator('#id-email').fill('hello@lumen.example');
+    await p.locator('.editor-card button.primary').click();
+    await p.locator('.editor-card').waitFor({ state: 'detached', timeout: 5000 });
+    await p.keyboard.press('Escape');
+    await p.locator('body').press('c');
+    const [from, note] = [p.locator('.composer .from select'), p.locator('.composer .alias-note')];
+    await from.waitFor({ timeout: 5000 });
+    if (await note.count()) throw new Error('it is said of the main address');
+    await from.selectOption({ label: (await from.locator('option').allInnerTexts()).find((o) => o.includes('hello@lumen.example')) });
+    await note.getByText('Microsoft sends this from ').waitFor({ timeout: 5000 });
   } finally {
     await p.close();
   }

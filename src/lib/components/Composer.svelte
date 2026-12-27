@@ -67,6 +67,12 @@
   const identity = $derived(
     identities.find((i) => i.id === c.data.identityId) ?? identities.find((i) => i.accountId === c.data.accountId && i.isDefault),
   );
+  /** Microsoft puts the main address in the place of an alias, unless the organization lets the alias stay. */
+  const aliasNote = $derived.by(() => {
+    const account = identity && !keptFrom ? mail.accountById.get(identity.accountId) : undefined;
+    if (account?.kind !== 'microsoft' || account.keepsAliases || identity!.email.toLowerCase() === account.email.toLowerCase()) return null;
+    return t(account.keepsAliases === false ? 'composer.aliasReplaced' : 'composer.aliasUnsure', { email: account.email });
+  });
   const title = $derived(
     c.data.mode === 'forward' ? t('composer.titleForward') : c.data.mode === 'reply' || c.data.mode === 'replyAll' ? t('composer.titleReply') : c.data.subject || t('composer.titleNewMessage'),
   );
@@ -319,6 +325,7 @@
             {/each}
           </select>
         </div>
+        {#if aliasNote}<p class="alias-note" role="status">{aliasNote}</p>{/if}
       {/if}
       <RecipientInput bind:this={recipientFields[0]} label={t('composer.to')} bind:value={c.data.to} onchange={changed} autofocus={c.data.to.length === 0 && c.data.mode !== 'reply'}>
         <span class="ccbcc">
@@ -569,6 +576,14 @@
     gap: 8px;
     height: 38px;
     border-bottom: 1px solid var(--border);
+  }
+  .alias-note {
+    margin: 0;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    color: var(--text-3);
   }
   .from .lbl {
     min-width: 54px;

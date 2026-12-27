@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { pwa } from './vite.pwa.ts';
@@ -10,6 +11,7 @@ export default defineConfig(({ mode }) => ({
   define: {
     // What the interface is built for: the desktop app, Envelope Cloud's web app, or the demo.
     __TARGET__: JSON.stringify(mode === 'demo' || mode === 'web' ? mode : 'desktop'),
+    __VERSION__: JSON.stringify(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version),
   },
   server: {
     port: 1420,

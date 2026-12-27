@@ -1,11 +1,14 @@
-//! The privacy and terms pages. What they say about whoever runs this server
-//! comes from the configuration; the rest is true of the software.
+//! The pages for everybody: privacy, terms, and what each version brought.
+//! What they say about whoever runs this server comes from the configuration;
+//! the rest is true of the software.
 
 use axum::Router;
 use axum::response::Html;
 use axum::routing::get;
 use http::HeaderValue;
 use http::header::CONTENT_SECURITY_POLICY;
+
+use crate::changelog;
 
 /// Who runs the server, for the people who use it.
 #[derive(Clone, Default)]
@@ -40,6 +43,7 @@ pub fn router(operator: &Operator) -> Router {
     Router::new()
         .route("/privacy", page("Privacy", PRIVACY))
         .route("/terms", page("Terms", TERMS))
+        .route("/changelog", page("What’s new", &changelog::page()))
 }
 
 fn render(title: &str, body: &str, operator: &Operator) -> String {
