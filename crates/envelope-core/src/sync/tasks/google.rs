@@ -389,6 +389,87 @@ fn placed_task(task: GoogleTask) -> Done {
     Done::Saved(Box::new(saved))
 }
 
+/// Notes how many tasks have a block of time in Google's calendar, for each
+/// account: numbers, and nothing of what they are about.
+pub(super) async fn note_blocks(engine: &Engine) {
+    use std::collections::HashMap;
+    type Task = (i64, String, Option<String>, bool, Option<String>);
+    type Block = (i64, String, i64, i64, bool);
+    let read = engine.db.read_async(|c| {
+        let mut st = c.prepare(
+            "SELECT l.account_id, coalesce(t.remote_id, ''), t.due_date, t.completed_at IS NOT NULL,
+                    json_extract(t.data, '$.webViewLink')
+             FROM tasks t JOIN task_lists l ON l.id = t.list_id
+             WHERE l.kind = 'google' AND l.account_id IS NOT NULL",
+        )?;
+        let tasks = st.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
+        let tasks = tasks.collect::<rusqlite::Result<Vec<Task>>>()?;
+        let mut st = c.prepare(
+            "SELECT c.account_id, e.data, e.start_ts, e.end_ts, e.is_recurring
+             FROM events e JOIN calendars c ON c.id = e.calendar_id
+             WHERE c.kind = 'google' AND c.account_id IS NOT NULL
+               AND e.data LIKE '%tasks.google.com/%'",
+        )?;
+        let blocks = st.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
+        Ok((tasks, blocks.collect::<rusqlite::Result<Vec<Block>>>()?))
+    });
+    let Ok((tasks, blocks)) = read.await else {
+        return;
+    };
+    let web_id = |link: &str| -> Option<String> {
+        let (_, rest) = link.split_once("tasks.google.com/task/")?;
+        let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        Some(rest[..end.unwrap_or(rest.len())].to_string()).filter(|id| !id.is_empty())
+    };
+    let mut accounts: Vec<i64> = tasks.iter().map(|t| t.0).collect();
+    accounts.extend(blocks.iter().map(|b| b.0));
+    accounts.sort_unstable();
+    accounts.dedup();
+    let zone = engine.time_zone();
+    for account in accounts {
+        let ours: Vec<&Task> = tasks.iter().filter(|t| t.0 == account).collect();
+        let theirs: Vec<&Block> = blocks.iter().filter(|b| b.0 == account).collect();
+        let named = |t: &Task| t.4.as_deref().and_then(web_id);
+        let by_link: HashMap<String, &Task> =
+            ours.iter().filter_map(|t| Some((named(t)?, *t))).collect();
+        let ids: HashSet<&str> = ours.iter().map(|t| t.1.as_str()).collect();
+        let (mut linked, mut by_id, mut same_day, mut open, mut longest) = (0, 0, 0, 0, 0);
+        for (_, data, start, end, _) in &theirs {
+            let Some(id) = web_id(data) else { continue };
+            use base64::Engine as _;
+            let coded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&id);
+            by_id += i64::from(ids.contains(coded.as_str()));
+            longest = longest.max((end - start) / 60_000);
+            if let Some(task) = by_link.get(&id) {
+                linked += 1;
+                open += i64::from(!task.3);
+                let day = crate::tasks::day_in(*start, zone);
+                same_day += i64::from(task.2.as_deref() == Some(day.as_str()));
+            }
+        }
+        tracing::info!(
+            account,
+            tasks = ours.len(),
+            open = ours.iter().filter(|t| !t.3).count(),
+            open_with_day = ours.iter().filter(|t| !t.3 && t.2.is_some()).count(),
+            with_link = by_link.len(),
+            blocks = theirs.len(),
+            blocks_named = theirs.iter().filter(|b| web_id(&b.1).is_some()).count(),
+            blocks_repeating = theirs.iter().filter(|b| b.4).count(),
+            blocks_linked = linked,
+            blocks_by_id = by_id,
+            blocks_open = open,
+            blocks_same_day = same_day,
+            blocks_longest = longest,
+            "google tasks in the calendar"
+        );
+    }
+}
+
 /// The fields of `row` that differ from `base`, the copy the changes made
 /// here started from (`None`: all of them).
 fn patch_for(row: &TaskRow, base: Option<&RemoteTask>) -> TaskPatch {

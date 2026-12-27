@@ -206,6 +206,7 @@ pub(crate) fn spawn_scheduler(engine: Engine) {
             _ = engine.tasks_wake.notified() => {}
             _ = tokio::time::sleep(Duration::from_secs(3)) => {}
         }
+        google::note_blocks(&engine).await;
         let mut next_pull = Instant::now();
         loop {
             let pull = Instant::now() >= next_pull;
