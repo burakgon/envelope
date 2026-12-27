@@ -90,9 +90,9 @@ at 0.05 of one core. More numbers are in `docs/CLOUD.md`, "What a machine carrie
 The server may have 88 % of the machine's memory. From 70 % of that on it opens no mailbox by itself, and from 75 % on it
 closes those nobody looks at. They get no new mail until there is room again or their person comes back. From 85 % on,
 people whose mailbox is not open are turned away (alarm `refused`). With the numbers above, a normal morning stays below
-70 %. Take the larger type when `memory-full` comes, which is before any of this, or when `Mailboxes` gets near them. A document that an agent reads is
-opened by a process of its own, which may take 640 MB for some seconds, two of them at a time. When there is no memory left, that
-process goes first and the server stays.
+70 %. Take the larger type when `memory-full` comes, which is before any of this, or when `Mailboxes` gets near them. A
+document that an agent reads is opened by a process of its own, which may take 640 MB for some seconds, two of them at a
+time. When there is no memory left, that process goes first and the server stays.
 
 When very many come in the same seconds it gets tight, but holds. 2,000 devices at once took a server with 3,350 MiB to
 3,019 at most, in four tries out of four, and the app opened after 5 seconds instead of 0.2. Without
