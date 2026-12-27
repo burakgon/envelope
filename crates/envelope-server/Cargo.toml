@@ -27,6 +27,7 @@ listenfd = "1.0.2"
 mimalloc = "3.7.3"
 mime_guess = "2.0.5"
 object_store = { workspace = true }
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

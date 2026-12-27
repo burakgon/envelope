@@ -302,6 +302,7 @@
     <!-- Pages of the server, outside the app. -->
     <a href="/privacy" target="_blank" rel="noopener">{t('cloud.privacy')}</a>
     <a href="/terms" target="_blank" rel="noopener">{t('cloud.terms')}</a>
+    <a href="/changelog" target="_blank" rel="noopener">{t('updates.news')}</a>
   </footer>
 </main>
 

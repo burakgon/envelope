@@ -3,6 +3,7 @@
 //! them in order.
 
 mod account;
+mod changelog;
 mod config;
 mod front;
 mod health;

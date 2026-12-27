@@ -8,11 +8,10 @@ import { t } from '../i18n';
 import { zoomPercent as percent } from '../utils/zoom';
 import { compose } from './compose.svelte';
 import { people } from './contacts.svelte';
+import { mail } from './mail.svelte';
 import { quiet, shown } from './release.svelte';
 import { errorMessage, toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
-
-const RELEASES = 'https://github.com/burakgon/envelope/releases/tag/v';
 
 /** Resolves once somebody can see the window, which may be hidden while it loads. */
 const seen = () =>
@@ -43,8 +42,11 @@ class Updates {
   });
 
   start() {
-    if (this.started || api.platform === 'web') return;
+    if (this.started) return;
     this.started = true;
+    void this.welcome().catch(() => {});
+    // The server has the newest one, and a browser gets it from there.
+    if (api.platform === 'web') return;
     api.updates.onFound((release) => (this.available = release));
     api.updates.onProgress((done) => (this.part = done / 100));
     // Nobody is at the computer. What would be lost can only be known here.
@@ -53,18 +55,23 @@ class Updates {
     });
     // Found before this main window was made.
     api.updates.find('known').then((release) => (this.available ??= release), () => {});
-    void this.welcome().catch(() => {});
   }
 
-  /** Says once that this is a newer Envelope than the last one here. */
+  /** Says once that this is a newer Envelope than the last one: here, or with this account on the web. */
   private async welcome() {
-    const { version } = await api.info();
+    const web = api.platform === 'web';
+    // What a server says of itself may be newer than the page that is open here.
+    const version = web ? __VERSION__ : (await api.info()).version;
     const last = ui.settings.lastVersion;
     if (last === version) return;
     await seen();
+    const older = !!last && version.localeCompare(last, 'en', { numeric: true }) < 0;
+    // An account may be open somewhere in an older one, for as long as nobody loads that again.
+    if (older && web) return;
     ui.set('lastVersion', version);
-    if (!last || version.localeCompare(last, 'en', { numeric: true }) < 0) return;
-    const action = { label: t('updates.whatsNew'), run: () => void api.openUrl(RELEASES + version) };
+    // Whoever has just come has not seen another. Before 0.9.0, nothing was kept on the web.
+    if (older || (!last && !(web && mail.accounts.length))) return;
+    const action = { label: t('updates.whatsNew'), run: () => ui.open('news') };
     toasts.show(t('updates.updated', { version }), { kind: 'success', duration: 12_000, action });
   }
 

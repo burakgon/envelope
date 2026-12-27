@@ -7,7 +7,7 @@
   import { mail } from './lib/stores/mail.svelte';
   import { vips } from './lib/stores/vips.svelte';
   import { updates } from './lib/stores/updates.svelte';
-  import { toasts } from './lib/stores/toasts.svelte';
+  import { errorMessage, toasts } from './lib/stores/toasts.svelte';
   import { ui } from './lib/stores/ui.svelte';
   import { ai } from './lib/stores/ai.svelte';
   import { cal } from './lib/stores/calendar.svelte';
@@ -22,6 +22,7 @@
   import OfflineNotice from './lib/components/cloud/OfflineNotice.svelte';
   import CommandPalette from './lib/components/CommandPalette.svelte';
   import ShortcutsHelp from './lib/components/ShortcutsHelp.svelte';
+  import WhatsNew from './lib/components/WhatsNew.svelte';
   import SnoozeMenu from './lib/components/SnoozeMenu.svelte';
   import MoveMenu from './lib/components/MoveMenu.svelte';
   import Settings from './lib/components/settings/Settings.svelte';
@@ -159,7 +160,7 @@
       setTimeout(() => autoReplies.refresh(mail.accounts), 4000);
       const back = api.cloud?.returned() ?? null;
       if (back?.again) {
-        if (back.error) toasts.error(back.error);
+        if (back.error) toasts.error(errorMessage(back.error));
         else if (back.account) toasts.show(t('settings.accounts.signedInAgain'), { kind: 'success' });
       } else if (back) {
         returned = back;
@@ -641,6 +642,7 @@
 
 {#if ui.overlay === 'palette'}<CommandPalette {reader} />{/if}
 {#if ui.overlay === 'shortcuts'}<ShortcutsHelp />{/if}
+{#if ui.overlay === 'news'}<WhatsNew />{/if}
 {#if ui.overlay === 'settings'}<Settings />{/if}
 {#if ui.overlay === 'onboarding' || ui.overlay === 'addAccount'}<Onboarding first={ui.overlay === 'onboarding'} {returned} />{/if}
 {#if ui.overlay === 'ask'}<AskAi />{/if}

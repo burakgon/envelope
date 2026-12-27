@@ -1,7 +1,7 @@
 import type { Plugin } from 'vite';
 
 /** The routes of the server (docs/CLOUD.md) that the web app and its pages use. */
-const ROUTES = ['/api', '/auth', '/oauth/', '/connect', '/mcp', '/.well-known', '/privacy', '/terms'];
+const ROUTES = ['/api', '/auth', '/oauth/', '/connect', '/mcp', '/.well-known', '/privacy', '/terms', '/changelog'];
 
 /** What the page says of itself to whoever reads it without running it. */
 const ABOUT = 'Envelope brings your mail, calendars, contacts and tasks together in one app, on every device.';

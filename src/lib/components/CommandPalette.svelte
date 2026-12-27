@@ -92,6 +92,7 @@
     { id: 'settings', label: t('palette.settings'), group: 'goTo', icon: Settings, hint: `${t('keys.ctrl')} ,`, run: () => ui.open('settings') },
     { id: 'ai-settings', label: t('palette.aiSettings'), group: 'goTo', icon: Sparkles, keywords: `${t('palette.kw.aiSettings')} openrouter openai model key`, run: () => ui.open('settings', 'ai') },
     { id: 'shortcuts', label: t('palette.shortcuts'), group: 'help', icon: Keyboard, hint: '?', run: () => ui.open('shortcuts') },
+    { id: 'news', label: t('updates.news'), group: 'help', icon: Sparkles, run: () => ui.open('news') },
     { id: 'contacts', label: t('palette.contacts'), group: 'goTo', icon: BookUser, hint: 'G P', keywords: `${t('palette.kw.contacts')} people address book`, run: () => (ui.view = 'contacts') },
     { id: 'new-contact', label: t('palette.newContact'), group: 'actions', icon: UserPlus, searchOnly: true, keywords: `${t('palette.kw.newContact')} person add address book`, run: () => { ui.view = 'contacts'; people.init().then(() => people.newContact()); } },
     { id: 'new-event', label: t('palette.newEvent'), group: 'calendar', icon: CalendarPlus, keywords: `${t('palette.kw.newEvent')} meeting appointment schedule`, run: () => { ui.view = 'calendar'; cal.newEvent(); } },

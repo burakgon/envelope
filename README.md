@@ -82,6 +82,7 @@ You sign in to one Envelope account, with a passkey, Google or Microsoft. New ac
 
 ### Mail
 - **Unified inbox** across all accounts, plus per-account folders and Gmail labels (with colors), drag and drop to move or label. Create, rename, nest, recolor and delete folders and labels (Outlook categories too), and empty Trash and Spam.
+- **Shared mailboxes** at Microsoft 365, such as `info@`, open with your own account and are read, sorted and answered like it. **Aliases** at Gmail and Microsoft 365 are there to write from by themselves.
 - **Conversations** threaded the way you expect, with quoted text and signatures folded away — or every message on a row of its own, if you prefer.
 - **Your layout:** the reading pane on the right, below the list or off, lists sorted newest first, oldest first or by sender (each folder keeping its own order), and conversations and messages being written in windows of their own.
 - **Split inbox**: *People*, *Newsletters* and *Notifications* tabs, computed by Envelope itself.
@@ -219,6 +220,8 @@ A mailbox on the server can take up to 2 GB; attachments you only read don't cou
 - **Arch Linux:** or build a package from the [PKGBUILD](packaging/aur/PKGBUILD) (`makepkg -si`), or from [the development one](packaging/aur/envelope-mail-git/PKGBUILD) for the newest commit on `main`; an AUR package is planned.
 
 Everywhere you sign in to the same account. The app for Linux opens your browser for it.
+
+[What each version brought](https://envelope.bgnresearch.com/changelog) is also in the app, under **Settings → About → What’s new**.
 
 ## Build from source
 
