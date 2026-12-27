@@ -80,6 +80,8 @@ struct Mailbox {
     created: Vec<String>,
     /// A folder that nobody may open.
     locked: Option<&'static str>,
+    /// Every message somebody puts there is too large for it.
+    small: bool,
     /// It does not say what changed, whatever it offers.
     silent: bool,
     /// How many more sign-ins it takes before it wants a break.
@@ -124,6 +126,9 @@ impl Mailbox {
         if command.starts_with("UID FETCH") && self.hurried > 0 {
             self.hurried -= 1;
             return Some("[LIMIT] UID FETCH Rate limit hit.");
+        }
+        if command.starts_with("APPEND") && self.small {
+            return Some("[TOOBIG] Message size exceeds allowed limit");
         }
         let changes = command.contains("CHANGEDSINCE");
         (changes && (self.silent || caps == YAHOO))
@@ -1234,14 +1239,10 @@ async fn a_folder_that_cannot_be_opened() {
     assert_eq!(me.places()["1"], ["Archive 1", "Inbox 1"]);
 }
 
-/// What waits from before the connection was there goes where it belongs, though
-/// the server has not named its folders yet.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_draft_that_waited_for_the_connection() {
-    let server = Server::start(GMAIL);
+/// A draft that is to go to the server at once.
+async fn drafts(server: &Server, me: &Person) -> i64 {
     server.receive(1, "\\Seen");
-    let me = Person::new();
-    me.everything(&server).await;
+    me.everything(server).await;
     let draft = DraftInput {
         account_id: me.account,
         to: vec![Address::new(None::<String>, "you@example.com")],
@@ -1249,10 +1250,20 @@ async fn a_draft_that_waited_for_the_connection() {
         html: "<p>Hello</p>".into(),
         ..DraftInput::default()
     };
-    me.engine.save_draft(None, &draft, true).unwrap();
+    let id = me.engine.save_draft(None, &draft, true).unwrap();
     let due = "UPDATE pending_ops SET not_before = 0";
     me.engine.db.write(|tx| Ok(tx.execute(due, [])?)).unwrap();
     server.asked("");
+    id
+}
+
+/// What waits from before the connection was there goes where it belongs, though
+/// the server has not named its folders yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_that_waited_for_the_connection() {
+    let server = Server::start(GMAIL);
+    let me = Person::new();
+    drafts(&server, &me).await;
     me.goes_online(&server).await;
     until("the draft", || {
         let inbox = server.inbox.lock();
@@ -1260,6 +1271,29 @@ async fn a_draft_that_waited_for_the_connection() {
         inbox.asked.iter().any(append)
     })
     .await;
+}
+
+/// With large files a draft can be more than the server takes. It would be no
+/// less the next time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_too_large_for_the_server_stays_here() {
+    let server = Server::start(GMAIL);
+    let me = Person::new();
+    let id = drafts(&server, &me).await;
+    server.inbox.lock().small = true;
+    me.goes_online(&server).await;
+    let waits = || {
+        let count = "SELECT count(*) FROM pending_ops";
+        let waits = me
+            .engine
+            .db
+            .read(|c| Ok(c.query_row(count, [], |r| r.get(0))?));
+        let waits: i64 = waits.unwrap();
+        waits
+    };
+    until("nothing waits", || waits() == 0).await;
+    assert_eq!(server.asked("APPEND"), 1);
+    assert_eq!(me.engine.draft(id).unwrap().data.subject, "Not sent yet");
 }
 
 /// Thousands of messages at a time, whatever happens to them.

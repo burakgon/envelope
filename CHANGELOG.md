@@ -14,6 +14,9 @@ What agents can do with your mailbox, asked for by one of them. There are still 
 - They see whether each account is in step with its server: when it last was, how far behind it is, and what went wrong. While an account is still being imported, a search says that it doesn’t have everything yet.
 - They can write from any of your addresses, aliases too, and change the sender of a draft. An alias you added in Gmail a moment ago is found.
 
+### Fixed
+- A draft with files too large for the Drafts folder at your provider is offered to it once, and no longer five times. It stays in Envelope.
+
 ## [0.8.0] — 2026-12-27
 
 ### Added

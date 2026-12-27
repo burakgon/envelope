@@ -127,7 +127,7 @@ What an agent reads goes to the company that runs it, under your agreement with 
 **Fetching.** With each attachment comes an address for the file itself, and one for a whole message as it came, with all its headers (`.eml`). An agent that can run programs fetches it with any of them:
 
 ```sh
-curl --fail-with-body -OJ 'https://envelope.bgnresearch.com/mcp/files/…/contract.pdf'
+curl --fail-with-body -o contract.pdf 'https://envelope.bgnresearch.com/mcp/files/…/contract.pdf'
 ```
 
 **Sending from its computer.** `create_draft` and `update_draft` give an address that takes files (`upload_link`). Each file goes there by itself, with its name at the end:

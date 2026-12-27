@@ -13,7 +13,7 @@ use std::process::{ExitCode, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustix::process::{Resource, Rlimit, setrlimit};
+use rustix::process::{DumpableBehavior, Resource, Rlimit, set_dumpable_behavior, setrlimit};
 use tokio::io::AsyncReadExt as _;
 use tokio::process::Command;
 use tokio::sync::Semaphore;
@@ -177,6 +177,9 @@ pub fn child(arguments: &[String]) -> ExitCode {
             }
         };
     }
+    // Should it break down, nobody gets to see its memory with the document in
+    // it: the limit on dumps alone leaves that to whoever collects them.
+    let _ = set_dumpable_behavior(DumpableBehavior::NotDumpable);
     let Ok(input) = std::os::fd::AsFd::as_fd(&std::io::stdin()).try_clone_to_owned() else {
         return ExitCode::from(74); // EX_IOERR
     };
