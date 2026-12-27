@@ -97,11 +97,14 @@
     <color type="primary" scheme_preference="dark">#16304d</color>
   </branding>
   <releases>
-    <release version="0.7.2" date="2026-12-27">
+    <release version="0.8.0" date="2026-12-27">
       <description>
         <ul>
+          <li>Updates by itself: a newer version is downloaded while you work, and takes over while you are not using Envelope, or at once with a click</li>
+          <li>A new version that doesn’t run on your computer makes place for the one before again</li>
           <li>Smooth scrolling on computers with NVIDIA’s own driver: the graphics card draws there now, and no longer the processor</li>
           <li>The window has the icon of Envelope in Plasma’s window switcher and overview</li>
+          <li>Invitations sent by mail for a CalDAV calendar are in your language</li>
         </ul>
       </description>
     </release>

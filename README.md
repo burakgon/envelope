@@ -215,7 +215,7 @@ A mailbox on the server can take up to 2 GB; attachments you only read don't cou
   chmod +x Envelope-x86_64.AppImage && ./Envelope-x86_64.AppImage
   ```
 
-  From then on it is in your menu, and keeps itself up to date: it takes only versions signed by this project, and you can turn that off in Settings → About. To remove Envelope, delete the file.
+  From then on it is in your menu, and keeps itself up to date: newer versions come by themselves and take over while you are not using Envelope. It takes only versions signed by this project, and you can turn that off in Settings → About. To remove Envelope, delete the file.
 - **Arch Linux:** or build a package from the [PKGBUILD](packaging/aur/PKGBUILD) (`makepkg -si`), or from [the development one](packaging/aur/envelope-mail-git/PKGBUILD) for the newest commit on `main`; an AUR package is planned.
 
 Everywhere you sign in to the same account. The app for Linux opens your browser for it.
