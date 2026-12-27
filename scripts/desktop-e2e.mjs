@@ -125,8 +125,6 @@ async function windowsOf(title) {
 // ----- the app ---------------------------------------------------------------------
 
 let drivers = 0;
-/** Matches this program by its command line, and not `envelope-server` beside it. */
-const program = (app) => `^${app}( |$)`;
 /** Somebody's computer: the app with directories of its own. */
 class Computer {
   constructor(name) {
@@ -157,11 +155,11 @@ class Computer {
 
   file = (...path) => join(this.dir, ...path);
 
-  /** The app as it runs here, also one that nobody drives. */
-  processes = () =>
+  /** The app as it runs here, also one that nobody drives; `all`: with its views, and with what keeps an AppImage mounted. */
+  processes = (all = false) =>
     readdirSync('/proc').filter((pid) => /^\d+$/.test(pid)).flatMap((pid) => {
       try {
-        const mine = readlinkSync(`/proc/${pid}/exe`).endsWith('/envelope') && readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`ENVELOPE_DATA_DIR=${this.file('data')}`);
+        const mine = (all || readlinkSync(`/proc/${pid}/exe`).endsWith('/envelope')) && readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`ENVELOPE_DATA_DIR=${this.file('data')}`);
         return mine ? [Number(pid)] : [];
       } catch {
         return [];
@@ -294,16 +292,20 @@ class Computer {
     return pages.split('\n').at(-1);
   }
 
-  async close(signal) {
+  async close() {
     // The app is a child of the driver, and ends with its session.
-    if (signal) await run('pkill', [`-${signal}`, '-f', program(APP)]);
-    else await this.wire('DELETE', this.session).catch(() => {});
+    await this.wire('DELETE', this.session).catch(() => {});
     await sleep(300);
     await stop(this.driver);
-    const gone = async () => !(await run('pgrep', ['-f', program(APP)])).stdout;
+    // Only what belongs to this computer: another walk may be under way with the same file.
+    const gone = () => !this.processes(true).length;
     await until(gone, 'the app goes on', 4).catch(async (e) => {
       if (process.env.VERBOSE) console.log(`     ${e.message}: ${this.log().slice(-1500)}`);
-      await run('pkill', ['-KILL', '-f', program(APP)]);
+      for (const pid of this.processes(true)) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {} // It went by itself.
+      }
       await until(gone, 'the app cannot be killed', 10);
     });
   }
@@ -415,10 +417,8 @@ const inbox = { mailbox: { kind: 'unified', role: 'inbox' }, offset: 0, limit: 5
 const everything = { ...inbox, mailbox: { kind: 'everything' } };
 
 /** Processor time and memory of the app and its web processes, for as long as nobody does anything. */
-async function atRest(what, seconds) {
-  const { stdout } = await run('pgrep', ['-f', program(APP)]);
-  const main = Number(stdout.trim().split('\n')[0]);
-  const all = [main];
+async function atRest(app, what, seconds) {
+  const all = app.processes();
   for (let i = 0; i < all.length; i++) all.push(...(await run('pgrep', ['-P', String(all[i])])).stdout.split('\n').filter(Boolean).map(Number));
   // Ticks of 10 ms: in the program, and for it in the kernel.
   const spent = (pid) => readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^.*\) /, '').split(' ').slice(11, 13).reduce((a, b) => a + Number(b), 0) * 10;
@@ -580,7 +580,7 @@ async function live() {
       await app.open();
       await until(async () => (await app.invoke('account_state').catch(() => null))?.live, 'nothing is heard of the server', 30);
       times['heard of the server after a start'] = performance.now() - app.began;
-      if (process.env.REST) await atRest('signed in to the service', Number(process.env.REST));
+      if (process.env.REST) await atRest(app, 'signed in to the service', Number(process.env.REST));
     });
 
     await step('signing out leaves nothing', async () => {
@@ -851,7 +851,7 @@ async function withAnAccount() {
     times['the list after a start'] = performance.now() - app.began;
     if (process.env.REST) {
       await sleep(3_000);
-      await atRest('the same mailbox in an account', Number(process.env.REST));
+      await atRest(app, 'the same mailbox in an account', Number(process.env.REST));
     }
   });
 
