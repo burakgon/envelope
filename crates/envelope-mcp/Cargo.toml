@@ -10,11 +10,14 @@ authors.workspace = true
 [dependencies]
 envelope-cloud = { path = "../envelope-cloud" }
 envelope-core = { path = "../envelope-core" }
+envelope-reader = { path = "../envelope-reader" }
 axum = { workspace = true }
+base64 = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 # Style sheets as a browser reads them; the same one `scraper` has.
 cssparser = "0.38"
+futures = { workspace = true }
 # The parser behind `scraper`, fed in steps so that hostile HTML can be stopped.
 html5ever = "0.40"
 # Markdown an agent writes becomes the HTML of a draft.
@@ -29,6 +32,7 @@ scraper = { version = "0.29", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
+tokio-util = { version = "0.7.20", features = ["io"] }
 tracing = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }

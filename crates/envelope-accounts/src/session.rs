@@ -286,21 +286,7 @@ impl Accounts {
         .fetch_optional(db))?;
         let Some(row) = row else { return Ok(None) };
         let read = |row: &PgRow| -> Result<_, sqlx::Error> {
-            let id = row.try_get("id")?;
-            let scopes = Scopes::parse(row.try_get("scopes")?);
-            // Everything an agent is kept from hangs on this: both have to say
-            // that it is an app of ours.
-            let via = if row.try_get::<&str, _>("kind")? == "app" && scopes.contains(Scope::App) {
-                Via::App(id)
-            } else {
-                Via::Agent(Arc::new(Grant {
-                    id,
-                    name: row.try_get("name")?,
-                    scopes: scopes.intersection(Scopes::agent()),
-                    accounts: accounts(row)?,
-                    by_hand: row.try_get::<&str, _>("kind")? == "token",
-                }))
-            };
+            let via = via(row)?;
             let ends: [Option<i64>; 2] =
                 [row.try_get("token_expires_at")?, row.try_get("expires_at")?];
             let found = Found {
@@ -332,6 +318,27 @@ impl Accounts {
             self.seen_grant(found.who.id(), now);
         }
         Ok(Some(found))
+    }
+
+    /// What a person lets an agent do at this moment, by its grant alone.
+    pub(crate) async fn find_grant(&self, user: Uuid, id: Uuid) -> Result<Option<Arc<Grant>>> {
+        if self.known.has_ended(id) || self.known.has_ended(user) {
+            return Ok(None);
+        }
+        let row = ask!(self.store, db => sqlx::query(
+            "SELECT id, kind, name, scopes, accounts FROM grants WHERE id = $1 AND person = $2 \
+             AND resource = $3 AND (expires_at IS NULL OR expires_at > $4)",
+        )
+        .bind(id)
+        .bind(user)
+        .bind(&self.resource)
+        .bind(now())
+        .fetch_optional(db))?;
+        let Some(row) = row else { return Ok(None) };
+        Ok(match via(&row).map_err(Failed::Db)? {
+            Via::Agent(grant) => Some(grant),
+            _ => None,
+        })
     }
 
     /// The first use of an access token: the refresh token it came from is
@@ -516,6 +523,25 @@ pub fn log_unseen<T>(done: Result<T>) {
     if let Err(e) = done {
         tracing::warn!(error = ?e, "could not write down who was here");
     }
+}
+
+/// Who comes with a grant: an agent held to it, or an app of ours.
+fn via(row: &PgRow) -> Result<Via, sqlx::Error> {
+    let id = row.try_get("id")?;
+    let kind: &str = row.try_get("kind")?;
+    let scopes = Scopes::parse(row.try_get("scopes")?);
+    // Everything an agent is kept from hangs on this: both have to say that it
+    // is an app of ours.
+    if kind == "app" && scopes.contains(Scope::App) {
+        return Ok(Via::App(id));
+    }
+    Ok(Via::Agent(Arc::new(Grant {
+        id,
+        name: row.try_get("name")?,
+        scopes: scopes.intersection(Scopes::agent()),
+        accounts: accounts(row)?,
+        by_hand: kind == "token",
+    })))
 }
 
 /// The `accounts` of a grant or a code: a JSON list, or null for all.

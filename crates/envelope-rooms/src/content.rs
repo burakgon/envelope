@@ -3,6 +3,7 @@
 //! ever run there. So only a short list of types that cannot is shown in place,
 //! and all else is a download of unknown type, whatever it says it is.
 
+pub(crate) use envelope_cloud::files::{NOTHING_AT_ALL, UNKNOWN, disposition};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
 /// A type a browser may show in place.
@@ -88,10 +89,6 @@ const ALSO: &[(&str, &str)] = &[
     ("audio/x-m4a", "audio/mp4"),
 ];
 
-/// For everything that is not shown.
-pub(crate) const UNKNOWN: &str = "application/octet-stream";
-pub(crate) const NOTHING_AT_ALL: &str = "sandbox; default-src 'none'";
-
 /// What to show a file as, by its name, else by the type its sender gave it;
 /// `None` when it may only be downloaded.
 pub(crate) fn shown(name: &str, declared: Option<&str>) -> Option<Shown> {
@@ -124,21 +121,6 @@ pub(crate) fn shown(name: &str, declared: Option<&str>) -> Option<Shown> {
         .find(|s| s.mime.split(';').next() == Some(declared))
 }
 
-/// RFC 8187: what may stand for itself in `filename*`.
-const VALUE: &AsciiSet = &NON_ALPHANUMERIC
-    .remove(b'!')
-    .remove(b'#')
-    .remove(b'$')
-    .remove(b'&')
-    .remove(b'+')
-    .remove(b'-')
-    .remove(b'.')
-    .remove(b'^')
-    .remove(b'_')
-    .remove(b'`')
-    .remove(b'|')
-    .remove(b'~');
-
 /// A path segment of an address.
 const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -148,28 +130,6 @@ const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
 
 pub(crate) fn segment(text: &str) -> String {
     utf8_percent_encode(text, SEGMENT).to_string()
-}
-
-/// `Content-Disposition` (RFC 6266), the name in ASCII for old clients and as
-/// it is for all others.
-pub(crate) fn disposition(download: bool, name: &str) -> String {
-    let name = envelope_api::file_name(name);
-    let kind = if download { "attachment" } else { "inline" };
-    let ascii: String = name
-        .chars()
-        .map(|c| match c {
-            // A percent sign is taken for an encoding by some.
-            '"' | '\\' | '%' => '_',
-            ' '..='~' => c,
-            _ => '_',
-        })
-        .collect();
-    let mut out = format!("{kind}; filename=\"{ascii}\"");
-    if ascii != name {
-        out.push_str("; filename*=UTF-8''");
-        out.push_str(&utf8_percent_encode(&name, VALUE).to_string());
-    }
-    out
 }
 
 /// A part of a file that was asked for with `Range`.

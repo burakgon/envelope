@@ -10,7 +10,7 @@ use crate::db::mail::AccountRow;
 use crate::db::misc;
 use crate::engine::Engine;
 use crate::error::Result;
-use crate::model::{EngineEvent, Identity};
+use crate::model::{AccountKind, AuthMethod, EngineEvent, Identity};
 
 /// Account state key: the signature last taken from Gmail for each address.
 /// A signature still equal to it was not edited in Envelope and may follow
@@ -106,10 +106,22 @@ pub(crate) async fn import_gmail_aliases(engine: &Engine, account: &AccountRow) 
     Ok(())
 }
 
+impl Engine {
+    /// Asks again which addresses an account may write from, where its server
+    /// can say so: Gmail knows them. Elsewhere the person writes them down.
+    pub async fn refresh_addresses(&self, account_id: i64) -> Result<()> {
+        let account = self.account_row(account_id)?;
+        if account.kind != AccountKind::Gmail || account.config.auth != AuthMethod::OAuthGoogle {
+            return Ok(());
+        }
+        import_gmail_aliases(self, &account).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{AccountConfig, AccountKind};
+    use crate::model::AccountConfig;
 
     fn alias(email: &str, name: Option<&str>, signature: Option<&str>) -> SendAsAlias {
         SendAsAlias {

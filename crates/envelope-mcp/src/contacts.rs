@@ -45,12 +45,12 @@ pub fn tools() -> Vec<Tool> {
     ]
 }
 
-/// An address or number with what kind it is.
+// An address or number with what kind it is.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Labelled {
     value: String,
-    /// home, work, mobile, or a word of the person's own.
+    /// home, work, mobile or another word
     #[serde(default, skip_serializing_if = "Option::is_none")]
     label: Option<String>,
 }

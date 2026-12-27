@@ -4,7 +4,6 @@
 //! must not fill the memory that everybody's mailboxes share.
 
 use std::pin::Pin;
-use std::sync::{Arc, Weak};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
@@ -12,12 +11,11 @@ use axum::body::Body;
 use axum::response::Response;
 use bytes::{Bytes, BytesMut};
 use envelope_cloud::Error;
+pub(crate) use envelope_cloud::files::{With, body};
 use futures::{Stream, StreamExt, stream};
 use http::{HeaderValue, header};
-use parking_lot::Mutex;
 use serde::Serialize;
 use tokio::time::{Instant, Sleep};
-use tokio_util::task::AbortOnDropHandle;
 
 use super::Refused;
 use crate::limits::Kept;
@@ -84,89 +82,6 @@ pub(crate) fn pieces(
     answers: impl Stream<Item = Written> + Send,
 ) -> impl Stream<Item = Bytes> + Send {
     answers.flat_map(|mut written| stream::iter(std::iter::from_fn(move || written.next())))
-}
-
-/// What goes with an answer until its connection is done with it (that has
-/// buffers of its own), and for how long nobody may take anything of it.
-pub(crate) struct With<T> {
-    pub held: T,
-    pub stalls: Duration,
-}
-
-/// What is still to be sent, with all that it holds.
-struct Going<S> {
-    /// None once it is over, or nobody took it.
-    pieces: Option<Pin<Box<S>>>,
-    /// Since when we wait for the client to take the next piece. Without it, it
-    /// is we who are slow.
-    waits: Option<Instant>,
-    stalled: bool,
-}
-
-/// A body of these pieces. When the client takes nothing for too long they are
-/// dropped, and the connection breaks off should it ever ask for more.
-pub(crate) fn body<S, T>(pieces: S, with: With<T>) -> Body
-where
-    S: Stream<Item = std::io::Result<Bytes>> + Send + 'static,
-    T: Send + 'static,
-{
-    let With { held, stalls } = with;
-    let going = Arc::new(Mutex::new(Going {
-        pieces: Some(Box::pin(pieces)),
-        waits: Some(Instant::now()),
-        stalled: false,
-    }));
-    let watch = AbortOnDropHandle::new(tokio::spawn(watch(Arc::downgrade(&going), stalls)));
-    // Both go with the closure.
-    let _until_done = (watch, held);
-    Body::from_stream(Pieces { going, _until_done })
-}
-
-struct Pieces<S, T> {
-    going: Arc<Mutex<Going<S>>>,
-    _until_done: T,
-}
-
-impl<S: Stream<Item = std::io::Result<Bytes>>, T> Stream for Pieces<S, T> {
-    type Item = std::io::Result<Bytes>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let mut going = self.going.lock();
-        going.waits = None;
-        let Some(pieces) = &mut going.pieces else {
-            let stalled = std::mem::take(&mut going.stalled);
-            return Poll::Ready(
-                stalled.then(|| Err(std::io::Error::other("nobody took the answer"))),
-            );
-        };
-        let next = ready!(pieces.as_mut().poll_next(cx));
-        match next {
-            Some(_) => going.waits = Some(Instant::now()),
-            None => going.pieces = None,
-        }
-        Poll::Ready(next)
-    }
-}
-
-async fn watch<S>(going: Weak<Mutex<Going<S>>>, stalls: Duration) {
-    let mut wait = stalls;
-    loop {
-        tokio::time::sleep(wait).await;
-        let Some(going) = going.upgrade() else {
-            return;
-        };
-        let mut going = going.lock();
-        let since = going.waits.map_or(Duration::ZERO, |at| at.elapsed());
-        if since >= stalls {
-            going.stalled = going.pieces.is_some();
-            // It may hold much, or a lock of its own.
-            let pieces = going.pieces.take();
-            drop(going);
-            drop(pieces);
-            return;
-        }
-        wait = stalls - since;
-    }
 }
 
 fn headers(response: &mut Response, kind: &'static str, cache: &'static str) {

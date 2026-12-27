@@ -1,6 +1,6 @@
 //! `/api/files`, `/api/attachments` and `/api/inline`: bytes in and out.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
@@ -8,15 +8,14 @@ use axum::body::Body;
 use axum::extract::{Path as Segments, State};
 use axum::response::{IntoResponse, Response};
 use envelope_api::{FILES, FileInfo};
+use envelope_cloud::files::{NotArrived, arrive};
 use envelope_cloud::{Error, Result as Cloud};
 use envelope_core::db::mail;
 use futures::StreamExt;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use serde::Deserialize;
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
-use tokio::time::timeout;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
-use uuid::Uuid;
 
 use super::answer::{self, With};
 use super::{Asked, Caller, Refused, Viewer};
@@ -31,23 +30,6 @@ const TOO_MANY: &str = "Too many files are waiting to be sent. Try again later."
 pub(super) struct Upload {
     #[serde(default)]
     name: String,
-}
-
-/// A file on its way in, deleted again unless it arrives.
-struct Arriving(Option<PathBuf>);
-
-impl Arriving {
-    fn arrived(mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for Arriving {
-    fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = std::fs::remove_file(path);
-        }
-    }
 }
 
 /// `POST /api/files?name=`
@@ -83,37 +65,21 @@ pub(super) async fn upload(
         return Err(Refused::TooLarge(TOO_MANY));
     }
 
-    let partial = files.join(format!("{}.part", Uuid::new_v4().simple()));
-    let arriving = Arriving(Some(partial.clone()));
-    let mut file = tokio::fs::File::create(&partial)
-        .await
-        .map_err(Error::internal)?;
-    let mut size = 0;
-    let mut pieces = body.into_data_stream();
-    let broke_off = || Error::Invalid("The file did not arrive.".into());
-    while let Some(piece) = timeout(inner.timing.stalls, pieces.next())
-        .await
-        .map_err(|_| broke_off())?
-    {
-        let piece = piece.map_err(|_| broke_off())?;
-        size += piece.len() as u64;
-        if size > FILE {
-            return Err(Refused::TooLarge(TOO_LARGE));
-        }
-        if waiting + size > FILES {
-            return Err(Refused::TooLarge(TOO_MANY));
-        }
-        file.write_all(&piece).await.map_err(Error::internal)?;
-    }
-    file.flush().await.map_err(Error::internal)?;
-    drop(file);
+    let most = FILE.min(FILES - waiting);
+    let arrived = arrive(body, &files, most, inner.timing.stalls).await;
+    let arrived = arrived.map_err(|why| match why {
+        NotArrived::BrokeOff => Error::Invalid("The file did not arrive.".into()).into(),
+        NotArrived::TooLarge if most < FILE => Refused::TooLarge(TOO_MANY),
+        NotArrived::TooLarge => Refused::TooLarge(TOO_LARGE),
+        NotArrived::Disk(e) => Error::internal(e).into(),
+    })?;
 
     let engine = room.engine.clone();
     let keep = move || {
         let name = envelope_api::file_name(&ask.name);
         let (file, there) = engine.new_file(&name).map_err(Error::internal)?;
-        std::fs::rename(&partial, &there).map_err(Error::internal)?;
-        arriving.arrived();
+        let size = arrived.size;
+        arrived.keep(&there).map_err(Error::internal)?;
         Ok(FileInfo::new(format!("upload:{file}"), &there, size))
     };
     let info = limits.on_a_thread(keep).await?;

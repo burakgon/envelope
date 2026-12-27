@@ -22,6 +22,7 @@ use axum::Router;
 use envelope_accounts::{Accounts, ProviderClient};
 use envelope_cloud::Mailboxes;
 use envelope_core::oauth::ClientConfig;
+use envelope_reader::Reader;
 use envelope_rooms::Rooms;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::task::TaskTracker;
@@ -52,6 +53,13 @@ fn main() -> ExitCode {
         .skip(1)
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
+    // This program again, for one document out of somebody's mail.
+    if arguments
+        .first()
+        .is_some_and(|word| word == envelope_reader::WORD)
+    {
+        return envelope_reader::child(&arguments);
+    }
     let Some(wanted) = Wanted::read(&arguments) else {
         eprintln!("{}", people::USAGE);
         return ExitCode::from(64); // EX_USAGE
@@ -186,6 +194,7 @@ async fn run(config: Config) -> Result<(), Wrong> {
     .map_err(|e| Wrong(format!("mailboxes: {e:?}")))?;
 
     let mailboxes: Arc<dyn Mailboxes> = Arc::new(rooms.clone());
+    let program = std::env::current_exe().map_err(|e| Wrong(format!("this program: {e}")))?;
     let leaving = TaskTracker::new();
     let routes = Router::new()
         .merge(accounts.router())
@@ -194,6 +203,7 @@ async fn run(config: Config) -> Result<(), Wrong> {
             envelope_mcp::Config {
                 public_url: config.public_url.clone(),
                 version: VERSION.into(),
+                reader: Reader::apart(program),
             },
             directory.clone(),
             mailboxes.clone(),

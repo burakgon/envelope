@@ -44,6 +44,10 @@ impl Tokens {
     pub fn last_time(&self, token: &str) {
         self.1.lock().unwrap().insert(token.into());
     }
+
+    pub fn take_away(&self, token: &str) {
+        self.0.lock().unwrap().remove(token);
+    }
 }
 
 #[async_trait]
@@ -63,6 +67,15 @@ impl Directory for Tokens {
             tokens.remove(token);
         }
         Ok(who)
+    }
+
+    async fn grant(&self, user: Uuid, id: Uuid) -> Result<Option<Arc<Grant>>> {
+        let tokens = self.0.lock().unwrap();
+        let mut theirs = tokens.values().filter(|who| who.user == user);
+        Ok(theirs.find_map(|who| match &who.via {
+            Via::Agent(grant) if grant.id == id => Some(grant.clone()),
+            _ => None,
+        }))
     }
 
     async fn mailbox_key(&self, _: Uuid) -> Result<[u8; 32]> {
@@ -90,6 +103,8 @@ pub struct One {
     user: Uuid,
     engine: Engine,
     pub touched: AtomicUsize,
+    /// The server's disk is full.
+    pub full: AtomicBool,
 }
 
 #[async_trait]
@@ -104,6 +119,10 @@ impl Mailboxes for One {
 
     fn touched(&self, _: Uuid) {
         self.touched.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn has_room(&self) -> bool {
+        !self.full.load(Ordering::SeqCst)
     }
 
     async fn erase(&self, _: Uuid) -> Result<()> {
@@ -256,10 +275,12 @@ impl World {
             user,
             engine: engine.clone(),
             touched: AtomicUsize::new(0),
+            full: AtomicBool::new(false),
         });
         let config = envelope_mcp::Config {
             public_url: Url::parse(public_url).unwrap(),
             version: "0.0.0-test".into(),
+            reader: envelope_reader::Reader::here(),
         };
         let router = envelope_mcp::router(config, tokens.clone(), boxes.clone());
         World {
@@ -485,6 +506,19 @@ impl World {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(name), data).unwrap();
         id
+    }
+}
+
+impl World {
+    /// Puts a message as it came where the engine keeps those it asked for.
+    pub fn original(&self, side: &Side, message: i64, raw: &[u8]) {
+        let dir = self
+            .dir
+            .join("cache")
+            .join(format!("account-{}", side.account))
+            .join("source");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{message}.eml")), raw).unwrap();
     }
 }
 

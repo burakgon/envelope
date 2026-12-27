@@ -689,6 +689,14 @@ async fn tokens_made_by_hand_do_what_they_say_until_they_end() {
     assert_eq!(grant.accounts, Some(vec![1, 3]));
     assert_eq!(grant.name, "My script");
     assert!(grant.by_hand);
+    // The same by its id alone, for those who come without the token; and for
+    // nobody but the person whose it is.
+    let directory: &dyn envelope_cloud::Directory = &world.accounts;
+    let ben = world.person("Ben").await.id().await;
+    let known = directory.grant(who.user, grant.id).await.unwrap();
+    assert_eq!(known.as_ref(), Some(grant));
+    assert!(directory.grant(ben, grant.id).await.unwrap().is_none());
+    assert!(directory.grant(who.user, ben).await.unwrap().is_none());
 
     let with = |key: &str, value: Value| {
         let mut body = good.clone();
@@ -719,11 +727,17 @@ async fn tokens_made_by_hand_do_what_they_say_until_they_end() {
         .await
         .ok();
     assert!(world.who(token).await.is_none());
+    assert!(directory.grant(who.user, grant.id).await.unwrap().is_none());
     assert_eq!(world.count("tokens").await, 1);
     // Expired.
-    let (_, token) = ada.token(&["mail.read"]).await;
+    let (id, token) = ada.token(&["mail.read"]).await;
+    assert!(directory.grant(who.user, id).await.unwrap().is_some());
     world.sql("UPDATE tokens SET expires_at = 1000").await;
+    world
+        .sql("UPDATE grants SET expires_at = 1000 WHERE expires_at IS NOT NULL")
+        .await;
     assert!(world.who(&token).await.is_none());
+    assert!(directory.grant(who.user, id).await.unwrap().is_none());
 
     // At most 200, however fast they are made.
     let person = ada.id().await;

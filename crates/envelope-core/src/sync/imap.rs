@@ -675,7 +675,12 @@ impl Session {
                 }
             };
             self.waits = true;
-            let (end, _) = self.client.idle(max, interrupt).await?;
+            // It said just now what there is.
+            self.engine.is_in_step(self.id(), true);
+            let ended = self.client.idle(max, interrupt).await;
+            self.engine.is_told_no_more(self.id());
+            let (end, _) = ended?;
+            self.engine.is_in_step(self.id(), false);
             self.waits = false;
             match end {
                 IdleEnd::Changed => {

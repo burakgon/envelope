@@ -2067,3 +2067,49 @@ async fn a_message_opens_after_a_long_pause() {
         inbox.closed = inbox.connections;
     }
 }
+
+/// An agent can tell “nothing new” from “it did not look”.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_knows_when_it_had_all_mail() {
+    let server = Server::start(IDLE);
+    server.receive(3, "");
+    let me = Person::new();
+    let step = || me.engine.in_step(me.account);
+    assert!(step().is_none());
+    let before = now_ms();
+    me.goes_online(&server).await;
+    // The server is waited for, and says when that changes.
+    until("all of it", || step().is_some_and(|s| s.told)).await;
+    assert_eq!(me.list().len(), 3);
+    let first = step().unwrap().at;
+    assert!((before..=now_ms()).contains(&first));
+    // This one says nothing by itself, so it is looked at again.
+    server.receive(1, "");
+    me.engine.sync_now(Some(me.account));
+    until("one more", || {
+        me.list().len() == 4 && step().is_some_and(|s| s.told && s.at > first)
+    })
+    .await;
+
+    // A message as it came is asked for once.
+    let any = "SELECT max(id) FROM messages";
+    let id = me
+        .engine
+        .db
+        .read(|c| Ok(c.query_row(any, [], |r| r.get(0))?));
+    let id = id.unwrap();
+    server.asked("");
+    let path = me.engine.message_file(id).await.unwrap();
+    let raw = std::fs::read(&path).unwrap();
+    assert!(
+        raw.windows(9)
+            .any(|w| w == b"\r\nSubject" || w == b"Subject: ")
+    );
+    assert_eq!(path.extension().unwrap(), "eml");
+    assert!(server.asked("UID FETCH") > 0);
+    assert_eq!(me.engine.message_file(id).await.unwrap(), path);
+    assert_eq!(server.asked("UID FETCH"), 0);
+
+    me.engine.stop_worker(me.account);
+    assert!(step().is_none());
+}

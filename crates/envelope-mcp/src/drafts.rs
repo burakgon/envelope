@@ -1,12 +1,19 @@
 //! Writing mail, and sending it: two steps, so that what goes out is what
 //! somebody looked at.
 
+use std::io;
+use std::path::Path;
 use std::sync::Arc;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
 use envelope_cloud::Scope;
-use envelope_core::Error as CoreError;
+use envelope_cloud::files::Arrived;
 use envelope_core::db::mail as mdb;
-use envelope_core::model::{Address, Draft, DraftAttachment, DraftInput, Identity, QuoteText};
+use envelope_core::model::{
+    Address as Person, Draft, DraftAttachment, DraftInput, FileInfo, Identity, QuoteText, file_name,
+};
+use envelope_core::{Engine, Error as CoreError, uploads};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -14,8 +21,9 @@ use crate::access::{Access, Queued};
 use crate::confirm::confirm;
 use crate::fail::{Fail, Result, told};
 use crate::ids::Kind;
+use crate::links::{self, To};
 use crate::mail::{self, Done};
-use crate::server::{Cx, Does, Needs, Tool, tool};
+use crate::server::{Address, Cx, Does, Needs, Tool, tool};
 use crate::show::{self, OTHERS_WORDS};
 use crate::text::{self, Style, line, quoted};
 use crate::{markup, when};
@@ -36,13 +44,15 @@ const MAX_BODY: usize = 200_000;
 /// Files an agent puts into one message, and their size together: about what
 /// mail servers take. A message is put together in memory.
 const FILES: usize = 50;
-const BYTES: i64 = 25 << 20;
+pub const BYTES: i64 = 25 << 20;
 const YEAR: i64 = 366 * 86_400_000;
 
 const CREATE: &str = "Writes a new draft, a reply (`reply_to`) or a forward (`forward`). It is saved in the person's Drafts and \
 NOT sent: `send_draft` does that. For a reply, people, subject and the quoted message are filled in; give only `body`. \
 `body` is Markdown (paragraphs, lists, **bold**, [links](https://…)); the person's signature is added for you. \
-Write as the person, in the language of the conversation. Returns the draft as it stands, with its id and version.";
+Write as the person, in the language of the conversation. Files: `attach` takes those of other messages, `files` short ones you write here, \
+and `upload_link` gives an address that takes files from your computer (PDF, Excel, anything). \
+Returns the draft as it stands, with its id and version.";
 
 const SEND: &str = "Sends a draft. Name the recipients, the subject and the files exactly as the draft has them: they are what \
 the person approves, and the call is refused when they differ, or when the draft changed since `version`. Show the person the draft and get their yes before you call this; \
@@ -72,7 +82,8 @@ pub fn tools() -> Vec<Tool> {
                 "update_draft",
                 "Change a draft",
                 "Changes what you give and keeps the rest. `body` replaces the text above the signature and the quoted message. \
-                 Needs the `version` you last saw, so that nothing the person wrote meanwhile is lost. Does not send.",
+                 Needs the `version` you last saw, so that nothing the person wrote meanwhile is lost. Adds files like `create_draft`: \
+                 with `attach`, `files`, or `upload_link` for those on your computer. Does not send.",
             ),
             Needs::All(&[Scope::MailDraft, Scope::MailRead]),
             Does::Destroys { again: true },
@@ -99,7 +110,7 @@ pub fn tools() -> Vec<Tool> {
 }
 
 /// `Ana Doe <ana@example.com>` or `ana@example.com`.
-pub fn address(text: &str) -> Result<Address> {
+pub fn address(text: &str) -> Result<Person> {
     let t = line(text, 400);
     let (name, email) = match t.rsplit_once('<') {
         Some((name, rest)) => (
@@ -128,14 +139,14 @@ pub fn address(text: &str) -> Result<Address> {
             quoted(text, 100)
         ));
     }
-    Ok(Address::new(
+    Ok(Person::new(
         Some(name.to_string()).filter(|n| !n.is_empty()),
         email,
     ))
 }
 
-pub fn addresses(all: &[String]) -> Result<Vec<Address>> {
-    let mut out: Vec<Address> = Vec::new();
+pub fn addresses(all: &[String]) -> Result<Vec<Person>> {
+    let mut out: Vec<Person> = Vec::new();
     for text in all {
         let a = address(text)?;
         if !out.iter().any(|o| o.email.eq_ignore_ascii_case(&a.email)) {
@@ -153,6 +164,14 @@ fn few_enough(data: &DraftInput) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// What the files of a draft are called, as `send_draft` wants to hear it.
+pub fn names(data: &DraftInput) -> Vec<String> {
+    data.attachments
+        .iter()
+        .map(|a| line(&a.filename, 150))
+        .collect()
 }
 
 /// A draft as it stands.
@@ -180,11 +199,38 @@ pub struct Shown {
     changed: String,
 }
 
+// Where files go that are on the agent's computer.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Upload {
+    #[serde(flatten)]
+    address: Address,
+    /// The answer to each file has the draft's new `version`.
+    how: String,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Written {
     note: &'static str,
     result: &'static str,
     draft: Shown,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    upload: Option<Upload>,
+}
+
+impl Written {
+    fn new(cx: &Cx, id: i64, draft: Shown, upload: bool) -> Written {
+        let upload = upload.then(|| {
+            let address = cx.address(To::Draft(id), "");
+            let how = links::how(&address.url);
+            Upload { address, how }
+        });
+        Written {
+            note: OTHERS_WORDS,
+            result: WAITS,
+            draft,
+            upload,
+        }
+    }
 }
 
 const WAITS: &str =
@@ -203,7 +249,7 @@ fn sender(data: &DraftInput, identities: &[Identity], access: &Access) -> String
                 .find(|i| i.account_id == data.account_id && i.is_default)
         });
     match identity {
-        Some(i) => show::person(&Address::new(Some(i.name.clone()), i.email.clone())),
+        Some(i) => show::person(&Person::new(Some(i.name.clone()), i.email.clone())),
         None => access
             .account(data.account_id)
             .map(|a| line(&a.email, 200))
@@ -241,12 +287,7 @@ fn shown(access: &Access, d: &Draft, tz: chrono_tz::Tz, full: bool) -> Result<Sh
         bcc: d.data.bcc.iter().map(show::person).collect(),
         subject: line(&d.data.subject, 500),
         text,
-        attachments: d
-            .data
-            .attachments
-            .iter()
-            .map(|a| line(&a.filename, 150))
-            .collect(),
+        attachments: names(&d.data),
         about: about.map(|id| Kind::Message.id(id)),
         changed: when::rfc3339(d.updated_at, tz),
     })
@@ -456,8 +497,167 @@ pub struct CreateArgs {
     /// Attachments of other messages to send along (att_…).
     #[serde(default)]
     attach: Vec<String>,
-    /// Which of the person's addresses to write from, when it is not the usual one.
+    /// Files you write here, such as a short CSV.
+    #[serde(default)]
+    files: Vec<NewFile>,
+    /// Also gives an address that takes files from your computer.
+    #[serde(default)]
+    upload_link: bool,
+    /// The address of the person's to write from, when it is not the usual one: `writes_from` in `list_accounts` has them all, aliases too.
     from: Option<String>,
+}
+
+// A file an agent wrote.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewFile {
+    /// With its ending, such as offers.csv.
+    name: String,
+    /// What it says, when it is text.
+    text: Option<String>,
+    /// What is in it otherwise, as Base64.
+    base64: Option<String>,
+}
+
+/// A file that was sent here, as a draft has it.
+fn own_file(
+    engine: &Engine,
+    name: &str,
+    put: impl FnOnce(&Path) -> io::Result<u64>,
+) -> Result<DraftAttachment> {
+    let internal = |e: io::Error| Fail::Internal(e.to_string());
+    let (file, at) = engine.new_file(&file_name(name))?;
+    let size = put(&at).map_err(internal)?;
+    let info = FileInfo::new(format!("upload:{file}"), &at, size);
+    Ok(DraftAttachment {
+        filename: info.filename,
+        mime_type: info.mime_type,
+        size: i64::try_from(size).unwrap_or(i64::MAX),
+        path: Some(info.path),
+        attachment_id: None,
+        message_id: None,
+        content_id: None,
+        inline: false,
+    })
+}
+
+/// Makes the files an agent wrote.
+fn make_files(access: &Access, data: &mut DraftInput, files: &[NewFile]) -> Result<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let engine = access.engine();
+    let taken = uploads::taken(&engine.files_dir()).map_err(|e| Fail::Internal(e.to_string()))?;
+    if taken >= uploads::FILES {
+        return told("Too many files are waiting in this mailbox. They are deleted after a day.");
+    }
+    for file in files {
+        let name = file.name.trim();
+        if name.is_empty() {
+            return told("Give each of `files` a `name`, with its ending.");
+        }
+        let bytes = match (&file.text, &file.base64) {
+            (Some(text), None) => text.clone().into_bytes(),
+            (None, Some(data)) => {
+                let data: String = data.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+                let data = data.trim_end_matches('=');
+                match STANDARD_NO_PAD.decode(data) {
+                    Ok(bytes) => bytes,
+                    Err(_) => {
+                        return told(format!(
+                            "The `base64` of {} is not good.",
+                            quoted(name, 100)
+                        ));
+                    }
+                }
+            }
+            _ => {
+                return told(format!(
+                    "Give {} its content: as `text`, or as `base64`.",
+                    quoted(name, 100)
+                ));
+            }
+        };
+        if bytes.is_empty() {
+            return told(format!("{} is empty.", quoted(name, 100)));
+        }
+        let size = bytes.len() as u64;
+        data.attachments.push(own_file(engine, name, |at| {
+            std::fs::write(at, &bytes).map(|()| size)
+        })?);
+    }
+    fits(data)
+}
+
+/// How many bytes of files a draft has room for still, for a file that comes
+/// from the agent's computer. `before` is the one it takes the place of.
+pub fn room_in(access: &Access, id: i64, before: Option<&str>) -> Result<u64> {
+    let mut data = access.draft(id)?.data;
+    not_waiting(access, id)?;
+    drop_file(&mut data, before);
+    if count(&data) >= FILES {
+        return told(format!("A message takes {FILES} files at most."));
+    }
+    Ok(u64::try_from(BYTES - size(&data)).unwrap_or(0))
+}
+
+fn drop_file(data: &mut DraftInput, path: Option<&str>) {
+    if path.is_some() {
+        data.attachments.retain(|a| a.path.as_deref() != path);
+    }
+}
+
+/// Puts such a file into its draft. Returns the draft, and by what name it
+/// has the file.
+pub fn put_in(
+    access: &Access,
+    id: i64,
+    name: &str,
+    file: Arrived,
+    before: Option<&str>,
+) -> Result<(String, Draft)> {
+    let engine = access.engine();
+    let mut data = access.draft(id)?.data;
+    not_waiting(access, id)?;
+    // Whoever has it open sees that it was not them.
+    data.writer = None;
+    drop_file(&mut data, before);
+    let size = file.size;
+    let new = own_file(engine, name, |at| file.keep(at).map(|()| size))?;
+    let path = new.path.clone().unwrap_or_default();
+    data.attachments.push(new);
+    fits(&data)?;
+    let id = engine.save_draft(Some(id), &data, true)?;
+    Ok((path, engine.draft(id)?))
+}
+
+/// Pictures in the text are no files of their own.
+fn count(data: &DraftInput) -> usize {
+    data.attachments.iter().filter(|a| !a.inline).count()
+}
+
+fn size(data: &DraftInput) -> i64 {
+    let sizes = data.attachments.iter().map(|a| a.size.max(0));
+    sizes.fold(0, i64::saturating_add)
+}
+
+/// Whether a message takes the files of a draft.
+fn fits(data: &DraftInput) -> Result<()> {
+    let files = count(data);
+    if files > FILES {
+        return told(format!(
+            "These are {files} files; a message takes {FILES} at most."
+        ));
+    }
+    let bytes = size(data);
+    if bytes > BYTES {
+        return told(format!(
+            "The files are {} MB together; a message takes {} MB at most. Leave some out, or let the person send them from Envelope.",
+            (bytes >> 20) + 1,
+            BYTES >> 20
+        ));
+    }
+    Ok(())
 }
 
 /// Adds attachments of messages the grant covers, by id: never a file by its
@@ -492,24 +692,7 @@ fn attach(access: &Access, data: &mut DraftInput, ids: &[String]) -> Result<()> 
         })?;
         data.attachments.push(file);
     }
-    let files = data.attachments.iter().filter(|a| !a.inline).count();
-    if files > FILES {
-        return told(format!(
-            "These are {files} files; a message takes {FILES} at most."
-        ));
-    }
-    let bytes = data
-        .attachments
-        .iter()
-        .fold(0i64, |sum, a| sum.saturating_add(a.size.max(0)));
-    if bytes > BYTES {
-        return told(format!(
-            "The files are {} MB together; a message takes {} MB at most. Leave some out, or let the person send them from Envelope.",
-            (bytes >> 20) + 1,
-            BYTES >> 20
-        ));
-    }
-    Ok(())
+    fits(data)
 }
 
 fn identity(access: &Access, from: &str) -> Result<Identity> {
@@ -524,7 +707,8 @@ fn identity(access: &Access, from: &str) -> Result<Identity> {
         .map(|i| (*i).clone())
         .ok_or_else(|| {
             Fail::Told(format!(
-                "{} is not an address the person writes from. There is: {}.",
+                "{} is not an address the person writes from. They can add it in Envelope, in the settings under Signatures with “Add alias”; \
+                 one of Gmail or Google Workspace under “Send mail as” in Gmail's own settings, from where it comes by itself. There is: {}.",
                 quoted(&wanted.email, 100),
                 mine.iter()
                     .map(|i| i.email.as_str())
@@ -533,6 +717,35 @@ fn identity(access: &Access, from: &str) -> Result<Identity> {
             ))
         })
 }
+
+/// Has Gmail asked for its addresses again when Envelope does not know one of
+/// them: the person may have added it there since.
+async fn look_up(cx: &Cx, from: Option<&str>) -> Result<()> {
+    let Some(from) = from else { return Ok(()) };
+    let wanted = address(from)?.email;
+    let accounts = cx
+        .run(move |access| {
+            let known = access
+                .engine()
+                .identities()?
+                .iter()
+                .any(|i| access.has(i.account_id) && i.email.eq_ignore_ascii_case(&wanted));
+            let accounts = access.accounts.iter().filter(|_| !known);
+            Ok(accounts.map(|a| a.id).collect::<Vec<_>>())
+        })
+        .await?;
+    let asked = accounts
+        .into_iter()
+        .map(|id| cx.engine().refresh_addresses(id));
+    for asked in futures::future::join_all(asked).await {
+        if let Err(e) = asked {
+            tracing::info!("asking for addresses to write from: {e}");
+        }
+    }
+    Ok(())
+}
+
+const ANOTHER_ACCOUNT: &str = "A reply goes out from the account the message came to. Leave `from` out, or give an address of that account.";
 
 async fn create(cx: Arc<Cx>, args: CreateArgs) -> Result<Written> {
     if args.body.len() > MAX_BODY {
@@ -574,9 +787,10 @@ async fn create(cx: Arc<Cx>, args: CreateArgs) -> Result<Written> {
             tracing::info!("the original of an agent's draft: {e}");
         }
     }
-    let tz = cx.tz;
+    look_up(&cx, args.from.as_deref()).await?;
+    let (tz, upload) = (cx.tz, args.upload_link);
     let shared = cx.clone();
-    let draft = cx
+    let (id, draft) = cx
         .run(move |access| {
             let engine = access.engine();
             let own = markup::to_html(&args.body);
@@ -634,9 +848,7 @@ async fn create(cx: Arc<Cx>, args: CreateArgs) -> Result<Written> {
             };
             if let Some(from) = from {
                 if original.is_some() && from.account_id != data.account_id {
-                    return told(
-                        "A reply goes out from the account the message came to. Leave `from` out, or give an address of that account.",
-                    );
+                    return told(ANOTHER_ACCOUNT);
                 }
                 data.account_id = from.account_id;
                 data.identity_id = Some(from.id);
@@ -669,17 +881,14 @@ async fn create(cx: Arc<Cx>, args: CreateArgs) -> Result<Written> {
             }
             few_enough(&data)?;
             shared.held.make(engine, shared.grant.id, shared.now)?;
+            make_files(access, &mut data, &args.files)?;
             let id = engine.save_draft(None, &data, true)?;
             let draft = engine.draft(id)?;
             shared.note(noted(&draft.data));
-            shown(access, &draft, tz, true)
+            Ok((id, shown(access, &draft, tz, true)?))
         })
         .await?;
-    Ok(Written {
-        note: OTHERS_WORDS,
-        result: WAITS,
-        draft,
-    })
+    Ok(Written::new(&cx, id, draft, upload))
 }
 
 /// `Lunch → ana@example.com, ben@example.com`
@@ -708,9 +917,17 @@ pub struct UpdateArgs {
     cc: Option<Vec<String>>,
     bcc: Option<Vec<String>>,
     subject: Option<String>,
+    /// Another of the person's addresses to write from.
+    from: Option<String>,
     /// Attachments of other messages to add (att_…).
     #[serde(default)]
     attach: Vec<String>,
+    /// Files you write here, such as a short CSV.
+    #[serde(default)]
+    files: Vec<NewFile>,
+    /// Also gives an address that takes files from your computer.
+    #[serde(default)]
+    upload_link: bool,
     /// Names of attachments to take out.
     #[serde(default)]
     remove_attachments: Vec<String>,
@@ -732,9 +949,12 @@ async fn update(cx: Arc<Cx>, args: UpdateArgs) -> Result<Written> {
         return told("The text is too long for a mail.");
     }
     let id = resolve(&cx, &args.id).await?;
-    let tz = cx.tz;
+    look_up(&cx, args.from.as_deref()).await?;
+    let (tz, upload) = (cx.tz, args.upload_link);
     let shared = cx.clone();
-    let draft = cx
+    // Not while a file goes into it: one of the two would be lost.
+    let _one = cx.held.sending.lock().await;
+    let (id, draft) = cx
         .run(move |access| {
             let engine = access.engine();
             let draft = access.draft(id)?;
@@ -747,6 +967,16 @@ async fn update(cx: Arc<Cx>, args: UpdateArgs) -> Result<Written> {
             if let Some(body) = &args.body {
                 data.html = format!("{}{}", markup::to_html(body), markup::tail(&data.html));
                 data.text = None;
+            }
+            if let Some(from) = &args.from {
+                let from = identity(access, from)?;
+                if data.reply_to_message_id.is_some() && from.account_id != data.account_id {
+                    return told(ANOTHER_ACCOUNT);
+                }
+                data.html = markup::signed(&data.html, from.signature.as_deref());
+                data.text = None;
+                (data.account_id, data.identity_id) = (from.account_id, Some(from.id));
+                data.from = None;
             }
             for (given, people) in [
                 (&args.to, &mut data.to),
@@ -776,17 +1006,14 @@ async fn update(cx: Arc<Cx>, args: UpdateArgs) -> Result<Written> {
                 attach(access, &mut data, &args.attach)?;
             }
             few_enough(&data)?;
+            make_files(access, &mut data, &args.files)?;
             let id = engine.save_draft(Some(id), &data, true)?;
             let draft = engine.draft(id)?;
             shared.note(noted(&draft.data));
-            shown(access, &draft, tz, true)
+            Ok((id, shown(access, &draft, tz, true)?))
         })
         .await?;
-    Ok(Written {
-        note: OTHERS_WORDS,
-        result: WAITS,
-        draft,
-    })
+    Ok(Written::new(&cx, id, draft, upload))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -825,8 +1052,8 @@ pub struct Sent {
 }
 
 /// Whether the people named are those of the draft.
-fn same(named: &[String], people: &[Address]) -> Result<bool> {
-    let set = |all: Vec<Address>| {
+fn same(named: &[String], people: &[Person]) -> Result<bool> {
+    let set = |all: Vec<Person>| {
         let mut all: Vec<String> = all.iter().map(|a| a.email.trim().to_lowercase()).collect();
         all.sort();
         all.dedup();
@@ -872,11 +1099,7 @@ async fn send(cx: Arc<Cx>, args: SendArgs) -> Result<Sent> {
             if line(&args.subject, 500) != line(&data.subject, 500) {
                 return Err(differs(access, "`subject`", &quoted(&data.subject, 500)));
             }
-            let mut files: Vec<String> = data
-                .attachments
-                .iter()
-                .map(|a| line(&a.filename, 150))
-                .collect();
+            let mut files = names(data);
             let mut named: Vec<String> = args.attachments.iter().map(|n| line(n, 150)).collect();
             files.sort();
             named.sort();
@@ -907,7 +1130,7 @@ async fn send(cx: Arc<Cx>, args: SendArgs) -> Result<Sent> {
         })
         .await?;
     let data = draft.data;
-    let list = |people: &[Address]| {
+    let list = |people: &[Person]| {
         people
             .iter()
             .map(show::person)

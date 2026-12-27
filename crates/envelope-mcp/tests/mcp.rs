@@ -250,7 +250,9 @@ async fn tools_are_described_for_every_client() {
     w.grant("a", ALL, None);
     let a = modern(&w, "a", "tools/list", json!({})).await;
     let tools = a.body["result"]["tools"].as_array().unwrap();
-    assert!((15..=25).contains(&tools.len()), "{}", tools.len());
+    // More of them only make it harder to choose: what is new goes into those
+    // that are there.
+    assert_eq!(tools.len(), 24);
     for t in tools {
         let name = t["name"].as_str().unwrap();
         // Some clients put a prefix before it and cut at 64.
@@ -1284,6 +1286,7 @@ async fn sending_runs_out() {
         envelope_mcp::Config {
             public_url: URL.parse().unwrap(),
             version: "1".into(),
+            reader: envelope_reader::Reader::here(),
         },
         w.tokens.clone(),
         w.boxes.clone(),
@@ -1916,13 +1919,16 @@ async fn a_search_says_which_message_it_found() {
     assert_eq!(messages.len(), 1);
     assert!(messages[0]["text"].as_str().unwrap().contains("Any news?"));
 
-    // Page by page in the same order.
+    // Page by page in the same order, and with the same totals.
     let mut args = json!({ "query": "from:ana", "limit": 1 });
     let mut seen = Vec::new();
     for more in [1, 0] {
         let a = call(&w, "a", "search_mail", args.clone()).await;
         seen.extend(ids(a.ok()["conversations"].as_array().unwrap()));
         assert_eq!(a.ok()["more"], more);
+        assert_eq!(a.ok()["total_conversations"], 2);
+        assert_eq!(a.ok()["total_matching_messages"], 4);
+        assert!(a.ok()["messages"].is_null());
         args["cursor"] = a.ok()["next_cursor"].clone();
     }
     assert_eq!(seen, [&*alone, &*plan]);
@@ -1933,6 +1939,14 @@ async fn a_search_says_which_message_it_found() {
     let all = a.ok()["conversations"].as_array().unwrap();
     assert_eq!(ids(all), [&*plan, &*alone]);
     assert!(all.iter().all(|c| c["match"].is_null()));
+    assert_eq!(a.ok()["total_conversations"], 2);
+    assert!(a.ok()["total_matching_messages"].is_null());
+    // Nothing found is counted, too.
+    let nobody = json!({ "query": "from:nobody" });
+    let a = call(&w, "a", "search_mail", nobody).await;
+    assert_eq!(a.ok()["conversations"], json!([]));
+    assert_eq!(a.ok()["total_conversations"], 0);
+    assert_eq!(a.ok()["total_matching_messages"], 0);
 
     // What she wrote is found though something else in there was deleted.
     let deleted = |message: i64| {
@@ -2385,4 +2399,689 @@ async fn a_busy_agent_waits() {
     assert!((1..=20).contains(&refused), "{refused}");
     w.grant("b", ALL, None);
     call(&w, "b", "list_tasks", json!({})).await.ok();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_lists_messages_one_by_one() {
+    let w = new_world();
+    w.grant("a", "mail.read mail.modify", None);
+    w.grant("home", "mail.read", Some(vec![w.home.account]));
+    let (ana, ben) = ("Ana <ana@example.com>", "Ben <ben@example.com>");
+    let (first, plan) = w.letter(&w.home, 1, ana, "Plan", "What do you think?");
+    let answer = |folder: i64, n: u32, from: &str, to: &str, text: &str| {
+        let first = format!("<m1.{}@example.com>", w.home.account);
+        let raw = format!(
+            "From: {from}\nTo: {to}\nSubject: Re: Plan\nMessage-ID: <answer{n}@example.com>\n\
+             In-Reply-To: {first}\nReferences: {first}\nDate: {}\nContent-Type: text/plain\n\n{text}\n",
+            world::date(n)
+        );
+        w.mail(&w.home, folder, &raw).0
+    };
+    let me = "Alex <alex@example.com>";
+    let mine = answer(w.home.sent, 2, me, "Ana <ana@example.com>", "Good");
+    let third = answer(w.home.inbox, 3, ana, me, "Any news?");
+    // The same in another folder is no other message.
+    let copy = answer(w.home.projects, 3, ana, me, "Any news?");
+    let (rent, _) = w.letter(&w.work, 5, ana, "Rent", "Due in May");
+    answer(w.home.inbox, 9, ben, me, "Fine by me");
+
+    let search = async |token: &str, args: Value| {
+        let a = call(&w, token, "search_mail", args).await;
+        let ids: Vec<String> = a.ok()["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap().to_string())
+            .collect();
+        (a.ok().clone(), ids)
+    };
+    let hers = json!({ "query": "from:ana", "group_by": "message" });
+    let (all, ids) = search("a", hers.clone()).await;
+    assert!(ids[1] == format!("msg_{third}") || ids[1] == format!("msg_{copy}"));
+    assert_eq!(
+        (&*ids[0], &*ids[2]),
+        (&*format!("msg_{rent}"), &*format!("msg_{first}"))
+    );
+    assert_eq!((ids.len(), &all["more"]), (3, &json!(0)));
+    assert_eq!(all["total_matching_messages"], 3);
+    assert_eq!(all["total_conversations"], 2);
+    assert!(all["conversations"].is_null());
+    let one = &all["messages"][2];
+    assert_eq!(one["conversation"], format!("conv_{plan}"));
+    assert_eq!(
+        (&one["subject"], &one["from"]),
+        (&json!("Plan"), &json!(ana))
+    );
+    assert_eq!(one["snippet"], "What do you think?");
+    assert_eq!(one["account"], "alex@example.com");
+    assert_eq!(one["mailboxes"], json!(["Inbox"]));
+    // To the person, as all of it.
+    assert!(one["to"].is_null());
+    // Of the accounts the grant covers.
+    let (all, _) = search("home", hers.clone()).await;
+    assert_eq!(all["total_matching_messages"], 2);
+    let mut of_work = hers.clone();
+    of_work["account"] = json!("alex@work.example");
+    assert_eq!(
+        search("a", of_work.clone()).await.1,
+        [format!("msg_{rent}")]
+    );
+    let a = call(&w, "home", "search_mail", of_work).await;
+    assert!(a.refusal().starts_with("There is no account"));
+
+    // Whom the person wrote to.
+    let sent = json!({ "query": "from:me", "group_by": "message" });
+    let (all, ids) = search("a", sent).await;
+    assert_eq!(ids, [format!("msg_{mine}")]);
+    assert_eq!(all["messages"][0]["to"], json!([ana]));
+
+    // Page by page, whatever comes in meanwhile.
+    let mut args = hers.clone();
+    args["limit"] = json!(1);
+    let mut seen = Vec::new();
+    for more in [2, 1, 0] {
+        let (page, ids) = search("a", args.clone()).await;
+        seen.extend(ids);
+        assert_eq!(page["more"], more);
+        args["cursor"] = page["next_cursor"].clone();
+        if more == 2 {
+            w.letter(&w.work, 20, ana, "New", "Just now");
+        }
+    }
+    assert!(args["cursor"].is_null());
+    assert_eq!(seen.len(), 3);
+    assert_eq!(
+        (&seen[0], &seen[2]),
+        (&format!("msg_{rent}"), &format!("msg_{first}"))
+    );
+
+    // Without a query it is all of a mailbox.
+    let list = json!({ "mailbox": "inbox", "group_by": "message", "unread": true, "limit": 2 });
+    let (page, ids) = search("a", list).await;
+    assert_eq!((ids.len(), &page["more"]), (2, &json!(3)));
+    assert_eq!(page["total_matching_messages"], 5);
+    assert_eq!(page["total_conversations"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_snoozed_comes_in_pages() {
+    let w = new_world();
+    w.grant("a", "mail.read mail.modify", None);
+    // The first to come back is the oldest, and two come back together.
+    let mut order = Vec::new();
+    for (n, until) in [(1, "09:00"), (2, "10:00"), (3, "10:00"), (4, "08:00")] {
+        let from = "Ana <ana@example.com>";
+        let (_, conv) = w.letter(&w.home, n, from, &format!("Letter {n}"), "Hello");
+        let id = format!("conv_{conv}");
+        let until = format!("2099-01-01T{until}");
+        let args = json!({ "ids": [id], "action": "snooze", "until": until });
+        call(&w, "a", "update_conversations", args).await.ok();
+        order.push(id);
+    }
+    let expected = [&order[3], &order[0], &order[2], &order[1]];
+    for by in ["conversation", "message"] {
+        for query in ["", "from:ana"] {
+            let mut args =
+                json!({ "mailbox": "snoozed", "query": query, "group_by": by, "limit": 1 });
+            let mut seen = Vec::new();
+            loop {
+                let a = call(&w, "a", "search_mail", args.clone()).await;
+                assert_eq!(a.ok()["total_conversations"], 4);
+                let (rows, id) = match by {
+                    "message" => (&a.ok()["messages"], "conversation"),
+                    _ => (&a.ok()["conversations"], "id"),
+                };
+                assert_eq!(rows.as_array().unwrap().len(), 1);
+                seen.push(rows[0][id].as_str().unwrap().to_string());
+                if a.ok()["next_cursor"].is_null() {
+                    break;
+                }
+                args["cursor"] = a.ok()["next_cursor"].clone();
+            }
+            assert_eq!(seen.iter().collect::<Vec<_>>(), expected, "{by} {query}");
+        }
+    }
+    // The end of a page of another list is no place in this one.
+    let args = json!({ "mailbox": "snoozed", "cursor": "c1796000000000.1" });
+    let a = call(&w, "a", "search_mail", args).await;
+    assert!(a.refusal().contains("of another list"));
+}
+
+/// A small PDF with a line on each page.
+fn pdf(pages: &[&str]) -> Vec<u8> {
+    let kids: Vec<String> = (0..pages.len())
+        .map(|n| format!("{} 0 R", 4 + 2 * n))
+        .collect();
+    let mut objects = vec![
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        format!(
+            "<</Type/Pages/Count {}/Kids[{}]>>",
+            pages.len(),
+            kids.join(" ")
+        ),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".to_string(),
+    ];
+    for (n, text) in pages.iter().enumerate() {
+        let drawn = format!("BT /F 12 Tf 50 700 Td ({text}) Tj ET");
+        objects.push(format!(
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents {} 0 R/Resources<</Font<</F 3 0 R>>>>>>",
+            5 + 2 * n
+        ));
+        objects.push(format!(
+            "<</Length {}>>stream\n{drawn}\nendstream",
+            drawn.len()
+        ));
+    }
+    let mut out = "%PDF-1.7\n".to_string();
+    let mut at = Vec::new();
+    for (n, object) in objects.iter().enumerate() {
+        at.push(out.len());
+        out.push_str(&format!("{} 0 obj\n{object}\nendobj\n", n + 1));
+    }
+    let table = out.len();
+    out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", at.len() + 1));
+    for at in &at {
+        out.push_str(&format!("{at:010} 00000 n \n"));
+    }
+    let size = at.len() + 1;
+    out.push_str(&format!(
+        "trailer<</Size {size}/Root 1 0 R>>\nstartxref\n{table}\n%%EOF\n"
+    ));
+    out.into_bytes()
+}
+
+/// A message with files, of which only the first is here already.
+fn with_files(w: &World, n: u32, files: &[(&str, &str)], first: &[u8]) -> (i64, Vec<i64>) {
+    let mut raw = format!(
+        "From: Ana <ana@example.com>\nTo: alex@example.com\nSubject: Files\nMessage-ID: <files{n}@example.com>\n\
+         Date: {}\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain\n\nHere\n",
+        world::date(n)
+    );
+    for (name, kind) in files {
+        raw.push_str(&format!(
+            "--b\nContent-Type: {kind}\nContent-Disposition: attachment; filename=\"{name}\"\n\nx\n"
+        ));
+    }
+    raw.push_str("--b--\n");
+    let (message, _) = w.mail(&w.home, w.home.inbox, &raw);
+    let found = w.engine.db.read(|c| {
+        let mut st = c.prepare("SELECT id FROM attachments WHERE message_id = ? ORDER BY id")?;
+        let ids = st.query_map([message], |r| r.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<Vec<i64>>>()?)
+    });
+    w.attachment(&w.home, message, files[0].0, first);
+    (message, found.unwrap())
+}
+
+/// Asks for a file as a program does that has nothing but its address.
+async fn file(w: &World, method: Method, url: &str, body: impl Into<Body>) -> Fetched {
+    let path = url.strip_prefix(URL).unwrap();
+    let request = Request::builder().method(method).uri(path);
+    let response = w.router.clone().oneshot(request.body(body.into()).unwrap());
+    let (parts, body) = response.await.unwrap().into_parts();
+    Fetched {
+        status: parts.status,
+        headers: parts.headers,
+        body: to_bytes(body, 64 << 20).await.unwrap().to_vec(),
+    }
+}
+
+struct Fetched {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Fetched {
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap()
+    }
+
+    fn error(&self) -> String {
+        self.json()["error"].as_str().unwrap().into()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn documents_are_read_page_by_page() {
+    let w = new_world();
+    w.grant("a", "mail.read", None);
+    let files = [
+        ("Invoice 42.pdf", "application/pdf"),
+        ("scan.png", "image/png"),
+    ];
+    let invoice = pdf(&["Invoice 42", "Total: 99.50", "Thank you"]);
+    let (_, ids) = with_files(&w, 1, &files, &invoice);
+    let read = async |id: i64, more: Value| {
+        let mut args = more;
+        args["id"] = json!(format!("att_{id}"));
+        call(&w, "a", "read_attachment", args).await
+    };
+    let a = read(ids[0], json!({})).await;
+    let text = "[Page 1]\nInvoice 42\n\n[Page 2]\nTotal: 99.50\n\n[Page 3]\nThank you";
+    assert_eq!(a.ok()["text"], text);
+    assert_eq!(
+        (&a.ok()["pages"], &a.ok()["name"]),
+        (&json!(3), &json!("Invoice 42.pdf"))
+    );
+    assert!(a.ok()["next_cursor"].is_null() && a.ok()["hint"].is_null());
+    assert!(a.ok()["warnings"].is_null() && a.ok()["sheets"].is_null());
+    let a = read(ids[0], json!({ "page": 3 })).await;
+    assert_eq!(a.ok()["text"], "[Page 3]\nThank you");
+    let a = read(ids[0], json!({ "cursor": "p1.0", "page": 3 })).await;
+    assert!(a.ok()["text"].as_str().unwrap().starts_with("[Page 2]"));
+    let a = read(ids[0], json!({ "page": 4 })).await;
+    assert_eq!(
+        a.refusal(),
+        "“Invoice 42.pdf” ends with page, slide or sheet 3."
+    );
+    read(ids[0], json!({ "page": 0 })).await.refusal();
+    read(ids[0], json!({ "cursor": "4" })).await.refusal();
+
+    // What has no text is there to be fetched. Its server is not asked for it
+    // before: here it does not even answer.
+    let a = read(ids[1], json!({})).await;
+    assert!(a.ok()["text"].is_null());
+    let hint = a.ok()["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("can't be read as text") && hint.contains("`download`"),
+        "{hint}"
+    );
+    assert!(
+        a.ok()["download"]["url"]
+            .as_str()
+            .unwrap()
+            .ends_with("/scan.png")
+    );
+
+    // By what is in it, not only by its name.
+    for (n, name, kind, data, text) in [
+        (
+            2,
+            "notes.txt",
+            "text/plain",
+            &b"Only words"[..],
+            Some("Only words"),
+        ),
+        (
+            3,
+            "notes.txt",
+            "text/plain",
+            &*pdf(&["Hi"]),
+            Some("[Page 1]\nHi"),
+        ),
+        (4, "fake.pdf", "application/pdf", b"Only words", None),
+        (
+            5,
+            "fake.docx",
+            "application/octet-stream",
+            b"PK\x03\x04 and no more",
+            None,
+        ),
+    ] {
+        let (_, ids) = with_files(&w, n, &[(name, kind)], data);
+        let a = read(ids[0], json!({})).await;
+        assert_eq!(a.ok()["text"].as_str(), text, "{name} {n}: {}", a.body);
+        assert_eq!(a.ok()["hint"].is_null(), text.is_some(), "{name} {n}");
+    }
+    // Nothing is written on it.
+    let (_, ids) = with_files(&w, 6, &files[..1], &pdf(&[""]));
+    let a = read(ids[0], json!({})).await;
+    assert_eq!(a.ok()["text"], "[Page 1]");
+    let hint = a.ok()["hint"].as_str().unwrap();
+    assert!(hint.starts_with("There is no text in it"), "{hint}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_are_fetched_by_an_address() {
+    let w = new_world();
+    let grant = w.grant("a", "mail.read", None);
+    let name = "Teklif – çay.pdf";
+    let data = pdf(&["Tea"]);
+    let (message, ids) = with_files(&w, 1, &[(name, "application/pdf")], &data);
+    let read = json!({ "id": format!("att_{}", ids[0]) });
+    let a = call(&w, "a", "read_attachment", read.clone()).await;
+    let url = a.ok()["download"]["url"].as_str().unwrap().to_string();
+    let (at, end) = url.rsplit_once('/').unwrap();
+    assert_eq!(end, "Teklif-ay.pdf");
+    let key = at
+        .strip_prefix("https://envelope.example.com/mcp/files/")
+        .unwrap();
+    assert!(
+        key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{key}"
+    );
+    let until = a.ok()["download"]["until"].as_str().unwrap();
+    let until = chrono::DateTime::parse_from_rfc3339(until).unwrap();
+    let minutes = (until.to_utc() - chrono::Utc::now()).num_minutes();
+    assert!((13..=15).contains(&minutes), "{minutes}");
+
+    let got = file(&w, Method::GET, &url, Body::empty()).await;
+    assert_eq!((got.status, got.body == data), (StatusCode::OK, true));
+    let said = |name: &str| got.headers[name].to_str().unwrap().to_string();
+    assert_eq!(said("content-type"), "application/octet-stream");
+    assert_eq!(said("content-length"), data.len().to_string());
+    assert!(said("content-disposition").starts_with("attachment;"));
+    assert!(said("content-disposition").contains("Teklif%20%E2%80%93%20%C3%A7ay.pdf"));
+    assert!(said("content-security-policy").contains("sandbox"));
+    assert_eq!(said("x-content-type-options"), "nosniff");
+    // The end is only for those who look at it.
+    for other in [format!("{at}/x"), format!("{at}/"), at.to_string()] {
+        let got = file(&w, Method::GET, &other, Body::empty()).await;
+        assert_eq!(got.status, StatusCode::OK, "{other}");
+    }
+    let head = file(&w, Method::HEAD, &url, Body::empty()).await;
+    assert_eq!((head.status, head.body.len()), (StatusCode::OK, 0));
+    // For as long as it is good, it stays the same.
+    let again = call(&w, "a", "read_attachment", read.clone()).await;
+    assert_eq!(again.ok()["download"]["url"], url);
+    // Nothing comes in by it.
+    let got = file(&w, Method::PUT, &url, "x").await;
+    assert_eq!(got.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert!(got.error().contains("upload_link"));
+
+    // The person can see what was taken.
+    let log = w.engine.agent_log(Some(&grant.to_string()), 50).unwrap();
+    assert!(
+        log.iter().any(|e| e.ok && e.summary.contains("çay.pdf ↓")),
+        "{log:?}"
+    );
+
+    // Another connection has its own, and one that ends takes its own along.
+    w.grant("b", "mail.read", None);
+    let b = call(&w, "b", "read_attachment", read).await;
+    let theirs = b.ok()["download"]["url"].as_str().unwrap().to_string();
+    assert_ne!(theirs, url);
+    w.tokens.take_away("a");
+    let got = file(&w, Method::GET, &url, Body::empty()).await;
+    assert_eq!(got.status, StatusCode::NOT_FOUND);
+    let made_up = format!("{URL}/mcp/files/{}/x.pdf", "0".repeat(32));
+    let none = file(&w, Method::GET, &made_up, Body::empty()).await;
+    assert_eq!((none.status, none.error()), (got.status, got.error()));
+    let got = file(&w, Method::GET, &theirs, Body::empty()).await;
+    assert_eq!(got.status, StatusCode::OK);
+    // Nor is there anything of a message that is gone.
+    w.engine
+        .db
+        .write(|tx| Ok(tx.execute("DELETE FROM messages WHERE id = ?", [message])?))
+        .unwrap();
+    let got = file(&w, Method::GET, &theirs, Body::empty()).await;
+    assert_eq!(got.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_is_there_as_it_came() {
+    let w = new_world();
+    w.grant("a", "mail.read", None);
+    let (message, conv) = w.letter(&w.home, 1, "Ana <ana@example.com>", "Contract", "Signed");
+    let args = json!({ "id": format!("msg_{message}"), "original": true });
+    // Only its server has it, and that does not answer.
+    let a = call(&w, "a", "read_conversation", args.clone()).await;
+    assert!(
+        a.refusal().starts_with("The account's server"),
+        "{}",
+        a.refusal()
+    );
+    let of_all = json!({ "id": format!("conv_{conv}"), "original": true });
+    let a = call(&w, "a", "read_conversation", of_all).await;
+    assert!(a.refusal().contains("msg_…"));
+
+    let raw = "Received: from mx.example.com\r\n\tby mail.example.com; Mon, 21 Dec 2026 10:00:00 +0100\r\n\
+               X-Trick: a\u{200b}b\r\nSubject: Contract\r\n\r\nSigned\r\n";
+    w.original(&w.home, message, raw.as_bytes());
+    let a = call(&w, "a", "read_conversation", args).await;
+    let original = &a.ok()["original"];
+    assert_eq!(
+        original["headers"],
+        "Received: from mx.example.com\n\tby mail.example.com; Mon, 21 Dec 2026 10:00:00 +0100\nX-Trick: ab\nSubject: Contract"
+    );
+    assert!(original["cut"].is_null());
+    assert_eq!(a.ok()["messages"][0]["text"], "Signed");
+    let url = original["download"]["url"].as_str().unwrap();
+    assert!(url.ends_with("/Contract.eml"));
+    let got = file(&w, Method::GET, url, Body::empty()).await;
+    assert_eq!((got.status, &*got.body), (StatusCode::OK, raw.as_bytes()));
+    let named = got.headers["content-disposition"].to_str().unwrap();
+    assert!(named.contains("Contract.eml"), "{named}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_are_sent_into_a_draft() {
+    let w = new_world();
+    let grant = w.grant("a", "mail.read mail.draft mail.send", None);
+    let new = json!({ "subject": "Report", "body": "Here it is.", "to": ["ana@example.com"], "upload_link": true });
+    let a = call(&w, "a", "create_draft", new).await;
+    let draft = a.ok()["draft"].clone();
+    let upload = &a.ok()["upload"];
+    let at = upload["url"].as_str().unwrap().to_string();
+    assert!(at.starts_with("https://envelope.example.com/mcp/files/") && at.ends_with('/'));
+    let how = upload["how"].as_str().unwrap();
+    assert!(
+        how.contains(&format!("curl --fail-with-body -T report.pdf '{at}'")),
+        "{how}"
+    );
+
+    // As curl sends it, whose addresses end with the name of the file.
+    let data = pdf(&["Report"]);
+    let put =
+        async |name: &str, body: Vec<u8>| file(&w, Method::PUT, &format!("{at}{name}"), body).await;
+    let got = put("Q3%20%C3%B6zet.pdf", data.clone()).await;
+    assert_eq!(got.status, StatusCode::OK, "{}", got.json());
+    let said = got.json();
+    assert_eq!(said["attachments"], json!(["Q3 özet.pdf"]));
+    assert_eq!(
+        (&said["draft"], &said["bytes"]),
+        (&draft["id"], &json!(data.len()))
+    );
+    let number: i64 = draft["id"].as_str().unwrap()[6..].parse().unwrap();
+    let kept = |n: usize| {
+        let files = w.engine.draft(number).unwrap().data.attachments;
+        let path = files[n].path.clone().unwrap();
+        (
+            files[n].mime_type.clone(),
+            std::fs::read(w.engine.local_file(&path).unwrap()).unwrap(),
+        )
+    };
+    assert_eq!(kept(0), ("application/pdf".into(), data));
+
+    // Sent once more it takes the place of the first; another comes on top.
+    let got = put("Q3%20%C3%B6zet.pdf", b"%PDF-1.7 newer".to_vec()).await;
+    assert_eq!(got.json()["attachments"], json!(["Q3 özet.pdf"]));
+    assert_eq!(kept(0).1, b"%PDF-1.7 newer");
+    // Nobody gets out of the folder by a name.
+    let got = put("..%2F..%2Fetc%2Fdata.csv", b"a,b".to_vec()).await;
+    let said = got.json();
+    assert_eq!(
+        said["attachments"],
+        json!(["Q3 özet.pdf", "_.._etc_data.csv"]),
+        "{said}"
+    );
+
+    // The draft is another one now, and says so where it is sent.
+    let a = call(&w, "a", "send_draft", sending(&draft)).await;
+    assert!(a.refusal().contains("changed after you saw it"));
+    for (method, path, body, status, says) in [
+        (
+            Method::PUT,
+            "",
+            "x",
+            StatusCode::BAD_REQUEST,
+            "name of the file is missing",
+        ),
+        (Method::PUT, "a.pdf", "", StatusCode::BAD_REQUEST, "empty"),
+        (
+            Method::GET,
+            "a.pdf",
+            "",
+            StatusCode::METHOD_NOT_ALLOWED,
+            "gives none",
+        ),
+    ] {
+        let got = file(&w, method, &format!("{at}{path}"), body).await;
+        assert_eq!(got.status, status, "{path}");
+        assert!(got.error().contains(says), "{}", got.error());
+    }
+    let form = Request::builder()
+        .method(Method::POST)
+        .uri(format!("{at}a.pdf"))
+        .header("content-type", "multipart/form-data; boundary=x")
+        .body(Body::from("--x"));
+    let a = raw(&w, form.unwrap()).await;
+    assert_eq!(a.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert!(a.body["error"].as_str().unwrap().contains("-T report.pdf"));
+    // Too much for a message: refused by its size, or on its way.
+    let got = put("big.bin", vec![1; 26 << 20]).await;
+    assert_eq!(got.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(got.error().contains("25 MB together"), "{}", got.error());
+    let pieces = (0..26).map(|_| Ok::<_, std::io::Error>(vec![1u8; 1 << 20]));
+    let pieces = Body::from_stream(futures::stream::iter(pieces));
+    let got = file(&w, Method::PUT, &format!("{at}big.bin"), pieces).await;
+    assert_eq!(got.status, StatusCode::PAYLOAD_TOO_LARGE);
+    w.boxes.full.store(true, Ordering::SeqCst);
+    let got = put("late.pdf", b"x".to_vec()).await;
+    assert_eq!(got.status, StatusCode::INSUFFICIENT_STORAGE);
+    assert!(got.headers.contains_key("retry-after"));
+    w.boxes.full.store(false, Ordering::SeqCst);
+    // None of these left anything.
+    assert_eq!(w.engine.draft(number).unwrap().data.attachments.len(), 2);
+    let dir = std::fs::read_dir(w.engine.files_dir()).unwrap();
+    assert_eq!(dir.count(), 3, "each in its own folder, the one before too");
+
+    let mut good = sending(&draft);
+    good["version"] = said["version"].clone();
+    let a = call(&w, "a", "send_draft", good.clone()).await;
+    assert!(a.refusal().contains("`attachments`"), "{}", a.refusal());
+    good["attachments"] = said["attachments"].clone();
+    good["send_at"] = json!("2027-01-04T09:00");
+    call(&w, "a", "send_draft", good).await.ok();
+    // Nothing goes into what waits to go out.
+    let got = put("late.pdf", b"x".to_vec()).await;
+    assert_eq!(got.status, StatusCode::CONFLICT);
+
+    let log = w.engine.agent_log(Some(&grant.to_string()), 50).unwrap();
+    let came = |e: &&envelope_core::agent_log::AgentEntry| e.summary == "_.._etc_data.csv → Report";
+    assert_eq!(log.iter().filter(came).count(), 1, "{log:?}");
+    // Who may no longer write drafts can't by an address of before.
+    w.tokens.take_away("a");
+    let got = put("late.pdf", b"x".to_vec()).await;
+    assert_eq!(got.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn small_files_are_written_into_the_call() {
+    let w = new_world();
+    w.grant("a", "mail.read mail.draft", None);
+    let files = json!([
+        { "name": "offers.csv", "text": "name;price\nTea;3\n" },
+        { "name": "dot.gif", "base64": "R0lGODlhAQAB\nAAAAACw=" },
+    ]);
+    let new = json!({ "subject": "Offers", "body": "Two files", "files": files });
+    let a = call(&w, "a", "create_draft", new).await;
+    let draft = a.ok()["draft"].clone();
+    assert_eq!(draft["attachments"], json!(["offers.csv", "dot.gif"]));
+    assert!(a.ok()["upload"].is_null());
+    let kept = w.engine.drafts().unwrap().remove(0).data.attachments;
+    let data = |n: usize| {
+        let path = kept[n].path.as_deref().unwrap();
+        std::fs::read(w.engine.local_file(path).unwrap()).unwrap()
+    };
+    assert_eq!(data(0), b"name;price\nTea;3\n");
+    assert_eq!(data(1), b"GIF89a\x01\0\x01\0\0\0\0,");
+    assert_eq!((&*kept[0].mime_type, kept[0].size), ("text/csv", 17));
+    assert_eq!(kept[1].mime_type, "image/gif");
+
+    // Another one, and the first one out.
+    let change = json!({ "id": draft["id"], "version": draft["version"], "remove_attachments": ["offers.csv"],
+        "files": [{ "name": "new.txt", "text": "x" }], "upload_link": true });
+    let a = call(&w, "a", "update_draft", change).await;
+    assert_eq!(
+        a.ok()["draft"]["attachments"],
+        json!(["dot.gif", "new.txt"])
+    );
+    assert!(a.ok()["upload"]["url"].is_string());
+    for (file, says) in [
+        (json!({ "name": "x.txt" }), "its content"),
+        (
+            json!({ "name": "x.txt", "text": "a", "base64": "YQ" }),
+            "its content",
+        ),
+        (
+            json!({ "name": "x.bin", "base64": "not base64!" }),
+            "is not good",
+        ),
+        (json!({ "name": "x.txt", "text": "" }), "is empty"),
+        (json!({ "name": " ", "text": "a" }), "a `name`"),
+    ] {
+        let new = json!({ "subject": "x", "body": "x", "files": [file] });
+        let a = call(&w, "a", "create_draft", new).await;
+        assert!(a.refusal().contains(says), "{}", a.refusal());
+    }
+    assert_eq!(w.engine.drafts().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_changes_its_sender() {
+    let w = new_world();
+    w.grant("a", ALL, None);
+    let alias = |email: &str, signature: &str| {
+        let identity = envelope_core::model::Identity {
+            id: 0,
+            account_id: w.home.account,
+            name: "Alex".into(),
+            email: email.into(),
+            reply_to: None,
+            signature: Some(signature.into()),
+            is_default: false,
+        };
+        w.engine.save_identity(&identity).unwrap();
+    };
+    alias("sales@example.com", "<div>Sales</div>");
+    alias("alex@brand.example", "<div>Brand</div>");
+    let a = call(&w, "a", "list_accounts", json!({})).await;
+    assert_eq!(
+        a.ok()["accounts"][0]["writes_from"],
+        json!([
+            "alex@example.com",
+            "sales@example.com",
+            "alex@brand.example"
+        ])
+    );
+    let new = json!({ "subject": "Hi", "body": "Hello", "to": ["ana@example.com"], "from": "Sales@example.com" });
+    let a = call(&w, "a", "create_draft", new).await;
+    let draft = &a.ok()["draft"];
+    assert_eq!(draft["from"], "Alex <sales@example.com>");
+    let change = |draft: &Value, from: &str| json!({ "id": draft["id"], "version": draft["version"], "from": from });
+    let a = call(&w, "a", "update_draft", change(draft, "alex@brand.example")).await;
+    let draft = a.ok()["draft"].clone();
+    assert_eq!(draft["from"], "Alex <alex@brand.example>");
+    let text = draft["text"].as_str().unwrap();
+    assert!(text.contains("Brand") && !text.contains("Sales"), "{text}");
+    // A new message can go out from another account.
+    let a = call(&w, "a", "update_draft", change(&draft, "alex@work.example")).await;
+    let draft = a.ok()["draft"].clone();
+    assert_eq!(draft["from"], "Alex Work <alex@work.example>");
+    assert!(!draft["text"].as_str().unwrap().contains("Brand"));
+    let a = call(&w, "a", "update_draft", change(&draft, "ceo@example.com")).await;
+    let says = a.refusal();
+    assert!(
+        says.contains("“Add alias”") && says.contains("sales@example.com"),
+        "{says}"
+    );
+
+    // An answer stays with the account that was written to.
+    let (message, _) = w.letter(&w.home, 1, "Ana <ana@example.com>", "Lunch", "Noon?");
+    let answer = json!({ "reply_to": format!("msg_{message}"), "body": "Yes" });
+    let a = call(&w, "a", "create_draft", answer).await;
+    let draft = a.ok()["draft"].clone();
+    let a = call(&w, "a", "update_draft", change(&draft, "alex@work.example")).await;
+    assert!(a.refusal().starts_with("A reply goes out from the account"));
+    let a = call(&w, "a", "update_draft", change(&draft, "sales@example.com")).await;
+    let draft = &a.ok()["draft"];
+    assert_eq!(draft["from"], "Alex <sales@example.com>");
+    let html = w.engine.drafts().unwrap()[0].data.html.clone();
+    let (sign, quote) = (
+        html.find("Sales").unwrap(),
+        html.find("envelope-quote").unwrap(),
+    );
+    assert!(sign < quote, "{html}");
 }

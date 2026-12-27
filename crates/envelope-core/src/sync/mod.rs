@@ -48,12 +48,11 @@ pub(crate) async fn run_account(
         Err(e) => tracing::warn!(account_id, "Google's sign-in is not used: {e}"),
     }
     if account.kind == AccountKind::Gmail && account.config.auth == AuthMethod::OAuthGoogle {
-        let this = engine.clone();
-        let account = account.clone();
+        let (this, account) = (engine.clone(), account.id);
         engine.spawn(async move {
             // Grants from before the settings permission cannot list aliases.
-            if let Err(e) = identities::import_gmail_aliases(&this, &account).await {
-                tracing::debug!(account = account.id, "Gmail aliases not imported: {e}");
+            if let Err(e) = this.refresh_addresses(account).await {
+                tracing::debug!(account, "Gmail aliases not imported: {e}");
             }
         });
     }

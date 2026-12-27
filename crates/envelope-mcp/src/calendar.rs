@@ -241,7 +241,7 @@ impl Times {
 pub struct Listed {
     pub id: String,
     pub title: String,
-    /// The time in words, on the person's clock.
+    /// In words, on the person's clock.
     pub when: String,
     pub start: String,
     /// The last day for events of whole days.
@@ -250,7 +250,7 @@ pub struct Listed {
     pub calendar: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location: Option<String>,
-    /// repeats, others invited, cancelled, tentative, free (does not block the time), online
+    /// repeats, others invited, cancelled, tentative, free (blocks no time), online
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<&'static str>,
     /// The person's answer to an invitation.

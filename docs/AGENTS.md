@@ -103,9 +103,9 @@ Cursor writes the same variable as `${env:ENVELOPE_TOKEN}`.
 
 | Permission | What the agent can do with it |
 | --- | --- |
-| **Read mail** | Search and read messages, drafts, the outbox and attachments that are text |
+| **Read mail** | Search and read messages, drafts, the outbox and attachments, and fetch attachments and whole messages [as files](#files) |
 | **Organize mail** | Mark read or unread, star, archive, move, label, snooze, mute, put in Trash or Junk |
-| **Write drafts** | Write and change drafts. You send them |
+| **Write drafts** | Write and change drafts, and put files into them. You send them |
 | **Send mail** | Send a draft. With **Change your calendar** also invite people, tell them that an event changed or is off, and answer invitations |
 | **See your calendar** | Events with their guests, places and notes; when you are free |
 | **Change your calendar** | Add, change and delete events that are only yours. Where other people would hear of it, it needs **Send mail** too |
@@ -117,6 +117,28 @@ Changing something includes seeing it. **Which mailboxes** limits an agent to si
 Whatever you tick, an agent has no tool to delete mail for good, to delete contacts or tasks, to change your settings, rules or accounts, or to see passwords and keys. Of encrypted messages it sees that they are there and not what they say. (With *Remember decrypted messages* on, their subject and first words show in search results, for an agent too.)
 
 What an agent reads goes to the company that runs it, under your agreement with them. Envelope has no say in what happens to it there.
+
+## Files
+
+“Look over the contract Ana sent”, “add up this month's invoices”, “send Ben the report on my desktop”: an agent can do these.
+
+**Reading.** It gets the text of PDF, Word, Excel, PowerPoint and OpenDocument files, page by page if there are many, and of text, HTML, CSV, calendar files, contact cards and attached mail. A picture has no text, and neither has a scan, unless a program recognized its words; the agent is told so. Text in a document that you would not see, such as white letters on a white page, is left out and counted, as far as Envelope recognizes it.
+
+**Fetching.** With each attachment comes an address for the file itself, and one for a whole message as it came, with all its headers (`.eml`). An agent that can run programs fetches it with any of them:
+
+```sh
+curl --fail-with-body -OJ 'https://envelope.bgnresearch.com/mcp/files/…/contract.pdf'
+```
+
+**Sending from its computer.** `create_draft` and `update_draft` give an address that takes files (`upload_link`). Each file goes there by itself, with its name at the end:
+
+```sh
+curl --fail-with-body -T report.pdf 'https://envelope.bgnresearch.com/mcp/files/…/'
+```
+
+It is then in the draft, which nobody has sent yet. A message takes 50 files and 25 MB.
+
+These addresses need no password: whoever has one gets that one file, or can put files into that one draft, for 15 minutes. They stop at once when you remove the agent or it loses the permission. Each use is listed in **Activity**, and an agent can move 2 GB a day. What it fetched is on the computer it runs on, where Envelope can't take it back.
 
 ## Why sending is a permission of its own
 
@@ -162,15 +184,15 @@ An agent that you let in on Envelope's page is shown all of these. When it calls
 | Tool | What it does | Permission |
 | --- | --- | --- |
 | `overview` | What waits for you: unread mail from people, mail nobody answered, open invitations, today and tomorrow, tasks due | One of the three to see mail, calendar or tasks; shows what it may |
-| `list_accounts` | Your accounts, mailboxes, labels, calendars, task lists and address books, and what the agent may do | Any to read or see |
-| `search_mail` | Finds conversations, with the operators of Envelope's own search, and says which message in each matches, from whom and when. The newest match comes first | Read mail |
-| `read_conversation` | A conversation or one message as text; marks nothing as read | Read mail |
-| `read_attachment` | An attachment as text: text, HTML, CSV, JSON, XML, calendar files, contact cards, attached mail. No pictures, PDF or office files | Read mail |
+| `list_accounts` | Your accounts, the addresses you write from, mailboxes, labels, calendars, task lists and address books; whether each account is in step with its server, since when, and what is wrong if not; what the agent may do | Any to read or see |
+| `search_mail` | Finds conversations, with the operators of Envelope's own search, and says which message in each matches, from whom and when. The newest match comes first. With `group_by: "message"` it lists the messages one by one. Says how many conversations and messages match in all | Read mail |
+| `read_conversation` | A conversation or one message as text; marks nothing as read. With `original` also the headers of a message, and an address for all of it as `.eml` | Read mail |
+| `read_attachment` | An attachment as text, PDF and office files too, and an address for [the file itself](#files) | Read mail |
 | `update_conversations` | One change to up to 50 conversations: read, star, archive, move, label, snooze, mute, Trash, Junk | Organize mail |
 | `undo_change` | Takes back such a change, for an hour | Organize mail |
 | `list_drafts` | Drafts, and what waits in the Outbox | Read mail |
-| `create_draft` | A new message, a reply or a forward, in your drafts, with up to 50 files and 25 MB | Write drafts; to reply, forward or attach also Read mail |
-| `update_draft` | Changes a draft | Write drafts, Read mail |
+| `create_draft` | A new message, a reply or a forward, in your drafts, from any of your addresses. With files of other messages, short ones the agent writes, or those [on its computer](#files) | Write drafts; to reply, forward or attach files of other messages also Read mail |
+| `update_draft` | Changes a draft, its files and the address it is from | Write drafts, Read mail |
 | `send_draft` | Sends a draft after a minute, or at a time up to a year ahead | Send mail |
 | `cancel_send` | Takes a message out of the Outbox; it is a draft again | Send mail |
 | `list_events` · `read_event` | Events between two times · one in full | See your calendar |

@@ -25,6 +25,10 @@ const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
 /// Calls of one grant at a time: the rest wait their turn.
 const AT_ONCE: usize = 4;
+/// Files of one grant on their way at a time, and what they may come to in a
+/// day: an attachment has to be fetched from its server first.
+const FILES_AT_ONCE: usize = 2;
+const BYTES: u64 = 2 << 30;
 /// Changes that can be undone, and for how long.
 const UNDOS: usize = 30;
 const UNDO_FOR: i64 = HOUR;
@@ -140,6 +144,9 @@ pub struct Held {
     /// Confirmations used, until they would have run out.
     used: Mutex<HashMap<String, i64>>,
     pub at_once: Arc<Semaphore>,
+    pub transfers: Arc<Semaphore>,
+    /// Bytes of files, and since when they are counted.
+    carried: Mutex<(i64, u64)>,
     /// Held while a draft goes to the outbox: two calls at a time must not
     /// both find that it is not there yet.
     pub sending: tokio::sync::Mutex<()>,
@@ -160,6 +167,8 @@ impl Held {
             undos: Mutex::default(),
             used: Mutex::default(),
             at_once: Arc::new(Semaphore::new(AT_ONCE)),
+            transfers: Arc::new(Semaphore::new(FILES_AT_ONCE)),
+            carried: Mutex::new((now, 0)),
             sending: tokio::sync::Mutex::default(),
             stopping: Mutex::default(),
         }
@@ -190,6 +199,21 @@ impl Held {
         } else {
             Err(((1.0 - b.left) * 60.0 / PER_MINUTE).ceil().max(1.0) as u64)
         }
+    }
+
+    /// Counts a file that comes or goes; the minutes to wait when it is one too
+    /// many.
+    pub fn carry(&self, bytes: u64, now: i64) -> std::result::Result<(), u64> {
+        let mut carried = lock(&self.carried);
+        if !(0..DAY).contains(&(now - carried.0)) {
+            *carried = (now, 0);
+        }
+        let all = carried.1.saturating_add(bytes);
+        if all > BYTES {
+            return Err(((carried.0 + DAY - now) / 60_000 + 1) as u64);
+        }
+        carried.1 = all;
+        Ok(())
     }
 
     /// Takes one of the messages the grant may send. It is given back with
@@ -303,6 +327,15 @@ mod tests {
         assert_eq!(held.call(-50_000), Err(1));
         assert!((0..60).all(|_| held.call(60_000).is_ok()));
         assert!(held.call(60_000).is_err());
+    }
+
+    #[test]
+    fn so_much_is_carried_in_a_day() {
+        let held = Held::new(0);
+        assert_eq!(held.carry(BYTES, 0), Ok(()));
+        assert_eq!(held.carry(1, 60_000), Err(24 * 60));
+        assert_eq!(held.carry(0, 60_000), Ok(()));
+        assert_eq!(held.carry(BYTES, DAY), Ok(()));
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! day.
 
 use std::collections::HashSet;
-use std::io::Write as _;
+use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -18,6 +18,12 @@ use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::model::DraftInput;
 
+/// What the files of one mailbox may take on a server together: those sent to
+/// it, and those it made.
+pub const FILES: u64 = 500 << 20;
+/// A small file counts for this much, and so does a folder: a disk holds only
+/// so many of them, and [`taken`] goes through them all.
+pub const SMALLEST: u64 = 64 << 10;
 /// Files nothing refers to are kept this long.
 const KEEP: Duration = Duration::from_secs(24 * 3600);
 /// Attachments of encrypted mail, decrypted to be fetched, are kept this long.
@@ -59,6 +65,37 @@ pub fn safe_file_name(name: &str) -> String {
     let stem = &safe[..safe.len() - ending.len()];
     let cut = stem.floor_char_boundary(MAX_NAME - ending.len());
     format!("{}{ending}", &stem[..cut])
+}
+
+/// How much of [`FILES`] is in `dir`; links are not followed.
+pub fn taken(dir: &Path) -> io::Result<u64> {
+    let mut sum = 0;
+    let Some(entries) = unless_gone(std::fs::read_dir(dir))? else {
+        return Ok(sum);
+    };
+    for entry in entries {
+        let Some(entry) = unless_gone(entry)? else {
+            break;
+        };
+        let Some(meta) = unless_gone(entry.metadata())? else {
+            continue;
+        };
+        let size = if meta.is_dir() {
+            taken(&entry.path())?
+        } else {
+            meta.len()
+        };
+        sum += size.max(SMALLEST);
+    }
+    Ok(sum)
+}
+
+/// None for what is not there, or was deleted a moment ago.
+fn unless_gone<T>(found: io::Result<T>) -> io::Result<Option<T>> {
+    match found {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        found => found.map(Some),
+    }
 }
 
 /// The name a file of a hosted engine gets on disk. Characters that look

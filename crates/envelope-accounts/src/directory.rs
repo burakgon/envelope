@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use envelope_cloud::{Directory, Error, PushTarget, Result, Who};
+use envelope_cloud::{Directory, Error, Grant, PushTarget, Result, Who};
 use http::HeaderMap;
 use sqlx::Row;
 use url::Url;
@@ -30,6 +30,10 @@ fn nobody() -> Error {
 impl Directory for Accounts {
     async fn who(&self, headers: &HeaderMap) -> Result<Option<Who>> {
         self.find_who(headers).await
+    }
+
+    async fn grant(&self, user: Uuid, id: Uuid) -> Result<Option<Arc<Grant>>> {
+        self.find_grant(user, id).await
     }
 
     async fn mailbox_key(&self, user: Uuid) -> Result<[u8; 32]> {
