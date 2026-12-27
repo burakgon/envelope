@@ -1,12 +1,23 @@
 // Smoke test of the interface: serves the demo build (bun run build:demo)
 // and walks through the main screens in Chromium, failing on any page error.
-// Usage: bun run build:demo && bun run e2e   (CHROMIUM=/path/to/chromium to use a system browser)
+// Usage: bun run build:demo && bun run e2e   (CHROMIUM=/path/to/chromium to use a system browser,
+// DIST=/another/folder with the build, JOBS=1 for one browser after the other instead of several at
+// once, ONLY="part of a name" for the steps called that, which works for those with a window of their own)
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { chromium } from 'playwright';
+import { inParts } from './parts.mjs';
 
-const root = new URL('../dist-demo/', import.meta.url).pathname;
+// The steps are dealt out to several of this script, each with a browser: PART=2/6 is one of them.
+const jobs = Number(process.env.JOBS) || Math.max(1, Math.min(6, Math.floor(availableParallelism() / 4)));
+if (!process.env.PART && !process.env.ONLY && jobs > 1) {
+  await inParts(import.meta.url, Array.from({ length: jobs }, (_, i) => `${i + 1}/${jobs}`), jobs);
+}
+const [part, of] = (process.env.PART ?? '1/1').split('/').map(Number);
+
+const root = process.env.DIST ? `${process.env.DIST}/` : new URL('../dist-demo/', import.meta.url).pathname;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' };
 
 const server = createServer(async (req, res) => {
@@ -25,9 +36,9 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
 const problems = [];
-/** A window of the demo, its problems reported; `clock` sets the time it starts at, `timezoneId` the computer's zone. */
-async function open(clock, { timezoneId } = {}) {
-  const p = await browser.newPage({ viewport: { width: 1440, height: 900 }, timezoneId });
+/** A window of the demo, its problems reported; `clock` sets the time it starts at, the others the computer's zone and language. */
+async function open(clock, { timezoneId, locale } = {}) {
+  const p = await browser.newPage({ viewport: { width: 1440, height: 900 }, timezoneId, locale });
   p.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
   p.on('console', (m) => m.type() === 'error' && problems.push(`console error: ${m.text()}`));
   // The app asks in dialogs of its own; the browser's are bare windows in WebKitGTK.
@@ -42,7 +53,12 @@ async function open(clock, { timezoneId } = {}) {
 const page = await open();
 
 let failed = 0;
+/** Steps that follow each other in one window stay together, in the part with this number; the others go to each in turn. */
+let together = 1; // null: each of the next steps opens its own
+let alone = 0;
+const mine = (name) => (process.env.ONLY ? name.includes(process.env.ONLY) : ((together ?? ++alone) - 1) % of === part - 1);
 async function step(name, run) {
+  if (!mine(name)) return;
   try {
     await run();
     console.log(`ok   ${name}`);
@@ -361,6 +377,7 @@ await step('a confirmation and a password prompt ask in the app', async () => {
   await page.locator('.window[role="dialog"]').waitFor({ state: 'detached', timeout: 5000 });
 });
 
+together = null;
 await step('Today moves on at midnight', async () => {
   const late = new Date();
   late.setHours(23, 58, 0, 0);
@@ -383,6 +400,7 @@ await step('Today moves on at midnight', async () => {
 });
 
 // Reading and writing mail, in a window of its own.
+together = 2;
 const w = await open();
 await w.goto(url);
 await w.locator('.row').first().waitFor({ state: 'visible', timeout: 5000 });
@@ -666,12 +684,15 @@ await step('reply and forward headers are in the interface language', async () =
   await w.locator('body').press('r');
   const inline = w.locator('.reader .composer.inline');
   await inline.locator('.quote-toggle').click();
-  await inline.locator('.quoted', { hasText: 'schrieb Elif' }).waitFor({ timeout: 5000 });
+  // What is quoted is a stranger's, so it is in a frame, as in the reader.
+  await inline.frameLocator('.quoted iframe').locator('body', { hasText: 'schrieb Elif' }).waitFor({ timeout: 5000 });
   await inline.locator('.icon-btn[aria-label="Entwurf verwerfen"]').click();
   await w.locator('body').press('f');
   const fwd = w.locator('.dock .composer');
   await fwd.locator('.quote-toggle').click();
-  const quoted = await fwd.locator('.quoted').innerText();
+  const history = fwd.frameLocator('.quoted iframe').locator('body', { hasText: 'Hafta sonu' });
+  await history.waitFor({ timeout: 5000 });
+  const quoted = await history.innerText();
   if (!quoted.includes('Weitergeleitete Nachricht') || !quoted.includes('Von:') || !quoted.includes('Betreff:')) throw new Error(`the forwarded header reads "${quoted.slice(0, 120)}"`);
   await fwd.locator('.icon-btn[aria-label="Entwurf verwerfen"]').click();
   await w.keyboard.press('Control+,');
@@ -716,6 +737,31 @@ async function eventually(p, check, failure) {
 const personal = (p) => p.locator('.sidebar .account').nth(1);
 const toast = (p, text) => p.locator('.toast', { hasText: text }).first().waitFor({ timeout: 5000 });
 
+together = null;
+await step('who writes already keeps the caret, however late the reply takes the keyboard', async () => {
+  const p = await open();
+  try {
+    await p.goto(url);
+    await p.locator('.row', { hasText: 'Hafta sonu' }).first().click();
+    await p.locator('.reader .subject-block h2', { hasText: 'Hafta sonu' }).waitFor({ timeout: 5000 });
+    // A busy computer: what was to happen a moment later happens in the middle of a word.
+    await p.evaluate(() => {
+      const later = window.setTimeout.bind(window);
+      window.setTimeout = (run, ms = 0, ...rest) => later(run, ms + 1000, ...rest);
+    });
+    await p.locator('body').press('r');
+    const text = p.locator('.reader .composer.inline .ProseMirror');
+    await text.click();
+    await p.keyboard.type('Cu');
+    await p.waitForTimeout(1300);
+    await p.keyboard.type('martesi uyar.');
+    const written = await text.locator('p').first().innerText();
+    if (written !== 'Cumartesi uyar.') throw new Error(`it says “${written}”`);
+  } finally {
+    await p.close();
+  }
+});
+
 await step('account setup forgets the provider it backed out of', async () => {
   const p = await fresh();
   try {
@@ -746,6 +792,25 @@ await step('account setup forgets the provider it backed out of', async () => {
     await p.locator('#pw-pass').click();
     await p.waitForTimeout(600);
     if ((await host.inputValue()) !== 'mail.example.org') throw new Error('a server typed by hand was replaced');
+  } finally {
+    await p.close();
+  }
+});
+
+await step('a Gmail address leads to Google’s own sign-in, not to an app password', async () => {
+  const p = await fresh();
+  try {
+    await p.locator('.sidebar .item.add').click();
+    await p.locator('.detect input').fill('someone@gmail.com');
+    await p.keyboard.press('Enter');
+    await p.locator('#ob-email').waitFor({ timeout: 5000 });
+    if ((await p.locator('#ob-email').inputValue()) !== 'someone@gmail.com') throw new Error('the address was dropped');
+    // Whoever wants one can have it, and come back.
+    await p.getByRole('button', { name: 'Use an app password' }).click();
+    await p.locator('#pw-pass').waitFor({ timeout: 5000 });
+    await p.getByRole('button', { name: 'Sign in with Google' }).click();
+    await p.locator('#ob-email').waitFor({ timeout: 5000 });
+    if ((await p.locator('#ob-email').inputValue()) !== 'someone@gmail.com') throw new Error('the address was dropped on the way back');
   } finally {
     await p.close();
   }
@@ -1007,19 +1072,52 @@ await step('Subscriptions: unsubscribe, archive what a list left in the inbox, d
   }
 });
 
-await step('a newer version is announced in the sidebar, and the notice can be put away', async () => {
-  const p = await fresh({ 'envelope.demo.release': '1' });
+await step('a newer version that Envelope cannot install is announced in the sidebar, and the notice can be put away', async () => {
+  const p = await fresh({ 'envelope.demo.release': 'page' });
   try {
     await p.keyboard.press('Control+,');
     await p.locator('.window .tab', { hasText: 'About' }).click();
     await p.locator('.window button', { hasText: 'Check now' }).click();
     await toast(p, 'Envelope 0.9.0 is available');
-    await p.locator('.window .newer', { hasText: 'Envelope 0.9.0 is available' }).waitFor({ timeout: 5000 });
+    await p.locator('.window .newer', { hasText: 'Envelope 0.9.0 is available' }).locator('button', { hasText: 'Download' }).waitFor({ timeout: 5000 });
     await p.keyboard.press('Escape');
     const banner = p.locator('.sidebar .banner', { hasText: 'Envelope 0.9.0 is available' });
-    await banner.waitFor({ timeout: 5000 });
+    await banner.getByText('See what’s new').waitFor({ timeout: 5000 });
     await banner.locator('button[aria-label="Dismiss"]').click();
     await banner.waitFor({ state: 'detached', timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+});
+
+await step('a newer version is fetched, and a restart from the sidebar brings it', async () => {
+  // By itself. Over a phone's connection, or turned off, when the person says so.
+  for (const kind of ['any', 'metered']) {
+    const p = await fresh({ 'envelope.demo.release': kind });
+    try {
+      await p.keyboard.press('Control+,');
+      await p.locator('.window .tab', { hasText: 'About' }).click();
+      await p.locator('.window .row', { hasText: 'Keep Envelope up to date' }).waitFor({ timeout: 5000 });
+      await p.locator('.window button', { hasText: 'Check now' }).click();
+      const about = p.locator('.window .newer');
+      if (kind === 'metered') await about.locator('button', { hasText: 'Update' }).click();
+      await about.getByText('Envelope 0.9.0 is ready').waitFor({ timeout: 5000 });
+      await p.keyboard.press('Escape');
+      await p.locator('.sidebar .banner', { hasText: 'Envelope 0.9.0 is ready' }).locator('button', { hasText: 'Restart Envelope' }).click();
+      await p.waitForFunction(() => sessionStorage.getItem('envelope.demo.release') === 'restarted', null, { timeout: 5000 });
+    } finally {
+      await p.close();
+    }
+  }
+  const p = await fresh({ 'envelope.demo.release': 'fails' });
+  try {
+    await p.keyboard.press('Control+,');
+    await p.locator('.window .tab', { hasText: 'About' }).click();
+    await p.locator('.window button', { hasText: 'Check now' }).click();
+    // What fails by itself says nothing, and waits for the next time or for the person.
+    await p.locator('.window .newer button', { hasText: 'Update' }).click();
+    await toast(p, 'Couldn’t update Envelope: the connection broke off');
+    if ((await p.evaluate(() => sessionStorage.getItem('envelope.demo.release'))) !== 'fails') throw new Error('something was installed');
   } finally {
     await p.close();
   }
@@ -1173,6 +1271,171 @@ await step('a banner asks to sign in again, and says when a server is out of rea
     await p.keyboard.press('Escape');
     await unreachable.locator('.close').click();
     await unreachable.waitFor({ state: 'detached', timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+});
+
+await step('mail that is still coming is counted, and its absence is never called being done', async () => {
+  const coming = (fetched) => JSON.stringify({ 1: { state: 'syncing', folder: 'All Mail', progress: null, fetched, total: 21595 } });
+  let p = await fresh({ 'envelope.demo.single': '1', 'envelope.demo.sync': coming(8400) });
+  try {
+    await p.locator('.coming', { hasText: 'Fetching older mail · 8,400 of 21,595' }).waitFor({ timeout: 5000 });
+    await p.locator('.status[title="Fetching older mail · 8,400 of 21,595"]').waitFor({ timeout: 5000 });
+    // Once all of it is here, nothing is left to say.
+    await p.locator('.icon-btn[title^="Refresh"]').click();
+    await p.locator('.coming').waitFor({ state: 'detached', timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+  const added = async (sync) => {
+    p = await open();
+    const session = { 'envelope.demo.single': '1', 'envelope.demo.new': '1', 'envelope.demo.sync': sync };
+    await p.addInitScript((entries) => entries.forEach(([k, v]) => sessionStorage.setItem(k, v)), Object.entries(session));
+    await p.goto(url);
+    return p.locator('.viewport .empty');
+  };
+  try {
+    const none = await added(coming(1250));
+    await none.filter({ hasText: '1,250 of 21,595' }).waitFor({ timeout: 5000 });
+    const text = await none.innerText();
+    if (!text.includes('Fetching your mail…') || text.includes('caught up')) throw new Error(`an empty list says: ${text}`);
+    await p.locator('.icon-btn[title^="Refresh"]').click();
+    await none.filter({ hasText: 'You’re all caught up' }).waitFor({ timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+  try {
+    const none = await added(JSON.stringify({ 1: { state: 'authError', message: 'Invalid credentials' } }));
+    await none.filter({ hasText: 'Your mail isn’t here yet' }).waitFor({ timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+});
+
+await step('which password a provider wants is said in the person’s language', async () => {
+  const p = await open(null, { locale: 'tr-TR' });
+  try {
+    await p.goto(url);
+    await p.locator('.row').first().waitFor();
+    await p.keyboard.press('Control+,');
+    await p.locator('.window .tab', { hasText: 'Hesaplar' }).click();
+    await p.locator('.window').getByRole('button', { name: 'Hesap ekle' }).click();
+    for (const [address, words] of [['someone@ik.me', 'bir cihaz parolası ister'], ['someone@yahoo.com', 'bir uygulama parolası gerekir']]) {
+      await p.locator('.detect input').fill(address);
+      await p.keyboard.press('Enter');
+      await p.locator('.note', { hasText: words }).waitFor({ timeout: 5000 });
+      await p.locator('.card .back').click();
+    }
+  } finally {
+    await p.close();
+  }
+});
+
+await step('the calendar says what an app password leaves out, and Google’s sign-in brings it', async () => {
+  const p = await fresh({ 'envelope.demo.appPassword': '1' });
+  try {
+    const hint = p.locator('.alert', { hasText: 'Work was added with an app password' });
+    if (await hint.count()) throw new Error('it is said above the mail, which is all there');
+    await p.locator('.sidebar [title^="Calendar"]').first().click();
+    await hint.waitFor({ timeout: 5000 });
+    await hint.locator('.btn', { hasText: 'Sign in with Google' }).click();
+    await toast(p, 'Work signs in with Google now.');
+    await hint.waitFor({ state: 'detached', timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+});
+
+await step('calendars that want a user name of their own are connected later, from where they are missing', async () => {
+  const p = await fresh({ 'envelope.demo.ownCalendar': '2' });
+  try {
+    const hint = p.locator('.alert', { hasText: 'Personal brings only its mail so far.' });
+    if (await hint.count()) throw new Error('it is said above the mail, which is all there');
+    await p.locator('.sidebar [title^="Calendar"]').first().click();
+    await hint.locator('.btn', { hasText: 'Connect calendar and contacts' }).click();
+    const dialog = p.getByRole('dialog', { name: 'Calendar and contacts' });
+    await dialog.locator('.note', { hasText: 'Infomaniak wants another user name' }).waitFor({ timeout: 5000 });
+    const [user, password, signIn] = [dialog.getByLabel('User name'), dialog.getByLabel('Password'), dialog.getByRole('button', { name: 'Sign in' })];
+    // Those of the mail are not suggested, for they are wrong here.
+    if ((await user.inputValue()) !== '' || (await user.getAttribute('placeholder')) !== 'AB12345') throw new Error('the user name does not say what it looks like');
+    if (!(await user.evaluate((el) => el === document.activeElement))) throw new Error('the caret is somewhere else');
+    if (await signIn.isEnabled()) throw new Error('nothing was typed, and it can be sent');
+    await user.fill('AB12345');
+    await password.fill('the wrong one');
+    await p.keyboard.press('Enter');
+    await dialog.locator('.failure', { hasText: 'The calendar server didn’t accept this user name and password.' }).waitFor({ timeout: 5000 });
+    await password.fill('the right one');
+    await signIn.click();
+    await toast(p, 'The calendar, contacts and tasks of Personal are on their way.');
+    await dialog.waitFor({ state: 'detached', timeout: 5000 });
+    await hint.waitFor({ state: 'detached', timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+});
+
+await step('a calendar server that refuses is said until it is signed in to again', async () => {
+  const p = await fresh({ 'envelope.demo.ownCalendar': '-2' });
+  try {
+    const words = 'The server refuses the sign-in to the calendar and contacts of Personal.';
+    const alert = p.locator('.alert', { hasText: words });
+    await p.locator('.sidebar [title^="Calendar"]').first().click();
+    await alert.locator('.close').click();
+    await alert.waitFor({ state: 'detached', timeout: 5000 });
+    // Put away there, it stays with the account.
+    await p.keyboard.press('Control+,');
+    await p.locator('.window .tab', { hasText: 'Accounts' }).click();
+    const row = p.locator('.acct', { hasText: 'alex.morgan@icloud.com' });
+    const settings = p.locator('[role="dialog"][aria-labelledby="acct-title"]');
+    await row.locator('.acct-problem', { hasText: words }).waitFor({ timeout: 5000 });
+    // Its settings have the user name, and a password for it.
+    await row.locator('.icon-btn[aria-label="Account settings"]').click();
+    if ((await settings.locator('#acct-dav-user').inputValue()) !== 'AB12345') throw new Error('the settings do not have the user name');
+    await settings.locator('#acct-dav-pass').fill('the wrong one');
+    await settings.locator('button.primary', { hasText: 'Save' }).click();
+    await settings.locator('.failure', { hasText: 'The calendar server didn’t accept' }).waitFor({ timeout: 5000 });
+    // The same as for mail: there is no password for it then.
+    await settings.locator('#acct-dav-user').fill('');
+    await settings.locator('#acct-dav-pass').waitFor({ state: 'detached', timeout: 5000 });
+    await p.keyboard.press('Escape');
+    await p.getByRole('alertdialog').getByRole('button', { name: 'Discard' }).click();
+    await row.locator('.acct-problem .inline-link').click();
+    const dialog = p.getByRole('dialog', { name: 'Calendar and contacts' });
+    if ((await dialog.getByLabel('User name').inputValue()) !== 'AB12345') throw new Error('the user name has to be typed again');
+    await dialog.getByLabel('Password').fill('the right one');
+    await p.keyboard.press('Enter');
+    await toast(p, 'are on their way.');
+    await row.locator('.acct-problem').waitFor({ state: 'detached', timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+});
+
+await step('an Infomaniak address asks for its calendar as well, and goes without', async () => {
+  const p = await fresh();
+  try {
+    await p.locator('.sidebar .item.add').click();
+    const go = async (address) => {
+      await p.locator('.detect input').fill(address);
+      await p.keyboard.press('Enter');
+      await p.locator('#pw-pass').waitFor({ timeout: 5000 });
+    };
+    const own = p.getByRole('group', { name: 'Calendar and contacts — optional' });
+    const add = p.locator('.card').getByRole('button', { name: 'Add account' });
+    const error = (text) => p.locator('.card .error', { hasText: text }).waitFor({ timeout: 5000 });
+    await go('someone@ik.me');
+    await p.locator('#pw-pass').fill('a device password');
+    await own.getByLabel('User name').fill('AB12345');
+    await add.click();
+    await error('Enter both the user name and the password for calendar and contacts');
+    // Empty, it is not asked for.
+    await own.getByLabel('User name').fill('');
+    await add.click();
+    await error('Adding accounts is disabled in the demo');
+    await p.locator('.card .back').click();
+    await go('someone@example.org');
+    if (await own.count()) throw new Error('another provider is asked for it, too');
   } finally {
     await p.close();
   }
@@ -1440,6 +1703,7 @@ await step('a folder is exported to an mbox file, counting, and Cancel stops it;
 
 // Repeats and time zones, in a window on Istanbul time on Tuesday 10 November 2026 at 08:00,
 // the month's second Tuesday.
+together = 3;
 const z = await open(Date.UTC(2026, 10, 10, 5, 0), { timezoneId: 'Europe/Istanbul' });
 await z.goto(url);
 await z.locator('.row').first().waitFor({ state: 'visible', timeout: 5000 });
@@ -1553,6 +1817,7 @@ await step('the work week view shows Monday to Friday, from its key and the pale
 });
 await z.close();
 
+together = null;
 await step('an invitation proposes a new time, answering maybe; a whole series offers none', async () => {
   const p = await fresh();
   try {
@@ -2214,10 +2479,10 @@ await step('the smallest window (780 px): mail, calendar, tasks and contacts fit
 
 await step('a toolbar short of room puts the rest in More', async () => {
   // Narrower than the window can be made, as with a large text size: the conversation's toolbar
-  // has less room than its buttons need.
+  // has less room than its buttons need. The window stays, or the demo would be a phone's.
   const p = await fresh();
   try {
-    await p.setViewportSize({ width: 400, height: 700 });
+    await p.addStyleTag({ content: '.reader > header { width: 340px; }' });
     await p.locator('.row', { hasText: 'Q4 roadmap' }).first().click();
     const more = p.locator('.reader header .more-btn');
     await more.waitFor({ timeout: 5000 });
@@ -2310,8 +2575,8 @@ await step('S/MIME: certificates in Settings, a .p12 password asked in the app, 
 await step('mail encrypted to a key or certificate not here says so in the interface’s words, and leads to importing one', async () => {
   const cases = [
     // Demo flag, subject, what the interface says, the engine's sentence, the button, the part of Settings it opens.
-    ['New onboarding flow', 'New onboarding flow', 'encrypted to a key that isn’t on this computer', 'was not encrypted to any of your keys', 'Import key…', 'OpenPGP'],
-    ['smime:Your trip to Berlin', 'Your trip to Berlin', 'certificate whose private key isn’t on this computer', 'private key is not on this computer', 'Import certificate…', 'S/MIME'],
+    ['New onboarding flow', 'New onboarding flow', 'encrypted to a key that isn’t in Envelope', 'was not encrypted to any of your keys', 'Import key…', 'OpenPGP'],
+    ['smime:Your trip to Berlin', 'Your trip to Berlin', 'certificate whose private key isn’t in Envelope', 'private key is not in Envelope', 'Import certificate…', 'S/MIME'],
   ];
   for (const [flag, subject, said, engine, button, part] of cases) {
     const p = await fresh({ 'envelope.demo.noKey': flag });
@@ -2787,9 +3052,13 @@ await step('a hidden main window goes only when nothing would be lost, and the n
   }
 });
 
-await step('no page errors', async () => {
-  if (problems.length) throw new Error(problems.join('; '));
-});
+// Every part looks at its own.
+together = part;
+if (problems.length || !process.env.ONLY) {
+  await step('no page errors', async () => {
+    if (problems.length) throw new Error(problems.join('; '));
+  });
+}
 
 await browser.close();
 server.close();

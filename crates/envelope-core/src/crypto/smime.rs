@@ -28,8 +28,8 @@ use serde::{Deserialize, Serialize};
 
 use super::incoming::{Failure, OpenedMessage, SignatureView};
 use crate::db::crypto as crypto_store;
-use crate::db::now_ms;
 use crate::db::smime::{self as store, CertRow};
+use crate::db::{ONE_ANSWER, now_ms};
 use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::model::DraftInput;
@@ -498,7 +498,8 @@ impl Engine {
     ) -> Result<Option<Vec<u8>>> {
         match kind {
             Kind::Signed => {
-                match self.db.read(|c| verify(c, kind, raw, sender)) {
+                let check = || self.db.read(|c| verify(c, kind, raw, sender));
+                match self.heavy(check).await? {
                     Ok(Some((signed, whole))) => {
                         view.signatures = self.db.read(|c| Ok(views(c, &signed)))?;
                         view.partially_signed = !whole;
@@ -512,15 +513,18 @@ impl Engine {
                 }
                 Ok(None)
             }
-            Kind::Opaque => match self.db.read(|c| verify(c, kind, raw, sender)) {
+            Kind::Opaque => match self
+                .heavy(|| self.db.read(|c| verify(c, kind, raw, sender)))
+                .await?
+            {
                 Ok(Some((signed, whole))) => {
                     let content = signed.content.clone().unwrap_or_default();
                     let signatures = self.db.read(|c| Ok(views(c, &signed)))?;
                     view.partially_signed = !whole;
                     self.keep_certificates(&signed, sender);
-                    let shown =
-                        self.show_entity(message_id, date, &content, signatures, sender, view)?;
-                    Ok(Some(shown))
+                    let show =
+                        || self.show_entity(message_id, date, &content, signatures, sender, view);
+                    Ok(Some(self.heavy(show).await??))
                 }
                 Ok(None) => Ok(None),
                 Err(e) => {
@@ -536,10 +540,10 @@ impl Engine {
                 view.partially_encrypted = !payload.whole;
                 match self.smime_decrypt(&payload.cms).await {
                     Ok(content) => {
-                        let (shown, signatures) = self.smime_inner(content, sender)?;
-                        let shown =
-                            self.show_entity(message_id, date, &shown, signatures, sender, view)?;
-                        Ok(Some(shown))
+                        let (shown, signatures) = self.smime_inner(content, sender).await?;
+                        let show =
+                            || self.show_entity(message_id, date, &shown, signatures, sender, view);
+                        Ok(Some(self.heavy(show).await??))
                     }
                     Err(f) => {
                         self.failed(view, f);
@@ -552,7 +556,7 @@ impl Engine {
 
     /// What decrypted S/MIME content shows, and the signatures inside it
     /// (signed, then encrypted: a signed entity inside).
-    pub(crate) fn smime_inner(
+    pub(crate) async fn smime_inner(
         &self,
         content: Vec<u8>,
         sender: Option<&str>,
@@ -560,7 +564,8 @@ impl Engine {
         let Some(kind) = smime_mime::detect(&content).filter(|k| !k.is_encrypted()) else {
             return Ok((content, Vec::new()));
         };
-        match self.db.read(|c| verify(c, kind, &content, sender)) {
+        let check = || self.db.read(|c| verify(c, kind, &content, sender));
+        match self.heavy(check).await? {
             Ok(Some((signed, _))) => {
                 let signatures = self.db.read(|c| Ok(views(c, &signed)))?;
                 self.keep_certificates(&signed, sender);
@@ -602,7 +607,7 @@ impl Engine {
         if candidates.is_empty() {
             return Err(Failure::NoCertificate);
         }
-        let mut failure = Failure::Error("Your private key is missing from the keyring.".into());
+        let mut failure = Failure::Error("Your private key is missing in Envelope.".into());
         for (row, cert) in candidates {
             let key = match self.load_smime_key(&row.fingerprint).await {
                 Ok(k) => k,
@@ -611,8 +616,8 @@ impl Engine {
                     continue;
                 }
             };
-            let envelope = envelope.clone();
-            let result = tokio::task::spawn_blocking(move || envelope.decrypt(&cert, &key))
+            let result = self
+                .heavy(|| envelope.decrypt(&cert, &key))
                 .await
                 .map_err(|e| Failure::Error(e.to_string()))?;
             match result {
@@ -623,7 +628,7 @@ impl Engine {
         Err(failure)
     }
 
-    /// A private key from the keyring.
+    /// A private key, from where secrets are kept.
     pub(crate) async fn load_smime_key(&self, fingerprint: &str) -> Result<PrivateKey> {
         let pem = self
             .secrets
@@ -631,7 +636,7 @@ impl Engine {
             .await?
             .ok_or_else(|| {
                 Error::NotFound(format!(
-                    "The private key of the certificate {fingerprint} is missing from the keyring."
+                    "The private key of the certificate {fingerprint} is missing in Envelope."
                 ))
             })?;
         Ok(PrivateKey::from_pem(&pem)?)
@@ -646,17 +651,46 @@ impl Engine {
         let q = query.trim().to_lowercase();
         let compact = q.replace([' ', ':'], "");
         let now = now_ms();
-        Ok(parsed(self.db.read(store::certs_list)?)
-            .into_iter()
-            .map(|(row, cert)| CertificateInfo::new(&cert, Some(&row), now))
-            .filter(|i| {
-                q.is_empty()
-                    || i.name.to_lowercase().contains(&q)
-                    || i.emails.iter().any(|e| e.contains(&q))
-                    || i.issuer.to_lowercase().contains(&q)
-                    || (!compact.is_empty() && i.fingerprint.to_lowercase().contains(&compact))
-            })
-            .collect())
+        let wanted = |i: &CertificateInfo| {
+            q.is_empty()
+                || i.name.to_lowercase().contains(&q)
+                || i.emails.iter().any(|e| e.contains(&q))
+                || i.issuer.to_lowercase().contains(&q)
+                || (!compact.is_empty() && i.fingerprint.to_lowercase().contains(&compact))
+        };
+        let mut found = Vec::new();
+        let mut room = ONE_ANSWER;
+        self.db.read(|c| {
+            for fingerprint in store::cert_fingerprints(c)? {
+                // Deleted a moment ago, maybe.
+                let Some(row) = store::cert_get(c, &fingerprint)? else {
+                    continue;
+                };
+                let Ok(cert) = Certificate::from_der(&row.data) else {
+                    continue;
+                };
+                let info = CertificateInfo::new(&cert, Some(&row), now);
+                if !wanted(&info) {
+                    continue;
+                }
+                // Whoever issued it wrote the names, as long as they liked.
+                let names = [
+                    &info.name,
+                    &info.subject,
+                    &info.issuer,
+                    &info.issuer_subject,
+                ];
+                let names = names.into_iter().chain(&info.emails).map(String::len);
+                let size = 500 + names.sum::<usize>();
+                if size > room && !found.is_empty() {
+                    break;
+                }
+                room = room.saturating_sub(size);
+                found.push(info);
+            }
+            Ok(())
+        })?;
+        Ok(found)
     }
 
     /// Imports certificates: a PKCS #12 file (`.p12`, `.pfx`) with its
@@ -677,10 +711,8 @@ impl Engine {
         let now = now_ms();
         let mut out = Vec::new();
         if pkcs12::is_pkcs12(data) {
-            let (data, password) = (data.to_vec(), password.unwrap_or_default().to_string());
-            let bundle = tokio::task::spawn_blocking(move || pkcs12::parse(&data, &password))
-                .await
-                .map_err(|e| Error::Other(format!("import failed: {e}")))??;
+            let password = password.unwrap_or_default();
+            let bundle = self.heavy(|| pkcs12::parse(data, password)).await??;
             if bundle.identities.is_empty() {
                 return Err(Error::Invalid(
                     "This file has no private key. Import other people's certificates under Other people's certificates.".into(),

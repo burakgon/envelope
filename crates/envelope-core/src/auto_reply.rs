@@ -3,9 +3,9 @@
 //! Services, the Gmail settings API and ManageSieve on IMAP servers.
 
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
-use crate::calendar::local_tz;
 use crate::db::mail::AccountRow;
 use crate::engine::Engine;
 use crate::error::{Error, Result};
@@ -73,10 +73,9 @@ fn unsupported() -> Error {
     Error::Invalid("This account's mail server does not offer automatic replies.".into())
 }
 
-/// Local midnight at the start of `day` (or the first moment of the day
+/// Midnight at the start of `day` in `tz` (or the first moment of the day
 /// where a clock change skips midnight).
-fn day_start(day: NaiveDate) -> DateTime<Utc> {
-    let tz = local_tz();
+pub(crate) fn day_start(day: NaiveDate, tz: Tz) -> DateTime<Utc> {
     let midnight = day.and_hms_opt(0, 0, 0).unwrap_or_default();
     (0..=12)
         .find_map(|half_hours| {
@@ -87,14 +86,10 @@ fn day_start(day: NaiveDate) -> DateTime<Utc> {
         .unwrap_or_else(|| midnight.and_utc())
 }
 
-fn local_day(at: DateTime<Utc>) -> NaiveDate {
-    at.with_timezone(&local_tz()).date_naive()
-}
-
 /// The period of a reply as instants: from the first day's start to the end
 /// of the last day (exclusive). Either side may be open (Gmail and Sieve
 /// allow that; Exchange and Microsoft 365 want both).
-fn period(reply: &AutoReply) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {
+fn period(reply: &AutoReply, tz: Tz) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {
     if let (Some(start), Some(end)) = (reply.start, reply.end)
         && start > end
     {
@@ -103,8 +98,8 @@ fn period(reply: &AutoReply) -> Result<(Option<DateTime<Utc>>, Option<DateTime<U
         ));
     }
     Ok((
-        reply.start.map(day_start),
-        reply.end.map(|e| day_start(e + Duration::days(1))),
+        reply.start.map(|s| day_start(s, tz)),
+        reply.end.map(|e| day_start(e.succ_opt().unwrap_or(e), tz)),
     ))
 }
 
@@ -125,10 +120,12 @@ fn closed(
 fn days(
     start: Option<DateTime<Utc>>,
     end: Option<DateTime<Utc>>,
+    tz: Tz,
 ) -> (Option<NaiveDate>, Option<NaiveDate>) {
+    let day = |at: DateTime<Utc>| at.with_timezone(&tz).date_naive();
     (
-        start.map(local_day),
-        end.map(|e| local_day(e - Duration::milliseconds(1))),
+        start.map(day),
+        end.map(|e| day(e - Duration::milliseconds(1))),
     )
 }
 
@@ -179,6 +176,7 @@ impl Engine {
                             .scheduled_end_date_time
                             .as_ref()
                             .and_then(graph_instant),
+                        self.time_zone(),
                     )
                 } else {
                     (None, None)
@@ -218,7 +216,7 @@ impl Engine {
                     .await
                     .map_err(crate::sync::ews::ews_error)?;
                 let (start, end) = if current.state == S::Scheduled {
-                    days(current.start, current.end)
+                    days(current.start, current.end, self.time_zone())
                 } else {
                     (None, None)
                 };
@@ -254,6 +252,7 @@ impl Engine {
                 let (start, end) = days(
                     current.start_time.and_then(DateTime::from_timestamp_millis),
                     current.end_time.and_then(DateTime::from_timestamp_millis),
+                    self.time_zone(),
                 );
                 let message = match (
                     &current.response_body_plain_text,
@@ -288,7 +287,7 @@ impl Engine {
             }
             _ => {
                 let password = self.sieve_password(&account).await?;
-                let login = sieve_login(&account, &password)?;
+                let login = sieve_login(&account, &password, self.hosted)?;
                 let kept = sieve::load(&login).await?.unwrap_or_default();
                 Ok(AutoReplyInfo {
                     reply: AutoReply {
@@ -309,7 +308,7 @@ impl Engine {
     /// Changes the account's automatic reply.
     pub async fn set_auto_reply(&self, account_id: i64, reply: AutoReply) -> Result<()> {
         let account = self.account_row(account_id)?;
-        let period = period(&reply)?;
+        let period = period(&reply, self.time_zone())?;
         if reply.enabled && reply.message.trim().is_empty() {
             return Err(Error::Invalid(
                 "Write the message of the automatic reply.".into(),
@@ -403,7 +402,7 @@ impl Engine {
             }
             _ => {
                 let password = self.sieve_password(&account).await?;
-                let login = sieve_login(&account, &password)?;
+                let login = sieve_login(&account, &password, self.hosted)?;
                 let mut addresses = vec![account.email.clone()];
                 for identity in self.identities()? {
                     if identity.account_id == account.id
@@ -438,17 +437,23 @@ impl Engine {
     }
 }
 
-fn sieve_login<'a>(account: &'a AccountRow, password: &'a str) -> Result<sieve::Login<'a>> {
+fn sieve_login<'a>(
+    account: &'a AccountRow,
+    password: &'a str,
+    hosted: bool,
+) -> Result<sieve::Login<'a>> {
     let imap = account.config.imap.as_ref().ok_or_else(unsupported)?;
     if NO_SIEVE.iter().any(|h| imap.host.eq_ignore_ascii_case(h)) {
         return Err(unsupported());
     }
-    let local = matches!(imap.host.as_str(), "localhost" | "127.0.0.1" | "::1");
+    // On a server neither is about the person's computer.
+    let local = !hosted && matches!(imap.host.as_str(), "localhost" | "127.0.0.1" | "::1");
     Ok(sieve::Login {
         host: &imap.host,
         // The development server keeps its services on high ports.
         port: std::env::var("ENVELOPE_SIEVE_PORT")
             .ok()
+            .filter(|_| !hosted)
             .and_then(|p| p.parse().ok())
             .unwrap_or(sieve::PORT),
         user: if imap.username.is_empty() {
@@ -495,26 +500,27 @@ mod tests {
 
     #[test]
     fn periods_cover_whole_days() {
+        let tz = Tz::America__New_York;
         let reply = AutoReply {
             start: NaiveDate::from_ymd_opt(2026, 11, 2),
             end: NaiveDate::from_ymd_opt(2026, 11, 6),
             ..Default::default()
         };
-        let (start, end) = closed(period(&reply).unwrap()).unwrap().unwrap();
+        let (start, end) = closed(period(&reply, tz).unwrap()).unwrap().unwrap();
         assert_eq!(end - start, Duration::days(5));
-        assert_eq!(days(Some(start), Some(end)), (reply.start, reply.end));
+        assert_eq!(days(Some(start), Some(end), tz), (reply.start, reply.end));
         let backwards = AutoReply {
             start: reply.end,
             end: reply.start,
             ..Default::default()
         };
-        assert!(period(&backwards).is_err());
+        assert!(period(&backwards, tz).is_err());
         // Open-ended periods are fine where the service allows them.
         let open = AutoReply {
             start: reply.start,
             ..Default::default()
         };
-        let (from, until) = period(&open).unwrap();
+        let (from, until) = period(&open, tz).unwrap();
         assert_eq!((from.is_some(), until.is_none()), (true, true));
         assert!(closed((from, until)).is_err());
     }

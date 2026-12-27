@@ -62,7 +62,7 @@
 </script>
 
 <div class="backdrop" role="presentation" onclick={() => ui.close()}>
-  <div class="panel" role="dialog" aria-label={t('askAi.title')} tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.key === 'Escape' && ui.close()} use:modal>
+  <div class="panel screen-dialog" role="dialog" aria-label={t('askAi.title')} tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.key === 'Escape' && ui.close()} use:modal>
     <form class="q" onsubmit={(e) => { e.preventDefault(); ask(); }}>
       <span class="spark"><Sparkles size={18} /></span>
       <input bind:this={input} bind:value={question} placeholder={t('askAi.placeholder')} aria-label={t('askAi.title')} />

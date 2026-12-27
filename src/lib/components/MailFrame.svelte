@@ -34,7 +34,7 @@
   import { ui } from '../stores/ui.svelte';
   import { linkStatus } from '../stores/linkStatus.svelte';
   import { prepareHtml, textToHtml } from '../utils/html';
-  import { releaseDocument } from '../utils/frames';
+  import { mailSandbox, releaseDocument } from '../utils/frames';
   import { linkTarget } from '../utils/links';
   import { nativeMenu } from '../utils/contextmenu';
   import { errorMessage, toasts } from '../stores/toasts.svelte';
@@ -45,12 +45,15 @@
   let {
     message,
     allowRemote,
+    foldQuotes = true,
     onstats,
     onimage,
     onactivate,
   }: {
-    message: MessageView;
+    message: Pick<MessageView, 'id' | 'subject' | 'snippet' | 'body'>;
     allowRemote: boolean;
+    /** Quoted history starts folded away behind a button. */
+    foldQuotes?: boolean;
     onstats?: (s: { blocked: number; trackers: number; designed: boolean }) => void;
     /** A picture in the message was clicked: all pictures, and the clicked one's index. */
     onimage?: (images: { src: string; filename: string }[], index: number) => void;
@@ -78,10 +81,10 @@
       inlineUrl: (cid) => api.inlineUrl(message.id, cid),
       dark: ui.isDark,
       darkenDesigned: ui.settings.darkEmails && ui.isDark,
-      collapseQuotes: true,
+      collapseQuotes: foldQuotes,
     });
   });
-  const key = $derived(`${message.id}:${prepared.html.length}`);
+  const key = $derived(`${message.id}:${prepared.key}`);
   let height = $state(untrack(() => heights.get(key) ?? estimate(message.body?.html ?? null, message.body?.text ?? message.snippet, 640)));
   let measured = false;
 
@@ -92,17 +95,34 @@
   /**
    * Mail laid out for a fixed width (newsletters are often 600 to 700 pixels wide) is shrunk to
    * fit a narrower frame, as mail apps on phones do, instead of being cut off at the right: down
-   * to half its size, past which what is left scrolls sideways.
+   * to half its size, past which what is left scrolls sideways. A phone shrinks it further, and
+   * two taps show it larger (`near`), to be moved about inside its frame.
    */
+  let near = false;
+
   function fit(doc: Document) {
     const root = doc.documentElement;
     const body = doc.body;
     for (const name of ['transform', 'transform-origin', 'width', 'box-sizing']) body.style.removeProperty(name);
     root.style.removeProperty('overflow');
+    root.classList.remove('env-fit');
     // The frame's width, not its document's: that is less by a scrollbar while the frame is still short.
     const room = frame?.clientWidth || root.clientWidth;
-    const wide = root.scrollWidth;
-    scale = room > 0 && wide > room + 1 ? Math.max(0.5, room / wide) : 1;
+    // What is written from right to left sticks out on the left, where nothing counts it.
+    const text = body.querySelector<HTMLElement>(':scope > .env-page');
+    const reach = () => {
+      text?.style.setProperty('direction', 'ltr');
+      const wide = root.scrollWidth;
+      text?.style.removeProperty('direction');
+      return wide;
+    };
+    let wide = reach();
+    // Too wide for the page it is on, which can have a width of its own: that doesn't count then.
+    if (room > 0 && wide > room + 1 && doc.defaultView?.getComputedStyle(body).maxWidth !== 'none') {
+      root.classList.add('env-fit');
+      wide = reach();
+    }
+    scale = room > 0 && wide > room + 1 ? Math.max(near ? Math.min(1, (2 * room) / wide) : ui.phone ? 0.38 : 0.5, room / wide) : 1;
     if (scale === 1) return;
     const style = doc.defaultView?.getComputedStyle(body);
     const margins = (parseFloat(style?.marginLeft ?? '') || 0) + (parseFloat(style?.marginRight ?? '') || 0);
@@ -114,7 +134,15 @@
     root.style.setProperty('overflow', wide * scale > room + 1 ? 'auto hidden' : 'hidden');
   }
 
-  function measure() {
+  /** How often in a row the message got taller with nothing new in it. */
+  let grown = 0;
+  /** The height before this one, when it changed, and how often in a row it has gone back to it. */
+  let before = 0;
+  let changed = 0;
+  let turns = 0;
+
+  /** `why`: something is new in the message, or only its size or the frame's width changed. */
+  function measure(why: 'new' | 'size' | 'width' = 'new') {
     const doc = frame?.contentDocument;
     if (!doc?.documentElement || !doc.body) return;
     fit(doc);
@@ -125,9 +153,21 @@
         ? Math.ceil(Math.max(doc.documentElement.getBoundingClientRect().height, doc.body.scrollHeight))
         : Math.ceil(doc.body.getBoundingClientRect().bottom + (parseFloat(doc.defaultView?.getComputedStyle(doc.body).marginBottom ?? '') || 0));
     if (h <= 0) return;
+    // As tall as its frame and a little more (100vh and a margin), it would grow for ever.
+    grown = why === 'size' && h > height ? grown + 1 : 0;
+    if (grown > 30) return;
     measured = true;
+    if (Math.abs(h - height) > 1) {
+      // As tall as the pane, a message can bring the pane's scrollbar, be narrower for it and so
+      // shorter, and the scrollbar goes: on and on. Of the two heights it stays at the taller.
+      const now = performance.now();
+      turns = why !== 'new' && Math.abs(h - before) <= 1 && now - changed < 1000 ? turns + 1 : 0;
+      if (turns > 3 && h < height) return;
+      before = height;
+      changed = now;
+      height = h;
+    }
     heights.set(key, h);
-    if (Math.abs(h - height) > 1) height = h;
   }
 
   onMount(() => {
@@ -139,29 +179,22 @@
       const width = frame?.clientWidth ?? 0;
       if (width === frameWidth) return;
       frameWidth = width;
-      if (measured) measure();
+      if (measured) measure('width');
     });
     if (frame) frameObserver.observe(frame);
-    // Measure as soon as the frame has laid the message out, without waiting for `load`.
-    let tries = 0;
-    const early = () => {
-      if (measured || !frame || tries++ > 60) return;
-      const doc = frame.contentDocument;
-      if (doc?.body && doc.readyState !== 'loading' && doc.URL !== 'about:blank') measure();
-      if (!measured) requestAnimationFrame(early);
-    };
-    requestAnimationFrame(early);
   });
 
   function onLoad() {
     const doc = frame?.contentDocument;
-    if (!doc) return;
+    // Only into the empty page of ours, whose policy holds before the message is there.
+    if (doc?.URL !== 'about:srcdoc') return;
     // A new document in the same frame (other remote content or colors): the one before is gone.
     if (loaded !== doc) releaseDocument(loaded);
     loaded = doc;
+    prepared.fill(doc);
     measure();
     observer?.disconnect();
-    observer = new ResizeObserver(measure);
+    observer = new ResizeObserver(() => measure('size'));
     if (doc.body) observer.observe(doc.body);
     const zoomable = (img: HTMLImageElement) => {
       if (onimage && img.naturalWidth >= 120 && img.naturalHeight >= 80 && !img.closest('a')) img.style.cursor = 'zoom-in';
@@ -171,6 +204,19 @@
       img.addEventListener('load', () => (measure(), zoomable(img)), { once: true });
     });
     if (onactivate) doc.documentElement.style.cursor = 'pointer';
+    if (ui.phone) {
+      // Two fingers enlarge the page as anywhere; two taps are ours, and come without the wait for them.
+      doc.documentElement.style.touchAction = 'manipulation';
+      doc.addEventListener('dblclick', (e) => {
+        if (!near && scale > 0.9) return;
+        // What was under the finger stays in reach of it.
+        const part = (doc.documentElement.scrollLeft + e.clientX) / Math.max(1, doc.documentElement.scrollWidth);
+        near = !near;
+        doc.getSelection()?.removeAllRanges();
+        measure();
+        doc.documentElement.scrollLeft = part * doc.documentElement.scrollWidth - e.clientX;
+      });
+    }
 
     doc.addEventListener('click', (e) => {
       const target = e.target as Element | null;
@@ -179,10 +225,10 @@
         e.preventDefault();
         const quote = toggle.nextElementSibling as HTMLElement | null;
         if (quote) quote.hidden = !quote.hidden;
-        requestAnimationFrame(measure);
+        requestAnimationFrame(() => measure());
         return;
       }
-      const a = target?.closest('a') as HTMLAnchorElement | null;
+      const a = target?.closest('a, area');
       if (!a) {
         // Pictures (not icons, not links) open in the viewer.
         // The frame is another realm, so `instanceof HTMLImageElement` would be false here.
@@ -212,7 +258,7 @@
     // Links get a menu of their own (the web view's would open them in the frame); elsewhere the
     // web view's shows only on selected text.
     doc.addEventListener('contextmenu', (e) => {
-      const href = (e.target as Element | null)?.closest?.('a[href]')?.getAttribute('href')?.trim() ?? '';
+      const href = (e.target as Element | null)?.closest?.('[href]')?.getAttribute('href')?.trim() ?? '';
       if (frame && followable(href)) {
         e.preventDefault();
         linkStatus.hide(me);
@@ -225,7 +271,7 @@
 
     // Where a link goes, while it is pointed at or has the focus (the web view has no status bar).
     const point = (e: Event) => {
-      const a = (e.target as Element | null)?.closest?.('a[href]');
+      const a = (e.target as Element | null)?.closest?.('[href]');
       if (a) linkStatus.show(me, linkTarget(a.getAttribute('href') ?? '', a.textContent ?? ''));
       else linkStatus.hide(me);
     };
@@ -291,19 +337,15 @@
   });
 </script>
 
-<!--
-  WebKitGTK only runs the listeners we attach to the message document (links, quote toggles,
-  pictures, shortcuts) when the sandbox allows scripts. The message itself still cannot run any:
-  prepareHtml puts a `default-src 'none'` CSP at the top of the document and DOMPurify strips
-  scripts and handlers.
--->
+<!-- What a stranger's message is shown in, and what keeps its scripts from running: html.ts. -->
 <iframe
   bind:this={frame}
   class="frame"
   class:designed={prepared.designed}
   title={message.subject}
-  sandbox="allow-same-origin allow-scripts allow-popups allow-popups-to-escape-sandbox"
-  srcdoc={prepared.html}
+  sandbox={mailSandbox()}
+  referrerpolicy="no-referrer"
+  srcdoc={prepared.shell}
   style:height="{height}px"
   onload={onLoad}
 ></iframe>

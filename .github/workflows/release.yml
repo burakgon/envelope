@@ -1,18 +1,50 @@
 name: Release
 
+# Builds Envelope for Linux into a draft, which only maintainers see. Start it
+# by hand on main, try the file, then publish the draft: that makes the tag,
+# and every Envelope that is an AppImage replaces itself with the new one.
+# Pushing the tag first starts it as well. With "try" it only builds: nothing is
+# signed or uploaded, whatever version is out.
 on:
+  workflow_dispatch:
+    inputs:
+      try:
+        description: Only see that it builds, and how long that takes
+        type: boolean
+        default: false
   push:
     tags: ['v*']
-  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  bundle:
-    name: Linux bundles
-    # The oldest supported runner keeps the AppImage and .deb compatible with older distributions.
+  # Publishing a draft pushes its tag. The file that was tried stays then.
+  look:
+    name: Is this version out?
+    runs-on: ubuntu-24.04
+    outputs:
+      out: ${{ steps.look.outputs.out }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=v$(jq -r .version src-tauri/tauri.conf.json)
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>&1) || [ "$draft" = 'release not found' ]
+          [ "$draft" = false ] && out=yes || out=no
+          echo "$tag is out: $out"
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+
+  appimage:
+    name: AppImage
+    needs: look
+    if: needs.look.outputs.out == 'no' || inputs.try
+    # The oldest supported runner: what is built there also runs on older distributions.
     runs-on: ubuntu-22.04
+    # Has the key that installed Envelopes know new ones by, for main and version tags alone.
+    environment: release
     steps:
       - uses: actions/checkout@v7
       - name: System libraries
@@ -20,24 +52,31 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev \
-            patchelf rpm file
-      - uses: dtolnay/rust-toolchain@stable
+            patchelf file
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - uses: tauri-apps/tauri-action@v1
+      - run: bun tauri build
+      - name: Sign it
+        if: ${{ !inputs.try }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # OAuth clients for Google and Microsoft sign-in (see docs/OAUTH.md).
-          ENVELOPE_GOOGLE_CLIENT_ID: ${{ secrets.ENVELOPE_GOOGLE_CLIENT_ID }}
-          ENVELOPE_GOOGLE_CLIENT_SECRET: ${{ secrets.ENVELOPE_GOOGLE_CLIENT_SECRET }}
-          ENVELOPE_MICROSOFT_CLIENT_ID: ${{ secrets.ENVELOPE_MICROSOFT_CLIENT_ID }}
-        with:
-          tauriScript: bun tauri
-          tagName: ${{ github.ref_name }}
-          releaseName: Envelope __VERSION__
-          releaseBody: See the assets below to download and install this version.
-          releaseDraft: true
-          prerelease: false
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: scripts/release.sh out
+      - name: Put it into the draft
+        if: ${{ !inputs.try }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version out/latest.json)
+          # What the changelog says, until somebody writes something shorter.
+          awk -v v="## [$version]" 'index($0, "## [") == 1 { on = index($0, v) == 1; next } on' CHANGELOG.md > notes.md
+          if gh release view "v$version" > /dev/null 2>&1; then
+            gh release edit "v$version" --target "$GITHUB_SHA"
+          else
+            gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Envelope $version" --notes-file notes.md
+          fi
+          gh release upload "v$version" out/* --clobber

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from '../api';
-  import { onMount, tick, untrack } from 'svelte';
+  import { flushSync, onMount, tick, untrack } from 'svelte';
+  import { rows, type Side } from '../actions/rows';
   import type { ThreadSummary } from '../api';
   import { compose } from '../stores/compose.svelte';
   import { mail } from '../stores/mail.svelte';
@@ -10,6 +11,7 @@
   import Popover from './Popover.svelte';
   import SnoozeMenu from './SnoozeMenu.svelte';
   import MoveMenu from './MoveMenu.svelte';
+  import ComingMail from './ComingMail.svelte';
   import EmptyState from './EmptyState.svelte';
   import {
     Archive, Check, CheckCircle, Clock, FileArrow, Filter, Folder, Forward, Mail, MailOpen, More, Newspaper, PanelLeft, Paperclip,
@@ -21,18 +23,23 @@
     BookmarkCheck,
     Sliders,
     Crown,
+    ArrowLeft, Menu, Spinner,
     LayoutPanel, Mails, PanelBottom, PanelOff, PanelRight, SortNewest, SortOldest, SortSender, PopOut,
   } from '../icons';
   import type { SortOrder } from '../api';
-  import type { ReadingPane } from '../stores/ui.svelte';
+  import type { ReadingPane, SwipeAction } from '../stores/ui.svelte';
   import WindowControls from './WindowControls.svelte';
   import { vips } from '../stores/vips.svelte';
   import { blockSender, senderOf } from '../stores/rules.svelte';
   import { displayName } from '../utils/format';
+  import { errorMessage, toasts } from '../stores/toasts.svelte';
   import AccountAlerts from './AccountAlerts.svelte';
   import SearchPanel from './SearchPanel.svelte';
   import { deleteSearch, rememberSearch, saveSearch } from '../stores/searches.svelte';
   import { t } from '../i18n';
+
+  /** So many messages still to come are worth saying: a few are here in a moment. */
+  const MUCH = 500;
 
   let viewport: HTMLDivElement | undefined = $state();
   let scrollTop = $state(0);
@@ -72,7 +79,8 @@
     { id: 'sender', label: 'view.sortSender', icon: SortSender },
   ];
 
-  const rowH = $derived(ui.settings.density === 'compact' ? 54 : 76);
+  // As --row-h says (app.css, and phone.css on a phone).
+  const rowH = $derived(ui.phone ? (ui.settings.density === 'compact' ? 64 : 84) : ui.settings.density === 'compact' ? 54 : 76);
   const overscan = 8;
   const start = $derived(Math.max(0, Math.floor(scrollTop / rowH) - overscan));
   const end = $derived(Math.min(mail.items.length, Math.ceil((scrollTop + height) / rowH) + overscan));
@@ -112,6 +120,17 @@
   $effect(() => {
     if (ui.focusSearch) tick().then(() => searchInput?.focus());
   });
+
+  /** On a phone the search box is a screen of its own: at once, while the tap still brings up the keyboard. */
+  const searching = $derived(ui.phone && (ui.searchOpen || !!mail.search));
+  function openSearch() {
+    flushSync(() => (ui.searchOpen = true));
+    searchInput?.focus();
+  }
+  function leaveSearch() {
+    ui.searchOpen = false;
+    clearSearch();
+  }
 
   $effect(() => {
     // Reset scroll when the mailbox changes.
@@ -200,6 +219,8 @@
     } else if (e.key === 'Enter') {
       search(query.trim());
       rememberSearch(query);
+      // The keyboard makes room for what was found.
+      if (ui.phone) searchInput?.blur();
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       // Into the panel below the box when it shows something, else to the list.
@@ -215,7 +236,8 @@
   function open(e: MouseEvent, th: ThreadSummary) {
     // The list keeps the focus, and names the row it is on (aria-activedescendant).
     viewport?.focus({ preventScroll: true });
-    if (e.shiftKey) mail.checkRange(th.id);
+    if (ui.touch && mail.checked.size && th.id > 0) mail.toggleCheck(th.id);
+    else if (e.shiftKey) mail.checkRange(th.id);
     else if (e.ctrlKey || e.metaKey) mail.toggleCheck(th.id);
     else {
       if (mail.checked.size) mail.checked.clear();
@@ -237,6 +259,74 @@
     if (!th || !row) return;
     const r = row.getBoundingClientRect();
     menu = { x: r.left + 48, y: r.top + r.height / 2, thread: th };
+  }
+
+  /** The menu of what is selected, from the bar a phone shows meanwhile. */
+  export function openCheckedMenu() {
+    const th = mail.items.find((x) => mail.checked.has(x.id));
+    if (th) menu = { x: 0, y: 0, thread: th };
+  }
+
+  // Swiping, holding and pulling (actions/rows.ts).
+  let under: HTMLDivElement | undefined = $state();
+  let puller: HTMLDivElement | undefined = $state();
+  let syncing = $state(false);
+  const swipes: Record<Exclude<SwipeAction, 'none'>, { icon: typeof Archive; color: string; goes: boolean }> = {
+    archive: { icon: Archive, color: 'var(--green)', goes: true },
+    trash: { icon: Trash, color: 'var(--red)', goes: true },
+    read: { icon: MailOpen, color: 'var(--blue)', goes: false },
+    star: { icon: Star, color: 'var(--star)', goes: false },
+    snooze: { icon: Clock, color: 'var(--amber)', goes: false },
+    move: { icon: Folder, color: 'var(--accent-solid)', goes: false },
+  };
+  const threadOf = (row: HTMLElement) => mail.items.find((th) => `thread-${th.id}` === row.id);
+  /** What a swipe to that side does to this conversation: a draft only on this device can but be discarded. */
+  function swipeOf(row: HTMLElement, side: Side) {
+    const action = side === 'left' ? ui.settings.swipeLeft : ui.settings.swipeRight;
+    const th = threadOf(row);
+    return !th || action === 'none' || (th.id < 0 && action !== 'trash') ? null : action;
+  }
+  function swiped(row: HTMLElement, side: Side) {
+    const th = threadOf(row);
+    const action = swipeOf(row, side);
+    if (!th || !action) return;
+    const ids = [th.id];
+    if (action === 'archive') mail.archive(ids);
+    else if (action === 'trash') mail.trash(ids);
+    else if (action === 'read') mail.toggleRead(ids);
+    else if (action === 'star') mail.toggleStar(ids);
+    else if (action === 'snooze') snoozeAt = { x: 0, y: 0, ids };
+    else moveAt = { x: 0, y: 0, ids, labels: false };
+  }
+  function held(row: HTMLElement) {
+    const th = threadOf(row);
+    if (!th) return;
+    if (th.id > 0) mail.toggleCheck(th.id);
+    else menu = { x: 0, y: 0, thread: th };
+  }
+  function pulled(part: number | null, done: boolean) {
+    if (!puller || syncing) return;
+    puller.toggleAttribute('data-pulling', part != null && part > 0);
+    if (part != null) {
+      puller.style.transform = `translate3d(0, ${Math.round(part * 58 - 44)}px, 0) rotate(${Math.round(part * 300)}deg)`;
+      puller.style.opacity = String(Math.min(1, part));
+      puller.toggleAttribute('data-ready', part >= 1);
+      return;
+    }
+    puller.style.transform = '';
+    puller.style.opacity = '';
+    if (done) sync();
+  }
+  async function sync() {
+    syncing = true;
+    const shown = new Promise((r) => setTimeout(r, 700));
+    try {
+      await api.syncNow(null);
+    } catch (e) {
+      toasts.error(errorMessage(e));
+    }
+    await shown;
+    syncing = false;
   }
 
   function menuIds(): number[] {
@@ -294,6 +384,22 @@
     window.addEventListener('pointerup', up);
   }
 
+  /** The gestures come with the fingers: a mouse has none of them. */
+  function touchRows(node: HTMLElement) {
+    if (__TARGET__ === 'desktop' || !ui.touch) return;
+    return rows(node, {
+      row: '.row',
+      can: (row, side) => {
+        const action = swipeOf(row, side);
+        return !action || mail.checked.size ? null : swipes[action].goes ? 'goes' : 'stays';
+      },
+      under: () => under,
+      onswipe: swiped,
+      onhold: held,
+      onpull: pulled,
+    });
+  }
+
   function bulkRect(e: MouseEvent): { x: number; y: number } {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     return { x: r.left, y: r.bottom + 4 };
@@ -308,13 +414,27 @@
   class:resizing
   class:single={ui.single}
   class:below={ui.paneBelow}
+  class:searching
   bind:this={section}
   style:width={ui.single || ui.paneBelow ? null : `${ui.settings.listWidth}px`}
   style:height={ui.paneBelow ? `min(${ui.settings.listHeight}px, calc(100% - 200px))` : null}
 >
+  {#if ui.phone && mail.checked.size}
+  <header class="picked">
+    <button class="icon-btn" title={t('threadList.clearSelection')} aria-label={t('threadList.clearSelection')} onclick={() => mail.checked.clear()}><X size={21} /></button>
+    <span class="title"><span class="sel">{t('threadList.selectedCount', { count: mail.checked.size })}</span></span>
+    {#if mail.moreToCheck}
+      <button class="btn ghost" onclick={() => mail.checkAll()}>{t('threadList.selectAll')}</button>
+    {:else if mail.items.some((th) => th.id > 0 && !mail.checked.has(th.id))}
+      <button class="btn ghost" onclick={() => mail.items.forEach((th) => th.id > 0 && mail.checked.add(th.id))}>{t('threadList.selectAll')}</button>
+    {/if}
+  </header>
+  {:else}
   <header data-tauri-drag-region>
-    {#if ui.sidebarHidden}
-      <button class="icon-btn" title={t('threadList.showSidebar')} onclick={() => (ui.sidebarCollapsed = false)}><PanelLeft size={17} /></button>
+    {#if ui.phone}
+      <button class="icon-btn" title={t('threadList.showSidebar')} aria-label={t('threadList.showSidebar')} onclick={() => ui.showSidebar()}><Menu size={21} /></button>
+    {:else if ui.sidebarHidden}
+      <button class="icon-btn" title={t('threadList.showSidebar')} onclick={() => ui.showSidebar()}><PanelLeft size={17} /></button>
     {/if}
     <div class="title" data-tauri-drag-region>
       <h1 data-tauri-drag-region>{mail.mailboxTitle}</h1>
@@ -339,12 +459,17 @@
         <button class="icon-btn ask" title={t('threadList.askInbox')} onclick={() => { ui.askAi = ''; ui.open('ask'); }}><Sparkles size={16} /></button>
       {/if}
       <button class="icon-btn" class:active={filterActive} title={t('threadList.filter')} onclick={(e) => (filterAt = bulkRect(e))}><Filter size={16} /></button>
+      {#if ui.phone}
+        <button class="icon-btn" title={t('threadList.searchMail')} aria-label={t('threadList.searchMail')} onclick={openSearch}><Search size={16} /></button>
+      {:else}
       <button class="icon-btn" title={t('view.menu')} aria-label={t('view.menu')} aria-haspopup="menu" aria-expanded={!!viewAt} onclick={(e) => (viewAt = bulkRect(e))}><LayoutPanel size={16} /></button>
       <button class="icon-btn" title={t('threadList.refresh')} onclick={() => api.syncNow(null)}><Refresh size={16} /></button>
+      {/if}
     </div>
     <!-- The list is at the top right of the window: with the conversation below, or in its place. -->
     {#if ui.single || ui.paneBelow}<WindowControls />{/if}
   </header>
+  {/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
@@ -368,9 +493,10 @@
       }
     }}
   >
-    <Search size={15} />
+    {#if ui.phone}<button class="icon-btn" aria-label={t('reader.backToList')} onclick={leaveSearch}><ArrowLeft size={21} /></button>{:else}<Search size={15} />{/if}
     <input
       bind:this={searchInput}
+      enterkeyhint="search"
       data-kept
       bind:value={query}
       oninput={onSearchInput}
@@ -404,8 +530,9 @@
   </div>
 
   <AccountAlerts />
+  {#if mail.items.length && mail.coming && mail.coming.total - mail.coming.fetched > MUCH}<ComingMail />{/if}
 
-  {#if mail.splitActive}
+  {#if mail.splitActive && !searching}
     <div class="tabs" role="tablist">
       {#each tabs as tab (tab.label)}
         <button role="tab" aria-selected={mail.category === tab.id} class:on={mail.category === tab.id} title={t(tab.label)} onclick={() => mail.setCategory(tab.id)}>
@@ -416,7 +543,20 @@
     </div>
   {/if}
 
-  {#if mail.checked.size > 0}
+  {#if ui.touch}
+    <!-- What a swipe does, under the row; the arrow of a list pulled down. -->
+    <div class="under" bind:this={under} aria-hidden="true">
+      {#each [['right', ui.settings.swipeRight], ['left', ui.settings.swipeLeft]] as const as [side, action] (side)}
+        {#if action !== 'none'}
+          {@const s = swipes[action]}
+          <span class="does {side}" style:--c={s.color}><span class="glyph"><s.icon size={22} /></span></span>
+        {/if}
+      {/each}
+    </div>
+    <div class="puller" class:syncing bind:this={puller} aria-hidden="true">{#if syncing}<Spinner size={20} />{:else}<Refresh size={20} />{/if}</div>
+  {/if}
+
+  {#if mail.checked.size > 0 && !ui.phone}
     <div class="bulk">
       <button class="icon-btn sm" title={t('threadList.clearSelection')} onclick={() => mail.checked.clear()}><X size={15} /></button>
       <!-- Side by side when they fit, stacked when a translation is longer. -->
@@ -458,8 +598,9 @@
     }}
     aria-activedescendant={visible.some((th) => th.id === mail.selectedId) ? `thread-${mail.selectedId}` : undefined}
     tabindex="0"
+    use:touchRows
   >
-    {#if mail.loading && mail.items.length === 0}
+    {#if mail.loading && !mail.fetching && mail.items.length === 0}
       {#each Array(8) as _, i (i)}
         <div class="skel" style:height="{rowH}px">
           <span class="skeleton" style="width:34px;height:34px;border-radius:50%"></span>
@@ -509,38 +650,38 @@
   {@const row = menu.thread}
   <Popover x={menu.x} y={menu.y} onclose={() => (menu = null)} width={232}>
     <button class="menu-item" onclick={() => { compose.openRow(row); menu = null; }}><Pen size={15} />{t('message.editDraft')}</button>
-    <button class="menu-item" onclick={() => { mail.trash([row.id]); menu = null; }}><Trash size={15} />{t('composer.discardDraft')}<span class="hint">#</span></button>
+    <button class="menu-item" onclick={() => { mail.trash([row.id]); menu = null; }}><Trash size={15} />{t('composer.discardDraft')}<span class="hint key">#</span></button>
   </Popover>
 {:else if menu}
   {@const ids = menuIds()}
   <Popover x={menu.x} y={menu.y} onclose={() => (menu = null)} width={232}>
     {#if ids.length === 1}
-      <button class="menu-item" onclick={() => replyTo('reply')}><Reply size={15} />{t('threadList.reply')}<span class="hint">R</span></button>
-      <button class="menu-item" onclick={() => replyTo('replyAll')}><ReplyAll size={15} />{t('threadList.replyAll')}<span class="hint">A</span></button>
-      <button class="menu-item" onclick={() => replyTo('forward')}><Forward size={15} />{t('threadList.forward')}<span class="hint">F</span></button>
+      <button class="menu-item" onclick={() => replyTo('reply')}><Reply size={15} />{t('threadList.reply')}<span class="hint key">R</span></button>
+      <button class="menu-item" onclick={() => replyTo('replyAll')}><ReplyAll size={15} />{t('threadList.replyAll')}<span class="hint key">A</span></button>
+      <button class="menu-item" onclick={() => replyTo('forward')}><Forward size={15} />{t('threadList.forward')}<span class="hint key">F</span></button>
       <button class="menu-item" onclick={() => replyTo('attachment')}><FileArrow size={15} />{t('message.forwardAsAttachment')}</button>
-      <button class="menu-item" onclick={() => { mail.openWindow(menu!.thread); menu = null; }}><PopOut size={15} />{t('view.openInWindow')}<span class="hint">{t('keys.shift')}+{t('keys.enter')}</span></button>
+      {#if !ui.phone}<button class="menu-item" onclick={() => { mail.openWindow(menu!.thread); menu = null; }}><PopOut size={15} />{t('view.openInWindow')}<span class="hint key">{t('keys.shift')}+{t('keys.enter')}</span></button>{/if}
       <div class="divider"></div>
     {/if}
     {#if inSnoozed}
       <button class="menu-item" onclick={() => { mail.unsnooze(ids); menu = null; }}><Mail size={15} />{t('threadList.unsnooze')}</button>
     {/if}
-    <button class="menu-item" onclick={() => { mail.archive(ids); menu = null; }}><Archive size={15} />{t('threadList.archive')}<span class="hint">E</span></button>
-    <button class="menu-item" onclick={() => { mail.trash(ids); menu = null; }}><Trash size={15} />{inTrash ? t('threadList.deleteForever') : t('common.delete')}<span class="hint">#</span></button>
+    <button class="menu-item" onclick={() => { mail.archive(ids); menu = null; }}><Archive size={15} />{t('threadList.archive')}<span class="hint key">E</span></button>
+    <button class="menu-item" onclick={() => { mail.trash(ids); menu = null; }}><Trash size={15} />{inTrash ? t('threadList.deleteForever') : t('common.delete')}<span class="hint key">#</span></button>
     <button class="menu-item" onclick={() => { mail.toggleRead(ids); menu = null; }}>
-      {#if menu.thread.unreadCount > 0}<MailOpen size={15} />{t('threadList.markAsRead')}{:else}<Mail size={15} />{t('threadList.markAsUnread')}{/if}<span class="hint">U</span>
+      {#if menu.thread.unreadCount > 0}<MailOpen size={15} />{t('threadList.markAsRead')}{:else}<Mail size={15} />{t('threadList.markAsUnread')}{/if}<span class="hint key">U</span>
     </button>
-    <button class="menu-item" onclick={() => { mail.toggleStar(ids); menu = null; }}><Star size={15} />{menu.thread.flagged ? t('threadList.unstar') : t('threadList.star')}<span class="hint">S</span></button>
-    <button class="menu-item" onclick={() => { snoozeAt = { x: menu!.x, y: menu!.y, ids }; menu = null; }}><Clock size={15} />{t('threadList.snoozeMenu')}<span class="hint">H</span></button>
+    <button class="menu-item" onclick={() => { mail.toggleStar(ids); menu = null; }}><Star size={15} />{menu.thread.flagged ? t('threadList.unstar') : t('threadList.star')}<span class="hint key">S</span></button>
+    <button class="menu-item" onclick={() => { snoozeAt = { x: menu!.x, y: menu!.y, ids }; menu = null; }}><Clock size={15} />{t('threadList.snoozeMenu')}<span class="hint key">H</span></button>
     <div class="divider"></div>
-    <button class="menu-item" onclick={() => { moveAt = { x: menu!.x, y: menu!.y, ids, labels: false }; menu = null; }}><Folder size={15} />{t('threadList.moveTo')}<span class="hint">V</span></button>
-    {#if ['gmail', 'microsoft', 'exchange'].includes(mail.accountById.get(menu.thread.accountId)?.kind ?? '')}
-      <button class="menu-item" onclick={() => { moveAt = { x: menu!.x, y: menu!.y, ids, labels: true }; menu = null; }}><Tag size={15} />{mail.accountById.get(menu.thread.accountId)?.kind === 'gmail' ? t('threadList.labelMenu') : t('threadList.categorizeMenu')}<span class="hint">L</span></button>
+    <button class="menu-item" onclick={() => { moveAt = { x: menu!.x, y: menu!.y, ids, labels: false }; menu = null; }}><Folder size={15} />{t('threadList.moveTo')}<span class="hint key">V</span></button>
+    {#if mail.hasLabels(mail.accountById.get(menu.thread.accountId))}
+      <button class="menu-item" onclick={() => { moveAt = { x: menu!.x, y: menu!.y, ids, labels: true }; menu = null; }}><Tag size={15} />{mail.accountById.get(menu.thread.accountId)?.kind === 'gmail' ? t('threadList.labelMenu') : t('threadList.categorizeMenu')}<span class="hint key">L</span></button>
     {/if}
     {#if mail.isSpam(ids)}
-      <button class="menu-item" onclick={() => { mail.notSpam(ids); menu = null; }}><ShieldCheck size={15} />{t('threadList.notSpam')}<span class="hint">!</span></button>
+      <button class="menu-item" onclick={() => { mail.notSpam(ids); menu = null; }}><ShieldCheck size={15} />{t('threadList.notSpam')}<span class="hint key">!</span></button>
     {:else}
-      <button class="menu-item" onclick={() => { mail.moveTo({ kind: 'junk' }, ids); menu = null; }}><ShieldAlert size={15} />{t('threadList.reportSpam')}<span class="hint">!</span></button>
+      <button class="menu-item" onclick={() => { mail.moveTo({ kind: 'junk' }, ids); menu = null; }}><ShieldAlert size={15} />{t('threadList.reportSpam')}<span class="hint key">!</span></button>
     {/if}
     {@const sender = ids.length === 1 ? senderOf(menu.thread) : null}
     {#if sender}
@@ -580,6 +721,23 @@
         {#if on}<span class="hint"><Check size={14} /></span>{/if}
       </button>
     {/each}
+    {#if ui.phone}
+      <!-- What the View menu has of use here. -->
+      <div class="divider"></div>
+      <button class="menu-item" role="menuitemcheckbox" aria-checked={!mail.byMessage} onclick={() => { mail.setGrouped(mail.byMessage); filterAt = null; }}>
+        <Mails size={15} />{t('view.groupConversations')}
+        {#if !mail.byMessage}<span class="hint"><Check size={14} /></span>{/if}
+      </button>
+      <div class="divider"></div>
+      <div class="menu-label">{t('view.sort')}</div>
+      {#each sorts as o (o.id)}
+        {@const on = mail.sort === o.id}
+        <button class="menu-item" role="menuitemradio" aria-checked={on} onclick={() => { mail.setSort(o.id); filterAt = null; }}>
+          <o.icon size={15} />{t(o.label)}
+          {#if on}<span class="hint"><Check size={14} /></span>{/if}
+        </button>
+      {/each}
+    {/if}
     <div class="divider"></div>
     <button class="menu-item" onclick={() => { mail.markAllRead(); filterAt = null; }}><CheckCircle size={15} />{t('threadList.markAllRead')}</button>
     <button class="menu-item" onclick={() => { ui.set('density', ui.settings.density === 'compact' ? 'comfortable' : 'compact'); filterAt = null; }}>
@@ -829,6 +987,75 @@
   }
   .bulk .spacer {
     flex: 1;
+  }
+  /* Under the row being swiped: the color and picture of what it does, once there is enough of it to see. */
+  .under {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 0;
+    visibility: hidden;
+    overflow: hidden;
+  }
+  .under:global([data-on]) {
+    visibility: visible;
+  }
+  .does {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    padding: 0 26px;
+    color: #fff;
+    background: var(--c);
+    opacity: 0;
+  }
+  .does.left {
+    justify-content: flex-end;
+  }
+  .under:global([data-side='left']) .left,
+  .under:global([data-side='right']) .right {
+    opacity: 1;
+  }
+  .glyph {
+    display: grid;
+    opacity: 0.75;
+    transform: scale(0.8);
+    transition: transform var(--dur) var(--ease), opacity var(--dur);
+  }
+  .under:global([data-armed]) .glyph {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  .puller {
+    position: absolute;
+    z-index: 4;
+    left: calc(50% - 20px);
+    top: var(--header-h);
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    color: var(--text-3);
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-md);
+    opacity: 0;
+    pointer-events: none;
+    transform: translate3d(0, -44px, 0);
+    transition: transform var(--dur-slow) var(--ease), opacity var(--dur-slow);
+  }
+  .puller:global([data-pulling]) {
+    transition: none;
+  }
+  .puller:global([data-ready]),
+  .puller.syncing {
+    color: var(--accent-text);
+  }
+  .puller.syncing {
+    opacity: 1;
+    transform: translate3d(0, 14px, 0);
   }
   .viewport {
     flex: 1;

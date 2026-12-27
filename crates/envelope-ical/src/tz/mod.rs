@@ -21,8 +21,7 @@ mod names;
 pub mod windows;
 
 use std::collections::HashMap;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::hash::{BuildHasher, RandomState};
 use std::str::FromStr;
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -139,7 +138,13 @@ pub struct TzContext {
     custom: HashMap<String, Arc<CustomZone>>,
     /// Best IANA equivalent of custom zones whose TZID is not a known name.
     matches: HashMap<String, Option<Tz>>,
+    /// How many definitions were evaluated.
+    evaluated: usize,
 }
+
+/// How many definitions of zones without a known name are evaluated for one
+/// calendar. Real ones have a few, and one takes up to some ten milliseconds.
+const MAX_CUSTOM_ZONES: usize = 50;
 
 impl TzContext {
     /// An empty context: names only.
@@ -176,6 +181,10 @@ impl TzContext {
         if names::resolve_strong(tzid).is_some() {
             return true;
         }
+        if self.evaluated == MAX_CUSTOM_ZONES {
+            return false;
+        }
+        self.evaluated += 1;
         let Some(zone) = CustomZone::from_vtimezone(vtimezone) else {
             return false;
         };
@@ -358,17 +367,16 @@ pub fn with_wall_clock(local: NaiveDateTime, like: &EventTime) -> EventTime {
 /// and CalDAV data repeat the same custom definition in every object, so
 /// the (comparatively expensive) search runs once per distinct zone.
 static MATCH_CACHE: LazyLock<Mutex<HashMap<u64, Option<Tz>>>> = LazyLock::new(Default::default);
+/// Hashes them, differently in every process: a server reads files of many
+/// people, and nobody shall make up one that is taken for somebody else's.
+static MATCH_KEYS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
 
 /// Upper bound on cached definitions.
 const MATCH_CACHE_LIMIT: usize = 256;
 
 /// Cached [`find_iana_match`].
 fn best_iana_match(zone: &CustomZone) -> Option<Tz> {
-    let key = {
-        let mut hasher = DefaultHasher::new();
-        zone.hash(&mut hasher);
-        hasher.finish()
-    };
+    let key = MATCH_KEYS.hash_one(zone);
     if let Some(found) = MATCH_CACHE
         .lock()
         .ok()

@@ -18,6 +18,7 @@ use crate::db::mail::{self, AccountRow, FolderRow, FolderUpsert};
 use crate::db::misc::{self, PendingOp};
 use crate::engine::Engine;
 use crate::error::{Error, Result};
+use crate::mail_api::by_label;
 use crate::model::*;
 use crate::sync::ews::{self as ews_sync, CategoryEdit, EwsMail};
 use crate::sync::graph::{GraphMail, category_name, category_upsert};
@@ -112,7 +113,7 @@ pub(crate) fn nearest_preset(color: Option<&str>) -> CategoryColor {
         if hex.len() != 6 {
             return None;
         }
-        let channel = |i: usize| i32::from_str_radix(&hex[i..i + 2], 16).ok();
+        let channel = |i: usize| i32::from_str_radix(hex.get(i..i + 2)?, 16).ok();
         Some((channel(0)?, channel(2)?, channel(4)?))
     };
     let Some((r, g, b)) = color.and_then(rgb) else {
@@ -200,7 +201,7 @@ impl Engine {
             .with_imap(account_id, async |_, c| command.run(c).await)
             .await
         {
-            Err(e) if e.is_transient() => {
+            Err(e) if e.is_transient() && !e.is_not_now() => {
                 self.with_imap(account_id, async |_, c| command.run(c).await)
                     .await
             }
@@ -319,6 +320,7 @@ impl Engine {
         let lock = self.folder_lock(account.id);
         let guard = lock.lock().await;
         let subtree = self.db.read(|c| mail::folder_subtree(c, folder_id))?;
+        let folders = self.db.read(|c| mail::list_folder_rows(c, account.id))?;
         let parent = parent_id.map(|id| self.folder_row(id)).transpose()?;
         if let Some(p) = &parent {
             if p.account_id != account.id {
@@ -327,10 +329,9 @@ impl Engine {
             if subtree.iter().any(|f| f.id == p.id) {
                 return Err(invalid("A folder can't go inside itself"));
             }
-            let fits = match account.kind {
-                AccountKind::Gmail => p.kind == "label" && !gmail_system(p),
-                _ => folder.kind == "folder" && p.kind == "folder",
-            };
+            let fits = folder.kind == p.kind
+                && !gmail_system(p)
+                && (p.kind == "folder" || by_label(account.kind, &folders));
             if !fits {
                 return Err(invalid("The folder can't go there"));
             }
@@ -338,7 +339,6 @@ impl Engine {
         if folder.parent_id == parent_id {
             return Ok(());
         }
-        let folders = self.db.read(|c| mail::list_folder_rows(c, account.id))?;
         match account.kind {
             AccountKind::Imap | AccountKind::Gmail => {
                 let delimiter = imap_delimiter(&folders, Some(&folder));
@@ -484,6 +484,7 @@ impl Engine {
         let account = self.account_row(folder.account_id)?;
         let imap = matches!(account.kind, AccountKind::Imap | AccountKind::Gmail);
         let (threads, nested) = self.db.write(|tx| {
+            crate::db::use_reserve(tx)?;
             let subtree = mail::folder_subtree(tx, folder_id)?;
             let mut threads = BTreeSet::new();
             for f in &subtree {
@@ -549,9 +550,14 @@ impl Engine {
         color: Option<String>,
     ) -> Result<i64> {
         let gmail = account.kind == AccountKind::Gmail;
+        let kind = if by_label(account.kind, folders) {
+            "label"
+        } else {
+            "folder"
+        };
         if let Some(p) = parent
             && gmail
-            && (p.kind != "label" || gmail_system(p))
+            && (p.kind != kind || p.role.is_some() || gmail_system(p))
         {
             return Err(invalid("Labels can only go inside other labels"));
         }
@@ -562,7 +568,6 @@ impl Engine {
             None => format!("{}{name}", imap_top_prefix(folders, &delimiter, gmail)),
         };
         let parent_id = imap_parent(folders, &path, &delimiter);
-        let kind = if gmail { "label" } else { "folder" };
         check_free(folders, parent_id, kind, &name, None)?;
         self.imap_command(account.id, &ImapCommand::Create(path.clone()))
             .await?;

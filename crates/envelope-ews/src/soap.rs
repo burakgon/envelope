@@ -1,8 +1,10 @@
 //! SOAP envelopes: writing requests and taking responses apart.
 
+use std::ops::Deref;
+
 use crate::error::{EwsError, ResponseError, SoapFault};
 use crate::version::ServerVersionInfo;
-use crate::xml::{self, Element, NS_MESSAGES, NS_SOAP, NS_TYPES, XmlWriter};
+use crate::xml::{self, Element, NS_MESSAGES, NS_SOAP, NS_TYPES, Place, XmlWriter};
 
 /// Headers of a request envelope.
 #[derive(Debug, Clone, Default)]
@@ -46,13 +48,23 @@ pub(crate) fn envelope(headers: &SoapHeaders<'_>, operation: &str) -> String {
     w.into_string()
 }
 
-/// A parsed response envelope.
-#[derive(Debug, Clone)]
+/// A parsed response envelope. It reads like its [`body`](Self::body).
+#[derive(Debug)]
 pub(crate) struct SoapResponse {
     /// The first element inside `Body` (`m:GetItemResponse`, ...).
     pub(crate) body: Element,
     /// The `ServerVersionInfo` header, when present.
     pub(crate) server_version: Option<ServerVersionInfo>,
+    /// Kept as long as the tree is.
+    pub(crate) place: Option<Place>,
+}
+
+impl Deref for SoapResponse {
+    type Target = Element;
+
+    fn deref(&self) -> &Element {
+        &self.body
+    }
 }
 
 /// What a response body turned out to contain.
@@ -89,6 +101,7 @@ pub(crate) fn parse_envelope(http_status: u16, text: &str) -> Result<Parsed, Ews
     Ok(Parsed::Response(SoapResponse {
         body: first.clone(),
         server_version,
+        place: None,
     }))
 }
 

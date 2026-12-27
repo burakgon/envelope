@@ -2,19 +2,64 @@
   import { marked } from 'marked';
   import DOMPurify from 'dompurify';
   import { api } from '../api';
+  import { linkAddress } from '../utils/html';
+  import { quiet } from '../utils/trusted';
 
   let { text, streaming = false, oncite }: { text: string; streaming?: boolean; oncite?: (n: number) => void } = $props();
 
-  const html = $derived.by(() => {
-    const raw = marked.parse(text, { async: false, gfm: true, breaks: true }) as string;
-    const withCites = raw.replace(/\[(\d{1,2})\]/g, '<button class="cite" data-cite="$1">$1</button>');
-    // Model output can echo text from untrusted mail: no images (they could leak data), no forms.
-    return DOMPurify.sanitize(withCites, {
-      ADD_ATTR: ['data-cite'],
-      ADD_TAGS: ['button'],
-      FORBID_TAGS: ['img', 'picture', 'video', 'audio', 'source', 'style', 'form', 'input', 'textarea', 'select', 'iframe'],
-    });
-  });
+  // What an assistant writes can be what a stranger's mail told it to. So it is text with some
+  // structure and nothing else: no pictures and no styles, whose addresses could carry off what the
+  // assistant has read, and which could draw over the app.
+  const TAGS = [
+    'p', 'br', 'hr', 'strong', 'em', 'b', 'i', 'u', 's', 'del', 'mark', 'sub', 'sup', 'code', 'kbd', 'pre', 'blockquote',
+    'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+  ];
+
+  function write(at: HTMLElement) {
+    const html = marked.parse(text, { async: false, gfm: true, breaks: true }) as string;
+    const answer = DOMPurify.sanitize(quiet(html), {
+      ALLOWED_TAGS: TAGS,
+      ALLOWED_ATTR: ['href', 'align', 'start'],
+      ALLOW_DATA_ATTR: false,
+      ALLOW_ARIA_ATTR: false,
+      RETURN_DOM_FRAGMENT: true,
+    }) as DocumentFragment;
+    for (const a of answer.querySelectorAll('a')) {
+      const to = /^(https?:|mailto:)/i.test(a.getAttribute('href') ?? '') ? linkAddress(a.getAttribute('href')!) : null;
+      if (!to) {
+        a.replaceWith(...a.childNodes);
+        continue;
+      }
+      a.href = to;
+      // Where it goes, whatever its text says.
+      a.title = to;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+    }
+    cite(answer);
+    at.replaceChildren(answer);
+  }
+
+  /** "[2]" becomes a button that shows the second source. */
+  function cite(answer: DocumentFragment) {
+    const walk = document.createTreeWalker(answer, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    while (walk.nextNode()) texts.push(walk.currentNode as Text);
+    for (const node of texts) {
+      const parts = node.data.split(/\[(\d{1,2})\]/);
+      if (parts.length === 1 || node.parentElement?.closest('code, a')) continue;
+      node.replaceWith(
+        ...parts.map((part, i) => {
+          if (i % 2 === 0) return part;
+          const button = document.createElement('button');
+          button.className = 'cite';
+          button.dataset.cite = part;
+          button.textContent = part;
+          return button;
+        }),
+      );
+    }
+  }
 
   function click(e: MouseEvent) {
     const el = (e.target as HTMLElement).closest('[data-cite]');
@@ -29,7 +74,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="md selectable" class:streaming onclick={click}>{@html html}</div>
+<div class="md selectable" class:streaming onclick={click} {@attach write}></div>
 
 <style>
   .md {

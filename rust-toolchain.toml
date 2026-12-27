@@ -1,0 +1,6 @@
+# One compiler for everybody and for GitHub, so that lints say the same everywhere and what was built is not
+# built again. rustup fetches it by itself. For a new one: change the number, and run `bun run check:all`.
+[toolchain]
+channel = "1.101.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

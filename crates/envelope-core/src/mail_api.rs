@@ -1,21 +1,61 @@
 //! Mail operations exposed to the UI. Changes are applied locally first
 //! (instant UI) and queued for the server.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::Duration;
 
-use rusqlite::params;
+use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::db::mail::{self, FolderRow};
 use crate::db::misc::{self, OpItem, PendingOp};
 use crate::db::now_ms;
-use crate::engine::{Engine, ImapSlot};
+use crate::engine::{Engine, ImapSlot, STORE_PATIENCE};
 use crate::error::{Error, Result};
 use crate::model::*;
+use crate::uploads::safe_file_name;
 
 /// Delay before moves hit the server, so they can be undone cheaply.
-const UNDO_WINDOW_MS: i64 = 6_000;
+const UNDO_WINDOW_MS: i64 = if cfg!(test) { 3_000 } else { 6_000 };
+/// How long to wait for the store once a message is in the outbox. It goes out
+/// in any case.
+pub(crate) const SEND_STORE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The largest message whose source is shown by a server: as text and as JSON
+/// a hostile one takes ten times its size.
+const MAX_SHOWN_SOURCE: usize = 25 << 20;
+
+/// The largest message a server takes apart or sends on. Few servers of mail
+/// take more than 50 MB.
+pub(crate) const MAX_WHOLE_SOURCE: usize = 60 << 20;
+
+/// How many messages [`Engine::load_bodies`] opens at once.
+const BODIES_AT_ONCE: usize = 1000;
+
+/// How much text of messages one answer of a server has, as JSON. A person can
+/// ask for several at a time, and each is in memory more than once.
+pub(crate) const MAX_ANSWER: usize = 32 << 20;
+const TOO_LARGE: &str = "This message is too large to be shown. Save it instead.";
+
+/// The length of a text in JSON, where one byte can become six.
+pub(crate) fn in_json(text: &str) -> usize {
+    let more = |b: u8| match b {
+        b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 8 | 12 => 1,
+        0..0x20 => 5,
+        _ => 0,
+    };
+    text.bytes().map(|b| 1 + more(b)).sum()
+}
+
+/// What one person may have on a server of the things that are answered all
+/// at once, whenever the interface starts: a draft (with the pictures in its
+/// text), all of them, the signatures, and what the outbox says about its
+/// messages. Attached files do not count.
+const DRAFT_SIZE: usize = 10 << 20;
+const DRAFTS_SIZE: usize = 64 << 20;
+const IDENTITIES_SIZE: usize = 16 << 20;
+const OUTBOX_SIZE: usize = 16 << 20;
 
 /// Information needed to revert an action.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,6 +152,13 @@ impl Picked<'_> {
     }
 }
 
+/// A connection that nobody used for this long may be closed by now.
+const UNUSED: Duration = if cfg!(test) {
+    Duration::ZERO
+} else {
+    Duration::from_secs(60)
+};
+
 impl Engine {
     // ----- listing -------------------------------------------------------------
 
@@ -122,15 +169,25 @@ impl Engine {
     /// A page of a list: conversations, or messages one by one (`q.messages`,
     /// as rows whose `id` is the message's and `thread_id` its conversation's).
     pub fn threads(&self, q: &ThreadQuery) -> Result<ThreadPage> {
-        let search = q.search.as_deref().and_then(crate::search::compile);
+        let search = q
+            .search
+            .as_deref()
+            .and_then(|s| crate::search::compile_in(s, self.time_zone()));
         self.db.read(|c| {
             let sql = mail::list_sql(c, &q.mailbox, &q.filter, search, q.sort, q.messages)?;
             mail::query_threads(c, &sql, q.offset.max(0), q.limit.clamp(1, 500))
         })
     }
 
+    /// A conversation. On a server the bodies of a very large one do not all come at once: those
+    /// that are `None` are there for [`Engine::load_bodies`], in parts.
     pub fn thread(&self, id: i64) -> Result<ThreadDetail> {
-        self.db.read(|c| mail::get_thread(c, id))
+        let bodies = if self.is_hosted() {
+            16 << 20
+        } else {
+            usize::MAX
+        };
+        self.db.read(|c| mail::get_thread(c, id, bodies))
     }
 
     /// One message as a list of messages one by one opens it: its row as
@@ -139,8 +196,16 @@ impl Engine {
         self.db.read(|c| mail::get_message_detail(c, id))
     }
 
-    /// Downloads missing bodies (if any) and returns the messages.
-    pub async fn load_bodies(&self, message_ids: Vec<i64>) -> Result<Vec<MessageView>> {
+    /// Downloads missing bodies (if any) and returns the messages, each once.
+    pub async fn load_bodies(&self, mut message_ids: Vec<i64>) -> Result<Vec<MessageView>> {
+        // On a server one request must not ask for more than there is memory.
+        let mut asked = HashSet::new();
+        message_ids.retain(|id| asked.insert(*id));
+        if message_ids.len() > BODIES_AT_ONCE {
+            return Err(Error::Invalid(format!(
+                "At most {BODIES_AT_ONCE} messages can be opened at once."
+            )));
+        }
         let missing: Vec<(i64, i64)> = self.db.read(|c| {
             let mut out = Vec::new();
             for id in &message_ids {
@@ -151,6 +216,7 @@ impl Engine {
                 ))?;
                 if let Some((account, state)) = row
                     && state != 1
+                    && !(state == mail::TOO_LARGE && envelope_net::answer_limit() < usize::MAX)
                 {
                     out.push((account, *id));
                 }
@@ -166,7 +232,7 @@ impl Engine {
             match account.kind {
                 AccountKind::Imap | AccountKind::Gmail => {
                     self.with_imap(account_id, async |engine, client| {
-                        crate::sync::imap::fetch_bodies(engine, client, &ids).await
+                        crate::sync::imap::fetch_bodies(engine, &account, client, &ids).await
                     })
                     .await?;
                 }
@@ -192,10 +258,28 @@ impl Engine {
             })?;
             self.db.write(|tx| mail::refresh_threads(tx, &threads))?;
         }
+        let refused = match message_ids.len() {
+            1 => TOO_LARGE,
+            _ => "These messages are too large to open at once.",
+        };
         self.db.read(|c| {
+            let mut size = 0;
             message_ids
                 .iter()
-                .map(|id| mail::get_message(c, *id))
+                .map(|id| {
+                    let message = mail::get_message(c, *id)?;
+                    size += message.body.as_ref().map_or(0, |body| {
+                        [&body.html, &body.text]
+                            .into_iter()
+                            .flatten()
+                            .map(|text| in_json(text))
+                            .sum()
+                    });
+                    if self.hosted && size > MAX_ANSWER {
+                        return Err(Error::Invalid(refused.into()));
+                    }
+                    Ok(message)
+                })
                 .collect()
         })
     }
@@ -213,23 +297,27 @@ impl Engine {
             .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(None)))
             .clone();
         let mut guard = slot.lock().await;
+        // Whoever had it before gave up in the middle of an answer, or that was
+        // so long ago that the server closed it.
+        if let Some(client) = guard.as_mut()
+            && !client.answers(UNUSED).await
+        {
+            *guard = None;
+        }
         if guard.is_none() {
             let account = self.account_row(account_id)?;
-            *guard = Some(crate::sync::imap::connect(self, &account).await?);
+            *guard = Some(self.own(crate::sync::imap::connect(self, &account)).await?);
         }
         let client = guard.as_mut().expect("connected above");
-        match f(self, client).await {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                if e.is_transient() {
-                    // Stale connection: reconnect once and retry.
-                    *guard = None;
-                    drop(guard);
-                    return Err(e);
-                }
-                Err(e)
-            }
+        let result = f(self, client).await;
+        // It stays open for the next one, but with nothing in its hands.
+        client.rest();
+        let stale = |e: &Error| e.is_transient() && !e.is_not_now();
+        if client.is_broken() || result.as_ref().is_err_and(stale) {
+            // Stale connection: the next one connects anew.
+            *guard = None;
         }
+        result
     }
 
     // ----- flags ---------------------------------------------------------------
@@ -244,6 +332,7 @@ impl Engine {
         let mut per_account: HashMap<i64, (Vec<i64>, Vec<i64>, Vec<i64>, Vec<i64>)> =
             HashMap::new();
         let threads: BTreeSet<i64> = self.db.write(|tx| {
+            crate::db::use_reserve(tx)?;
             let mut targets: Vec<(i64, i64, i64, i64, bool)> = Vec::new(); // (msg, account, thread, flags, is_last)
             let mut load = |sql: &str, id: i64| -> Result<()> {
                 let mut st = tx.prepare_cached(sql)?;
@@ -334,7 +423,7 @@ impl Engine {
     ) -> Result<Vec<ThreadRef>> {
         let search = search
             .filter(|s| !s.trim().is_empty())
-            .and_then(crate::search::compile);
+            .and_then(|s| crate::search::compile_in(s, self.time_zone()));
         self.db.read(|c| {
             let sql = mail::list_sql(c, mailbox, filter, search, SortOrder::Newest, messages)?;
             let mut st = c.prepare(&format!(
@@ -367,7 +456,7 @@ impl Engine {
     ) -> Result<MarkedRead> {
         let search = search
             .filter(|s| !s.trim().is_empty())
-            .and_then(crate::search::compile);
+            .and_then(|s| crate::search::compile_in(s, self.time_zone()));
         let filter = ListFilter {
             unread: true,
             ..filter.clone()
@@ -517,12 +606,12 @@ impl Engine {
         };
         let mut accounts = BTreeSet::new();
         let threads = self.db.write(|tx| {
+            crate::db::use_reserve(tx)?;
             let (by_account, threads) = picked.by_account(tx)?;
             for (account_id, message_ids) in by_account {
                 accounts.insert(account_id);
                 let account = mail::get_account(tx, account_id)?;
                 let folders = mail::list_folder_rows(tx, account_id)?;
-                let gmail = account.kind == AccountKind::Gmail;
                 let locations = mail::locations(tx, &message_ids)?;
                 // Snapshot for undo.
                 let mut snap: HashMap<i64, Vec<(i64, Option<u32>)>> = HashMap::new();
@@ -532,7 +621,7 @@ impl Engine {
                         .push((l.folder_id, l.uid));
                 }
                 token.locations.extend(snap);
-                let op_ids = if gmail {
+                let op_ids = if by_label(account.kind, &folders) {
                     gmail_move(tx, account_id, &folders, &locations, source, target)?
                 } else {
                     imap_move(tx, account_id, &folders, &locations, source, target)?
@@ -614,6 +703,7 @@ impl Engine {
         let mut threads = BTreeSet::new();
         let mut all_cancelled = true;
         self.db.write(|tx| {
+            crate::db::use_reserve(tx)?;
             for (account_id, op_id) in &token.account_ops {
                 accounts.insert(*account_id);
                 if !misc::cancel_op(tx, *op_id)? {
@@ -676,45 +766,21 @@ impl Engine {
     fn delete_picked(&self, picked: Picked<'_>) -> Result<()> {
         let mut accounts = BTreeSet::new();
         let threads = self.db.write(|tx| {
+            crate::db::use_reserve(tx)?;
             let (picked, threads) = picked.by_account(tx)?;
-            let message_ids: Vec<i64> = picked.into_values().flatten().collect();
-            let locations = mail::locations(tx, &message_ids)?;
-            let mut by_account: HashMap<i64, Vec<OpItem>> = HashMap::new();
-            let mut kinds: HashMap<i64, AccountKind> = HashMap::new();
-            for l in &locations {
-                let account: i64 = tx.query_row(
-                    "SELECT account_id FROM messages WHERE id = ?",
-                    [l.message_id],
-                    |r| r.get(0),
-                )?;
-                let kind = match kinds.get(&account).copied() {
-                    Some(kind) => kind,
-                    None => {
-                        let kind = mail::get_account(tx, account)?.kind;
-                        kinds.insert(account, kind);
-                        kind
-                    }
-                };
-                // Graph and Exchange messages are addressed by id in the folder
-                // holding them.
-                let by_id = matches!(kind, AccountKind::Microsoft | AccountKind::Exchange)
-                    && !l.is_label
-                    && l.remote_id.is_some();
-                if l.uid.is_some() || by_id {
-                    by_account.entry(account).or_default().push(OpItem {
-                        message_id: l.message_id,
-                        folder: l.folder_remote.clone(),
-                        uid: l.uid,
-                        remote_id: l.remote_id.clone(),
-                    });
+            for (account_id, message_ids) in picked {
+                let account = mail::get_account(tx, account_id)?;
+                let folders = mail::list_folder_rows(tx, account_id)?;
+                let locations = mail::locations(tx, &message_ids)?;
+                let places = places(by_label(account.kind, &folders), &folders, &locations);
+                let items: Vec<OpItem> = places.iter().map(mail::Location::item).collect();
+                if !items.is_empty() {
+                    accounts.insert(account_id);
+                    misc::queue_op(tx, account_id, &PendingOp::Expunge { items }, 0)?;
                 }
-            }
-            for (account, items) in by_account {
-                accounts.insert(account);
-                misc::queue_op(tx, account, &PendingOp::Expunge { items }, 0)?;
-            }
-            for l in &locations {
-                mail::remove_from_folder(tx, l.folder_id, l.message_id)?;
+                for l in &locations {
+                    mail::remove_from_folder(tx, l.folder_id, l.message_id)?;
+                }
             }
             let folders = mail::refresh_threads(tx, &threads)?;
             mail::refresh_folder_counts(tx, &folders)?;
@@ -758,13 +824,16 @@ impl Engine {
     fn label_picked(&self, picked: Picked<'_>, folder_id: i64, add: bool) -> Result<()> {
         let folder = self.db.read(|c| mail::get_folder(c, folder_id))?;
         let account = self.account_row(folder.account_id)?;
+        let folders = self
+            .db
+            .read(|c| mail::list_folder_rows(c, folder.account_id))?;
         let category = match account.kind {
             AccountKind::Microsoft | AccountKind::Exchange => {
                 crate::sync::graph::category_name(&folder)
             }
             _ => None,
         };
-        if account.kind != AccountKind::Gmail && category.is_none() {
+        if !by_label(account.kind, &folders) && category.is_none() {
             if add {
                 self.move_picked(picked, None, &MoveTarget::Folder { id: folder_id })?;
             }
@@ -775,6 +844,7 @@ impl Engine {
             None => gmail_label_name(&folder),
         };
         let threads = self.db.write(|tx| {
+            crate::db::use_reserve(tx)?;
             let (picked, threads) = picked.by_account(tx)?;
             let message_ids: Vec<i64> = picked.into_values().flatten().collect();
             for m in &message_ids {
@@ -812,22 +882,29 @@ impl Engine {
             .read(|c| misc::draft_info(c, misc::draft_get(c, id)?))
     }
 
+    /// Whether the mail server may have a draft. Encrypted ones go there encrypted to the sender's
+    /// key (or S/MIME certificate); without one they stay on this device.
+    pub(crate) fn draft_may_leave(&self, data: &DraftInput) -> bool {
+        data.encrypt != Some(true)
+            || crate::sync::draft_identity(self, data).is_ok_and(|(from, _)| {
+                let email = from.email.trim().to_lowercase();
+                match self.uses_smime(data, &email) {
+                    Ok(true) => self.can_encrypt_to_self(&email).unwrap_or(false),
+                    Ok(false) => self.own_key_for(&email).is_ok_and(|k| k.is_some()),
+                    Err(_) => false,
+                }
+            })
+    }
+
     /// Saves a draft locally; with `upload`, also stores it on the server.
+    /// What somebody else wrote in it meanwhile ([`DraftInput::seen`]) stays,
+    /// and this gets an id of its own.
     pub fn save_draft(&self, id: Option<i64>, data: &DraftInput, upload: bool) -> Result<i64> {
-        // Encrypted drafts go to the server encrypted to the sender's key
-        // (or S/MIME certificate); without one they stay on this device.
-        let upload = upload
-            && (data.encrypt != Some(true)
-                || crate::sync::draft_identity(self, data).is_ok_and(|(from, _)| {
-                    let email = from.email.trim().to_lowercase();
-                    match self.uses_smime(data, &email) {
-                        Ok(true) => self.can_encrypt_to_self(&email).unwrap_or(false),
-                        Ok(false) => self.own_key_for(&email).is_ok_and(|k| k.is_some()),
-                        Err(_) => false,
-                    }
-                }));
+        let upload = upload && self.draft_may_leave(data);
+        let files = self.uploads_to_keep(data)?;
         let stored = self.db.write(|tx| {
-            let stored = misc::draft_store(tx, id, data)?;
+            let stored = self.store_draft(tx, id, data)?;
+            crate::uploads::keep(tx, &files)?;
             let id = stored.id;
             if upload {
                 // Coalesce: one pending upload per draft is enough.
@@ -851,10 +928,48 @@ impl Engine {
         if let Some((account, threads)) = &stored.left {
             self.after_local_change(&[*account], threads)?;
         }
+        self.emit(EngineEvent::DraftChanged {
+            draft_id: stored.id,
+            writer: data.writer.clone(),
+        });
         if upload {
             self.wake(data.account_id);
         }
         Ok(stored.id)
+    }
+
+    fn store_draft(
+        &self,
+        tx: &Transaction<'_>,
+        id: Option<i64>,
+        data: &DraftInput,
+    ) -> Result<misc::DraftStored> {
+        let (before, _) = misc::drafts_size(tx, 0)?;
+        let stored = misc::draft_store(tx, id, data)?;
+        self.check_drafts(tx, stored.id, before)?;
+        Ok(stored)
+    }
+
+    /// An error when the draft that was just stored is too much for a server.
+    /// `before`: what all of them held until then. Making one smaller always
+    /// works.
+    fn check_drafts(&self, tx: &Transaction<'_>, id: i64, before: usize) -> Result<()> {
+        if !self.is_hosted() {
+            return Ok(());
+        }
+        let (all, this) = misc::drafts_size(tx, id)?;
+        if this > DRAFT_SIZE {
+            return Err(Error::Invalid(
+                "This message is too long. Attach pictures as files instead of putting them into the text."
+                    .into(),
+            ));
+        }
+        if all > DRAFTS_SIZE && all > before {
+            return Err(Error::Invalid(
+                "There is no room for more drafts. Send some, or delete some.".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Discards a draft: its server copy is deleted too.
@@ -873,6 +988,12 @@ impl Engine {
 
     /// Deletes the files kept for a draft that is done with.
     pub(crate) fn forget_draft_files(&self, data: &DraftInput) {
+        if self.hosted {
+            if data.attachments.iter().any(|a| a.path.is_some()) {
+                self.drop_unused_uploads();
+            }
+            return;
+        }
         let dir = self.draft_files_dir();
         for a in &data.attachments {
             // Each draft's files are in a folder of their own under `dir`.
@@ -947,7 +1068,15 @@ impl Engine {
             None => None,
         };
         let mut html = match &body {
-            Some(MessageBody { html: Some(h), .. }) => sanitize_quoted(h),
+            Some(MessageBody { html: Some(h), .. }) => {
+                let html = h.clone();
+                tokio::task::spawn_blocking(move || crate::quoted::clean(&html))
+                    .await
+                    .map_err(|e| Error::Other(e.to_string()))?
+                    .ok_or_else(|| {
+                        Error::Invalid("This draft is too large to be opened here.".into())
+                    })?
+            }
             Some(MessageBody { text: Some(t), .. }) => text_to_paragraphs(t),
             _ => html_escape::encode_text(&m.snippet).to_string(),
         };
@@ -957,35 +1086,58 @@ impl Engine {
             .draft_files_dir()
             .join(uuid::Uuid::new_v4().simple().to_string());
         let mut files = Vec::new();
+        let ids: Vec<Option<&str>> = attachments
+            .iter()
+            .map(|a| Some(a.content_id.as_deref()?.trim_matches(['<', '>'])))
+            .collect();
+        let pictures: HashMap<&str, usize> = ids
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(n, _)| attachments[*n].mime_type.starts_with("image/"))
+            .filter_map(|(n, id)| Some(((*id)?, n)))
+            .collect();
+        let pictured: HashSet<usize> = crate::files::references(&html, &pictures)
+            .map(|(_, n)| *n)
+            .collect();
+        let mut shown = HashMap::new();
         for (n, a) in attachments.iter().enumerate() {
             let source = self.attachment_file(a.id).await?;
-            let cid = a.content_id.as_deref().map(|c| c.trim_matches(['<', '>']));
-            let pictured = cid.is_some_and(|c| html.contains(&format!("cid:{c}")));
-            if pictured && a.mime_type.starts_with("image/") {
-                // Pictures in the text are shown (and sent again) as they were.
-                let data = tokio::fs::read(&source).await?;
-                let url = format!(
-                    "data:{};base64,{}",
-                    a.mime_type,
-                    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, data)
-                );
-                html = html.replace(&format!("cid:{}", cid.unwrap_or_default()), &url);
+            if pictured.contains(&n) {
+                shown.insert(n, source);
                 continue;
             }
-            let target = dir.join(n.to_string()).join(safe_file_name(&a.filename));
-            if let Some(parent) = target.parent() {
-                tokio::fs::create_dir_all(parent).await?;
-            }
+            // The interface sends the path back with the draft.
+            let (path, target) = if self.hosted {
+                let (file, target) = self.new_file(&a.filename)?;
+                (format!("upload:{file}"), target)
+            } else {
+                let target = dir.join(n.to_string()).join(safe_file_name(&a.filename));
+                if let Some(parent) = target.parent() {
+                    tokio::fs::create_dir_all(parent).await?;
+                }
+                (target.to_string_lossy().into_owned(), target)
+            };
             tokio::fs::copy(&source, &target).await?;
             files.push(DraftAttachment {
                 filename: a.filename.clone(),
                 mime_type: a.mime_type.clone(),
                 size: a.size,
-                path: Some(target.to_string_lossy().into_owned()),
+                path: Some(path),
                 attachment_id: None,
                 message_id: None,
                 content_id: a.content_id.clone(),
-                inline: a.inline && cid.is_some(),
+                inline: a.inline && ids[n].is_some(),
+            });
+        }
+        // Pictures in the text are shown (and sent again) as they were.
+        let load = |n: &usize| {
+            let kind = attachments[*n].mime_type.clone();
+            Some((kind, std::fs::read(shown.get(n)?).ok()?))
+        };
+        if !pictures.is_empty() {
+            html = crate::uploads::blocking(|| {
+                crate::files::embed_pictures(&html, &pictures, self.hosted, load)
             });
         }
         let data = DraftInput {
@@ -1032,21 +1184,30 @@ impl Engine {
             } else {
                 None
             };
-        let id = self.db.write(|tx| match &mine {
-            Some(d) => {
-                tx.execute(
-                    "UPDATE drafts SET data = ?, synced_at = updated_at WHERE id = ?",
-                    params![serde_json::to_string(&data)?, d.id],
-                )?;
-                Ok(d.id)
-            }
-            None => misc::draft_adopt(
-                tx,
-                &data,
-                uid,
-                remote_id.as_deref(),
-                m.message_id.as_deref(),
-            ),
+        let files = self.uploads_to_keep(&data)?;
+        let id = self.db.write(|tx| {
+            crate::uploads::keep(tx, &files)?;
+            let (before, _) = misc::drafts_size(tx, 0)?;
+            let id = match &mine {
+                Some(d) => {
+                    // Another version: a window that still shows the one before finds out.
+                    let now = now_ms().max(d.updated_at + 1);
+                    tx.execute(
+                        "UPDATE drafts SET data = ?, updated_at = ?, synced_at = ? WHERE id = ?",
+                        params![serde_json::to_string(&data)?, now, now, d.id],
+                    )?;
+                    d.id
+                }
+                None => misc::draft_adopt(
+                    tx,
+                    &data,
+                    uid,
+                    remote_id.as_deref(),
+                    m.message_id.as_deref(),
+                )?,
+            };
+            self.check_drafts(tx, id, before)?;
+            Ok(id)
         })?;
         if let Some(old) = &mine {
             self.forget_draft_files(&old.data);
@@ -1054,14 +1215,31 @@ impl Engine {
         self.draft(id)
     }
 
-    /// Queues a message for sending after `delay_ms` (undo window) or at `send_at`.
+    /// Queues a message for sending after `delay_ms` (undo window) or at `send_at`, and returns
+    /// its id in the outbox.
+    ///
+    /// Asked again with the same `key` it queues nothing and returns the id of the first
+    /// message, also when that has been sent since: whoever got no answer can ask again. A key
+    /// counts for a day, and until the message is stopped and becomes a draft again.
     pub async fn send(
         &self,
         draft_id: Option<i64>,
         data: &DraftInput,
         delay_ms: i64,
         send_at: Option<i64>,
+        key: Option<&str>,
     ) -> Result<i64> {
+        if let Some(key) = key {
+            if key.is_empty() || key.len() > 200 {
+                return Err(Error::Invalid(
+                    "a key has between 1 and 200 characters".into(),
+                ));
+            }
+            if let Some(id) = self.db.read(|c| misc::sent_with_key(c, key))? {
+                let _ = self.stored(SEND_STORE_PATIENCE).await;
+                return Ok(id);
+            }
+        }
         let rendered = crate::sync::render_draft(self, data, false).await?;
         let (from, _) = crate::sync::draft_identity(self, data)?;
         let meta = misc::OutboxMeta {
@@ -1084,28 +1262,53 @@ impl Engine {
             message_id: rendered.message_id.clone(),
         };
         let when = send_at.unwrap_or_else(|| now_ms() + delay_ms.max(0));
-        let (id, left) = self.db.write(|tx| {
-            let stored = misc::draft_store(tx, draft_id, data)?;
-            if let Some(days) = data.follow_up_days.filter(|d| *d > 0) {
-                misc::followup_add(
+        // The draft comes back from the outbox when sending is undone.
+        let files = self.uploads_to_keep(data)?;
+        let store = || {
+            self.db.write(|tx| {
+                // Asked twice at the same time.
+                if let Some(key) = key
+                    && let Some(id) = misc::sent_with_key(tx, key)?
+                {
+                    return Ok((id, None));
+                }
+                if let Some(draft_id) = draft_id {
+                    misc::outbox_replace(tx, draft_id)?;
+                }
+                let stored = self.store_draft(tx, draft_id, data)?;
+                crate::uploads::keep(tx, &files)?;
+                if let Some(days) = data.follow_up_days.filter(|d| *d > 0) {
+                    misc::followup_add(
+                        tx,
+                        &rendered.message_id,
+                        data.account_id,
+                        &data.subject,
+                        when,
+                        when + i64::from(days) * 86_400_000,
+                    )?;
+                }
+                let id = misc::outbox_add(
                     tx,
-                    &rendered.message_id,
                     data.account_id,
-                    &data.subject,
+                    Some(stored.id),
+                    &rendered.mime,
+                    &meta,
                     when,
-                    when + i64::from(days) * 86_400_000,
                 )?;
-            }
-            let id = misc::outbox_add(
-                tx,
-                data.account_id,
-                Some(stored.id),
-                &rendered.mime,
-                &meta,
-                when,
-            )?;
-            Ok((id, stored.left))
-        })?;
+                if self.is_hosted() && misc::outbox_size(tx)? > OUTBOX_SIZE {
+                    return Err(Error::Invalid(
+                        "Too many messages wait in the outbox. Try again when some have gone out."
+                            .into(),
+                    ));
+                }
+                if let Some(key) = key {
+                    misc::send_key_add(tx, key, id)?;
+                }
+                Ok((id, stored.left))
+            })
+        };
+        // The message and its files are written, which may be megabytes.
+        let (id, left) = crate::uploads::blocking(store)?;
         // Sent from another account than the draft was saved in: its copy
         // left that account's server.
         if let Some((account, threads)) = &left {
@@ -1113,32 +1316,101 @@ impl Engine {
         }
         self.outbox_wake.notify_one();
         self.emit(EngineEvent::OutboxChanged);
+        // The person counts on it from here on. If the store is out of reach
+        // it waits here all the same.
+        let _ = self.stored(SEND_STORE_PATIENCE).await;
         Ok(id)
     }
 
-    /// Cancels a queued message (undo send), returning its draft id.
-    pub fn cancel_send(&self, outbox_id: i64) -> Result<Option<i64>> {
-        let row = self.db.write(|tx| {
-            let row = misc::outbox_get(tx, outbox_id)?;
-            match &row {
-                Some(r) if r.state == "queued" || r.state == "failed" => {
-                    misc::outbox_delete(tx, outbox_id)?;
-                    misc::followup_remove(tx, &r.meta.message_id)?;
-                    Ok(row)
-                }
-                Some(_) => Err(Error::Invalid("The message is already being sent".into())),
-                None => Ok(None),
+    /// Stops a message that waits in the outbox (undo send, or no second try)
+    /// and returns its draft, if it has one.
+    ///
+    /// The answer is certain: whoever opens the mailbox next, from a copy on
+    /// another machine too, does not send it either ([`Durable`]). With
+    /// [`Error::NotStored`] it was stopped here, but that is not known there
+    /// yet; asking again waits for it again. With any other error it was not
+    /// stopped: [`Error::NotFound`] when it has gone out, or was stopped
+    /// before, [`Error::Invalid`] when it may be going out right now.
+    ///
+    /// [`Durable`]: crate::Durable
+    pub async fn stop_send(&self, outbox_id: i64) -> Result<Option<i64>> {
+        let draft = {
+            // Held over the write: of two that stop it at once, the second
+            // must not take it for sent.
+            let mut stopped = self.stopped.lock();
+            match self.take_back(outbox_id)? {
+                Some(draft) => *stopped.entry(outbox_id).or_insert(draft),
+                None => *stopped.get(&outbox_id).ok_or_else(|| {
+                    Error::NotFound(
+                        "The message is not in the outbox any more. It has been sent, or was stopped before."
+                            .into(),
+                    )
+                })?,
             }
-        })?;
-        self.emit(EngineEvent::OutboxChanged);
-        Ok(row.and_then(|r| r.draft_id))
+        };
+        if self.stored(STORE_PATIENCE).await.is_err() {
+            return Err(Error::NotStored(
+                "The message was stopped, but Envelope can’t reach its storage to make sure of it. Try again in a moment.",
+            ));
+        }
+        self.stopped.lock().remove(&outbox_id);
+        Ok(draft)
     }
 
+    /// [`Engine::stop_send`] for an engine whose mailbox is not copied
+    /// anywhere: it does not wait until that is stored. None also when the
+    /// message is not there (any more).
+    pub fn cancel_send(&self, outbox_id: i64) -> Result<Option<i64>> {
+        Ok(self.take_back(outbox_id)?.flatten())
+    }
+
+    /// Takes a message out of the outbox, unless it is on its way: its draft,
+    /// if it has one. None when it is not there.
+    fn take_back(&self, outbox_id: i64) -> Result<Option<Option<i64>>> {
+        let row = self.db.write(|tx| {
+            crate::db::use_reserve(tx)?;
+            let Some(row) = misc::outbox_get(tx, outbox_id)? else {
+                return Ok(None);
+            };
+            match row.state.as_str() {
+                "queued" | "failed" | "unsure" => {
+                    misc::outbox_delete(tx, outbox_id)?;
+                    misc::send_key_forget(tx, outbox_id)?;
+                    misc::followup_remove(tx, &row.meta.message_id)?;
+                    Ok(Some(row))
+                }
+                "checking" => Err(Error::Invalid(
+                    "The message may have been sent. Envelope is finding out; try again in a minute."
+                        .into(),
+                )),
+                _ => Err(Error::Invalid("The message is already being sent".into())),
+            }
+        })?;
+        if row.is_some() {
+            self.emit(EngineEvent::OutboxChanged);
+        }
+        Ok(row.map(|r| r.draft_id))
+    }
+
+    /// Sends a message now: one that waits, one that failed, or one that may
+    /// have been sent already.
     pub fn retry_send(&self, outbox_id: i64) -> Result<()> {
-        self.db
-            .write(|tx| misc::outbox_reschedule(tx, outbox_id, now_ms()))?;
-        self.outbox_wake.notify_one();
-        self.emit(EngineEvent::OutboxChanged);
+        let queued = self.db.write(|tx| {
+            if misc::outbox_reschedule(tx, outbox_id, now_ms())? {
+                return Ok(true);
+            }
+            match misc::outbox_get(tx, outbox_id)?.as_ref().map(|r| r.state.as_str()) {
+                Some("checking") => Err(Error::Invalid(
+                    "The message may have been sent. Envelope is finding out; try again in a minute."
+                        .into(),
+                )),
+                _ => Ok(false),
+            }
+        })?;
+        if queued {
+            self.outbox_wake.notify_one();
+            self.emit(EngineEvent::OutboxChanged);
+        }
         Ok(())
     }
 
@@ -1203,7 +1475,13 @@ impl Engine {
             _ => m.body.clone(),
         };
         let original_html = match &body {
-            Some(MessageBody { html: Some(h), .. }) => sanitize_quoted(h),
+            Some(MessageBody {
+                html: Some(h),
+                text,
+            }) => crate::quoted::quote(h).unwrap_or_else(|| match text {
+                Some(t) => text_to_html(t),
+                None => text_to_html(&crate::mime::html_to_text(h)),
+            }),
             Some(MessageBody { text: Some(t), .. }) => text_to_html(t),
             _ => html_escape::encode_text(&m.snippet).to_string(),
         };
@@ -1214,7 +1492,7 @@ impl Engine {
             .unwrap_or_else(|| {
                 chrono::DateTime::from_timestamp_millis(m.date)
                     .map(|d| {
-                        d.with_timezone(&chrono::Local)
+                        d.with_timezone(&self.time_zone())
                             .format("%a, %b %-d, %Y at %H:%M")
                             .to_string()
                     })
@@ -1351,30 +1629,18 @@ impl Engine {
             .cache
             .join(format!("account-{account_id}"))
             .join(format!("att-{attachment_id}"));
-        let safe_name: String = att
-            .filename
-            .chars()
-            .map(|c| {
-                if c == '/' || c == '\\' || c == '\0' {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect();
-        let path = dir.join(if safe_name.trim().is_empty() {
-            "attachment".to_string()
-        } else {
-            safe_name
-        });
+        let path = dir.join(safe_file_name(&att.filename));
         if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+            self.cache_used(&path);
             return Ok(path);
         }
         let data = self.attachment_data(&att, account_id).await?;
         tokio::fs::create_dir_all(&dir).await?;
-        let tmp = dir.join(".download");
+        // Two that ask for it at once write one each.
+        let tmp = dir.join(format!(".{}.part", uuid::Uuid::new_v4().simple()));
         tokio::fs::write(&tmp, &data).await?;
         tokio::fs::rename(&tmp, &path).await?;
+        self.cache_grew(data.len());
         Ok(path)
     }
 
@@ -1432,8 +1698,38 @@ impl Engine {
 
     /// The raw RFC 5322 source of a message.
     pub async fn message_source(&self, message_id: i64) -> Result<String> {
+        let raw = self
+            .message_source_within(message_id, MAX_SHOWN_SOURCE, TOO_LARGE)
+            .await?;
+        let text = String::from_utf8_lossy(&raw).into_owned();
+        if self.hosted && in_json(&text) > MAX_ANSWER {
+            return Err(Error::Invalid(TOO_LARGE.into()));
+        }
+        Ok(text)
+    }
+
+    /// The raw source of a message for work that takes several times its
+    /// room. On a server, where many do this at once, it has at most `most`
+    /// bytes; a larger one is `refused`.
+    pub(crate) async fn message_source_within(
+        &self,
+        message_id: i64,
+        most: usize,
+        refused: &str,
+    ) -> Result<Vec<u8>> {
+        let check = |size: usize| match self.hosted && size > most {
+            true => Err(Error::Invalid(refused.into())),
+            false => Ok(()),
+        };
+        // This size is only what the other server says.
+        let said = self.db.read(|c| {
+            let size = "SELECT size FROM messages WHERE id = ?";
+            Ok(c.query_row(size, [message_id], |r| r.get::<_, i64>(0))?)
+        })?;
+        check(usize::try_from(said).unwrap_or(0))?;
         let raw = self.message_source_bytes(message_id).await?;
-        Ok(String::from_utf8_lossy(&raw).into_owned())
+        check(raw.len())?;
+        Ok(raw)
     }
 
     /// The raw source of a message, as bytes.
@@ -1476,7 +1772,19 @@ impl Engine {
     }
 
     pub fn save_identity(&self, identity: &Identity) -> Result<i64> {
-        let id = self.db.write(|tx| misc::upsert_identity(tx, identity))?;
+        let id = self.db.write(|tx| {
+            let before = misc::identities_size(tx)?;
+            let id = misc::upsert_identity(tx, identity)?;
+            if self.is_hosted() {
+                let all = misc::identities_size(tx)?;
+                if all > IDENTITIES_SIZE && all > before {
+                    return Err(Error::Invalid(
+                        "This signature is too large. Use smaller pictures in it.".into(),
+                    ));
+                }
+            }
+            Ok(id)
+        })?;
         self.emit(EngineEvent::AccountsChanged);
         Ok(id)
     }
@@ -1497,7 +1805,11 @@ impl Engine {
         if info.one_click
             && let Some(url) = &info.url
         {
-            let resp = reqwest::Client::new()
+            // Whoever wrote the mail says where this goes. Only whether it
+            // worked is of interest: the answer itself is not read.
+            let resp = envelope_net::http()
+                .timeout(std::time::Duration::from_secs(30))
+                .build()?
                 .post(url)
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .body("List-Unsubscribe=One-Click")
@@ -1531,7 +1843,7 @@ impl Engine {
                 html: "<p>unsubscribe</p>".into(),
                 ..Default::default()
             };
-            self.send(None, &draft, 0, None).await?;
+            self.send(None, &draft, 0, None, None).await?;
             return Ok(None);
         }
         Ok(info.url)
@@ -1547,6 +1859,46 @@ fn gmail_label_name(folder: &FolderRow) -> String {
         Some(FolderRole::Drafts) => "\\Draft".into(),
         _ => folder.remote_id.clone(),
     }
+}
+
+/// Whether labels say where the mail of an account is: at Gmail, unless its
+/// owner hides All Mail from other apps. Then its labels are folders like
+/// those of any other server.
+pub(crate) fn by_label(kind: AccountKind, folders: &[FolderRow]) -> bool {
+    kind == AccountKind::Gmail && find_role(folders, FolderRole::All).is_some()
+}
+
+/// Where the server keeps messages. At Gmail these are All Mail, Trash and
+/// Spam, and labels only say where they are seen. One that has a label and no
+/// place has not been found in All Mail yet.
+pub(crate) fn places(
+    by_label: bool,
+    folders: &[FolderRow],
+    locations: &[mail::Location],
+) -> Vec<mail::Location> {
+    if !by_label {
+        return locations.iter().filter(|l| !l.is_label).cloned().collect();
+    }
+    let keeps = |l: &&mail::Location| {
+        use FolderRole::{All, Junk, Trash};
+        matches!(l.role, Some(All | Trash | Junk))
+    };
+    let mut places: Vec<mail::Location> = locations.iter().filter(keeps).cloned().collect();
+    let mut placed: HashSet<i64> = places.iter().map(|l| l.message_id).collect();
+    if let Some(all) = find_role(folders, FolderRole::All) {
+        for l in locations {
+            if placed.insert(l.message_id) {
+                places.push(mail::Location {
+                    folder_id: all.id,
+                    folder_remote: all.remote_id.clone(),
+                    role: all.role,
+                    uid: None,
+                    ..l.clone()
+                });
+            }
+        }
+    }
+    places
 }
 
 fn find_role(folders: &[FolderRow], role: FolderRole) -> Option<&FolderRow> {
@@ -1601,15 +1953,7 @@ fn imap_move(
     if matches!(target, MoveTarget::Trash)
         && source.is_some_and(|s| Some(s) == find_role(folders, FolderRole::Trash).map(|f| f.id))
     {
-        let items: Vec<OpItem> = moving
-            .iter()
-            .map(|l| OpItem {
-                message_id: l.message_id,
-                folder: l.folder_remote.clone(),
-                uid: l.uid,
-                remote_id: l.remote_id.clone(),
-            })
-            .collect();
+        let items: Vec<OpItem> = moving.iter().map(|l| l.item()).collect();
         for l in &moving {
             mail::remove_from_folder(tx, l.folder_id, l.message_id)?;
         }
@@ -1620,15 +1964,7 @@ fn imap_move(
             UNDO_WINDOW_MS,
         )?]);
     }
-    let items: Vec<OpItem> = moving
-        .iter()
-        .map(|l| OpItem {
-            message_id: l.message_id,
-            folder: l.folder_remote.clone(),
-            uid: l.uid,
-            remote_id: l.remote_id.clone(),
-        })
-        .collect();
+    let items: Vec<OpItem> = moving.iter().map(|l| l.item()).collect();
     for l in &moving {
         tx.execute(
             "DELETE FROM message_folders WHERE folder_id = ? AND message_id = ?",
@@ -1670,6 +2006,7 @@ fn gmail_move(
     let in_trash_or_junk = |l: &mail::Location| {
         Some(l.folder_id) == trash.map(|f| f.id) || Some(l.folder_id) == junk.map(|f| f.id)
     };
+    let places = places(true, folders, locations);
 
     match target {
         MoveTarget::Archive => {
@@ -1700,16 +2037,8 @@ fn gmail_move(
         MoveTarget::Trash | MoveTarget::Junk => {
             let dest = target_folder(folders, target)?;
             if source.is_some_and(|s| s == dest.id) && matches!(target, MoveTarget::Trash) {
-                let items: Vec<OpItem> = locations
-                    .iter()
-                    .filter(|l| l.folder_id == dest.id && l.uid.is_some())
-                    .map(|l| OpItem {
-                        message_id: l.message_id,
-                        folder: l.folder_remote.clone(),
-                        uid: l.uid,
-                        remote_id: None,
-                    })
-                    .collect();
+                let there = places.iter().filter(|l| l.folder_id == dest.id);
+                let items: Vec<OpItem> = there.map(mail::Location::item).collect();
                 for l in locations {
                     mail::remove_from_folder(tx, l.folder_id, l.message_id)?;
                 }
@@ -1721,16 +2050,8 @@ fn gmail_move(
                 )?);
                 return Ok(ops);
             }
-            let items: Vec<OpItem> = locations
-                .iter()
-                .filter(|l| l.uid.is_some() && l.folder_id != dest.id)
-                .map(|l| OpItem {
-                    message_id: l.message_id,
-                    folder: l.folder_remote.clone(),
-                    uid: l.uid,
-                    remote_id: None,
-                })
-                .collect();
+            let elsewhere = places.iter().filter(|l| l.folder_id != dest.id);
+            let items: Vec<OpItem> = elsewhere.map(mail::Location::item).collect();
             for m in &message_ids {
                 tx.execute("DELETE FROM message_folders WHERE message_id = ?", [m])?;
                 mail::add_location(tx, dest.id, *m)?;
@@ -1750,16 +2071,8 @@ fn gmail_move(
         MoveTarget::Inbox | MoveTarget::Folder { .. } => {
             let dest = target_folder(folders, target)?;
             // Out of Trash/Spam: move back into the mailbox first.
-            let stuck: Vec<OpItem> = locations
-                .iter()
-                .filter(|l| in_trash_or_junk(l) && l.uid.is_some())
-                .map(|l| OpItem {
-                    message_id: l.message_id,
-                    folder: l.folder_remote.clone(),
-                    uid: l.uid,
-                    remote_id: None,
-                })
-                .collect();
+            let stuck = places.iter().filter(|l| in_trash_or_junk(l));
+            let stuck: Vec<OpItem> = stuck.map(mail::Location::item).collect();
             if !stuck.is_empty()
                 && let Some(inbox) = inbox
             {
@@ -1835,42 +2148,6 @@ fn text_to_paragraphs(text: &str) -> String {
     out
 }
 
-/// A file name that stays inside its folder.
-fn safe_file_name(name: &str) -> String {
-    let safe: String = name
-        .chars()
-        .map(|c| {
-            if matches!(c, '/' | '\\' | '\0') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    match safe.trim() {
-        "" | "." | ".." => "attachment".to_string(),
-        _ => safe,
-    }
-}
-
-/// Strips scripts and document wrappers from HTML that gets quoted in replies.
-fn sanitize_quoted(html: &str) -> String {
-    let lower = html.to_ascii_lowercase();
-    let body = match (lower.find("<body"), lower.rfind("</body>")) {
-        (Some(start), Some(end)) if start < end => {
-            let open_end = lower[start..]
-                .find('>')
-                .map(|i| start + i + 1)
-                .unwrap_or(start);
-            &html[open_end..end]
-        }
-        _ => html,
-    };
-    let re = regex::Regex::new(r"(?is)<(script|style|head|title|meta)[^>]*>.*?</\s*(script|style|head|title)\s*>|<meta[^>]*>")
-        .expect("valid regex");
-    re.replace_all(body, "").into_owned()
-}
-
 #[cfg(test)]
 mod tests;
 
@@ -1879,3 +2156,6 @@ pub(crate) mod mailbox_tests;
 
 #[cfg(test)]
 mod list_tests;
+
+#[cfg(test)]
+mod server_tests;

@@ -1,0 +1,28 @@
+[package]
+name = "envelope-replica"
+description = "Continuous replication of SQLite databases to object storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+bytes = { workspace = true }
+futures = { workspace = true }
+object_store = { workspace = true }
+# The same SQLite as the engine's, which is SQLCipher.
+rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher-vendored-openssl"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.11.3"
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+async-trait = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+url = { workspace = true }

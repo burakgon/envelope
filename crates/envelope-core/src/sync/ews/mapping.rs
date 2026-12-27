@@ -17,6 +17,7 @@ use crate::db::now_ms;
 use crate::error::{Error, Result};
 use crate::mime;
 use crate::model::{Address, Flags, FolderRole};
+use crate::sync::folder_path;
 use crate::sync::graph::category_upsert;
 use crate::sync::imap::folder_priority;
 
@@ -192,6 +193,9 @@ pub(super) fn is_synced_mail_folder(folder: &ews::Folder) -> bool {
         )
 }
 
+/// Exchange has 10,000 folders in a mailbox at most.
+const MAX_FOLDERS: usize = 20_000;
+
 /// Folder rows for the mailbox's mail folders (parents first, as
 /// [`ews::EwsClient::folder_tree`] returns them) and label rows for its
 /// Outlook categories (name and CSS color).
@@ -199,16 +203,14 @@ pub(super) fn folder_upserts(
     tree: &[ews::Folder],
     categories: &[(String, Option<String>)],
 ) -> Vec<FolderUpsert> {
-    let synced: Vec<&ews::Folder> = tree.iter().filter(|f| is_synced_mail_folder(f)).collect();
+    let synced = tree.iter().filter(|f| is_synced_mail_folder(f));
+    let synced: Vec<&ews::Folder> = synced.take(MAX_FOLDERS).collect();
     let known: HashSet<&str> = synced.iter().map(|f| f.id.id.as_str()).collect();
     let mut paths: HashMap<&str, String> = HashMap::new();
     for f in &synced {
         let name = f.display_name.trim();
-        let path = match f.parent_id.as_ref().and_then(|p| paths.get(p.id.as_str())) {
-            Some(parent) => format!("{parent}/{name}"),
-            None => name.to_string(),
-        };
-        paths.insert(f.id.id.as_str(), path);
+        let parent = f.parent_id.as_ref().and_then(|p| paths.get(p.id.as_str()));
+        paths.insert(f.id.id.as_str(), folder_path(parent, name));
     }
     let mut out: Vec<FolderUpsert> = synced
         .iter()
@@ -235,12 +237,21 @@ pub(super) fn folder_upserts(
     let mut seen = HashSet::new();
     for (name, color) in categories {
         let name = name.trim();
-        if name.is_empty() || !seen.insert(name.to_lowercase()) {
+        if !is_label(name) || seen.len() == MAX_LABELS || !seen.insert(name.to_lowercase()) {
             continue;
         }
         out.push(category_upsert(name, color.clone()));
     }
     out
+}
+
+/// How many labels a mailbox has. People have a few dozen; every message can
+/// bring new ones, and all are sent to every window.
+pub(super) const MAX_LABELS: usize = 5_000;
+
+/// Whether a category becomes a label. Outlook lets names have 255 characters.
+pub(super) fn is_label(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 1_000
 }
 
 /// Reads the master category list (`CategoryList` user configuration of the
@@ -685,6 +696,27 @@ pub(super) fn calendar_event(item: &ews::CalendarItem, cx: &EventContext<'_>) ->
 pub(super) fn series_rule(master: &ews::CalendarItem) -> Option<String> {
     let recurrence = master.recurrence.as_ref()?;
     Some(recurrence.to_rrule(master.start_tz(), master.is_all_day == Some(true)))
+}
+
+/// The series of `occurrence`: when it begins and how it repeats.
+pub(super) fn series(master: &ews::CalendarItem, occurrence: &Event, default_tz: Tz) -> Event {
+    let mut series = occurrence.clone();
+    series.recurrence_id = None;
+    series.rrule = series_rule(master);
+    if let Some(start) = master.start {
+        let zone = master.start_tz().unwrap_or(default_tz);
+        let local = start.with_timezone(&zone).naive_local();
+        series.start = if occurrence.is_all_day() {
+            EventTime::Date { date: local.date() }
+        } else {
+            EventTime::Zoned {
+                local,
+                tzid: zone.name().to_owned(),
+            }
+        };
+        series.end = series.start.clone();
+    }
+    series
 }
 
 fn utc(time: &EventTime, default_tz: Tz) -> DateTime<Utc> {

@@ -4,7 +4,7 @@
   import { t } from '../i18n';
 </script>
 
-{#if !ui.settings.nativeTitlebar && !api.isDemo}
+{#if !ui.settings.nativeTitlebar && api.platform === 'desktop'}
   <div class="controls">
     <button class="ctl" aria-label={t('window.minimize')} onclick={() => api.window.minimize()}>
       <svg viewBox="0 0 12 12"><path d="M2.5 6h7" /></svg>

@@ -65,6 +65,9 @@ fn web_url(value: &str) -> Option<String> {
 pub fn find_meeting_url(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let mut search_from = 0;
+    // Where the link just looked at ends: others may start inside it, a
+    // million of them in a text made for that.
+    let mut end = 0;
     while let Some(relative) = lower[search_from..].find("http") {
         let start = search_from + relative;
         search_from = start + 4;
@@ -72,11 +75,21 @@ pub fn find_meeting_url(text: &str) -> Option<String> {
         if !(rest.starts_with("https://") || rest.starts_with("http://")) {
             continue;
         }
-        let end = rest
-            .find(|c: char| {
-                c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '`' | '|' | '\\')
-            })
-            .map_or(lower.len(), |e| start + e);
+        if start >= end {
+            end = rest
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '`' | '|' | '\\')
+                })
+                .map_or(lower.len(), |e| start + e);
+        }
+        // The service shows at the beginning.
+        let mut head = end.min(start + MAX_HEAD);
+        while !lower.is_char_boundary(head) {
+            head -= 1;
+        }
+        if !is_meeting_url(&lower[start..head]) {
+            continue;
+        }
         let candidate = trim_url(&text[start..end]);
         if is_meeting_url(candidate) {
             return Some(candidate.to_owned());
@@ -85,25 +98,21 @@ pub fn find_meeting_url(text: &str) -> Option<String> {
     None
 }
 
+/// Longer than any host name and the start of a path after it.
+const MAX_HEAD: usize = 320;
+
 /// Strips punctuation that commonly trails URLs in prose.
 fn trim_url(url: &str) -> &str {
-    let mut url = url.trim();
-    loop {
-        let trimmed = url.trim_end_matches(['.', ',', ';', ':', '!', '?', '*']);
-        // A closing bracket without its opening counterpart belongs to the
-        // surrounding prose, not to the URL.
-        let unbalanced = (trimmed.ends_with(')') && !trimmed.contains('('))
-            || (trimmed.ends_with(']') && !trimmed.contains('['));
-        let trimmed = if unbalanced {
-            &trimmed[..trimmed.len() - 1]
-        } else {
-            trimmed
-        };
-        if trimmed.len() == url.len() {
-            return url;
-        }
-        url = trimmed;
-    }
+    let url = url.trim();
+    // A closing bracket without its opening counterpart belongs to the
+    // surrounding prose, not to the URL.
+    let (round, square) = (url.contains('('), url.contains('['));
+    url.trim_end_matches(|c| match c {
+        '.' | ',' | ';' | ':' | '!' | '?' | '*' => true,
+        ')' => !round,
+        ']' => !square,
+        _ => false,
+    })
 }
 
 fn is_meeting_url(url: &str) -> bool {

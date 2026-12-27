@@ -47,6 +47,7 @@ async fn imports_an_mbox_file_once() {
             name: "Sam Rivera".into(),
             provider: "generic".into(),
             password: "password".into(),
+            dav_password: None,
             config: AccountConfig {
                 imap: Some(ServerConfig {
                     host: "127.0.0.1".into(),

@@ -17,8 +17,11 @@ const HORIZON_YEAR: i32 = 2200;
 /// Rule-based onsets before this year are not expanded (Outlook writes
 /// observances starting in 1601).
 const FIRST_YEAR: i32 = 1900;
-/// Safety limit on the onsets taken from one observance.
+/// Onsets taken from one zone: twice a year until the horizon are 600, and
+/// the longest histories have a few hundred more.
 const MAX_ONSETS: usize = 2_000;
+/// Work done for the rules of one zone (see [`InstanceBounds::budget`]).
+const BUDGET: u64 = 50_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Transition {
@@ -45,6 +48,7 @@ impl CustomZone {
             return None;
         }
         let mut onsets: Vec<(i64, i32, i32)> = Vec::new();
+        let mut budget = BUDGET;
         for observance in vtimezone
             .components
             .iter()
@@ -67,13 +71,20 @@ impl CustomZone {
             let Some(start) = start else {
                 continue;
             };
-            let mut locals = vec![start];
-            for rdate in observance.properties_named("RDATE") {
-                locals.extend(property_times(rdate).iter().map(|t| local_of(t, from)));
+            if onsets.len() == MAX_ONSETS {
+                break;
             }
+            let mut locals = vec![start];
+            locals.extend(
+                observance
+                    .properties_named("RDATE")
+                    .flat_map(property_times)
+                    .take(MAX_ONSETS)
+                    .map(|t| local_of(&t, from)),
+            );
             if let Some(rule) = observance.value("RRULE").and_then(RecurRule::parse) {
                 let until = rule.until.clone();
-                let (instances, _) = local_instances(
+                let instances = local_instances(
                     &rule,
                     start,
                     |local| {
@@ -84,12 +95,12 @@ impl CustomZone {
                         from: chrono::NaiveDate::from_ymd_opt(FIRST_YEAR, 1, 1),
                         until: chrono::NaiveDate::from_ymd_opt(HORIZON_YEAR, 12, 31),
                         max: MAX_ONSETS,
-                        budget: 50_000,
+                        budget: &mut budget,
                     },
                 );
                 locals.extend(instances);
             }
-            for local in locals {
+            for local in locals.into_iter().take(MAX_ONSETS - onsets.len()) {
                 if let Some(utc) = local.checked_sub_signed(TimeDelta::seconds(i64::from(from))) {
                     onsets.push((utc.and_utc().timestamp(), to, from));
                 }

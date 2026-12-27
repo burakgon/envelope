@@ -13,11 +13,19 @@ use zeroize::Zeroizing;
 
 use crate::algs::{self, ContentAlg, Hash, PublicKey, SigAlg};
 use crate::ber::{self, AlgorithmId, Tlv};
-use crate::cert::{Certificate, Validity};
+use crate::cert::{Certificate, MAX_CERTIFICATES, Validity};
 use crate::chain::{self, Trust, TrustStore};
 use crate::key::PrivateKey;
 use crate::oid;
 use crate::{Error, Result, invalid};
+
+/// How many signatures of a message are checked: each takes going through the
+/// whole content, and up to 200 more signatures on certificates.
+const MAX_SIGNERS: usize = 16;
+
+/// How many entries for the same recipient are tried: each takes the private
+/// key, and a message of 20 MB has room for 70,000.
+const MAX_TRIES: usize = 8;
 
 /// The content type and the content of a ContentInfo.
 fn content_info(data: &[u8]) -> Result<(Oid, Tlv<'_>)> {
@@ -112,7 +120,9 @@ fn signed_data(content: Tlv<'_>) -> Result<SignedData<'_>> {
     let mut certificates = Vec::new();
     if let Some(set) = r.optional(ber::context_constructed(0))? {
         let mut c = set.children();
-        while let Some(cert) = c.next()? {
+        while certificates.len() < MAX_CERTIFICATES
+            && let Some(cert) = c.next()?
+        {
             // Attribute and other certificate formats are skipped.
             if cert.tag == ber::SEQUENCE {
                 certificates.push(cert.raw);
@@ -122,7 +132,9 @@ fn signed_data(content: Tlv<'_>) -> Result<SignedData<'_>> {
     r.optional(ber::context_constructed(1))?;
     let mut signers = Vec::new();
     let mut s = r.read(ber::SET)?.children();
-    while let Some(si) = s.next()? {
+    while signers.len() < MAX_SIGNERS
+        && let Some(si) = s.next()?
+    {
         let mut r = si.children();
         r.read(ber::INTEGER)?;
         let sid = CertId::read(r.any()?)?;
@@ -610,7 +622,11 @@ impl Envelope {
     pub fn decrypt(&self, cert: &Certificate, key: &PrivateKey) -> Result<Vec<u8>> {
         let cipher = self.cipher.clone()?;
         let mut failure = Error::NoKey;
+        let mut tries = 0;
         for r in &self.recipients {
+            if tries == MAX_TRIES {
+                break;
+            }
             let cek = match r {
                 Recipient::KeyTrans {
                     id,
@@ -644,6 +660,7 @@ impl Envelope {
                 }
                 _ => continue,
             };
+            tries += 1;
             let tag = self.mac.as_deref().unwrap_or_default();
             match cek.and_then(|cek| cipher.decrypt(&cek, &self.encrypted, &self.aad, tag)) {
                 Ok(plain) => return Ok(plain),
@@ -994,5 +1011,63 @@ fn ephemeral(recipient: &PublicKey) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>)> {
             Ok((point, Zeroizing::new(shared.raw_secret_bytes().to_vec())))
         }
         _ => Err(invalid("not an EC key")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ber::tlv;
+
+    #[test]
+    fn so_many_signatures_are_checked() {
+        let seq = |parts: &[Vec<u8>]| tlv(ber::SEQUENCE, &parts.concat());
+        let id = |oid: Oid| tlv(ber::OID, oid.as_bytes());
+        let one = tlv(ber::INTEGER, &[1]);
+        let signer = seq(&[
+            one.clone(),
+            seq(&[seq(&[]), one.clone()]),
+            seq(&[id(oid::SHA256)]),
+            seq(&[id(oid::RSA_ENCRYPTION)]),
+            tlv(ber::OCTET_STRING, b"signature"),
+        ]);
+        let data = seq(&[
+            one,
+            tlv(ber::SET, &[]),
+            seq(&[id(oid::DATA)]),
+            tlv(ber::SET, &signer.repeat(50_000)),
+        ]);
+        let content = tlv(ber::context_constructed(0), &data);
+        let message = seq(&[id(oid::SIGNED_DATA), content]);
+        let checker = Verifier {
+            trust: &TrustStore::new(Vec::<Vec<u8>>::new()),
+            known: &[],
+            sender: None,
+            now: 0,
+        };
+        let signed = verify_detached(b"hi", &message, &checker).unwrap();
+        assert_eq!(signed.signatures.len(), MAX_SIGNERS);
+    }
+
+    /// Each try with the private key takes a while; a message can name the
+    /// same recipient a hundred thousand times.
+    #[test]
+    fn a_recipient_is_not_tried_for_ever() {
+        let alice = include_bytes!("../tests/fixtures/alice.pem");
+        let alice = Certificate::parse_all(alice).unwrap().remove(0);
+        let key = PrivateKey::from_pem(include_str!("../tests/fixtures/alice.key")).unwrap();
+        let sealed = encrypt(b"hi", &[&alice; MAX_TRIES + 1]).unwrap();
+        let mut envelope = Envelope::read(&sealed).unwrap();
+        let mut opened = Vec::new();
+        for at in 0..MAX_TRIES {
+            let Recipient::KeyTrans { key: sealed, .. } = &mut envelope.recipients[at] else {
+                panic!("RSA");
+            };
+            sealed[100] ^= 1;
+            opened.push(envelope.decrypt(&alice, &key).is_ok());
+        }
+        // The first one that works is the last one tried, and then one more.
+        assert!(!opened.pop().unwrap());
+        assert!(opened.into_iter().all(|worked| worked));
     }
 }

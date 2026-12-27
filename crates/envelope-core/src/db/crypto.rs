@@ -114,6 +114,7 @@ pub fn key_get(c: &Connection, fingerprint: &str) -> Result<Option<KeyRow>> {
 
 /// Deletes a certificate and every reference to it.
 pub fn key_delete(tx: &Transaction<'_>, fingerprint: &str) -> Result<()> {
+    super::use_reserve(tx)?;
     tx.execute("DELETE FROM pgp_keys WHERE fingerprint = ?", [fingerprint])?;
     tx.execute("DELETE FROM pgp_own WHERE fingerprint = ?", [fingerprint])?;
     tx.execute(
@@ -134,19 +135,20 @@ pub fn key_set_verified(tx: &Transaction<'_>, fingerprint: &str, verified: bool)
     )? > 0)
 }
 
-/// All certificates matching `query` (address, name or fingerprint), the
-/// user's own first, then by name.
+/// What is known of all certificates matching `query` (address, name or
+/// fingerprint), the user's own first, then by name: without the certificates
+/// themselves (`data` is empty).
 pub fn keys_list(c: &Connection, query: &str) -> Result<Vec<KeyRow>> {
     let q = query.trim().to_lowercase();
     let pattern = format!("%{}%", q.replace(' ', ""));
+    let columns = KEY_COLUMNS.replacen(" data,", " x'',", 1);
     let mut st = c.prepare(&format!(
-        "SELECT {KEY_COLUMNS} FROM pgp_keys
+        "SELECT {columns} FROM pgp_keys
          WHERE ? = '' OR emails LIKE ? OR lower(user_ids) LIKE ? OR lower(fingerprint) LIKE ?
          ORDER BY secret DESC, lower(user_ids), fingerprint"
     ))?;
     let words = format!("%{q}%");
-    let rows = st.query_map(params![q, words, words, pattern], key_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    super::gather(st.query(params![q, words, words, pattern])?, key_from_row)
 }
 
 /// Certificates containing any of the given key ids (upper-case hex).
@@ -171,8 +173,7 @@ pub fn keys_for_email(c: &Connection, email: &str) -> Result<Vec<KeyRow>> {
     let mut st = c.prepare_cached(&format!(
         "SELECT {KEY_COLUMNS} FROM pgp_keys WHERE instr(emails, ' ' || ? || ' ') > 0"
     ))?;
-    let rows = st.query_map([email.trim().to_lowercase()], key_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    super::gather(st.query([email.trim().to_lowercase()])?, key_from_row)
 }
 
 /// Certificates whose secret key is in the keyring.
@@ -258,12 +259,6 @@ pub fn own_set(tx: &Transaction<'_>, email: &str, fingerprint: &str) -> Result<(
         params![email.trim().to_lowercase(), fingerprint],
     )?;
     Ok(())
-}
-
-pub fn own_all(c: &Connection) -> Result<Vec<(String, String)>> {
-    let mut st = c.prepare("SELECT email, fingerprint FROM pgp_own ORDER BY email")?;
-    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 // ---------------------------------------------------------------------------

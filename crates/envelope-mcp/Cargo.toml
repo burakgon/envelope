@@ -1,0 +1,39 @@
+[package]
+name = "envelope-mcp"
+description = "Envelope's MCP server: a mailbox, calendar, contacts and tasks as tools for AI agents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+envelope-cloud = { path = "../envelope-cloud" }
+envelope-core = { path = "../envelope-core" }
+axum = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+# Style sheets as a browser reads them; the same one `scraper` has.
+cssparser = "0.38"
+# The parser behind `scraper`, fed in steps so that hostile HTML can be stopped.
+html5ever = "0.40"
+# Markdown an agent writes becomes the HTML of a draft.
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+# Pinned: the protocol moves, and so does this crate.
+rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-streamable-http-server", "request-state"] }
+# Values of the engine's queries.
+rusqlite = "0.43"
+schemars = "1.2"
+# The HTML of mail as a browser reads it, with its style sheets' selectors.
+scraper = { version = "0.29", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+async-trait = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

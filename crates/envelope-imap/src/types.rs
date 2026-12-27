@@ -38,14 +38,15 @@ pub enum Code {
     UidNext(u32),
     UidValidity(u32),
     Unseen(u32),
+    /// UIDs as the server wrote them: a few bytes can name billions.
     AppendUid {
         uid_validity: u32,
-        uids: Vec<u32>,
+        uids: Vec<RangeInclusive<u32>>,
     },
     CopyUid {
         uid_validity: u32,
-        source: Vec<u32>,
-        dest: Vec<u32>,
+        source: Vec<RangeInclusive<u32>>,
+        dest: Vec<RangeInclusive<u32>>,
     },
     UidNotSticky,
     Other,
@@ -194,6 +195,26 @@ impl FetchItem {
     }
 }
 
+/// What became of the messages of a mailbox. All of them can have changed at
+/// once, but few have flags that no other has: every set of flags is held
+/// once, and a message takes eight bytes.
+#[derive(Debug, Clone, Default)]
+pub struct Changes {
+    /// UIDs, the lowest first, each with the place of its flags in `sets`.
+    pub messages: Vec<(u32, u32)>,
+    pub sets: Vec<FlagSet>,
+    /// UIDs that are gone (QRESYNC), as the server wrote them: a few bytes
+    /// can name billions.
+    pub vanished: Vec<RangeInclusive<u32>>,
+}
+
+/// The flags of a message, and Gmail's labels when they were asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct FlagSet {
+    pub flags: Vec<String>,
+    pub labels: Option<Vec<String>>,
+}
+
 /// Untagged server data.
 #[derive(Debug, Clone)]
 pub enum Untagged {
@@ -253,20 +274,12 @@ fn caps_from(caps: &[Capability<'_>]) -> Vec<String> {
         .collect()
 }
 
-fn uid_set(members: &[UidSetMember]) -> Vec<u32> {
-    let mut out = Vec::new();
-    for m in members {
-        match m {
-            UidSetMember::Uid(u) => out.push(*u),
-            UidSetMember::UidRange(r) => {
-                // Guard against absurd ranges from broken servers.
-                if r.end().saturating_sub(*r.start()) < 1_000_000 {
-                    out.extend(r.clone());
-                }
-            }
-        }
-    }
-    out
+fn uid_set(members: &[UidSetMember]) -> Vec<RangeInclusive<u32>> {
+    let range = |m: &UidSetMember| match m {
+        UidSetMember::Uid(u) => *u..=*u,
+        UidSetMember::UidRange(r) => r.clone(),
+    };
+    members.iter().map(range).collect()
 }
 
 fn code_from(code: &ResponseCode<'_>) -> Code {
@@ -323,11 +336,29 @@ fn section_name(section: &Option<SectionPath>) -> String {
     }
 }
 
+/// What a quoted string says: imap-proto hands it over with its escapes in it.
+/// Of what else a text may have come as, only a literal can hold a backslash
+/// before another one or a quote, and servers hardly ever send such names so.
+fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        match rest.peek() {
+            Some(&next @ ('\\' | '"')) if c == '\\' => {
+                out.push(next);
+                rest.next();
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 fn params(p: &imap_proto::BodyParams<'_>) -> Vec<(String, String)> {
     p.as_ref()
         .map(|v| {
             v.iter()
-                .map(|(k, v)| (k.to_ascii_lowercase(), v.to_string()))
+                .map(|(k, v)| (k.to_ascii_lowercase(), unescaped(v)))
                 .collect()
         })
         .unwrap_or_default()
@@ -425,8 +456,8 @@ fn leaf(
             common.ty.subtype.to_ascii_lowercase()
         ),
         params: params(&common.ty.params),
-        content_id: other.id.as_ref().map(|s| s.to_string()),
-        description: other.description.as_ref().map(|s| s.to_string()),
+        content_id: other.id.as_ref().map(|s| unescaped(s)),
+        description: other.description.as_ref().map(|s| unescaped(s)),
         encoding: encoding(&other.transfer_encoding),
         size: other.octets,
         disposition: disp,
@@ -475,7 +506,9 @@ fn fetch_from(seq: u32, attrs: &[AttributeValue<'_>]) -> FetchItem {
             AttributeValue::GmailMsgId(id) => item.gm_msgid = Some(*id),
             AttributeValue::GmailThrId(id) => item.gm_thrid = Some(*id),
             AttributeValue::GmailLabels(labels) => {
-                item.gm_labels = Some(labels.iter().map(|l| utf7::decode_lossy(l)).collect())
+                // Gmail writes its own as "\\\\Inbox".
+                let named = |l| utf7::decode_lossy(&unescaped(l));
+                item.gm_labels = Some(labels.iter().map(|l| named(l)).collect())
             }
             AttributeValue::EmailId(id) => item.email_id = Some(id.to_string()),
             AttributeValue::ThreadId(id) => item.thread_id = id.as_ref().map(|s| s.to_string()),
@@ -549,15 +582,18 @@ pub fn convert(resp: Response<'_>) -> Resp {
             MailboxDatum::Recent(n) => Untagged::Recent(n),
             MailboxDatum::Flags(f) => Untagged::Flags(f.iter().map(|s| s.to_string()).collect()),
             MailboxDatum::Search(v) | MailboxDatum::Sort(v) => Untagged::Search(v),
-            MailboxDatum::List(l) => Untagged::List(ListEntry {
-                name: utf7::decode_lossy(&l.name),
-                raw_name: l.name.to_string(),
-                delimiter: l.delimiter.map(|d| d.to_string()),
-                attributes: l.name_attributes.iter().map(name_attr).collect(),
-            }),
+            MailboxDatum::List(l) => {
+                let raw_name = unescaped(&l.name);
+                Untagged::List(ListEntry {
+                    name: utf7::decode_lossy(&raw_name),
+                    raw_name,
+                    delimiter: l.delimiter.map(|d| unescaped(&d)),
+                    attributes: l.name_attributes.iter().map(name_attr).collect(),
+                })
+            }
             MailboxDatum::Status { mailbox, status } => {
                 let mut st = MailboxStatus {
-                    mailbox: utf7::decode_lossy(&mailbox),
+                    mailbox: utf7::decode_lossy(&unescaped(&mailbox)),
                     ..Default::default()
                 };
                 for a in status {
@@ -579,29 +615,58 @@ pub fn convert(resp: Response<'_>) -> Resp {
     }
 }
 
-/// Compresses a sorted list of UIDs into an IMAP sequence set (`1:5,7,9:12`).
+/// Compresses a list of UIDs into an IMAP sequence set (`1:5,7,9:12`).
 pub fn uid_set_string(uids: &[u32]) -> String {
+    sets(uids, usize::MAX, usize::MAX).pop().unwrap_or_default()
+}
+
+/// How many messages a command is about at most: servers answer with a line
+/// for each, and take their time.
+pub(crate) const PER_COMMAND: usize = 10_000;
+
+/// How long the set of UIDs in a command may get. Servers take lines of 8000
+/// bytes (RFC 2683, RFC 7162), and the rest of the command needs some.
+const SET_LENGTH: usize = 7000;
+
+/// UIDs as sets of up to `most` for one command each
+/// ([`Client::sets`](crate::Client::sets)).
+pub(crate) fn sets_of(uids: &[u32], most: usize) -> Vec<String> {
+    sets(uids, most.min(PER_COMMAND), SET_LENGTH)
+}
+
+fn sets(uids: &[u32], most: usize, longest: usize) -> Vec<String> {
     let mut sorted: Vec<u32> = uids.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < sorted.len() {
-        let start = sorted[i];
-        let mut end = start;
-        while i + 1 < sorted.len() && sorted[i + 1] == end + 1 {
-            i += 1;
-            end = sorted[i];
+    let mut out = Vec::new();
+    let mut set = String::new();
+    let mut held = 0;
+    let mut rest = sorted.as_slice();
+    while let Some(&start) = rest.first() {
+        let next_to = |pair: &&[u32]| pair[1] == pair[0] + 1;
+        let run = 1 + rest
+            .windows(2)
+            .take(most - held - 1)
+            .take_while(next_to)
+            .count();
+        if !set.is_empty() {
+            set.push(',');
         }
-        if !out.is_empty() {
-            out.push(',');
+        set.push_str(&start.to_string());
+        if run > 1 {
+            set.push(':');
+            set.push_str(&rest[run - 1].to_string());
         }
-        if start == end {
-            out.push_str(&start.to_string());
-        } else {
-            out.push_str(&format!("{start}:{end}"));
+        held += run;
+        rest = &rest[run..];
+        // Room for one more range (two numbers of ten digits).
+        if held == most || set.len() >= longest - 22 {
+            out.push(std::mem::take(&mut set));
+            held = 0;
         }
-        i += 1;
+    }
+    if !set.is_empty() {
+        out.push(set);
     }
     out
 }
@@ -620,6 +685,36 @@ mod tests {
         assert_eq!(uid_set_string(&[5, 1, 2, 3, 9, 7, 8]), "1:3,5,7:9");
         assert_eq!(uid_set_string(&[42]), "42");
         assert_eq!(uid_set_string(&[]), "");
+        assert_eq!(
+            uid_set_string(&[u32::MAX, u32::MAX - 1, 7]),
+            "7,4294967294:4294967295"
+        );
+    }
+
+    #[test]
+    fn many_uids_become_several_commands() {
+        let uid_sets = |uids: &[u32]| sets_of(uids, PER_COMMAND);
+        assert!(uid_sets(&[]).is_empty());
+        assert_eq!(uid_sets(&[3, 2, 2, 1, 9]), ["1:3,9"]);
+        // One after the other: as many as one command is about.
+        let all: Vec<u32> = (1..=25_000).collect();
+        assert_eq!(uid_sets(&all), ["1:10000", "10001:20000", "20001:25000"]);
+        assert_eq!(uid_sets(&all[..10_000]), ["1:10000"]);
+        assert_eq!(uid_set_string(&all), "1:25000");
+        // As many as the server is content with.
+        assert_eq!(
+            sets_of(&all[..2500], 1000),
+            ["1:1000", "1001:2000", "2001:2500"]
+        );
+        assert_eq!(sets_of(&all, 50_000), uid_sets(&all));
+        // Far apart: as many as fit into a line, none lost and none twice.
+        let apart: Vec<u32> = (0..5000).map(|n| u32::MAX - 2 * n).rev().collect();
+        let sets = uid_sets(&apart);
+        assert!(sets.len() < 10, "{}", sets.len());
+        assert!(sets.iter().all(|set| set.len() <= SET_LENGTH));
+        let named = sets.join(",");
+        let named: Vec<u32> = named.split(',').map(|u| u.parse().unwrap()).collect();
+        assert_eq!(named, apart);
     }
 
     #[test]
@@ -639,6 +734,42 @@ mod tests {
         );
         assert_eq!(f.size, Some(4321));
         assert_eq!(f.modseq, Some(99));
+    }
+
+    /// As Gmail writes them: its own labels are quoted, with their backslash
+    /// escaped, and other names come in modified UTF-7.
+    #[test]
+    fn gmail_labels_as_gmail_writes_them() {
+        let r = parse(
+            b"* 1 FETCH (X-GM-LABELS (\"\\\\Important\" \"\\\\Inbox\" Work \"To do\" \"&AMc-ok \\\"acil\\\"\") UID 9)\r\n",
+        );
+        let Resp::Untagged(Untagged::Fetch(f)) = r else {
+            panic!("expected fetch")
+        };
+        assert_eq!(
+            f.gm_labels.unwrap(),
+            ["\\Important", "\\Inbox", "Work", "To do", "Çok \"acil\""]
+        );
+    }
+
+    #[test]
+    fn quoted_names_without_their_escapes() {
+        let r = parse(b"* LIST (\\HasNoChildren) \"\\\\\" \"Kunden\\\\\\\"M&APw-ller\\\"\"\r\n");
+        let Resp::Untagged(Untagged::List(l)) = r else {
+            panic!("expected a folder")
+        };
+        assert_eq!(l.delimiter.as_deref(), Some("\\"));
+        assert_eq!(l.name, "Kunden\\\"Müller\"");
+        let r = parse(
+            b"* 1 FETCH (UID 7 BODYSTRUCTURE (\"APPLICATION\" \"PDF\" (\"NAME\" \"the \\\"last\\\" one.pdf\") NIL NIL \"BASE64\" 5 NIL NIL NIL NIL))\r\n",
+        );
+        let Resp::Untagged(Untagged::Fetch(f)) = r else {
+            panic!("expected fetch")
+        };
+        assert_eq!(
+            f.bodystructure.unwrap().param("name"),
+            Some("the \"last\" one.pdf")
+        );
     }
 
     #[test]

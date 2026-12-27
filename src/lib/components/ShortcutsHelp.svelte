@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { api } from '../api';
   import { ui } from '../stores/ui.svelte';
   import { t, tParts, type MessageKey } from '../i18n';
   import { X } from '../icons';
@@ -19,7 +20,7 @@
         ['Esc', t('shortcuts.closeClearSelection')],
         ['/', t('common.search')],
         ['Ctrl K', t('shortcuts.commandPalette')],
-        ['Ctrl + / − / 0', t('shortcuts.zoom')],
+        ...(api.platform === 'web' ? [] : [['Ctrl + / − / 0', t('shortcuts.zoom')]]),
         ['G then I', t('shortcuts.goToInbox')],
         ['G then S', t('shortcuts.goToStarred')],
         ['G then D', t('shortcuts.goToDrafts')],

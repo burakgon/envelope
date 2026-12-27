@@ -1,15 +1,18 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { api } from '../api';
   import type { DraftAttachment, Identity } from '../api';
   import { compose, type ComposerState } from '../stores/compose.svelte';
   import { mail } from '../stores/mail.svelte';
+  import { ui } from '../stores/ui.svelte';
   import { errorMessage, toasts } from '../stores/toasts.svelte';
   import { composing, dateFormat, displayName, fileSize } from '../utils/format';
   import { isTyping } from '../utils/focus';
+  import { painted } from '../utils/painted';
   import { t } from '../i18n';
   import RecipientInput from './RecipientInput.svelte';
   import Editor from './Editor.svelte';
+  import MailFrame from './MailFrame.svelte';
   import Popover from './Popover.svelte';
   import AiComposeMenu from './AiComposeMenu.svelte';
   import TemplateMenu from './TemplateMenu.svelte';
@@ -17,7 +20,6 @@
   import ComposerCrypto from './ComposerCrypto.svelte';
   import WindowControls from './WindowControls.svelte';
   import { focusAboveSignature, replaceSignature } from './editor-signature';
-  import { sanitizeFragment } from '../utils/html';
   import type { Template } from '../stores/ui.svelte';
   import type { Editor as TipTap } from '@tiptap/core';
   import { ChevronDown, Clock, FileText, Maximize, Minimize, Minus, Paperclip, PopOut, Send, Sparkles, Trash, Type, X, File as FileIcon } from '../icons';
@@ -44,6 +46,8 @@
   let aiMenu = $state<{ x: number; y: number } | null>(null);
   let dragging = $state(false);
   let editorRef = $state<TipTap | null>(null);
+  /** On a phone a new message comes up at once: the editor under its fields takes longer to make, and comes while it does. */
+  let drawn = $state(untrack(() => !ui.phone || c.data.mode !== 'new' || c.focus > 0));
   let tplMenu = $state<{ x: number; y: number } | null>(null);
 
   function insertTemplate(tpl: Template) {
@@ -75,6 +79,14 @@
   function onBody(html: string) {
     body = html;
     changed();
+  }
+
+  /** The keyboard is in the text: what was typed on the way here comes first. */
+  function onFocused(editor: TipTap) {
+    for (const [i, text] of compose.takeAhead().split('\n').entries()) {
+      if (i) editor.commands.splitBlock();
+      if (text) editor.commands.insertContent({ type: 'text', text });
+    }
   }
 
   async function addPaths(paths: string[]) {
@@ -215,6 +227,24 @@
   }
   let editorKey = $state(0);
 
+  // Written on by somebody else: the editor shows it, and stays where the person is.
+  let shown = untrack(() => c.anew);
+  $effect(() => {
+    if (c.anew === shown) return;
+    shown = c.anew;
+    untrack(() => {
+      [body, quoted] = splitQuote(c.data.html);
+      if (editorRef && !editorRef.isDestroyed) editorRef.commands.setContent(body, { emitUpdate: false });
+      else editorKey++;
+    });
+  });
+
+  onMount(() => {
+    // Nobody to write to yet: that field has the keyboard.
+    if (!c.focus) recipientFields[0]?.type(compose.takeAhead().replaceAll('\n', ''));
+    if (!drawn) return painted(() => (drawn = true));
+  });
+
   // A window of its own is named after what is written in it.
   $effect(() => {
     if (windowed) api.window.setTitle(title).catch(() => {});
@@ -224,10 +254,11 @@
 <div
   class="composer"
   class:inline={c.inline}
-  class:floating={!c.inline && !windowed}
+  class:floating={!c.inline && !windowed && !ui.phone}
+  class:full={ui.phone}
   class:windowed
-  class:min={c.minimized && !windowed}
-  class:max={c.maximized && !windowed}
+  class:min={c.minimized && !windowed && !ui.phone}
+  class:max={c.maximized && !windowed && !ui.phone}
   class:dragging
   role="dialog"
   aria-label={title}
@@ -244,6 +275,15 @@
       {#if c.saving}<span class="saved">{t('common.saving')}</span>{:else if c.savedAt}<span class="saved">{t('common.saved')}</span>{/if}
       <WindowControls />
     </header>
+  {:else if ui.phone}
+    <!-- It has the screen: what leaves it is above, what is needed while typing below, over the keyboard. -->
+    <header class="bar full-bar">
+      <button class="icon-btn" title={t('common.close')} aria-label={t('common.close')} onclick={() => compose.close(c.key)}><X size={21} /></button>
+      <span class="title truncate">{title}</span>
+      {#if c.saving}<span class="saved">{t('common.saving')}</span>{:else if c.savedAt}<span class="saved">{t('common.saved')}</span>{/if}
+      <button class="icon-btn" title={t('composer.discardDraft')} aria-label={t('composer.discardDraft')} onclick={() => compose.discard(c.key)}><Trash size={20} /></button>
+      <button class="icon-btn" title={t('composer.attachFiles')} aria-label={t('composer.attachFiles')} onclick={attach}><Paperclip size={20} /></button>
+    </header>
   {:else if !c.inline}
     <header class="bar" role="presentation" ondblclick={() => (c.maximized = !c.maximized)}>
       <button class="title truncate" onclick={() => (c.minimized = !c.minimized)}>{title}</button>
@@ -257,7 +297,9 @@
     </header>
   {/if}
 
-  {#if !c.minimized || windowed}
+  {#if !c.minimized || windowed || ui.phone}
+    <!-- On a phone the addresses scroll away with the text; elsewhere this is not there (display: contents). -->
+    <div class="paper">
     <div class="fields">
       {#if identities.length > 1}
         <div class="from">
@@ -296,31 +338,32 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="body" onmousedown={onBodyDown}>
       {#key editorKey}
-        <Editor
-          html={body}
-          onupdate={onBody}
-          focus={c.focus}
-          showToolbar={showFormat}
-          onkeysend={() => send()}
-          onpastefiles={addFiles}
-          bind:editorRef
-          placeholder={c.data.mode === 'new' ? t('composer.messagePlaceholder') : t('composer.replyPlaceholder')}
-        />
+        {#if drawn}
+          <Editor
+            html={body}
+            own={ui.settings.loadRemoteImages === 'always' ? undefined : (compose.signatureOf(c.data) ?? '')}
+            onupdate={onBody}
+            focus={c.focus}
+            onfocused={onFocused}
+            showToolbar={showFormat}
+            onkeysend={() => send()}
+            onpastefiles={addFiles}
+            bind:editorRef
+            placeholder={c.data.mode === 'new' ? t('composer.messagePlaceholder') : t('composer.replyPlaceholder')}
+          />
+        {/if}
       {/key}
       {#if quoted}
         <button class="quote-toggle" title={t('composer.showQuotedText')} onclick={() => (showQuote = !showQuote)}>•••</button>
         {#if showQuote}
-          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div
-            class="quoted"
-            onclick={(e) => {
-              const a = (e.target as HTMLElement).closest('a[href]');
-              if (!a) return;
-              e.preventDefault();
-              const href = a.getAttribute('href') ?? '';
-              if (/^(https?:|mailto:)/i.test(href)) api.openUrl(href);
-            }}
-          >{@html sanitizeFragment(quoted)}</div>
+          <!-- What others wrote, in a frame of its own as in the reader: never in the app's own page. -->
+          <div class="quoted">
+            <MailFrame
+              message={{ id: c.data.replyToMessageId ?? -1, subject: c.data.subject, snippet: '', body: { html: quoted, text: null } }}
+              allowRemote={false}
+              foldQuotes={false}
+            />
+          </div>
         {/if}
       {/if}
       {#if c.data.attachments.length}
@@ -337,6 +380,8 @@
       {/if}
     </div>
 
+    </div>
+
     <footer>
       <div class="send">
         <button class="btn primary send-main" onclick={() => send()} title={t('composer.sendShortcut', { shortcut: `${t('keys.ctrl')}+${t('keys.enter')}` })}>
@@ -346,7 +391,7 @@
           <ChevronDown size={14} />
         </button>
       </div>
-      <button class="icon-btn" title={t('composer.attachFiles')} onclick={attach}><Paperclip size={17} /></button>
+      {#if !ui.phone}<button class="icon-btn" title={t('composer.attachFiles')} onclick={attach}><Paperclip size={17} /></button>{/if}
       <button class="icon-btn" class:active={showFormat} title={t('composer.formatting')} onclick={() => (showFormat = !showFormat)}><Type size={17} /></button>
       <button class="icon-btn" title={t('composer.templates')} onclick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); tplMenu = { x: r.left, y: r.top - 8 }; }}><FileText size={17} /></button>
       <button
@@ -360,11 +405,13 @@
       <ComposerCrypto state={c} onchange={changed} bind:this={cryptoBar} />
 
       <span class="grow"></span>
+      {#if !ui.phone}
       {#if c.inline}
         {#if c.saving}<span class="saved">{t('common.saving')}</span>{:else if c.savedAt}<span class="saved">{t('compose.draftSaved')}</span>{/if}
         <button class="icon-btn" title={t('composer.popOut')} aria-label={t('composer.popOut')} onclick={() => compose.popOut(c.key)}><PopOut size={16} /></button>
       {/if}
       <button class="icon-btn" title={t('composer.discardDraft')} aria-label={t('composer.discardDraft')} onclick={() => compose.discard(c.key)}><Trash size={17} /></button>
+      {/if}
     </footer>
   {/if}
 
@@ -430,6 +477,22 @@
     display: flex;
     flex-direction: column;
     background: var(--bg-elevated);
+  }
+  .paper {
+    display: contents;
+  }
+  /* A phone's screen, filled. */
+  .composer.full {
+    height: 100%;
+    background: var(--bg);
+  }
+  .full .paper {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .composer.inline {
     border-radius: var(--r-lg);
@@ -604,9 +667,6 @@
     overflow: auto;
     font-size: var(--text-base);
     user-select: text;
-  }
-  .quoted :global(img) {
-    max-width: 100%;
   }
   .atts {
     display: flex;

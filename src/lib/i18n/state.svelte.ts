@@ -1,5 +1,5 @@
 import en from './locales/en.json';
-import { format, formatParts, type Params, type Slot } from './message';
+import { format, formatNumber, formatParts, type Params, type Slot } from './message';
 
 /** Every message id. English (`locales/en.json`) is the source of truth. */
 export type MessageKey = keyof typeof en;
@@ -144,6 +144,9 @@ export function t(key: MessageKey, params?: Params): string {
   const { message, lang } = lookup(key);
   return params || message.includes('{') ? format(message, params ?? {}, lang, i18n.tag) : message;
 }
+
+/** A number as the language writes it, for a message that is not about how many there are. */
+export const formatCount = (n: number) => formatNumber(n, i18n.tag);
 
 /**
  * Translates a message whose placeholders are rendered by the caller (links, `<kbd>`, bold names).

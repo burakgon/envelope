@@ -7,6 +7,8 @@
 //! are ignored. Several top-level objects (multiple `VCALENDAR`s or `VCARD`s
 //! in one stream) are returned in order.
 
+use std::borrow::Cow;
+
 use crate::charset;
 use crate::component::{Component, Param, Property};
 
@@ -78,54 +80,63 @@ pub(crate) fn parse_with(input: &str, options: ParseOptions) -> Vec<Component> {
     let mut builder = TreeBuilder::default();
     for line in logical_lines(input, options) {
         builder.line(&line);
+        if builder.items > MAX_ITEMS {
+            break;
+        }
     }
     builder.finish()
 }
 
-/// Splits input into unfolded logical lines.
-pub(crate) fn logical_lines(input: &str, options: ParseOptions) -> Vec<String> {
+/// Splits input into unfolded logical lines. They come one by one: all at
+/// once, very short lines would take many times the size of the input.
+pub(crate) fn logical_lines(
+    input: &str,
+    options: ParseOptions,
+) -> impl Iterator<Item = Cow<'_, str>> {
     let input = input.strip_prefix('\u{FEFF}').unwrap_or(input);
-    let physical: Vec<&str> = if !input.contains('\n') && input.contains('\r') {
-        input.split('\r').collect()
+    let ending = if !input.contains('\n') && input.contains('\r') {
+        '\r'
     } else {
-        input
-            .split('\n')
-            .map(|l| l.strip_suffix('\r').unwrap_or(l))
-            .collect()
+        '\n'
     };
-
-    let mut lines: Vec<String> = Vec::new();
-    let mut current: Option<String> = None;
-    for raw in physical {
-        if let Some(cur) = current.as_mut() {
-            if options.quoted_printable && cur.ends_with('=') && is_quoted_printable(cur) {
-                // Soft line break: drop the '=' and join verbatim.
-                cur.pop();
-                cur.push_str(raw);
-                continue;
+    let mut physical = input
+        .split(ending)
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .peekable();
+    std::iter::from_fn(move || {
+        let mut line = Cow::Borrowed(physical.find(|raw| !raw.trim().is_empty())?);
+        let mut quoted_printable = false;
+        while let Some(raw) = physical.peek() {
+            if options.quoted_printable && line.ends_with('=') {
+                quoted_printable = quoted_printable || is_quoted_printable(&line);
+                if quoted_printable {
+                    // Soft line break: drop the '=' and join verbatim.
+                    let line = line.to_mut();
+                    line.pop();
+                    line.push_str(raw);
+                    physical.next();
+                    continue;
+                }
             }
-            if let Some(rest) = raw.strip_prefix([' ', '\t']) {
-                cur.push_str(rest);
-                continue;
-            }
+            let Some(rest) = raw.strip_prefix([' ', '\t']) else {
+                break;
+            };
+            line.to_mut().push_str(rest);
+            physical.next();
         }
-        if let Some(done) = current.take() {
-            lines.push(done);
-        }
-        if raw.trim().is_empty() {
-            continue;
-        }
-        current = Some(raw.to_owned());
-    }
-    if let Some(done) = current {
-        lines.push(done);
-    }
-    lines
+        Some(line)
+    })
 }
 
+/// Whether the parameters of a line say so. Only its beginning is looked at,
+/// as this is asked again for every piece of a line in many pieces.
 fn is_quoted_printable(line: &str) -> bool {
-    let head = line.split(':').next().unwrap_or("");
-    head.to_ascii_uppercase().contains("QUOTED-PRINTABLE")
+    let bytes = line.as_bytes();
+    let head = &bytes[..bytes.len().min(1024)];
+    let head = head.split(|b| *b == b':').next().unwrap_or(head);
+    let word = b"QUOTED-PRINTABLE";
+    head.windows(word.len())
+        .any(|at| at.eq_ignore_ascii_case(word))
 }
 
 fn is_name_byte(b: u8) -> bool {
@@ -171,10 +182,12 @@ pub(crate) fn parse_content_line(line: &str) -> Option<Property> {
         }
         if bytes[i] == b'=' {
             i += 1;
-            let mut values = Vec::new();
+            let mut values = Vec::with_capacity(1);
             loop {
                 let (value, next) = parse_param_value(line, i);
-                values.push(value);
+                if values.len() < MAX_VALUES {
+                    values.push(value);
+                }
                 i = next;
                 if i < bytes.len() && bytes[i] == b',' {
                     i += 1;
@@ -182,13 +195,13 @@ pub(crate) fn parse_content_line(line: &str) -> Option<Property> {
                 }
                 break;
             }
-            if !param_name.is_empty() {
+            if !param_name.is_empty() && params.len() < MAX_PARAMS {
                 params.push(Param {
                     name: param_name,
                     values,
                 });
             }
-        } else if !param_name.is_empty() {
+        } else if !param_name.is_empty() && params.len() < MAX_PARAMS {
             params.push(Param {
                 name: param_name,
                 values: Vec::new(),
@@ -288,10 +301,34 @@ fn allowed_parents(name: &str) -> &'static [&'static str] {
     }
 }
 
+/// Deeper than any calendar or card goes. The tree is walked level by level,
+/// even to let go of it, and a stack that runs out ends the whole process.
+const MAX_DEPTH: usize = 32;
+
+/// How many parameters are read of one property, and how many values of one
+/// parameter. There are about twenty; the rest is passed over.
+const MAX_PARAMS: usize = 100;
+const MAX_VALUES: usize = 1_000;
+
+/// How many properties, parameters and components are read from one text. In
+/// memory each takes a hundred bytes or more, however short it is written:
+/// 20 MB of nothing but `A:` would take over a gigabyte. The fullest calendars
+/// of that size have two million; what comes after the limit is left out.
+const MAX_ITEMS: usize = 3_000_000;
+
+/// What a component counts for: it is also made into an event, a task or a
+/// contact, which is much larger.
+const COMPONENT_ITEMS: usize = 8;
+
 #[derive(Default)]
 struct TreeBuilder {
     stack: Vec<Component>,
     roots: Vec<Component>,
+    /// Counts towards [`MAX_ITEMS`].
+    items: usize,
+    /// Whether the last property is base64, once a line without a name
+    /// followed it: there may be a million of them.
+    binary: Option<bool>,
 }
 
 impl TreeBuilder {
@@ -300,6 +337,8 @@ impl TreeBuilder {
             self.continuation(line);
             return;
         };
+        self.items += 1;
+        self.binary = None;
         match property.name.as_str() {
             "BEGIN" => {
                 let name = property.value.trim().to_ascii_uppercase();
@@ -307,7 +346,12 @@ impl TreeBuilder {
                     return;
                 }
                 self.prepare_begin(&name);
+                // One too deep goes next to the last one instead of into it.
+                if self.stack.len() == MAX_DEPTH {
+                    self.close_top();
+                }
                 self.stack.push(Component::new(name));
+                self.items += COMPONENT_ITEMS;
             }
             "END" => {
                 let name = property.value.trim().to_ascii_uppercase();
@@ -319,6 +363,11 @@ impl TreeBuilder {
             }
             _ => {
                 if let Some(top) = self.stack.last_mut() {
+                    self.items += property
+                        .params
+                        .iter()
+                        .map(|p| 1 + p.values.len())
+                        .sum::<usize>();
                     top.properties.push(property);
                 }
             }
@@ -349,7 +398,10 @@ impl TreeBuilder {
     }
 
     fn close_top(&mut self) {
-        if let Some(done) = self.stack.pop() {
+        if let Some(mut done) = self.stack.pop() {
+            // Room for more properties than it has would be most of what a
+            // small component takes.
+            done.properties.shrink_to_fit();
             match self.stack.last_mut() {
                 Some(parent) => parent.components.push(done),
                 None => self.roots.push(done),
@@ -367,10 +419,10 @@ impl TreeBuilder {
         else {
             return;
         };
-        let binary = previous
-            .param_values("ENCODING")
-            .iter()
-            .any(|e| e.eq_ignore_ascii_case("b") || e.eq_ignore_ascii_case("base64"));
+        let binary = *self.binary.get_or_insert_with(|| {
+            previous.has_param_value("ENCODING", "b")
+                || previous.has_param_value("ENCODING", "base64")
+        });
         if binary {
             previous.value.push_str(line.trim());
         } else {
@@ -534,6 +586,22 @@ mod tests {
         for input in inputs {
             let _ = parse_components(input);
             let _ = parse_components_bytes(input.as_bytes());
+        }
+    }
+
+    #[test]
+    fn components_do_not_nest_without_end() {
+        for name in ["X", "VEVENT", "VALARM"] {
+            let text = format!("BEGIN:{name}\r\n").repeat(200_000);
+            let roots = parse_components(&text);
+            let (mut depth, mut level) = (0, roots.iter().collect::<Vec<_>>());
+            let mut found = 0;
+            while !level.is_empty() {
+                depth += 1;
+                found += level.len();
+                level = level.iter().flat_map(|c| &c.components).collect();
+            }
+            assert_eq!((depth, found), (MAX_DEPTH, 200_000), "{name}");
         }
     }
 }

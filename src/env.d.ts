@@ -1,4 +1,5 @@
 /// <reference types="svelte" />
 /// <reference types="vite/client" />
 
-declare const __DEMO__: boolean;
+/** What the interface is built for (vite.config.ts). */
+declare const __TARGET__: 'desktop' | 'web' | 'demo';

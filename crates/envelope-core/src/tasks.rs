@@ -13,7 +13,6 @@ use chrono::{DateTime, NaiveDate};
 use chrono_tz::Tz;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::calendar::local_tz;
 use crate::db::misc;
 use crate::db::now_ms;
 use crate::db::tasks::{self as tdb, ListCounts, ListRow, POSITION_STEP, TaskFields, TaskRow};
@@ -27,6 +26,9 @@ pub const LOCAL_LIST_NAME: &str = "Tasks";
 
 /// Completed tasks returned with a list at most.
 const MAX_COMPLETED: i64 = 200;
+
+/// The most tasks announced at once, when many become due together.
+const MAX_ANNOUNCED: usize = 100;
 
 /// How long a task deleted with `task_delete` can be brought back: its
 /// deletion is carried out (uploaded, or the task removed from the list on
@@ -267,11 +269,6 @@ where
 // ---------------------------------------------------------------------------
 // Dates
 
-/// The local day of an instant, as `YYYY-MM-DD`.
-pub(crate) fn local_day(at: i64) -> String {
-    day_in(at, local_tz())
-}
-
 /// The day of an instant in `zone`, as `YYYY-MM-DD`.
 pub(crate) fn day_in(at: i64, zone: Tz) -> String {
     DateTime::from_timestamp_millis(at)
@@ -279,11 +276,6 @@ pub(crate) fn day_in(at: i64, zone: Tz) -> String {
         .with_timezone(&zone)
         .format("%Y-%m-%d")
         .to_string()
-}
-
-/// Today, as `YYYY-MM-DD`.
-fn today() -> String {
-    local_day(now_ms())
 }
 
 /// Reads a `YYYY-MM-DD` date from the UI.
@@ -303,11 +295,12 @@ fn due_change(
     input: &TaskInput,
     due_times: bool,
     current_day: Option<&str>,
+    tz: Tz,
 ) -> Result<Option<(Option<String>, Option<i64>)>> {
     let due = match (&input.due_at, &input.due_date) {
         (Some(Some(at)), _) => {
             let at = at - at.rem_euclid(1000);
-            Some((Some(local_day(at)), Some(at)))
+            Some((Some(day_in(at, tz)), Some(at)))
         }
         (_, Some(Some(day))) => Some((Some(parse_day(day)?), None)),
         (_, Some(None)) => Some((None, None)),
@@ -513,7 +506,11 @@ impl Written {
     }
 }
 
-fn create_task_tx(tx: &rusqlite::Transaction<'_>, input: &TaskInput) -> Result<(i64, Written)> {
+fn create_task_tx(
+    tx: &rusqlite::Transaction<'_>,
+    input: &TaskInput,
+    tz: Tz,
+) -> Result<(i64, Written)> {
     let list = tdb::get_list(tx, input.list_id)?;
     writable(&list)?;
     let features = list.kind.features();
@@ -537,7 +534,7 @@ fn create_task_tx(tx: &rusqlite::Transaction<'_>, input: &TaskInput) -> Result<(
     if title.is_empty() {
         return Err(Error::Invalid("Give the task a title.".into()));
     }
-    let (due_date, due_at) = due_change(input, features.due_times, None)?.unwrap_or_default();
+    let (due_date, due_at) = due_change(input, features.due_times, None, tz)?.unwrap_or_default();
     let fields = TaskFields {
         title,
         notes: clean_notes(input.notes.as_deref().unwrap_or("")),
@@ -576,6 +573,7 @@ fn apply_edits(
     row: &TaskRow,
     input: &TaskInput,
     fields: &mut TaskFields,
+    tz: Tz,
 ) -> Result<()> {
     let features = list.kind.features();
     let title = clean_title(&input.title);
@@ -586,7 +584,8 @@ fn apply_edits(
     if let Some(notes) = &input.notes {
         fields.notes = clean_notes(notes);
     }
-    if let Some((day, at)) = due_change(input, features.due_times, fields.due_date.as_deref())? {
+    if let Some((day, at)) = due_change(input, features.due_times, fields.due_date.as_deref(), tz)?
+    {
         fields.due_date = day;
         fields.due_at = at;
     }
@@ -621,15 +620,16 @@ fn update_task_tx(
     tx: &rusqlite::Transaction<'_>,
     id: i64,
     input: &TaskInput,
+    tz: Tz,
 ) -> Result<(i64, Written)> {
     let row = live_task(tx, id)?;
     let list = tdb::get_list(tx, row.list_id)?;
     writable(&list)?;
     if input.list_id != row.list_id {
-        return move_task_tx(tx, &row, &list, input);
+        return move_task_tx(tx, &row, &list, input, tz);
     }
     let mut fields = row.fields();
-    apply_edits(tx, &list, &row, input, &mut fields)?;
+    apply_edits(tx, &list, &row, input, &mut fields, tz)?;
     if fields == row.fields() {
         return Ok((row.id, Written::of(&list, false)));
     }
@@ -646,6 +646,7 @@ fn move_task_tx(
     row: &TaskRow,
     old_list: &ListRow,
     input: &TaskInput,
+    tz: Tz,
 ) -> Result<(i64, Written)> {
     let list = tdb::get_list(tx, input.list_id)?;
     writable(&list)?;
@@ -656,20 +657,21 @@ fn move_task_tx(
     fields.parent_uid = None;
     let mut moved_input = input.clone();
     moved_input.parent_id = Some(input.parent_id.flatten());
-    apply_edits(tx, &list, row, &moved_input, &mut fields)?;
+    apply_edits(tx, &list, row, &moved_input, &mut fields, tz)?;
     if moved_input.parent_id == Some(None) {
         fields.position = end_position(tx, list.id, None)?;
     }
     let children = if fields.parent_id.is_none() {
-        tdb::children(tx, row.id)?
+        tdb::child_ids(tx, row.id)?
     } else {
         Vec::new()
     };
     let lists = vec![old_list.id, list.id];
     if old_list.account_id.is_none() && list.account_id.is_none() {
         tdb::move_local(tx, row.id, list.id, &fields)?;
-        for child in &children {
-            tdb::move_local(tx, child.id, list.id, &child.fields())?;
+        for id in children {
+            let child = tdb::get_task(tx, id)?;
+            tdb::move_local(tx, id, list.id, &child.fields())?;
         }
         return Ok((
             row.id,
@@ -709,7 +711,8 @@ fn move_task_tx(
         Ok::<_, Error>((id, uid))
     };
     let (new_id, new_uid) = copy(tx, row, &fields)?;
-    for child in &children {
+    for id in children {
+        let child = &tdb::get_task(tx, id)?;
         let mut child_fields = child.fields();
         if list.kind.features().subtasks {
             child_fields.parent_id = Some(new_id);
@@ -732,6 +735,7 @@ fn complete_task_tx(
     tx: &rusqlite::Transaction<'_>,
     id: i64,
     completed: bool,
+    tz: Tz,
 ) -> Result<(i64, Written)> {
     let row = live_task(tx, id)?;
     let list = tdb::get_list(tx, row.list_id)?;
@@ -742,7 +746,7 @@ fn complete_task_tx(
     }
     if !completed {
         fields.completed_at = None;
-    } else if let Some((day, at)) = crate::sync::tasks::caldav::next_due(&list, &row) {
+    } else if let Some((day, at)) = crate::sync::tasks::caldav::next_due(&list, &row, tz) {
         // A repeating task: on to its next occurrence, still open.
         fields.due_date = day;
         fields.due_at = at;
@@ -827,8 +831,8 @@ fn delete_task_tx(tx: &rusqlite::Transaction<'_>, id: i64) -> Result<Written> {
     let list = tdb::get_list(tx, row.list_id)?;
     writable(&list)?;
     let until = now_ms() + UNDO_DELETE_MS;
-    for child in tdb::children(tx, row.id)? {
-        tdb::delete_undoably(tx, child.id, row.id, until)?;
+    for child in tdb::child_ids(tx, row.id)? {
+        tdb::delete_undoably(tx, child, row.id, until)?;
     }
     tdb::delete_undoably(tx, row.id, row.id, until)?;
     // Lists of accounts wake the sync, which then waits out the time the
@@ -875,12 +879,12 @@ fn restore_task_tx(tx: &rusqlite::Transaction<'_>, id: i64) -> Result<(i64, Writ
 fn clear_completed_tx(tx: &rusqlite::Transaction<'_>, list_id: i64) -> Result<Written> {
     let list = tdb::get_list(tx, list_id)?;
     writable(&list)?;
-    let done = tdb::completed_in(tx, list.id)?;
-    for row in &done {
-        for child in tdb::children(tx, row.id)? {
-            retire(tx, &list, &child)?;
+    let done = tdb::completed_ids(tx, list.id)?;
+    for id in &done {
+        for child in tdb::child_ids(tx, *id)? {
+            retire(tx, &list, &tdb::get_task(tx, child)?)?;
         }
-        retire(tx, &list, row)?;
+        retire(tx, &list, &tdb::get_task(tx, *id)?)?;
     }
     Ok(Written::of(&list, !done.is_empty()))
 }
@@ -927,7 +931,7 @@ impl Engine {
     /// The tasks of a view, in display order (see [`TaskView`]).
     /// `include_completed` only applies to a single list.
     pub async fn tasks_query(&self, view: TaskView, include_completed: bool) -> Result<Vec<Task>> {
-        let today = today();
+        let today = day_in(now_ms(), self.time_zone());
         self.db
             .read_async(move |c| {
                 let rows = match view {
@@ -954,7 +958,8 @@ impl Engine {
         if to <= from {
             return Ok(Vec::new());
         }
-        let (first, last) = (local_day(from), local_day(to - 1));
+        let tz = self.time_zone();
+        let (first, last) = (day_in(from, tz), day_in(to - 1, tz));
         self.db
             .read_async(move |c| {
                 let rows = tdb::due_between(c, from, to, &first, &last)?;
@@ -997,9 +1002,10 @@ impl Engine {
     /// Creates a task (at the end of its list or task). It is stored here
     /// at once and written to the server in the background.
     pub async fn create_task(&self, input: TaskInput) -> Result<Task> {
+        let tz = self.time_zone();
         let (id, written) = self
             .db
-            .write_async(move |tx| create_task_tx(tx, &input))
+            .write_async(move |tx| create_task_tx(tx, &input, tz))
             .await?;
         self.written(written);
         self.task(id).await
@@ -1008,9 +1014,10 @@ impl Engine {
     /// Changes a task; a new `listId` moves it (with its subtasks) to that
     /// list, which may give it a new id.
     pub async fn update_task(&self, id: i64, input: TaskInput) -> Result<Task> {
+        let tz = self.time_zone();
         let (id, written) = self
             .db
-            .write_async(move |tx| update_task_tx(tx, id, &input))
+            .write_async(move |tx| update_task_tx(tx, id, &input, tz))
             .await?;
         self.written(written);
         self.task(id).await
@@ -1019,9 +1026,10 @@ impl Engine {
     /// Completes or reopens a task. A repeating task comes back open with
     /// its next due date.
     pub async fn complete_task(&self, id: i64, completed: bool) -> Result<Task> {
+        let tz = self.time_zone();
         let (id, written) = self
             .db
-            .write_async(move |tx| complete_task_tx(tx, id, completed))
+            .write_async(move |tx| complete_task_tx(tx, id, completed, tz))
             .await?;
         self.written(written);
         self.task(id).await
@@ -1065,7 +1073,10 @@ impl Engine {
     /// Removes the tasks deleted on this computer that can't be brought
     /// back after `until` (when Envelope starts, all of them).
     pub(crate) fn purge_deleted_tasks(&self, until: i64) -> Result<()> {
-        self.db.write(|tx| tdb::purge_deleted(tx, until)).map(drop)
+        match self.db.read(tdb::next_purge_at)? {
+            Some(at) if at <= until => self.db.write(|tx| tdb::purge_deleted(tx, until)).map(drop),
+            _ => Ok(()),
+        }
     }
 
     /// Deletes the completed top-level tasks of a list, with their
@@ -1132,7 +1143,7 @@ impl Engine {
         writable(&list)?;
         if list.is_default {
             return Err(Error::Invalid(match list.account_id {
-                None => "The Tasks list on this computer can't be deleted.".into(),
+                None => "Envelope's own Tasks list can't be deleted.".into(),
                 Some(_) => "An account's default list can't be deleted.".into(),
             }));
         }
@@ -1156,12 +1167,13 @@ impl Engine {
     /// the zone is not the one they were worked out in, they are worked out
     /// again. Cheap when it is.
     pub(crate) fn follow_time_zone(&self) -> Result<()> {
-        let zone = local_tz();
         let known: Option<String> = self.db.read(|c| misc::kv_get(c, TIME_ZONE_KEY))?;
-        if known.as_deref() == Some(zone.name()) {
+        if known.as_deref() == Some(self.time_zone().name()) {
             return Ok(());
         }
         let list_ids = self.db.write(|tx| {
+            // The zone of this moment: it may have changed again.
+            let zone = self.time_zone();
             let changed = tdb::redo_due_days(tx, zone)?;
             misc::kv_set(tx, TIME_ZONE_KEY, &zone.name())?;
             Ok(changed)
@@ -1175,20 +1187,25 @@ impl Engine {
     /// Announces open tasks that became due at a time of day, once each
     /// (late ones only within the hour). Returns when the next one is due.
     pub(crate) fn notify_due_tasks(&self, now: i64) -> Result<Option<i64>> {
-        // Found and marked in one write, so that no task is announced twice.
-        let due = self.db.write(|tx| {
-            let due = tdb::due_unnotified(tx, now)?;
-            let ids: Vec<i64> = due.iter().map(|(id, ..)| *id).collect();
-            tdb::mark_notified(tx, &ids)?;
-            Ok(due)
-        })?;
-        for (task_id, title, due_at) in due {
-            if due_at > now - LATE_NOTICE_MS {
-                self.emit(EngineEvent::TaskDue {
-                    task_id,
-                    title,
-                    due_at,
-                });
+        // Most looks find nothing, and write nothing.
+        let mut announced = 0;
+        while !self.db.read(|c| tdb::due_unnotified(c, now))?.is_empty() {
+            // Found and marked in one write, so that no task is announced twice.
+            let due = self.db.write(|tx| {
+                let due = tdb::due_unnotified(tx, now)?;
+                let ids: Vec<i64> = due.iter().map(|(id, ..)| *id).collect();
+                tdb::mark_notified(tx, &ids)?;
+                Ok(due)
+            })?;
+            for (task_id, title, due_at) in due {
+                if due_at > now - LATE_NOTICE_MS && announced < MAX_ANNOUNCED {
+                    announced += 1;
+                    self.emit(EngineEvent::TaskDue {
+                        task_id,
+                        title,
+                        due_at,
+                    });
+                }
             }
         }
         self.db.read(|c| tdb::next_due_at(c, now))
@@ -1297,6 +1314,7 @@ mod tests {
 
     #[test]
     fn due_inputs() {
+        const TZ: Tz = Tz::Asia__Tokyo;
         let at = 1_700_000_000_000;
         let input = |due_date: Option<Option<&str>>, due_at: Option<Option<i64>>| TaskInput {
             due_date: due_date.map(|d| d.map(str::to_owned)),
@@ -1305,33 +1323,36 @@ mod tests {
         };
         let now = Some("2026-02-01");
         assert_eq!(
-            due_change(&input(None, Some(Some(at))), true, now).ok(),
-            Some(Some((Some(local_day(at)), Some(at))))
+            due_change(&input(None, Some(Some(at))), true, now, TZ).ok(),
+            Some(Some((Some(day_in(at, TZ)), Some(at))))
         );
         assert_eq!(
-            due_change(&input(None, Some(Some(at))), false, now).ok(),
-            Some(Some((Some(local_day(at)), None))),
+            due_change(&input(None, Some(Some(at))), false, now, TZ).ok(),
+            Some(Some((Some(day_in(at, TZ)), None))),
             "lists without times keep the day"
         );
         assert_eq!(
-            due_change(&input(Some(Some("2026-03-01")), None), true, now).ok(),
+            due_change(&input(Some(Some("2026-03-01")), None), true, now, TZ).ok(),
             Some(Some((Some("2026-03-01".into()), None))),
             "only a day clears the time"
         );
         assert_eq!(
-            due_change(&input(Some(None), Some(None)), true, now).ok(),
+            due_change(&input(Some(None), Some(None)), true, now, TZ).ok(),
             Some(Some((None, None)))
         );
         assert_eq!(
-            due_change(&input(None, Some(None)), true, now).ok(),
+            due_change(&input(None, Some(None)), true, now, TZ).ok(),
             Some(Some((Some("2026-02-01".into()), None))),
             "clearing only the time keeps the day"
         );
         assert_eq!(
-            due_change(&input(None, Some(None)), true, None).ok(),
+            due_change(&input(None, Some(None)), true, None, TZ).ok(),
             Some(Some((None, None)))
         );
-        assert_eq!(due_change(&input(None, None), true, now).ok(), Some(None));
-        assert!(due_change(&input(Some(Some("tomorrow")), None), true, now).is_err());
+        assert_eq!(
+            due_change(&input(None, None), true, now, TZ).ok(),
+            Some(None)
+        );
+        assert!(due_change(&input(Some(Some("tomorrow")), None), true, now, TZ).is_err());
     }
 }

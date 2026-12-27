@@ -6,6 +6,8 @@
 #   Sieve 127.0.0.1:14190 (ManageSieve, STARTTLS; needs Pigeonhole; run Envelope with
 #         ENVELOPE_SIEVE_PORT=14190 to use it for automatic replies)
 # Accounts: alex@envelope.test / password, sam@envelope.test / password
+#   mia@envelope.test / password has only mail here. Her calendars and contacts have a sign-in of
+#   their own, as at some providers: AB12345 / calendar
 # Data lives in .devserver/ (delete it to start fresh).
 set -euo pipefail
 
@@ -26,7 +28,7 @@ if [ ! -f "$ROOT/cert.pem" ]; then
 fi
 
 : > "$ROOT/users"
-for user in alex@envelope.test sam@envelope.test; do
+for user in alex@envelope.test sam@envelope.test mia@envelope.test; do
   echo "$user:{PLAIN}password:$(id -u):$(id -g)::$ROOT/home/$user::" >> "$ROOT/users"
 done
 
@@ -39,9 +41,11 @@ if [ ! -e /usr/lib/dovecot/managesieve ] && [ ! -e /usr/libexec/dovecot/managesi
   echo "devserver: Pigeonhole not found, running without ManageSieve" >&2
 fi
 
+CONF=dovecot.conf.in
+case $(dovecot --version) in 2.[0-3].*) CONF=dovecot-2.3.conf.in ;; esac
 sed "${DROP_SIEVE[@]}" -e "s|@SIEVE_PROTOCOL@|$SIEVE_PROTOCOL|g" -e "s|@ROOT@|$ROOT|g" -e "s|@USER@|$(id -un)|g" -e "s|@GROUP@|$(id -gn)|g" \
     -e "s|@IMAP_PORT@|$IMAP_PORT|g" -e "s|@IMAPS_PORT@|$IMAPS_PORT|g" -e "s|@SIEVE_PORT@|$SIEVE_PORT|g" \
-    "$HERE/dovecot.conf.in" > "$ROOT/dovecot.conf"
+    "$HERE/$CONF" > "$ROOT/dovecot.conf"
 
 if [ ! -d "$ROOT/home/alex@envelope.test/Maildir" ]; then
   python3 "$HERE/seed.py" "$ROOT/home/alex@envelope.test/Maildir" alex@envelope.test
@@ -49,10 +53,11 @@ fi
 if [ ! -d "$ROOT/radicale/collection-root/alex@envelope.test" ]; then
   python3 "$HERE/seed_calendar.py" "$ROOT/radicale"
 fi
-printf 'alex@envelope.test:password\nsam@envelope.test:password\n' > "$ROOT/radicale.users"
+printf 'alex@envelope.test:password\nsam@envelope.test:password\nAB12345:calendar\n' > "$ROOT/radicale.users"
 
 pids=()
-cleanup() { kill "${pids[@]}" 2>/dev/null || true; }
+# Ends when they have: started again at once, Dovecot would find its ports taken.
+cleanup() { kill "${pids[@]}" 2>/dev/null || true; wait; }
 trap cleanup EXIT INT TERM
 
 dovecot -F -c "$ROOT/dovecot.conf" & pids+=($!)

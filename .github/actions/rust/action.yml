@@ -1,0 +1,31 @@
+name: Rust
+description: The toolchain, what was built before, a quicker linker, and cargo-nextest, which runs the tests of all crates at once.
+
+runs:
+  using: composite
+  steps:
+    - run: rustup toolchain install
+      shell: bash
+    # Linking the programs of all tests takes a third of the processor time that it takes with Rust's own linker.
+    # That comes first, for what was built before goes by the flags.
+    - name: mold and cargo-nextest
+      shell: bash
+      env:
+        MOLD: 3.1.0
+        MOLD_SHA256: 9254744b9abdc64614d3a1fdd9b651344f5e41d2519e1a17dc41ff65a37bd76d
+        NEXTEST: 0.9.154
+        NEXTEST_SHA256: 4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31
+      run: |
+        get() { # address, checksum, directory, and what tar is told
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/got.tar.gz" "$1"
+          echo "$2  $RUNNER_TEMP/got.tar.gz" | sha256sum --check --quiet
+          tar -xzf "$RUNNER_TEMP/got.tar.gz" -C "$3" "${@:4}"
+        }
+        mkdir -p "$HOME/.local"
+        get "https://github.com/rui314/mold/releases/download/v$MOLD/mold-$MOLD-x86_64-linux.tar.gz" "$MOLD_SHA256" "$HOME/.local" --strip-components=1
+        get "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST/cargo-nextest-$NEXTEST-x86_64-unknown-linux-gnu.tar.gz" "$NEXTEST_SHA256" "$HOME/.cargo/bin"
+        echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-Clink-arg=-fuse-ld=mold -Clink-arg=-B$HOME/.local/libexec/mold" >>"$GITHUB_ENV"
+    # Pull requests take what main has kept. There is room for ten gigabytes only.
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}

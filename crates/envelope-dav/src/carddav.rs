@@ -182,6 +182,7 @@ mod tests {
         let reply = MultiStatusReply {
             url: home.clone(),
             multistatus: parse_multistatus(xml).unwrap(),
+            _place: None,
         };
         reply
             .entries()

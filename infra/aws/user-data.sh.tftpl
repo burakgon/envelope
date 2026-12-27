@@ -1,0 +1,41 @@
+#!/bin/bash
+# The first start of a cell (cloud-init). It only says which cell this is and
+# fetches the release the cell is meant to run; the release sets up the rest
+# (infra/machine/install.sh).
+set -euo pipefail
+
+install -d -m 755 /etc/envelope
+cat > /etc/envelope/machine.env <<'END'
+ENVELOPE_CELL=${cell}
+AWS_REGION=${region}
+PARAMETERS=${parameters}
+RELEASES=${releases}
+VOLUME=${volume}
+END
+
+cat > /usr/local/sbin/envelope-release <<'END_OF_SCRIPT'
+${script}
+END_OF_SCRIPT
+chmod 755 /usr/local/sbin/envelope-release
+
+cat > /etc/systemd/system/envelope-release.service <<'END'
+[Unit]
+Description=The release of Envelope Cloud this cell is meant to run
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/envelope-release current
+# Until the network, Parameter Store and S3 answer.
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=multi-user.target
+END
+
+systemctl daemon-reload
+systemctl enable envelope-release.service
+systemctl start --no-block envelope-release.service

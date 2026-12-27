@@ -156,6 +156,24 @@ pub const PRESETS: &[Preset] = &[
         help_url: Some("https://app.fastmail.com/settings/security/devicekeys"),
     },
     Preset {
+        // Also for every domain whose mail is hosted there. Calendars and
+        // contacts have a sign-in of their own: [`dav_sign_in`].
+        id: "infomaniak",
+        name: "Infomaniak",
+        kind: AccountKind::Imap,
+        auth: AuthMethod::Password,
+        domains: &["ik.me", "ikmail.com", "etik.com", "infomaniak.com"],
+        mx: &["infomaniak.ch", "infomaniak.com"],
+        imap: Some(("mail.infomaniak.com", 993, Security::Tls)),
+        smtp: Some(("mail.infomaniak.com", 465, Security::Tls)),
+        caldav: None,
+        carddav: None,
+        password_hint: Some(
+            "Infomaniak needs a device password for this address, not the password of your Infomaniak login. Its configuration page can create one.",
+        ),
+        help_url: Some("https://config.infomaniak.com/"),
+    },
+    Preset {
         id: "proton",
         name: "Proton Mail (Bridge)",
         kind: AccountKind::Imap,
@@ -277,6 +295,25 @@ pub fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id == id)
 }
 
+/// Where the calendars, contacts and tasks of an account are, when they want
+/// another user name and password than its mail. An account added by hand
+/// shows by its mail server whose it is.
+pub(crate) fn dav_sign_in(provider: &str, imap: Option<&ServerConfig>) -> Option<&'static str> {
+    let host = imap.map(|imap| imap.host.to_ascii_lowercase());
+    let host = host.unwrap_or_default();
+    (provider == "infomaniak" || host.ends_with(".infomaniak.com"))
+        .then_some("https://sync.infomaniak.com/")
+}
+
+/// The provider that this mail exchanger belongs to.
+fn hosted_by(exchanger: &str) -> Option<&'static Preset> {
+    let of = |domain: &str| {
+        let name = exchanger.strip_suffix(domain);
+        name.is_some_and(|name| name.is_empty() || name.ends_with('.'))
+    };
+    PRESETS.iter().find(|p| p.mx.iter().any(|mx| of(mx)))
+}
+
 fn server(s: (&str, u16, Security)) -> ServerConfig {
     ServerConfig {
         host: s.0.to_string(),
@@ -287,13 +324,15 @@ fn server(s: (&str, u16, Security)) -> ServerConfig {
 }
 
 fn from_preset(email: &str, p: &Preset) -> Discovery {
+    let imap = p.imap.map(server);
     Discovery {
         email: email.to_string(),
         provider: p.id.to_string(),
         provider_name: p.name.to_string(),
         kind: p.kind,
         auth: p.auth,
-        imap: p.imap.map(server),
+        dav_sign_in: dav_sign_in(p.id, imap.as_ref()).map(str::to_string),
+        imap,
         smtp: p.smtp.map(server),
         caldav_url: p.caldav.map(str::to_string),
         carddav_url: p.carddav.map(str::to_string),
@@ -315,6 +354,7 @@ fn exchange_discovery(email: &str) -> Discovery {
         smtp: None,
         caldav_url: None,
         carddav_url: None,
+        dav_sign_in: None,
         password_hint: Some(
             "Use the password you sign in to your work computer or Outlook with.".into(),
         ),
@@ -322,19 +362,27 @@ fn exchange_discovery(email: &str) -> Discovery {
     }
 }
 
+/// The longest address there is (RFC 5321), in bytes. The settings of a
+/// domain can name it many thousand times.
+const MAX_ADDRESS: usize = 320;
+
 fn domain_of(email: &str) -> Option<String> {
-    email
+    Some(email)
+        .filter(|e| e.len() <= MAX_ADDRESS)?
         .rsplit_once('@')
         .map(|(_, d)| d.trim().to_ascii_lowercase())
         .filter(|d| d.contains('.'))
 }
 
+/// The largest answer taken for settings, in bytes; they are a few kilobytes.
+const MAX_AUTOCONFIG: usize = 1024 * 1024;
+
 fn http() -> reqwest::Client {
-    reqwest::Client::builder()
+    envelope_net::http()
         .timeout(Duration::from_secs(6))
         .user_agent(concat!("Envelope/", env!("CARGO_PKG_VERSION")))
         .build()
-        .unwrap_or_default()
+        .expect("a client with fixed settings")
 }
 
 /// Detects provider and server settings for an address.
@@ -346,6 +394,7 @@ pub async fn discover(email: &str) -> Discovery {
         provider_name: "IMAP".into(),
         kind: AccountKind::Imap,
         auth: AuthMethod::Password,
+        dav_sign_in: dav_sign_in("generic", imap.as_ref()).map(str::to_string),
         imap,
         smtp,
         caldav_url: None,
@@ -364,25 +413,18 @@ pub async fn discover(email: &str) -> Discovery {
     }
 
     let mx_hosts = mx_lookup(&domain).await;
-    for host in &mx_hosts {
-        if let Some(p) = PRESETS.iter().find(|p| {
-            p.mx.iter()
-                .any(|m| host == m || host.ends_with(&format!(".{m}")))
-        }) {
-            let mut d = from_preset(email, p);
-            if p.kind == AccountKind::Imap {
-                // Custom domain hosted by the provider: same servers.
-                d.provider = p.id.to_string();
-            }
-            return d;
-        }
+    // A domain of somebody's own that is hosted by the provider: same servers.
+    if let Some(p) = mx_hosts.iter().find_map(|host| hosted_by(host)) {
+        return from_preset(email, p);
     }
 
     // Exchange shows itself on `autodiscover.<domain>` (checked without
-    // credentials, alongside the autoconfig lookups).
-    let (autoconfigured, exchange) = tokio::join!(
+    // credentials). Servers that do not answer take their time: all of them
+    // are asked at once.
+    let (autoconfigured, exchange, announced) = tokio::join!(
         autoconfig(email, &domain, &mx_hosts),
         crate::sync::ews::exchange_hint(&domain),
+        srv_lookup(&domain),
     );
     if exchange == crate::sync::ews::ExchangeHint::Microsoft365
         && let Some(p) = preset("outlook")
@@ -391,13 +433,15 @@ pub async fn discover(email: &str) -> Discovery {
     }
     if let Some((imap, smtp)) = autoconfigured {
         let mut d = generic(imap, smtp);
-        d.caldav_url = Some(format!("https://{domain}"));
+        if d.dav_sign_in.is_none() {
+            d.caldav_url = Some(format!("https://{domain}"));
+        }
         return d;
     }
     if exchange == crate::sync::ews::ExchangeHint::OnPremises {
         return exchange_discovery(email);
     }
-    if let Some((imap, smtp)) = srv_lookup(&domain).await {
+    if let Some((imap, smtp)) = announced {
         return generic(imap, smtp);
     }
     let imap = Some(ServerConfig {
@@ -415,15 +459,8 @@ pub async fn discover(email: &str) -> Discovery {
     generic(imap, smtp)
 }
 
-async fn resolver() -> Option<hickory_resolver::TokioResolver> {
-    hickory_resolver::TokioResolver::builder_tokio()
-        .ok()?
-        .build()
-        .ok()
-}
-
 async fn mx_lookup(domain: &str) -> Vec<String> {
-    let Some(r) = resolver().await else {
+    let Ok(r) = envelope_net::dns() else {
         return Vec::new();
     };
     let Ok(Ok(lookup)) = tokio::time::timeout(Duration::from_secs(4), r.mx_lookup(domain)).await
@@ -449,7 +486,7 @@ async fn mx_lookup(domain: &str) -> Vec<String> {
 }
 
 async fn srv_lookup(domain: &str) -> Option<(Option<ServerConfig>, Option<ServerConfig>)> {
-    let r = resolver().await?;
+    let r = envelope_net::dns().ok()?;
     let srv = |name: String| {
         let r = r.clone();
         async move {
@@ -535,7 +572,7 @@ async fn autoconfig(
             if !resp.status().is_success() {
                 return None;
             }
-            let text = resp.text().await.ok()?;
+            let text = envelope_net::read_text(resp, MAX_AUTOCONFIG).await.ok()?;
             parse_autoconfig(&text, email)
         }
     });
@@ -645,6 +682,12 @@ mod tests {
         assert_eq!(smtp.username, "");
     }
 
+    #[test]
+    fn addresses_have_a_length() {
+        assert_eq!(domain_of("jo@Example.com").as_deref(), Some("example.com"));
+        assert_eq!(domain_of(&format!("{}@example.com", "a".repeat(400))), None);
+    }
+
     #[tokio::test]
     async fn preset_domains() {
         let d = discover("someone@icloud.com").await;
@@ -652,5 +695,18 @@ mod tests {
         assert!(d.caldav_url.is_some());
         let d = discover("x@hotmail.com").await;
         assert_eq!(d.kind, AccountKind::Microsoft);
+        let d = discover("someone@ik.me").await;
+        assert_eq!(d.imap.unwrap().host, "mail.infomaniak.com");
+    }
+
+    #[test]
+    fn a_mail_exchanger_tells_who_hosts_a_domain() {
+        let hosted = |exchanger| hosted_by(exchanger).map(|p| p.id);
+        assert_eq!(hosted("mta-gw.infomaniak.ch"), Some("infomaniak"));
+        assert_eq!(hosted("aspmx.l.google.com"), Some("gmail"));
+        assert_eq!(hosted("mta7.am0.yahoodns.net"), Some("yahoo"));
+        assert_eq!(hosted("infomaniak.ch"), Some("infomaniak"));
+        assert_eq!(hosted("mail.notinfomaniak.ch"), None);
+        assert_eq!(hosted("mx.example.com"), None);
     }
 }

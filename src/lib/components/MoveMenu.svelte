@@ -3,6 +3,7 @@
   import { mail, roleLabel } from '../stores/mail.svelte';
   import { createAndLabel, createAndMove, moveTargetOf } from '../stores/folders.svelte';
   import { Check, Folder, Plus, Search, Tag } from '../icons';
+  import { ui } from '../stores/ui.svelte';
   import { t } from '../i18n';
 
   let { x, y, ids, labels = false, onclose }: { x: number; y: number; ids: number[]; labels?: boolean; onclose: () => void } = $props();
@@ -16,7 +17,7 @@
   const accountIds = $derived(new Set(rows.map((th) => th.accountId)));
   /** The one account of the conversations, where a missing folder or label can be made. */
   const account = $derived(accountIds.size === 1 ? mail.accountById.get([...accountIds][0]) : undefined);
-  const newKind = $derived(labels || account?.kind === 'gmail' ? 'label' : 'folder');
+  const newKind = $derived(labels || mail.byLabel(account) ? 'label' : 'folder');
   /** "Create ‘name’" when no folder (or label) of the account is called what was typed. */
   const canCreate = $derived(
     !!account &&
@@ -35,7 +36,8 @@
   const last = $derived(options.length - (canCreate ? 0 : 1));
 
   $effect(() => {
-    input?.focus();
+    // On a phone the folders come first: the keyboard would cover them.
+    if (!ui.phone) input?.focus();
   });
 
   function pick(i: number) {

@@ -1,3 +1,5 @@
+use envelope_model::CallError;
+
 /// Errors produced by the engine.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -7,8 +9,16 @@ pub enum Error {
     Imap(#[from] envelope_imap::Error),
     #[error("sending failed: {0}")]
     Smtp(String),
+    /// A message was handed to the server, but the answer got lost: it may
+    /// have gone out. Sending it again could be the second time.
+    #[error("{0}")]
+    MaybeSent(String),
     #[error("{0}")]
     Auth(String),
+    /// The sign-in that calendars and contacts have of their own was refused,
+    /// while the one of the mail may be fine.
+    #[error("{0}")]
+    CalendarAuth(String),
     #[error("network error: {0}")]
     Network(String),
     #[error("not found: {0}")]
@@ -30,6 +40,16 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("file error: {0}")]
     Io(#[from] std::io::Error),
+    /// The engine was closed ([`crate::Engine::close`]) while this was asked for.
+    #[error("Envelope is closing. Try again in a moment.")]
+    Closed,
+    /// It is done here, but not yet stored where it outlives this machine
+    /// ([`crate::Durable`]).
+    #[error("{0}")]
+    NotStored(&'static str),
+    /// A mailbox on a server has reached its size ([`crate::DbOptions::max_size`]).
+    #[error("Your mailbox on the server is full. Delete some mail in Envelope to make room.")]
+    Full,
 }
 
 impl Error {
@@ -42,11 +62,16 @@ impl Error {
         }
     }
 
+    /// Whether the mail server wants to be left alone for a while.
+    pub fn is_not_now(&self) -> bool {
+        matches!(self, Error::Imap(e) if e.is_not_now())
+    }
+
     /// Whether the operation may succeed if retried later (network trouble).
     pub fn is_transient(&self) -> bool {
         match self {
             Error::Imap(e) => e.is_transient(),
-            Error::Network(_) => true,
+            Error::Network(_) | Error::Closed => true,
             _ => false,
         }
     }
@@ -89,6 +114,47 @@ fn sentence(text: &str) -> String {
 impl From<reqwest::Error> for Error {
     fn from(e: reqwest::Error) -> Self {
         Error::Network(e.to_string())
+    }
+}
+
+impl From<envelope_net::BodyError> for Error {
+    fn from(e: envelope_net::BodyError) -> Self {
+        Error::Network(e.to_string())
+    }
+}
+
+/// As the interface wants it.
+impl From<Error> for CallError {
+    fn from(e: Error) -> CallError {
+        let kind = match &e {
+            Error::Auth(_) => "auth",
+            Error::CalendarAuth(_) => "calendarAuth",
+            Error::NotFound(_) => "notFound",
+            // `Full`: nothing broke, and the person can do something about it.
+            Error::Invalid(_) | Error::Full => "invalid",
+            Error::Locked(_) => "locked",
+            Error::BadPassword => "badPassword",
+            Error::BadPassphrase => "badPassphrase",
+            // Done here, but the store cannot be reached to make sure of it.
+            Error::Network(_) | Error::NotStored(_) => "network",
+            Error::Imap(i) if i.is_auth() => "auth",
+            // The network is fine, and trying again at once is no use.
+            Error::Imap(i) if i.is_not_now() => "error",
+            Error::Imap(i) if i.is_transient() => "network",
+            _ => "error",
+        };
+        CallError::new(kind, shown(&e))
+    }
+}
+
+/// The error as shown to people: sentences written for them as they are,
+/// short technical details with a readable label.
+fn shown(e: &Error) -> String {
+    match e {
+        Error::NotFound(m) | Error::Network(m) if m.ends_with('.') && m.contains(' ') => m.clone(),
+        Error::NotFound(m) => format!("Not found: {m}"),
+        Error::Network(m) => format!("Network error: {m}"),
+        other => other.to_string(),
     }
 }
 

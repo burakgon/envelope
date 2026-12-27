@@ -1,0 +1,834 @@
+// Acceptance test of the desktop app and an Envelope account: the app itself, driven through WebKit's
+// WebDriver, with the real service, a browser to sign in with and a mail server.
+//
+//   bun run build:web && cargo build -p envelope-server && bun run tauri build --no-bundle
+//   dbus-run-session -- bun scripts/desktop-e2e.mjs
+//   ENVELOPE_URL=https://envelope.example.com ENVELOPE_INVITE_FILE=/path dbus-run-session -- bun scripts/desktop-e2e.mjs
+//
+// The second form makes an account on a running server, tries the app with it, and deletes the
+// account again. The file has an invitation in it, and is deleted. ENVELOPE_MAILBOX_FILE is a file
+// with a mailbox to try mail with ({ user, pass, imap: { host, port }, smtp: { host, port } }), and
+// is deleted too.
+//
+// SCREEN=session has the app on the Wayland screen that this is started on, drawn by the graphics
+// card, as people have it: then it is measured how smoothly it scrolls, too. That screen is KWin's
+// (scripts/hidden-kwin.sh makes one that nobody sees).
+//
+// It needs WebKitWebDriver, Xvfb, xwd and ImageMagick, dbus-monitor, and what scripts/cloud-e2e.mjs does. Everything it
+// starts has directories, a display and a bus of its own. APP and ENVELOPE_SERVER_BIN name other
+// programs than the ones just built, OUT a directory for pictures of the app, REST the seconds for
+// which the app is watched at rest.
+import { execFile, spawn } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+
+const repo = new URL('..', import.meta.url).pathname;
+const target = process.env.CARGO_TARGET_DIR ?? join(repo, 'target');
+const APP = process.env.APP ?? join(target, 'release/envelope');
+const SERVER = process.env.ENVELOPE_SERVER_BIN ?? join(target, 'debug/envelope-server');
+const PORT = Number(process.env.PORT ?? 19000);
+const remote = process.env.ENVELOPE_URL?.replace(/\/$/, '') ?? null;
+const base = remote ?? `http://localhost:${PORT}`;
+let invite = 'dev';
+if (process.env.ENVELOPE_INVITE_FILE) {
+  invite = readFileSync(process.env.ENVELOPE_INVITE_FILE, 'utf8').trim();
+  rmSync(process.env.ENVELOPE_INVITE_FILE);
+}
+let elsewhere = null;
+if (process.env.ENVELOPE_MAILBOX_FILE) {
+  elsewhere = JSON.parse(readFileSync(process.env.ENVELOPE_MAILBOX_FILE, 'utf8'));
+  rmSync(process.env.ENVELOPE_MAILBOX_FILE);
+}
+const onSession = process.env.SCREEN === 'session';
+const ports = { IMAP_PORT: PORT + 10, IMAPS_PORT: PORT + 11, SMTP_PORT: PORT + 12, DAV_PORT: PORT + 13, SIEVE_PORT: PORT + 14 };
+const root = mkdtempSync(join(tmpdir(), 'envelope-desktop-e2e-'));
+const out = process.env.OUT ?? join(root, 'out');
+mkdirSync(out, { recursive: true });
+const texts = JSON.parse(readFileSync(join(repo, 'src/lib/i18n/locales/en.json'), 'utf8'));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ----- programs --------------------------------------------------------------------
+
+const running = new Set();
+function start(command, args, env = {}) {
+  const child = spawn(command, args, { cwd: repo, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.output = '';
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on('data', (d) => {
+      child.output = (child.output + d).slice(-200_000);
+      if (process.env.VERBOSE) process.stderr.write(d);
+    });
+  }
+  child.on('error', (e) => (child.output += `${command}: ${e.message}\n`));
+  child.ended = new Promise((r) => child.on('exit', (code) => (running.delete(child), r(code))));
+  running.add(child);
+  return child;
+}
+/** Runs a program to its end. */
+const run = (command, args, env = {}) =>
+  new Promise((resolve, reject) =>
+    execFile(command, args, { env: { ...process.env, ...env } }, (e, stdout, stderr) => (e && e.code === 'ENOENT' ? reject(e) : resolve({ stdout, stderr }))),
+  );
+async function stop(child, signal = 'SIGTERM') {
+  if (!running.has(child)) return;
+  child.kill(signal);
+  const late = setTimeout(() => child.kill('SIGKILL'), 30_000);
+  await child.ended;
+  clearTimeout(late);
+}
+async function until(check, what, seconds = 30) {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(100)) {
+    const value = await check();
+    if (value) return value;
+  }
+  throw new Error(`${typeof what === 'function' ? await what() : what} (after ${seconds} s)`);
+}
+
+const startCloud = () =>
+  start('scripts/devserver/cloud.sh', [], { PORT: String(PORT), ENVELOPE_LISTEN: `127.0.0.1:${PORT}`, ENVELOPE_CLOUD_DIR: join(root, 'cloud'), ENVELOPE_SERVER_BIN: SERVER });
+const ready = () => until(async () => (await fetch(`${base}/readyz`).catch(() => null))?.ok, () => `the service did not come up\n${cloud?.output.slice(-3000)}`, 60);
+
+mkdirSync(join(root, 'mail'));
+if (!remote) start('scripts/devserver/run.sh', [], { ...Object.fromEntries(Object.entries(ports).map(([k, v]) => [k, String(v)])), ENVELOPE_DEVSERVER_DIR: join(root, 'mail') });
+let cloud = remote ? null : startCloud();
+if (!onSession) start('Xvfb', [':93', '-screen', '0', '1500x950x24', '-nolisten', 'tcp']);
+/** What the app shows as notifications, as it is said on the bus. */
+const bus = start('dbus-monitor', ["interface='org.freedesktop.Notifications',member='Notify'"]);
+// Somebody has to take them: where Plasma is installed, the bus would wait for it to start otherwise.
+start('dbus-test-tool', ['echo', '--name=org.freedesktop.Notifications']);
+
+/** Has KWin do something with its windows. */
+async function kwin(script) {
+  const file = join(root, `kwin-${performance.now()}.js`);
+  writeFileSync(file, script);
+  const { stdout } = await run('qdbus6', ['org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting.loadScript', file, file]);
+  await run('qdbus6', ['org.kde.KWin', `/Scripting/Script${stdout.trim()}`, 'org.kde.kwin.Script.run']);
+}
+/** The windows of the app, each with its title in it. */
+async function windowsOf(title) {
+  if (onSession) return (await run('gdbus', ['call', '--session', '--dest', 'org.kde.KWin', '--object-path', '/WindowsRunner', '--method', 'org.kde.krunner1.Match', title])).stdout.split('), (');
+  // By the name with which the desktop finds the entry of the menu, and the icon.
+  const entry = readFileSync(join(repo, 'packaging/linux/io.github.burakgon.Envelope.desktop'), 'utf8');
+  const name = `("${/^StartupWMClass=(.+)$/m.exec(entry)[1]}" `;
+  return (await run('xwininfo', ['-root', '-tree'], { DISPLAY: ':93' })).stdout.split('\n').filter((line) => line.includes(name));
+}
+
+// ----- the app ---------------------------------------------------------------------
+
+let drivers = 0;
+/** Matches this program by its command line, and not `envelope-server` beside it. */
+const program = (app) => `^${app}( |$)`;
+/** Somebody's computer: the app with directories of its own. */
+class Computer {
+  constructor(name) {
+    this.name = name;
+    this.dir = join(root, name);
+    const at = (...path) => join(this.dir, ...path);
+    for (const d of ['data', 'cache', 'config', 'share/applications', 'runtime', 'home']) mkdirSync(at(d), { recursive: true });
+    chmodSync(at('runtime'), 0o700);
+    // Its browser: it only keeps the addresses it is given.
+    this.opened = at('opened');
+    writeFileSync(at('browser'), `#!/bin/sh\nprintf '%s\\n' "$1" >>'${this.opened}'\n`, { mode: 0o755 });
+    writeFileSync(at('share/applications/browser.desktop'), `[Desktop Entry]\nType=Application\nName=Browser\nExec=${at('browser')} %u\nMimeType=x-scheme-handler/http;x-scheme-handler/https;\n`);
+    writeFileSync(at('config/mimeapps.list'), '[Default Applications]\nx-scheme-handler/http=browser.desktop\nx-scheme-handler/https=browser.desktop\n');
+    // The driver kills what it started: that takes the app along, and how the app ended is in the log.
+    writeFileSync(at('app'), `#!/bin/sh\nsetpriv --pdeathsig KILL '${APP}' "$@"\necho "the app ended: $?"\n`, { mode: 0o755 });
+    this.env = {
+      HOME: at('home'), XDG_CONFIG_HOME: at('config'), XDG_DATA_HOME: at('share'), XDG_CACHE_HOME: at('cache/xdg'), XDG_STATE_HOME: at('home/state'), XDG_RUNTIME_DIR: at('runtime'),
+      ENVELOPE_DATA_DIR: at('data'), ENVELOPE_CACHE_DIR: at('cache/envelope'), ENVELOPE_SECRETS: 'file',
+      // The live one is what the app has by itself.
+      ...(remote ? {} : { ENVELOPE_SERVER: base }),
+      ...(onSession ? { WAYLAND_DISPLAY: join(process.env.XDG_RUNTIME_DIR, process.env.WAYLAND_DISPLAY), GDK_BACKEND: 'wayland' } : { DISPLAY: ':93', GDK_BACKEND: 'x11', LIBGL_ALWAYS_SOFTWARE: '1' }),
+      NO_AT_BRIDGE: '1', GSETTINGS_BACKEND: 'memory', LANG: 'en_US.UTF-8', TZ: 'Europe/Istanbul',
+      ENVELOPE_LOG: process.env.ENVELOPE_LOG ?? 'info,envelope=debug,envelope_client=debug',
+      // The view lets itself be driven only so.
+      TAURI_AUTOMATION: 'true', TAURI_WEBVIEW_AUTOMATION: 'true',
+    };
+  }
+
+  file = (...path) => join(this.dir, ...path);
+
+  async open() {
+    const port = PORT + 40 + drivers++;
+    this.driver = start('WebKitWebDriver', [`--port=${port}`, '--host=127.0.0.1'], this.env);
+    this.url = `http://127.0.0.1:${port}`;
+    await until(async () => (await fetch(`${this.url}/status`).catch(() => null))?.ok, () => `no WebDriver\n${this.driver.output}`);
+    const browser = { 'webkitgtk:browserOptions': { binary: this.file('app'), args: [] } };
+    this.began = performance.now();
+    const { sessionId } = await this.wire('POST', '/session', { capabilities: { alwaysMatch: browser } });
+    this.session = `/session/${sessionId}`;
+    await this.wire('POST', `${this.session}/timeouts`, { script: 120_000 });
+  }
+
+  async wire(method, path, body) {
+    const r = await fetch(this.url + path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+    const { value } = await r.json();
+    if (!r.ok) throw new Error(`WebDriver: ${value.error}: ${value.message}\n${this.driver.output.slice(-1500)}`);
+    return value;
+  }
+
+  /** Runs a function in the page and answers with what it does. */
+  async js(run, ...args) {
+    const script = `const done = arguments[arguments.length - 1]; (async () => (${run})(...arguments[0]))().then((ok) => done({ ok }), (e) => done({ err: e && typeof e === 'object' && 'message' in e ? { message: String(e.message), kind: e.kind } : { message: String(e) } }));`;
+    const value = await this.wire('POST', `${this.session}/execute/async`, { script, args: [args] });
+    if (value?.err) throw Object.assign(new Error(value.err.message), value.err);
+    return value?.ok;
+  }
+
+  invoke = (command, args = {}) => this.js((command, args) => window.__TAURI_INTERNALS__.invoke(command, args), command, args);
+  /** A command of the engine, as the interface asks it. */
+  call = (command, args = {}) => this.invoke('call', { command, args: JSON.stringify(args) });
+  text = () => this.js(() => document.body.innerText);
+  /** Waits until the page has something, and says what it shows if it does not come. */
+  sees = (selector, seconds = 30) =>
+    until(() => this.js((s) => !!document.querySelector(s), selector).catch(() => false), async () => `no ${selector}; the page says: ${(await this.text().catch(String)).slice(0, 700)}\n${this.log().slice(-1500)}`, seconds);
+  says = (text, seconds = 30) =>
+    until(() => this.js((s) => document.body.innerText.includes(s), text).catch(() => false), async () => `it does not say “${text}” but: ${(await this.text().catch(String)).slice(0, 900)}\n${this.log().slice(-1500)}`, seconds);
+
+  /** Presses the button that says this. */
+  async press(text, seconds = 15) {
+    await until(
+      () =>
+        this.js((text) => {
+          const all = [...document.querySelectorAll('button, a, [role="tab"]')];
+          const one = all.filter((b) => !b.disabled && b.offsetParent !== null && (b.innerText.trim() === text || b.getAttribute('aria-label') === text)).at(-1);
+          one?.click();
+          return !!one;
+        }, text),
+      async () => `no button “${text}”; the page says: ${(await this.text()).slice(0, 700)}`,
+      seconds,
+    );
+  }
+
+  /** Closes the page to add an account. */
+  async closePage() {
+    await this.sees('.screen .icon-btn');
+    await this.js(() => document.querySelector('.screen .icon-btn').click());
+    await sleep(300);
+  }
+
+  /** Opens a page of the settings. */
+  async settings(page) {
+    await this.press(texts['sidebar.settings']);
+    // A page that was just being loaded anew forgets that they were opened.
+    await this.press(texts[page], 5).catch(async () => {
+      console.log('     the settings had to be opened again');
+      await this.press(texts['sidebar.settings']);
+      await this.press(texts[page]);
+    });
+  }
+
+  /** Types into a field, as a keyboard does. */
+  async type(selector, text) {
+    await this.sees(selector, 10);
+    const found = await this.wire('POST', `${this.session}/element`, { using: 'css selector', value: selector });
+    const id = Object.values(found)[0];
+    await this.wire('POST', `${this.session}/element/${id}/click`, {});
+    await this.wire('POST', `${this.session}/element/${id}/value`, { text });
+  }
+
+  /** What is on the screen. The driver is not asked for it: that of the WebKit in our AppImage never answers. */
+  async shot(name) {
+    if (onSession) return void (await run('hidden-picture', [join(out, `${name}.png`)]));
+    await run('sh', ['-c', `xwd -root -display :93 -silent | magick xwd:- '${join(out, name)}.png'`]);
+  }
+
+  log = () => this.driver.output;
+
+  /** The person turns to something else: the window of the app stays, without the focus. */
+  async lookAway() {
+    if (onSession) {
+      await kwin('workspace.activeWindow = null;');
+      return void (await until(() => this.js(() => !document.hasFocus()), 'the window keeps the focus', 5));
+    }
+    const { stdout } = await run('xwininfo', ['-root', '-int'], { DISPLAY: ':93' });
+    // And the pointer goes, to above the window: with the focus on no window, the one below it has it.
+    const { stderr } = await run('xdotool', ['mousemove', '700', '3', 'windowfocus', /Window id: (\d+)/.exec(stdout)[1]], { DISPLAY: ':93' });
+    if (stderr) throw new Error(stderr);
+    await until(() => this.js(() => !document.hasFocus()), 'the window keeps the focus', 5).catch(async (e) => {
+      const { stdout } = await run('xwininfo', ['-root', '-tree'], { DISPLAY: ':93' });
+      throw new Error(`${e.message}: ${stdout}`);
+    });
+  }
+
+  /** The page that was opened in its browser last. */
+  async page() {
+    const pages = await until(() => existsSync(this.opened) && readFileSync(this.opened, 'utf8').trim(), () => `no page was opened\n${this.log().slice(-1500)}`);
+    rmSync(this.opened);
+    return pages.split('\n').at(-1);
+  }
+
+  async close(signal) {
+    // The app is a child of the driver, and ends with its session.
+    if (signal) await run('pkill', [`-${signal}`, '-f', program(APP)]);
+    else await this.wire('DELETE', this.session).catch(() => {});
+    await sleep(300);
+    await stop(this.driver);
+    const gone = async () => !(await run('pgrep', ['-f', program(APP)])).stdout;
+    await until(gone, 'the app goes on', 4).catch(async (e) => {
+      if (process.env.VERBOSE) console.log(`     ${e.message}: ${this.log().slice(-1500)}`);
+      await run('pkill', ['-KILL', '-f', program(APP)]);
+      await until(gone, 'the app cannot be killed', 10);
+    });
+  }
+}
+
+// ----- the browser of a person -------------------------------------------------------
+
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
+
+/** Somebody with an account, in a browser with a passkey. */
+async function person(name) {
+  const context = await browser.newContext({ bypassCSP: true });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  await page.goto(`${base}/privacy`);
+  const session = await page.evaluate(async ([name, invite]) => {
+    const post = async (path, body) => {
+      const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
+      return r.json();
+    };
+    const { id, options } = await post('/api/passkeys/sign-up/start', { name, invite });
+    const credential = await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options.publicKey) });
+    return post('/api/passkeys/sign-up/finish', { id, credential: credential.toJSON() });
+  }, [name, invite]);
+  /** One of the server's own routes: its status, and JSON if it has some. */
+  const ask = (method, path, body) =>
+    page.evaluate(
+      async ([method, path, body]) => {
+        const r = await fetch(path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
+        return { status: r.status, json: await r.json().catch(() => null) };
+      },
+      [method, path, body],
+    );
+  const call = (command, args = {}) =>
+    page.evaluate(
+      async ([command, args]) => {
+        const r = await fetch(`/api/call/${command}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args) });
+        const answer = JSON.parse(await r.text());
+        if (!r.ok || answer.err) throw new Error(`${command}: ${r.status} ${JSON.stringify(answer.err ?? answer)}`);
+        return answer.ok;
+      },
+      [command, args],
+    );
+  /** Lets the app in at the page it opened. */
+  async function allow(url) {
+    const tab = await context.newPage();
+    await tab.goto(url);
+    await tab.bringToFront();
+    await tab.getByRole('button', { name: texts['cloud.consent.signIn'] }).click();
+    await tab.waitForURL(/^http:\/\/127\.0\.0\.1:/, { timeout: 20_000 });
+    const said = await tab.locator('body').innerText();
+    await tab.close();
+    if (!said.includes(texts['native.signIn.doneTitle'])) throw new Error(`the last page says: ${said}`);
+    return said;
+  }
+  return { session, context, page, call, ask, allow };
+}
+
+const at = (port, security) => ({ host: '127.0.0.1', port, security, username: '' });
+const mailbox = (email) => ({
+  email, name: 'Alex Morgan', provider: 'generic', password: 'password',
+  config: { auth: 'password', imap: at(ports.IMAPS_PORT, 'tls'), smtp: at(ports.SMTP_PORT, 'none'), caldavUrl: `http://127.0.0.1:${ports.DAV_PORT}/`, carddavUrl: `http://127.0.0.1:${ports.DAV_PORT}/`, acceptInvalidCerts: true, saveSentCopy: null, bodySyncDays: null },
+});
+
+/** Somebody writes to Alex. */
+async function arrives(subject) {
+  const lines = [`HELO x`, `MAIL FROM:<sam@envelope.test>`, `RCPT TO:<alex@envelope.test>`, `DATA`];
+  const socket = connect({ host: '127.0.0.1', port: ports.SMTP_PORT });
+  const answers = [];
+  socket.on('data', (d) => answers.push(String(d)));
+  const answered = (n) => until(() => answers.join('').split('\r\n').length > n, () => `SMTP: ${answers.join('')}`, 10);
+  await answered(1);
+  for (const [i, line] of lines.entries()) {
+    socket.write(`${line}\r\n`);
+    await answered(i + 2);
+  }
+  socket.write(`From: Sam Lee <sam@envelope.test>\r\nTo: alex@envelope.test\r\nSubject: ${subject}\r\nMessage-ID: <${Date.now()}@envelope.test>\r\nDate: ${new Date().toUTCString()}\r\n\r\nHello Alex\r\n.\r\n`);
+  await answered(lines.length + 2);
+  socket.end('QUIT\r\n');
+}
+
+// ----- the test --------------------------------------------------------------------
+
+let failed = 0;
+const times = {};
+async function step(name, run) {
+  const began = performance.now();
+  try {
+    await run();
+    console.log(`ok   ${name}  (${Math.round(performance.now() - began)} ms)`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}\n     ${String(e.stack ?? e).split('\n').slice(0, 30).join('\n     ')}`);
+  }
+}
+function same(actual, expected, what) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`${what}: ${JSON.stringify(actual)}, not ${JSON.stringify(expected)}`);
+}
+function truth(value, what) {
+  if (!value) throw new Error(what);
+}
+/** The subjects in the list, as the page shows them. */
+const listed = (app) => app.js(() => [...document.querySelectorAll('.list .row')].map((r) => r.innerText));
+
+const inbox = { mailbox: { kind: 'unified', role: 'inbox' }, offset: 0, limit: 50 };
+const everything = { ...inbox, mailbox: { kind: 'everything' } };
+
+/** Processor time and memory of the app and its web processes, for as long as nobody does anything. */
+async function atRest(what, seconds) {
+  const { stdout } = await run('pgrep', ['-f', program(APP)]);
+  const main = Number(stdout.trim().split('\n')[0]);
+  const all = [main];
+  for (let i = 0; i < all.length; i++) all.push(...(await run('pgrep', ['-P', String(all[i])])).stdout.split('\n').filter(Boolean).map(Number));
+  // Ticks of 10 ms: in the program, and for it in the kernel.
+  const spent = (pid) => readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^.*\) /, '').split(' ').slice(11, 13).reduce((a, b) => a + Number(b), 0) * 10;
+  const size = (pid) => Number(/^Pss:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8'))[1]) / 1024;
+  const before = all.map(spent);
+  await sleep(seconds * 1000);
+  const parts = all.map((pid, i) => ({ name: readFileSync(`/proc/${pid}/comm`, 'utf8').trim(), cpu: ((spent(pid) - before[i]) * 60) / seconds, mb: size(pid) }));
+  const sum = (of) => parts.reduce((all, part) => all + part[of], 0);
+  console.log(`     at rest, ${what}: ${sum('mb').toFixed(0)} MB, ${sum('cpu').toFixed(0)} ms of processor time a minute (${parts.map((p) => `${p.name} ${p.mb.toFixed(0)} MB, ${p.cpu.toFixed(0)} ms`).join('; ')})`);
+}
+
+/** Somebody writes to the mailbox elsewhere, by its own mail server. */
+async function arrivesElsewhere(subject) {
+  const script = `import json, smtplib, sys
+b = json.load(sys.stdin)
+s = smtplib.SMTP(b['host'], b['port'], timeout=30)
+s.starttls()
+s.login(b['user'], b['pass'])
+s.sendmail('sam@example.com', [b['user']], b['text'])
+s.quit()`;
+  const child = spawn('python3', ['-c', script], { stdio: ['pipe', 'ignore', 'pipe'] });
+  let said = '';
+  child.stderr.on('data', (d) => (said += d));
+  const text = `From: Sam Lee <sam@example.com>\r\nTo: ${elsewhere.user}\r\nSubject: ${subject}\r\nMessage-ID: <${Date.now()}@example.com>\r\nDate: ${new Date().toUTCString()}\r\n\r\nHello from Sam\r\n`;
+  child.stdin.end(JSON.stringify({ ...elsewhere.smtp, user: elsewhere.user, pass: elsewhere.pass, text }));
+  const code = await new Promise((r) => child.on('exit', r));
+  if (code) throw new Error(`the mail server does not take it: ${said.trim().split('\n').at(-1)}`);
+}
+
+/** On a server that runs, whose mailbox has no mail in it. */
+async function live() {
+  const app = new Computer('live');
+  let alex = null;
+  try {
+    await step('the app signs in to the service, by the address it has', async () => {
+      await app.open();
+      await app.says(texts['cloud.signIn.title']);
+      alex = await person('Desktop test');
+      await app.press(texts['cloud.signIn.title']);
+      const url = await app.page();
+      truth(url.startsWith(`${base}/`), `the page is ${url.split('?')[0]}`);
+      await alex.allow(url);
+      await until(async () => (await app.invoke('account_state')).signedIn, 'the app is not signed in');
+      truth(!existsSync(app.file('data/envelope.db')), 'an engine was started');
+      await app.closePage();
+      await app.shot('live-1-signed-in');
+    });
+
+    await step('each hears at once what the other does', async () => {
+      await until(async () => (await app.invoke('account_state')).live, 'nothing is heard of the server', 30);
+      const dense = () => app.js(() => document.documentElement.dataset.density);
+      const other = (await dense()) === 'compact' ? 'comfortable' : 'compact';
+      const began = performance.now();
+      await alex.call('settings_set', { key: 'density', value: other });
+      await until(async () => (await dense()) === other, 'the setting did not arrive', 10);
+      times['a setting made in the browser shows in the app'] = performance.now() - began;
+      await app.call('settings_set', { key: 'theme', value: 'dark' });
+      same((await alex.call('settings_get')).theme, 'dark', 'the theme');
+    });
+
+    await step('tasks and the calendar are the same', async () => {
+      const [list] = await alex.call('task_lists');
+      await alex.call('task_create', { input: { listId: list.id, title: 'Water the plants', important: true } });
+      await app.press(texts['tasks.sidebar.mode']);
+      await app.js((text) => [...document.querySelectorAll('.sidebar button, .sidebar a')].find((b) => b.innerText.startsWith(text)).click(), texts['tasks.view.all']);
+      await app.says('Water the plants', 10);
+      await app.shot('live-2-tasks');
+      const calendar = (await app.call('calendars')).find((c) => c.kind === 'local');
+      const start = Date.now() + 90_000;
+      await app.call('event_create', { input: { calendarId: calendar.id, summary: 'Stand-up meeting', allDay: false, start, end: start + 1_800_000, timezone: 'Europe/Istanbul', attendees: [], alarms: [1] } });
+      same((await alex.call('occurrences', { from: start - 1000, to: start + 1000 })).map((o) => o.title), ['Stand-up meeting'], 'the calendar in the browser');
+      // A minute before it begins.
+      await until(() => bus.output.includes('Stand-up meeting'), () => `no reminder: ${bus.output.slice(-600)}\n${app.log().slice(-1500)}`, 60);
+    });
+
+    if (elsewhere) {
+      await step('a mail account elsewhere is added in the app, and its mail shows', async () => {
+        await app.press(texts['sidebar.modeMail']);
+        const config = {
+          auth: 'password',
+          imap: { host: elsewhere.imap.host, port: elsewhere.imap.port, security: 'tls', username: '' },
+          smtp: { host: elsewhere.smtp.host, port: elsewhere.smtp.port, security: 'startTls', username: '' },
+          caldavUrl: null, carddavUrl: null, acceptInvalidCerts: false, saveSentCopy: null, bodySyncDays: null,
+        };
+        await app.call('account_add_password', { input: { email: elsewhere.user, name: 'Desktop Test', provider: 'generic', password: elsewhere.pass, config } });
+        await until(async () => (await app.call('folders')).length, 'no folders', 60);
+        truth(!existsSync(app.file('data/envelope.db')), 'an engine was started');
+      });
+
+      await step('a message written in its window is sent, and arrives', async () => {
+        const subject = `Written in the app ${Date.now()}`;
+        await app.press(texts['sidebar.newMessage']);
+        await app.type('.composer .chips input', `${elsewhere.user},`);
+        await app.type('.composer .subject input', subject);
+        await app.type('.composer .prose, .composer [contenteditable="true"]', 'A line from the app, ü ş ğ.');
+        await app.shot('live-4-written');
+        const began = performance.now();
+        await app.press(texts['common.send']);
+        await until(async () => (await listed(app)).some((row) => row.includes(subject)), async () => `it did not arrive; outbox: ${JSON.stringify((await app.call('outbox')).map((m) => [m.subject, m.state, m.error]))}`, 90);
+        times['a message is sent (after 5 s to undo it) and back in the list'] = performance.now() - began;
+        // Opened at once, before the server has fetched its text.
+        const opened = performance.now();
+        await app.js((subject) => [...document.querySelectorAll('.list .row')].find((r) => r.innerText.includes(subject)).click(), subject);
+        await until(() => app.js(() => [...document.querySelectorAll('.reader iframe')].some((f) => f.contentDocument?.body?.innerText.includes('A line from the app'))), 'the message is empty', 20);
+        times['its text, opened as it arrived'] = performance.now() - opened;
+        await sleep(500);
+        await app.shot('live-5-arrived');
+      });
+
+      await step('new mail shows at once, and as a notification', async () => {
+        const subject = `Hello from Sam ${Date.now()}`;
+        await app.lookAway();
+        await arrivesElsewhere(subject);
+        const began = performance.now();
+        await until(async () => (await listed(app)).some((row) => row.includes(subject)), 'the mail is not in the list', 90);
+        times['new mail in the list'] = performance.now() - began;
+        await until(() => bus.output.includes(subject), () => `no notification: ${bus.output.slice(-600)}\n${app.log().slice(-1500)}`, 15);
+        times['its notification'] = performance.now() - began;
+        await app.shot('live-6-new-mail');
+      });
+    }
+
+    await step('files go there, and come back', async () => {
+      const people = Array.from({ length: 300 }, (_, i) => `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Person ${i}\r\nEMAIL:person${i}@example.com\r\nNOTE:${'long '.repeat(500)}\r\nEND:VCARD\r\n`).join('');
+      writeFileSync(app.file('home/people.vcf'), people);
+      const books = await app.call('contact_books');
+      await app.call('file_import_contacts', { path: app.file('home/people.vcf'), bookId: books[0].id }).catch(async (e) => {
+        throw new Error(`${e.message} (${JSON.stringify(books[0])})`);
+      });
+      await app.call('contacts_export', { bookId: books[0].id, path: app.file('home/back.vcf') });
+      same(readFileSync(app.file('home/back.vcf'), 'utf8').split('BEGIN:VCARD').length - 1, 300, 'contacts that came back');
+    });
+
+    await step('an agent works, shows in the app, and is removed there', async () => {
+      const made = await alex.ask('POST', '/api/agents/tokens', { name: 'Script', scopes: ['calendar.read'], accounts: null, expiresInDays: 1 });
+      truth(made.json?.token, `no token: ${made.status} ${JSON.stringify(made.json)}`);
+      const mcp = (method, params = {}) =>
+        fetch(`${base}/mcp`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25', authorization: `Bearer ${made.json.token}` },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        }).then(async (r) => ({ status: r.status, text: await r.text() }));
+      const tools = await mcp('tools/list');
+      same(tools.status, 200, 'the tools');
+      truth(tools.text.includes('calendar') || tools.text.includes('event'), tools.text.slice(0, 300));
+      const agents = await app.invoke('account_request', { method: 'GET', path: '/api/agents', body: null });
+      const script = agents.find((a) => a.name === 'Script');
+      truth(script, `the app sees ${JSON.stringify(agents)}`);
+      await app.settings('cloud.agents.title');
+      await app.says('Script', 10);
+      await app.shot('live-3-agents');
+      await app.invoke('account_request', { method: 'DELETE', path: `/api/agents/${script.id}`, body: null });
+      same((await mcp('tools/list')).status, 401, 'the agent after that');
+      await app.js(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    });
+
+    await step('it starts again, signed in', async () => {
+      await app.close();
+      await app.open();
+      await until(async () => (await app.invoke('account_state').catch(() => null))?.live, 'nothing is heard of the server', 30);
+      times['heard of the server after a start'] = performance.now() - app.began;
+      if (process.env.REST) await atRest('signed in to the service', Number(process.env.REST));
+    });
+
+    await step('signing out leaves nothing', async () => {
+      await app.settings('cloud.account.title');
+      await app.press(texts['cloud.account.signOut']);
+      await app.says(texts['cloud.signIn.title'], 20);
+      same((await alex.ask('GET', '/api/devices')).json.length, 1, 'devices');
+      await app.close();
+    });
+  } finally {
+    if (alex) console.log(`     the account is deleted: ${(await alex.ask('DELETE', '/api/account', { confirm: 'delete' })).status}`);
+  }
+}
+
+async function withAnAccount() {
+  const app = new Computer('account');
+  let alex;
+
+  // A mailbox that an older version left here is none of its business.
+  const old = 'SQLite format 3\0 of an older version';
+  writeFileSync(app.file('data/envelope.db'), old);
+  const untouched = () => {
+    same(readFileSync(app.file('data/envelope.db'), 'utf8'), old, 'the old mailbox');
+    same(readdirSync(app.file('data')).filter((f) => /^envelope\.db./.test(f)), [], 'files beside the old mailbox');
+  };
+
+  await step('the first start asks to sign in, and for nothing else', async () => {
+    await app.open();
+    await app.says(texts['cloud.signIn.title']);
+    await app.shot('1-welcome');
+    untouched();
+  });
+
+  await step('signing in goes through the browser', async () => {
+    alex = await person('Alex Morgan');
+    await app.press(texts['cloud.signIn.title']);
+    await app.says(texts['desktop.browser.title']);
+    await app.shot('2-browser');
+    const url = new URL(await app.page());
+    same([url.origin, url.searchParams.get('client_id'), url.searchParams.get('code_challenge_method')], [base, 'envelope-desktop', 'S256'], 'the page');
+    await alex.allow(url.href);
+    await until(async () => (await app.invoke('account_state')).signedIn, 'the app is not signed in');
+    await app.sees('.sidebar, .shell, .overlay, .onboarding');
+    await sleep(500);
+    await app.shot('3-signed-in');
+  });
+
+  await step('mail of the account shows as it arrives there', async () => {
+    const began = performance.now();
+    await alex.call('account_add_password', { input: mailbox('alex@envelope.test') });
+    await app.sees('.list .row', 60);
+    times['first mail in the app after the account was added'] = performance.now() - began;
+    // The page to add an account is still there.
+    await app.closePage();
+    await sleep(1500);
+    await app.shot('4-mailbox');
+  });
+
+  await step('a message opens, with its pictures and files', async () => {
+    const { items } = await until(async () => {
+      const page = await alex.call('threads', { query: { ...everything, search: 'has:attachment' } });
+      return page.items.length ? page : null;
+    }, 'no message with a file');
+    const detail = await alex.call('thread', { id: items[0].id });
+    const message = detail.messages.find((m) => m.attachments.length);
+    const got = await app.js(async (id) => {
+      const r = await fetch(`att://localhost/file/${id}`).catch((e) => ({ status: String(e) }));
+      return { status: r.status, size: r.arrayBuffer ? (await r.arrayBuffer()).byteLength : 0 };
+    }, message.attachments[0].id);
+    same(got.status, 200, `the file ${JSON.stringify(got)}`);
+    truth(got.size > 0, 'the file is empty');
+    // Maya's has a picture in it.
+    await app.js(() => [...document.querySelectorAll('.list .row')].find((r) => r.innerText.includes('New onboarding flow')).click());
+    await app.sees('.reader iframe');
+    await until(
+      () => app.js(() => [...document.querySelectorAll('.reader iframe')].some((f) => [...(f.contentDocument?.images ?? [])].some((i) => i.src.startsWith('att:') && i.naturalWidth > 100))),
+      async () => `no picture in the message: ${JSON.stringify(await app.js(() => [...document.querySelectorAll('.reader iframe')].map((f) => [...(f.contentDocument?.images ?? [])].map((i) => [i.src, i.naturalWidth]))))}`,
+      15,
+    );
+    await app.shot('5-message');
+  });
+
+  await step('new mail shows at once, and as a notification', async () => {
+    const subject = `Hello ${Date.now()}`;
+    // Nobody is told of what they look at.
+    await app.lookAway();
+    const began = performance.now();
+    await arrives(subject);
+    await until(async () => (await listed(app)).some((row) => row.includes(subject)), 'the mail is not in the list', 45);
+    times['new mail in the list'] = performance.now() - began;
+    await until(() => bus.output.includes(subject), () => `no notification: ${bus.output.slice(-600)}\n${app.log().slice(-1500)}`, 10);
+  });
+
+  await step('a message is written in the app, with a file, and arrives', async () => {
+    const [account] = await app.call('accounts');
+    writeFileSync(app.file('home/plan.txt'), 'the plan');
+    const [file] = await app.call('file_info', { paths: [app.file('home/plan.txt')] });
+    truth(file.path.startsWith('upload:'), `the file is at ${file.path}`);
+    const subject = `From the app ${Date.now()}`;
+    const data = { accountId: account.id, to: [{ name: null, email: 'alex@envelope.test' }], cc: [], bcc: [], subject, html: '<p>Written here</p>', attachments: [{ filename: file.filename, mimeType: file.mimeType, size: file.size, path: file.path }] };
+    const began = performance.now();
+    await app.call('send', { draftId: null, data, delayMs: 0, sendAt: null });
+    await until(async () => (await listed(app)).some((row) => row.includes(subject)), 'the message did not come back', 45);
+    times['a message sent to oneself is in the list'] = performance.now() - began;
+    let why;
+    await until(async () => {
+      // The copy among the sent ones gets another number when the mail server has it.
+      const { items } = await app.call('threads', { query: { ...everything, search: `subject:"${subject}"` } });
+      const { messages } = await app.call('thread', { id: items[0].id });
+      const file = messages.findLast((m) => m.attachments.length)?.attachments[0];
+      return file && app.call('attachment_save', { id: file.id, target: app.file('home/back.txt') }).then(() => true, (e) => ((why = e.message), false));
+    }, () => `the file cannot be saved: ${why}`, 10);
+    same(readFileSync(app.file('home/back.txt'), 'utf8'), 'the plan', 'the file that was saved');
+  });
+
+  await step('a link to an address, clicked elsewhere, begins a message here', async () => {
+    const again = start(APP, ['mailto:sam@envelope.test?subject=Dinner%20on%20Friday'], app.env);
+    same(await again.ended, 0, `the second start ended with\n${again.output.slice(-800)}\n`);
+    await until(
+      () => app.js(() => document.querySelector('.composer .subject input')?.value === 'Dinner on Friday' && document.querySelector('.composer').innerText.includes('sam@envelope.test')),
+      async () => `no message was begun: ${(await app.text()).slice(0, 600)}`,
+      10,
+    );
+    await app.shot('5b-mailto');
+    await app.press(texts['composer.discardDraft'], 5);
+    await until(async () => !(await app.js(() => !!document.querySelector('.composer'))), 'the message stays open', 10);
+  });
+
+  await step('a conversation opens in a window of its own', async () => {
+    const subject = 'New onboarding flow';
+    await app.js((subject) => [...document.querySelectorAll('.list .row')].find((r) => r.innerText.includes(subject)).click(), subject);
+    await app.sees('.reader iframe');
+    await app.js((name) => [...document.querySelectorAll('.reader button')].find((b) => (b.getAttribute('aria-label') || b.title).startsWith(name)).click(), texts['view.openInWindow']);
+    const there = async () => (await windowsOf(subject)).some((line) => line.includes(subject));
+    await until(there, async () => `no such window:\n${(await windowsOf(subject)).join('\n')}`, 10);
+    await sleep(500);
+    await app.shot('5c-own-window');
+  });
+
+  if (onSession)
+    await step('it scrolls smoothly', async () => {
+      // As tall as somebody has them who has a lot of mail.
+      const measured = await app.js(async () => {
+        const frame = () => new Promise(requestAnimationFrame);
+        const scroll = async (el) => {
+          const start = performance.now();
+          let frames = 0;
+          for (let at = 0; performance.now() - start < 1500; frames++) {
+            at = (at + 31) % Math.max(1, el.scrollHeight - el.clientHeight);
+            el.scrollTop = at;
+            await frame();
+          }
+          return Math.round((frames / (performance.now() - start)) * 1000);
+        };
+        const row = document.querySelector('.list .row');
+        let list = row;
+        while (list && !/auto|scroll/.test(getComputedStyle(list).overflowY)) list = list.parentElement;
+        const more = document.createElement('div');
+        for (let i = 0; i < 150; i++) more.append(row.cloneNode(true));
+        list.append(more);
+        const inList = await scroll(list);
+        more.remove();
+        const message = document.querySelector('.reader .scroll');
+        const long = document.createElement('div');
+        long.innerHTML = Array.from({ length: 40 }, (_, i) => `<div style="height:110px;margin:12px;border-radius:8px;background:linear-gradient(90deg,hsl(${i * 31} 70% 75%),hsl(${i * 61} 70% 55%))"></div><p style="margin:12px">${'The numbers look better than last year. '.repeat(18)}</p>`).join('');
+        message.append(long);
+        const inMessage = await scroll(message);
+        long.remove();
+        return { inList, inMessage, size: `${innerWidth}x${innerHeight} at ${devicePixelRatio}` };
+      });
+      console.log(`     frames a second: ${measured.inList} in the list, ${measured.inMessage} in a message (${measured.size})`);
+      truth(measured.inList >= 50 && measured.inMessage >= 50, 'it stutters');
+    });
+
+  await step('a change made here is there', async () => {
+    const { items } = await alex.call('threads', { query: inbox });
+    const id = items.find((t) => !t.flagged).id;
+    await app.call('set_flags', { threadIds: [id], messageIds: [], change: { flagged: true } });
+    same((await alex.call('thread', { id })).thread.flagged, true, 'star');
+    await alex.call('settings_set', { key: 'density', value: 'compact' });
+    await until(() => app.js(() => document.documentElement.dataset.density === 'compact' || document.documentElement.className.includes('compact')), 'the setting did not arrive', 8);
+  });
+
+  await step('without the server everything is still there, and what is done waits', async () => {
+    await stop(cloud);
+    await until(async () => !(await app.invoke('account_state')).online, 'the app does not notice', 60);
+    await sleep(500);
+    await app.shot('6-offline');
+    truth((await listed(app)).length > 3, 'the list is empty');
+  });
+
+  const offline = `Written without the server ${Date.now()}`;
+  /** What the message that is being written says, as its window shows it. */
+  const written = () => app.js(() => [document.querySelector('.composer .subject input')?.value, document.querySelector('.composer .prose, .composer [contenteditable="true"]')?.innerText.trim()]);
+  await step('what is written and sent then is kept, and it says why it did not go', async () => {
+    await app.press(texts['sidebar.newMessage']);
+    await app.type('.composer .chips input', 'sam@envelope.test,');
+    await app.type('.composer .subject input', offline);
+    await app.type('.composer .prose, .composer [contenteditable="true"]', 'Nobody shall lose this.');
+    await app.press(texts['common.send']);
+    await app.says(texts['cloud.needsNetwork'], 30);
+    await until(async () => JSON.stringify(await written()) === JSON.stringify([offline, 'Nobody shall lose this.']), async () => `it shows ${JSON.stringify(await written())}`, 10);
+    await app.shot('6b-not-sent');
+  });
+
+  await step('it starts without the server, and at once', async () => {
+    await app.close();
+    await app.open();
+    await app.sees('.list .row');
+    times['the list after a start without the server'] = performance.now() - app.began;
+    await app.shot('7-start-offline');
+    cloud = startCloud();
+    await ready();
+    await until(async () => (await app.invoke('account_state')).live, 'the app does not come back', 90);
+    const subject = `Back ${Date.now()}`;
+    await arrives(subject);
+    await until(async () => (await listed(app)).some((row) => row.includes(subject)), 'the mail is not in the list', 60);
+  });
+
+  await step('what was written without the server is a draft there now, and goes when it is sent', async () => {
+    const draft = await until(async () => (await alex.call('drafts')).find((d) => d.data.subject === offline), 'the draft did not reach the server', 30);
+    truth(draft.data.html.includes('Nobody shall lose this.'), `it says ${draft.data.html}`);
+    await app.js(() => window.dispatchEvent(new Event('focus')));
+    await app.call('send', { draftId: draft.id, data: draft.data, delayMs: 0, sendAt: null });
+    await until(async () => !(await alex.call('outbox')).length, 'it stays in the outbox', 30);
+    same((await alex.call('drafts')).filter((d) => d.data.subject === offline).length, 0, 'the draft after it was sent');
+  });
+
+  await step('it starts fast with the server', async () => {
+    await app.close();
+    await app.open();
+    await app.sees('.list .row');
+    times['the list after a start'] = performance.now() - app.began;
+    if (process.env.REST) {
+      await sleep(3_000);
+      await atRest('the same mailbox in an account', Number(process.env.REST));
+    }
+  });
+
+  if (process.env.KEEP) {
+    // For whoever measures the app at rest afterwards.
+    await app.close();
+    return;
+  }
+
+  await step('signing out leaves nothing of the person', async () => {
+    await app.settings('cloud.account.title');
+    await sleep(500);
+    await app.shot('8-account');
+    await app.press(texts['cloud.account.signOut']);
+    await until(async () => !(await app.invoke('account_state')).signedIn, 'still signed in');
+    await app.says(texts['cloud.signIn.title'], 20);
+    await app.shot('9-signed-out');
+    const secrets = existsSync(app.file('data/secrets.json')) ? readFileSync(app.file('data/secrets.json'), 'utf8') : '';
+    truth(!secrets.includes('refresh'), 'the session is still in the keyring');
+    same(await app.js(async () => (await indexedDB.databases()).map((d) => d.name).filter((n) => n.startsWith('envelope-cloud-'))), [], 'what is kept on the disk');
+    await until(async () => (await alex.page.evaluate(async () => (await fetch('/api/devices')).json())).length === 1, 'the device is still in the list', 10);
+    await app.close();
+    untouched();
+  });
+}
+
+try {
+  await ready();
+  const answers = (port) =>
+    new Promise((r) => {
+      const socket = connect({ host: '127.0.0.1', port }, () => (socket.destroy(), r(true)));
+      socket.on('error', () => r(false));
+    });
+  if (!remote) for (const name of ['IMAPS_PORT', 'SMTP_PORT', 'DAV_PORT']) await until(() => answers(ports[name]), `the mail server does not answer at ${name}`, 60);
+  await (remote ? live() : withAnAccount());
+} catch (e) {
+  failed++;
+  console.log(`FAIL ${e.stack ?? e}`);
+} finally {
+  for (const [what, ms] of Object.entries(times)) console.log(`     ${what}: ${Math.round(ms)} ms`);
+  await browser.close();
+  for (const child of [...running]) child.kill('SIGTERM');
+  await Promise.race([Promise.all([...running].map((c) => c.ended)), sleep(15_000)]);
+  if (process.env.KEEP) console.log(`kept in ${root}`);
+  else rmSync(root, { recursive: true, force: true });
+}
+console.log(failed ? `${failed} failed` : 'all passed');
+process.exit(failed ? 1 : 0);

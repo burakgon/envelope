@@ -9,11 +9,13 @@ authors.workspace = true
 
 [dependencies]
 async-trait = "0.1.92"
+aws-lc-rs = "1.18"
 base64 = "0.23.1"
 bytes = "1.12.1"
 chrono = { version = "0.4.45", features = ["serde", "unstable-locales"] }
 chrono-tz = "0.10.4"
-dirs = "7.0.0"
+cssparser = "0.38"
+ego-tree = "0.11"
 envelope-ai = { path = "../envelope-ai" }
 envelope-dav = { path = "../envelope-dav" }
 envelope-ews = { path = "../envelope-ews" }
@@ -21,34 +23,36 @@ envelope-google = { path = "../envelope-google" }
 envelope-graph = { path = "../envelope-graph" }
 envelope-ical = { path = "../envelope-ical" }
 envelope-imap = { path = "../envelope-imap" }
+envelope-model = { path = "../envelope-model" }
+envelope-net = { path = "../envelope-net" }
 envelope-pgp = { path = "../envelope-pgp" }
 envelope-smime = { path = "../envelope-smime" }
 futures = "0.3.34"
 hickory-resolver = { version = "0.26.3", features = ["tokio"] }
 html-escape = "0.3.0"
+html5ever = "0.40"
 iana-time-zone = "0.1.65"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 imap-proto = "0.17.0"
-lettre = { version = "0.11.24", default-features = false, features = ["tokio1", "tokio1-rustls", "smtp-transport", "builder", "rustls-native-certs", "aws-lc-rs"] }
+lettre = { version = "0.11.26", default-features = false, features = ["tokio1", "smtp-transport", "builder"] }
 mail-builder = "2.0.0"
 mail-parser = "1.0.0"
 mime_guess = "2.0.5"
-oo7 = { version = "0.7.3", default-features = false, features = ["tokio", "native_crypto"] }
 parking_lot = "0.13.0"
 percent-encoding = "2.3.2"
 quick-xml = "0.42.0"
 rand = "0.10.3"
 regex = "1.13.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "stream", "gzip", "brotli", "charset", "http2", "system-proxy", "form", "query"] }
-rusqlite = { version = "0.43.0", features = ["bundled", "serde_json", "functions"] }
+# SQLCipher: the server keeps every mailbox encrypted.
+rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher-vendored-openssl", "serde_json", "functions"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 rustls-pki-types = "1.15.1"
 rustls-native-certs = "0.8.5"
-rustls-platform-verifier = "0.7.1"
+scraper = { version = "0.29", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.11.1"
-sys-locale = "0.3.2"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-rustls = "0.26.6"
@@ -59,5 +63,7 @@ uuid = { version = "1.29.0", features = ["v4", "v7", "serde"] }
 zstd = "0.14.3"
 
 [dev-dependencies]
+envelope-net = { path = "../envelope-net", features = ["testing"] }
+tokio = { version = "1.54.1", features = ["full", "test-util"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 wiremock = "0.6.5"

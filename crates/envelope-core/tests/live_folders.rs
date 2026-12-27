@@ -81,6 +81,7 @@ async fn folders_and_spam_on_a_real_server() {
             name: "Sam Rivera".into(),
             provider: "generic".into(),
             password: "password".into(),
+            dav_password: None,
             config: AccountConfig {
                 imap: Some(ServerConfig {
                     host: "127.0.0.1".into(),

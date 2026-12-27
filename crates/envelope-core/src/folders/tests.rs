@@ -68,6 +68,7 @@ fn outlook_colors_round_trip() {
     assert_eq!(nearest_preset(Some("#e64a55")), CategoryColor::Preset0);
     assert_eq!(nearest_preset(None), CategoryColor::NoColor);
     assert_eq!(nearest_preset(Some("pink")), CategoryColor::NoColor);
+    assert_eq!(nearest_preset(Some("aéaé")), CategoryColor::NoColor);
     assert_eq!(preset_number(CategoryColor::NoColor), -1);
     assert_eq!(preset_number(CategoryColor::Preset0), 0);
     assert_eq!(preset_number(CategoryColor::Preset7), 7);

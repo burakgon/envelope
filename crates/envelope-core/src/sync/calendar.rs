@@ -1,32 +1,31 @@
 //! Calendar synchronization and writes for CalDAV, Google Calendar,
 //! Microsoft Graph and local calendars.
 
-mod invitation_locale;
+mod moved;
+mod scheduling;
+#[cfg(test)]
+mod scheduling_tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use chrono::Utc;
-use envelope_ical::{EventStatus, EventTime, PartStat};
+use chrono_tz::Tz;
+use envelope_ical::{EventStatus, EventTime, PartStat, ScheduleAgent};
 
+pub(crate) use self::moved::Moved;
+use self::scheduling::Server;
 use super::AccountTokens;
-use crate::calendar::{EditScope, EventInput, local_tz, to_ms};
-use crate::db::calendar::{self as cdb, CalendarRow, CalendarSyncState, CalendarUpsert, EventRow};
+use super::dav::{self, Dav, dav_err};
+use crate::calendar::{EditScope, EventInput, placed, to_ms};
+use crate::db::calendar::{
+    self as cdb, CalendarRow, CalendarSyncState, CalendarUpsert, EventRow, EventWrite,
+};
 use crate::db::mail::{self, AccountRow};
 use crate::db::now_ms;
 use crate::engine::Engine;
 use crate::error::{Error, Result};
-use crate::model::{AccountKind, AuthMethod, EngineEvent};
-
-fn dav_err(e: envelope_dav::DavError) -> Error {
-    if e.is_transient() {
-        Error::Network(e.to_string())
-    } else if matches!(e, envelope_dav::DavError::Unauthorized) {
-        Error::Auth(e.to_string())
-    } else {
-        Error::Other(e.to_string())
-    }
-}
+use crate::model::{AccountKind, EngineEvent};
 
 pub(crate) fn google_err(e: envelope_google::Error) -> Error {
     if e.is_unauthorized() {
@@ -48,6 +47,14 @@ pub(crate) fn google_client(
     engine: &Engine,
     account_id: i64,
 ) -> Result<envelope_google::GoogleClient> {
+    #[cfg(test)]
+    if let Some(root) = engine.api_base.lock().clone() {
+        return envelope_google::GoogleClient::with_config(
+            std::sync::Arc::new(envelope_google::StaticToken::new("token")),
+            envelope_google::ClientConfig::with_api_root(&root),
+        )
+        .map_err(google_err);
+    }
     envelope_google::GoogleClient::new(AccountTokens::new(engine, account_id)).map_err(google_err)
 }
 
@@ -56,7 +63,7 @@ pub(crate) fn graph_client(
     account_id: i64,
 ) -> Result<envelope_graph::GraphClient> {
     #[cfg(test)]
-    if let Some(base) = engine.graph_base.lock().clone() {
+    if let Some(base) = engine.api_base.lock().clone() {
         return envelope_graph::GraphClient::builder(std::sync::Arc::new(
             envelope_graph::StaticToken::new("token"),
         ))
@@ -78,72 +85,35 @@ async fn dav_client(engine: &Engine, account: &AccountRow) -> Result<envelope_da
         .caldav_url
         .clone()
         .ok_or_else(|| Error::Invalid("no CalDAV server configured".into()))?;
-    dav_client_at(engine, account, &url).await
-}
-
-/// A DAV client for one of the account's servers (CalDAV or CardDAV), with
-/// the account's credentials.
-pub(crate) async fn dav_client_at(
-    engine: &Engine,
-    account: &AccountRow,
-    url: &str,
-) -> Result<envelope_dav::DavClient> {
-    let auth = match account.config.auth {
-        AuthMethod::Password => {
-            let user = account
-                .config
-                .imap
-                .as_ref()
-                .map(|s| s.username.clone())
-                .filter(|u| !u.is_empty())
-                .unwrap_or_else(|| account.email.clone());
-            let password = engine
-                .secrets
-                .get(&crate::secrets::password_key(account.id))
-                .await?
-                .ok_or_else(|| Error::Auth("password missing".into()))?;
-            envelope_dav::Auth::basic(user, password)
-        }
-        _ => envelope_dav::Auth::Bearer(AccountTokens::new(engine, account.id)),
-    };
-    envelope_dav::DavClient::builder(url)
-        .auth(auth)
-        .accept_invalid_certs(account.config.accept_invalid_certs)
-        .build()
-        .map_err(dav_err)
+    dav::client(engine, account, &url).await
 }
 
 /// Synchronizes all calendars of an account.
 pub(crate) async fn sync_account(engine: &Engine, account: &AccountRow) -> Result<()> {
     match account.kind {
-        AccountKind::Gmail => google_sync(engine, account).await,
+        AccountKind::Gmail if account.has_everything() => google_sync(engine, account).await,
         AccountKind::Microsoft => graph_sync(engine, account).await,
         AccountKind::Exchange => super::ews::calendar::sync_account(engine, account).await,
-        AccountKind::Imap if account.config.caldav_url.is_some() => {
+        AccountKind::Imap | AccountKind::Gmail if account.config.caldav_url.is_some() => {
             caldav_sync(engine, account).await
         }
-        AccountKind::Imap => Ok(()),
+        AccountKind::Imap | AccountKind::Gmail => Ok(()),
     }
 }
 
 /// Background loop keeping calendars fresh and firing reminders.
 pub(crate) fn spawn_scheduler(engine: Engine) {
-    tokio::spawn(async move {
+    if engine.hosted {
+        return spawn_hosted(&engine);
+    }
+    engine.clone().spawn(async move {
         let mut next_sync = std::time::Instant::now();
         loop {
             if std::time::Instant::now() >= next_sync {
-                let accounts = engine.db.read(mail::list_accounts).unwrap_or_default();
-                tracing::debug!("calendar sync for {} accounts", accounts.len());
-                for a in accounts.into_iter().filter(|a| a.enabled) {
-                    if let Err(e) = sync_account(&engine, &a).await {
-                        tracing::warn!(account = a.id, "calendar sync failed: {e}");
-                    }
-                }
-                next_sync = std::time::Instant::now() + Duration::from_secs(5 * 60);
+                sync_all(&engine).await;
+                next_sync = std::time::Instant::now() + SYNC_INTERVAL;
             }
-            let now = now_ms();
-            let since = std::mem::replace(&mut *crate::calendar::reminder_cursor().lock(), now);
-            if let Err(e) = engine.check_reminders(since, now) {
+            if let Err(e) = engine.check_reminders(now_ms()) {
                 tracing::debug!("reminders: {e}");
             }
             tokio::select! {
@@ -155,35 +125,79 @@ pub(crate) fn spawn_scheduler(engine: Engine) {
     });
 }
 
+/// How often calendars are checked for changes on the server.
+const SYNC_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+/// Synchronizes the calendars of all accounts. Returns whether there are any.
+async fn sync_all(engine: &Engine) -> bool {
+    let accounts = engine.db.read(mail::list_accounts).unwrap_or_default();
+    tracing::debug!("calendar sync for {} accounts", accounts.len());
+    let mut any = false;
+    for a in accounts.into_iter().filter(|a| a.enabled) {
+        any = true;
+        if dav::is_left_alone(&a, Dav::Calendars) {
+            continue;
+        }
+        let round = crate::heavy::guarded(sync_account(engine, &a)).await;
+        dav::note(engine, &a, Dav::Calendars, &round);
+        if let Err(e) = round {
+            tracing::warn!(account = a.id, "calendar sync failed: {e}");
+        }
+    }
+    any
+}
+
+/// The same on a server, where hundreds of engines run: nothing ticks. One
+/// loop syncs, and rests while there are no accounts; the other sleeps until
+/// the next reminder is due, or calendars change.
+fn spawn_hosted(engine: &Engine) {
+    let this = engine.clone();
+    engine.spawn(async move {
+        loop {
+            let wait = if this.round(Box::pin(sync_all(&this))).await {
+                SYNC_INTERVAL
+            } else {
+                super::RESTING
+            };
+            tokio::select! {
+                _ = this.shutdown.cancelled() => return,
+                _ = this.calendar_wake.notified() => {}
+                _ = tokio::time::sleep(wait) => {}
+            }
+        }
+    });
+    let this = engine.clone();
+    engine.spawn(async move {
+        loop {
+            let look = this.clone();
+            let next = tokio::task::spawn_blocking(move || look.hosted_reminders(now_ms())).await;
+            let wait = match next {
+                Ok(Ok(next)) => next.map_or(super::LONGEST, super::until),
+                Ok(Err(e)) => {
+                    tracing::debug!("reminders: {e}");
+                    Duration::from_secs(30)
+                }
+                Err(e) => {
+                    tracing::warn!("reminders: {e}");
+                    Duration::from_secs(30)
+                }
+            };
+            tokio::select! {
+                _ = this.shutdown.cancelled() => return,
+                _ = this.reminders_wake.notified() => this.settle(super::SETTLE).await,
+                _ = tokio::time::sleep(wait) => {}
+            }
+        }
+    });
+}
+
 // ---------------------------------------------------------------------------
 // CalDAV
 
 async fn caldav_sync(engine: &Engine, account: &AccountRow) -> Result<()> {
     let client = dav_client(engine, account).await?;
-    let home = match account.state.get("caldavHome").and_then(|v| v.as_str()) {
-        Some(h) => h.to_string(),
-        None => {
-            let url = account.config.caldav_url.clone().unwrap_or_default();
-            let d = client
-                .discover_from(&url, envelope_dav::ServiceType::CalDav)
-                .await
-                .map_err(dav_err)?;
-            let home = d
-                .calendar_home_set
-                .first()
-                .cloned()
-                .ok_or_else(|| Error::Other("the server has no calendars".into()))?;
-            let mut state = account.state.clone();
-            if !state.is_object() {
-                state = serde_json::json!({});
-            }
-            state["caldavHome"] = serde_json::Value::String(home.clone());
-            engine
-                .db
-                .write(|tx| mail::set_account_state(tx, account.id, &state))?;
-            home
-        }
-    };
+    let url = account.config.caldav_url.as_deref().unwrap_or_default();
+    let home = dav::home(engine, account, &client, Dav::Calendars, url).await?;
     let remote = client.list_calendars(&home).await.map_err(dav_err)?;
     let remote: Vec<_> = remote.into_iter().filter(|c| c.components.vevent).collect();
     let upserts: Vec<CalendarUpsert> = remote
@@ -205,9 +219,10 @@ async fn caldav_sync(engine: &Engine, account: &AccountRow) -> Result<()> {
         })
         .collect();
     let account_id = account.id;
-    engine
-        .db
-        .write(|tx| cdb::sync_calendars(tx, account_id, "caldav", &upserts).map(|_| ()))?;
+    engine.db.write(|tx| {
+        dav::is_as_before(tx, account)?;
+        cdb::sync_calendars(tx, account_id, "caldav", &upserts).map(|_| ())
+    })?;
     let rows = engine.db.read(|c| cdb::account_calendars(c, account_id))?;
     let mut changed = Vec::new();
     for dav in &remote {
@@ -217,7 +232,7 @@ async fn caldav_sync(engine: &Engine, account: &AccountRow) -> Result<()> {
         match caldav_sync_calendar(engine, &client, row, dav).await {
             Ok(true) => changed.push(row.id),
             Ok(false) => {}
-            Err(e) => tracing::warn!("calendar {} sync failed: {e}", row.name),
+            Err(e) => tracing::warn!("calendar {} sync failed: {e}", row.id),
         }
     }
     if !changed.is_empty() {
@@ -295,9 +310,11 @@ async fn caldav_sync_calendar(
         }
     };
     let any = !changed.is_empty() || !removed.is_empty();
-    if !changed.is_empty() {
+    // Stored a part at a time: a server can answer with more than fits into
+    // memory.
+    for chunk in changed.chunks(MULTIGET_CHUNK) {
         let result = client
-            .multiget(&row.remote_id, &changed)
+            .multiget(&row.remote_id, chunk)
             .await
             .map_err(dav_err)?;
         for obj in result.objects {
@@ -320,32 +337,45 @@ async fn caldav_sync_calendar(
         cursor: None,
         last_sync: Some(now_ms()),
     };
-    engine
-        .db
-        .write(|tx| cdb::set_calendar_sync_state(tx, row.id, &new_state))?;
+    if any
+        || new_state.ctag != state.ctag
+        || new_state.sync_token != state.sync_token
+        || !super::noted(state.last_sync)
+    {
+        engine
+            .db
+            .write(|tx| cdb::set_calendar_sync_state(tx, row.id, &new_state))?;
+    }
     Ok(any)
 }
 
+/// Objects fetched per `calendar-multiget`.
+const MULTIGET_CHUNK: usize = 100;
+
+/// How much the rows of one CalDAV resource take. Each keeps all of it, and
+/// there is one event in it, with its changed occurrences.
+const MAX_RESOURCE: usize = 64 << 20;
+
 /// Replaces the rows of one CalDAV resource with the events it contains.
-fn store_ics(
+pub(crate) fn store_ics(
     engine: &Engine,
     calendar_id: i64,
     href: &str,
     etag: Option<&str>,
     data: &str,
 ) -> Result<()> {
-    let parsed = match envelope_ical::parse_calendar(data) {
+    let parse = || envelope_ical::parse_calendar(data);
+    let parsed = match crate::heavy::reading(data.len(), parse) {
         Ok(p) => p,
         Err(e) => {
-            tracing::warn!("unparseable calendar object {href}: {e}");
+            tracing::warn!("unparseable object in calendar {calendar_id}: {e}");
             return Ok(());
         }
     };
-    engine
-        .db
-        .write(|tx| cdb::delete_by_remote(tx, calendar_id, href).map(|_| ()))?;
-    for event in &parsed.events {
-        engine.store_event(
+    let most = (MAX_RESOURCE / data.len().max(1)).max(1);
+    let mut kept = HashSet::new();
+    for event in parsed.events.iter().take(most) {
+        kept.insert(engine.store_event(
             calendar_id,
             event,
             Some(href),
@@ -353,9 +383,11 @@ fn store_ics(
             Some(data),
             None,
             false,
-        )?;
+        )?);
     }
-    Ok(())
+    engine
+        .db
+        .write(|tx| cdb::keep_events(tx, calendar_id, Some(href), &kept))
 }
 
 // ---------------------------------------------------------------------------
@@ -392,7 +424,7 @@ async fn google_sync(engine: &Engine, account: &AccountRow) -> Result<()> {
         match google_sync_calendar(engine, &client, &row).await {
             Ok(true) => changed.push(row.id),
             Ok(false) => {}
-            Err(e) => tracing::warn!("google calendar {} sync failed: {e}", row.name),
+            Err(e) => tracing::warn!("google calendar {} sync failed: {e}", row.id),
         }
     }
     if !changed.is_empty() {
@@ -416,9 +448,7 @@ async fn google_sync_calendar(
             (Some(token), false) => EventSyncOptions::incremental(token.clone()),
             _ => EventSyncOptions::full().time_min(Utc::now() - chrono::Duration::days(365)),
         };
-        if full {
-            engine.db.write(|tx| cdb::clear_calendar(tx, row.id))?;
-        }
+        let mut kept = HashSet::new();
         let mut sync = client.event_sync(row.remote_id.clone(), opts);
         let mut token = None;
         let mut expired = false;
@@ -430,7 +460,7 @@ async fn google_sync_calendar(
                         || !page.cancelled_occurrences.is_empty();
                     for ge in &page.events {
                         let pd = serde_json::json!({ "id": ge.id, "recurringEventId": ge.recurring_event_id, "htmlLink": ge.html_link });
-                        engine.store_event(
+                        kept.insert(engine.store_event(
                             row.id,
                             &ge.event,
                             Some(&ge.id),
@@ -438,7 +468,7 @@ async fn google_sync_calendar(
                             None,
                             Some(&pd),
                             false,
-                        )?;
+                        )?);
                     }
                     for co in &page.cancelled_occurrences {
                         let master = engine
@@ -452,7 +482,7 @@ async fn google_sync_calendar(
                             );
                             e.recurrence_id = Some(co.original_start.clone());
                             e.status = EventStatus::Cancelled;
-                            engine.store_event(
+                            kept.insert(engine.store_event(
                                 row.id,
                                 &e,
                                 Some(&co.id),
@@ -460,7 +490,7 @@ async fn google_sync_calendar(
                                 None,
                                 None,
                                 false,
-                            )?;
+                            )?);
                         }
                     }
                     for id in &page.deleted_event_ids {
@@ -484,14 +514,21 @@ async fn google_sync_calendar(
             full = true;
             continue;
         }
+        if full && !expired {
+            engine
+                .db
+                .write(|tx| cdb::keep_events(tx, row.id, None, &kept))?;
+        }
         let state = CalendarSyncState {
             cursor: token,
             last_sync: Some(now_ms()),
             ..Default::default()
         };
-        engine
-            .db
-            .write(|tx| cdb::set_calendar_sync_state(tx, row.id, &state))?;
+        if any || full || !super::noted(row.sync_state.last_sync) {
+            engine
+                .db
+                .write(|tx| cdb::set_calendar_sync_state(tx, row.id, &state))?;
+        }
         return Ok(any);
     }
 }
@@ -536,8 +573,9 @@ async fn graph_sync(engine: &Engine, account: &AccountRow) -> Result<()> {
     let mut changed = Vec::new();
     for row in rows {
         match graph_sync_calendar(engine, &client, &row).await {
-            Ok(()) => changed.push(row.id),
-            Err(e) => tracing::warn!("graph calendar {} sync failed: {e}", row.name),
+            Ok(true) => changed.push(row.id),
+            Ok(false) => {}
+            Err(e) => tracing::warn!("graph calendar {} sync failed: {e}", row.id),
         }
     }
     if !changed.is_empty() {
@@ -548,37 +586,56 @@ async fn graph_sync(engine: &Engine, account: &AccountRow) -> Result<()> {
     Ok(())
 }
 
+/// Reads a calendar again, all of it: Microsoft lists occurrences for a window of time only.
+/// Returns whether anything is different from before.
 async fn graph_sync_calendar(
     engine: &Engine,
     client: &envelope_graph::GraphClient,
     row: &CalendarRow,
-) -> Result<()> {
+) -> Result<bool> {
     let window = graph_window()?;
     let events = client
         .calendar_view(Some(&row.remote_id), &window)
         .await
         .map_err(graph_err)?;
-    engine.db.write(|tx| cdb::clear_calendar(tx, row.id))?;
-    for ge in &events {
-        let pd = serde_json::json!({ "id": ge.id, "seriesMasterId": ge.series_master_id, "isOrganizer": ge.is_organizer, "allowNewTimeProposals": ge.allow_new_time_proposals });
-        engine.store_event(
-            row.id,
-            &ge.event,
-            Some(&ge.id),
-            ge.change_key.as_deref(),
-            None,
-            Some(&pd),
-            true,
-        )?;
-    }
-    let state = CalendarSyncState {
-        last_sync: Some(now_ms()),
-        ..Default::default()
-    };
+    let (this, calendar_id) = (engine.clone(), row.id);
+    let noted = super::noted(row.sync_state.last_sync);
     engine
         .db
-        .write(|tx| cdb::set_calendar_sync_state(tx, row.id, &state))?;
-    Ok(())
+        .write_async(move |tx| {
+            let before = tx.total_changes();
+            let mut kept = HashSet::new();
+            for ge in &events {
+                let pd = serde_json::json!({ "id": ge.id, "seriesMasterId": ge.series_master_id, "isOrganizer": ge.is_organizer, "allowNewTimeProposals": ge.allow_new_time_proposals });
+                let (start_ts, end_ts, until_ts) = placed(&ge.event, this.time_zone());
+                kept.insert(cdb::upsert_event(
+                    tx,
+                    &EventWrite {
+                        calendar_id,
+                        remote_id: Some(&ge.id),
+                        etag: ge.change_key.as_deref(),
+                        event: &ge.event,
+                        raw: None,
+                        provider_data: Some(&pd),
+                        start_ts,
+                        end_ts,
+                        until_ts,
+                        expanded: true,
+                    },
+                )?);
+            }
+            cdb::keep_events(tx, calendar_id, None, &kept)?;
+            let any = tx.total_changes() != before;
+            if any || !noted {
+                let state = CalendarSyncState {
+                    last_sync: Some(now_ms()),
+                    ..Default::default()
+                };
+                cdb::set_calendar_sync_state(tx, calendar_id, &state)?;
+            }
+            Ok(any)
+        })
+        .await
 }
 
 // ---------------------------------------------------------------------------
@@ -622,25 +679,49 @@ pub(crate) async fn write_create(
                 envelope_dav::ObjectKind::Calendar,
             )
             .map_err(dav_err)?;
-            let etag = client
-                .put(&href, &ics, envelope_dav::Precondition::IfNoneMatch)
-                .await
-                .map_err(dav_err)?;
             // Someone else's meeting filed here (an invitation answered) is
             // not sent out again.
             let organizes = event
                 .organizer
                 .as_ref()
                 .is_none_or(|o| o.email.eq_ignore_ascii_case(&account.email));
-            if !event.attendees.is_empty() && organizes {
-                send_itip(engine, &account, event, ItipMail::Invitation).await?;
+            let guests = !event.attendees.is_empty();
+            let server = Server::ask(&client, &cal.remote_id, &account.email, guests).await;
+            let stored = server
+                .store(
+                    &href,
+                    &event.uid,
+                    ics,
+                    envelope_dav::Precondition::IfNoneMatch,
+                    organizes,
+                    None,
+                )
+                .await?;
+            if organizes {
+                tell(
+                    engine,
+                    &account,
+                    &server,
+                    &stored.said,
+                    event,
+                    Notice::Invited,
+                )
+                .await?;
+            }
+            let etag = stored.etag.as_deref();
+            if server.automatic {
+                store_ics(engine, cal.id, &href, etag, &stored.ics)?;
+                let rows = engine.db.read(|c| cdb::rows_by_remote(c, cal.id, &href))?;
+                if let Some(row) = rows.first() {
+                    return Ok(row.id);
+                }
             }
             engine.store_event(
                 cal.id,
                 event,
                 Some(&href),
-                etag.as_deref(),
-                Some(&ics),
+                etag,
+                Some(&stored.ics),
                 None,
                 false,
             )
@@ -649,13 +730,8 @@ pub(crate) async fn write_create(
             let account = account_of(engine, cal)?;
             let client = google_client(engine, account.id)?;
             let opts = envelope_google::WriteOptions {
-                send_updates: Some(if event.attendees.is_empty() {
-                    envelope_google::SendUpdates::None
-                } else {
-                    envelope_google::SendUpdates::All
-                }),
                 add_google_meet: conference,
-                ..Default::default()
+                ..google_tells(!event.attendees.is_empty())
             };
             let ge = client
                 .insert_event(
@@ -689,9 +765,13 @@ pub(crate) async fn write_create(
                 .await
                 .map_err(graph_err)?;
             if event.is_recurring() {
-                // Graph calendars store expanded instances; fetch them.
+                // Graph calendars store expanded instances; fetch them. The
+                // first of them stands for the series.
                 graph_sync_calendar(engine, &client, cal).await?;
-                return Ok(0);
+                let first = engine
+                    .db
+                    .read(|c| cdb::first_of_series(c, cal.id, &ge.id))?;
+                return Ok(first.unwrap_or(0));
             }
             let pd = serde_json::json!({ "id": ge.id, "seriesMasterId": ge.series_master_id, "isOrganizer": ge.is_organizer, "allowNewTimeProposals": ge.allow_new_time_proposals });
             engine.store_event(
@@ -710,7 +790,7 @@ pub(crate) async fn write_create(
 }
 
 /// UNTIL value that ends a series just before `rid`.
-fn until_before(rid: &EventTime) -> String {
+fn until_before(rid: &EventTime, tz: Tz) -> String {
     match rid {
         EventTime::Date { date } => date
             .pred_opt()
@@ -718,7 +798,7 @@ fn until_before(rid: &EventTime) -> String {
             .format("%Y%m%d")
             .to_string(),
         other => {
-            let ms = to_ms(other) - 1000;
+            let ms = to_ms(other, tz) - 1000;
             chrono::DateTime::from_timestamp_millis(ms)
                 .unwrap_or_else(Utc::now)
                 .format("%Y%m%dT%H%M%SZ")
@@ -738,6 +818,60 @@ fn rrule_with_until(rrule: &str, until: &str) -> String {
     format!("{};UNTIL={until}", parts.join(";"))
 }
 
+/// The rule of the series that goes on from the occurrence `rid`: the one the
+/// person `chose`, or that of the old `series`. A number of times (`COUNT`)
+/// then counts without those that stay with the old one.
+pub(crate) fn rule_from(
+    series: &envelope_ical::Event,
+    rid: &EventTime,
+    chosen: Option<&str>,
+    tz: Tz,
+) -> Option<String> {
+    let old = series.rrule.as_deref();
+    let Some(rule) = old.filter(|old| chosen.is_none_or(|chosen| chosen == *old)) else {
+        return chosen.map(str::to_owned);
+    };
+    let is_count = |part: &&str| part.to_ascii_uppercase().starts_with("COUNT=");
+    let Some(count) = rule
+        .split(';')
+        .find(is_count)
+        .and_then(|part| part[6..].trim().parse::<usize>().ok())
+    else {
+        return Some(rule.to_owned());
+    };
+    // COUNT includes the days that were taken out, and no extra ones.
+    let mut plain = series.clone();
+    plain.exdates.clear();
+    plain.rdates.clear();
+    let ctx = envelope_ical::TzContext::new();
+    let options = envelope_ical::ExpandOptions::with_default_tz(tz);
+    let start = ctx.to_utc(&series.start, tz);
+    let end = ctx.to_utc(rid, tz);
+    let before = envelope_ical::expand(&plain, &[], start, end, &ctx, &options)
+        .occurrences
+        .into_iter()
+        .filter(|o| o.start < end)
+        .count();
+    let parts = rule.split(';').map(|part| match is_count(&part) {
+        true => format!("COUNT={}", count.saturating_sub(before).max(1)),
+        false => part.to_owned(),
+    });
+    Some(parts.collect::<Vec<_>>().join(";"))
+}
+
+/// What a change of `scope` means for the event `row`, opened at `rid`: this and
+/// the following ones from the first day on are all of them.
+fn scope_of(row: &EventRow, rid: Option<&EventTime>, scope: EditScope, tz: Tz) -> EditScope {
+    let Some(rid) = rid.filter(|_| row.is_recurring) else {
+        return EditScope::All;
+    };
+    let first = to_ms(rid, tz) <= to_ms(&row.event.start, tz);
+    match scope {
+        EditScope::Following if first => EditScope::All,
+        scope => scope,
+    }
+}
+
 pub(crate) async fn write_update(
     engine: &Engine,
     cal: &CalendarRow,
@@ -754,34 +888,34 @@ pub(crate) async fn write_update(
     {
         return graph_write_occurrence(engine, cal, row, &master_id, scope, input).await;
     }
-    let series = row.is_recurring && rid.is_some();
-    let scope = if series { scope } else { EditScope::All };
-
-    if scope == EditScope::Following {
-        let rid = rid.clone().unwrap_or_else(|| row.event.start.clone());
-        // End the old series before this occurrence and start a new one.
-        let mut master = row.event.clone();
-        if let Some(rule) = &master.rrule {
-            master.rrule = Some(rrule_with_until(rule, &until_before(&rid)));
-        }
-        replace_master(engine, cal, row, &master).await?;
-        let mut fresh = input.clone();
-        fresh.rrule = input.rrule.clone().or(row.event.rrule.clone());
-        let mut event = engine.event_from_input(&fresh, None, cal)?;
-        event.attendees = row.event.attendees.clone();
-        event.organizer = row.event.organizer.clone();
-        write_create(engine, cal, &event, false).await?;
-        return Ok(());
-    }
+    let scope = scope_of(row, rid.as_ref(), scope, engine.time_zone());
 
     match scope {
+        EditScope::Following => {
+            let rid = rid.expect("series edits have a recurrence id");
+            // A new series from this occurrence on, and then the old one ends before it: if one
+            // of the two fails, there is an event too many rather than none.
+            let mut event = rest_of_series(engine, cal, row, &rid, input)?;
+            event.attendees = row.event.attendees.clone();
+            event.organizer = row.event.organizer.clone();
+            write_create(engine, cal, &event, false).await?;
+            let mut master = row.event.clone();
+            if let Some(rule) = &master.rrule {
+                master.rrule = Some(rrule_with_until(
+                    rule,
+                    &until_before(&rid, engine.time_zone()),
+                ));
+            }
+            replace_master(engine, cal, row, &master).await
+        }
         EditScope::This => {
             let rid = rid.expect("series edits have a recurrence id");
+            let tz = engine.time_zone();
             let existing = engine
                 .db
                 .read(|c| cdb::series_rows(c, row.calendar_id, &row.uid))?
                 .into_iter()
-                .find(|r| r.recurrence_id.as_ref().map(to_ms) == Some(to_ms(&rid)));
+                .find(|r| r.recurrence_id.as_ref().map(|t| to_ms(t, tz)) == Some(to_ms(&rid, tz)));
             let mut base = match &existing {
                 Some(o) => o.event.clone(),
                 None => {
@@ -801,14 +935,144 @@ pub(crate) async fn write_update(
             write_override(engine, cal, row, existing.as_ref(), &event).await
         }
         _ => {
-            let mut event = engine.event_from_input(input, Some(&row.event), cal)?;
-            event.uid = row.uid.clone();
-            if row.is_recurring && input.rrule.is_none() && cal.kind != "graph" {
-                // Keep the recurrence when the form did not touch it.
-                event.rrule = row.event.rrule.clone();
-            }
+            let event = whole_series(engine, cal, row, rid.as_ref(), input)?;
             replace_master(engine, cal, row, &event).await
         }
+    }
+}
+
+/// The series that goes on from the occurrence `rid`, as a form changes it.
+pub(crate) fn rest_of_series(
+    engine: &Engine,
+    cal: &CalendarRow,
+    row: &EventRow,
+    rid: &EventTime,
+    input: &EventInput,
+) -> Result<envelope_ical::Event> {
+    let tz = engine.time_zone();
+    let mut fresh = input.clone();
+    fresh.rrule = rule_from(&row.event, rid, input.rrule.as_deref(), tz);
+    let mut event = engine.event_from_input(&fresh, None, cal)?;
+    let known = known_occurrence(engine, row, rid)?;
+    go_on(&row.event, rid, &known, &mut event, tz);
+    Ok(event)
+}
+
+/// Lets `event`, which a form made of the occurrence `known` of `series` on
+/// `rid`, go on with that series: when the occurrence was put on another day,
+/// the others after it go along. Days that were taken out stay out.
+pub(crate) fn go_on(
+    series: &envelope_ical::Event,
+    rid: &EventTime,
+    known: &envelope_ical::Event,
+    event: &mut envelope_ical::Event,
+    tz: Tz,
+) {
+    let tz = zone_of(&event.start).unwrap_or(tz);
+    let old = zone_of(&series.start).unwrap_or(tz);
+    let (from, was) = (wall(rid, old).date(), wall(&known.start, old));
+    let (form, is) = (event.start.clone(), wall(&event.start, tz));
+    let length = wall(&event.end, tz) - is;
+    let at = |day: chrono::NaiveDate| in_form(&form, day.and_time(was.time()));
+    let mut rest = series.clone();
+    rest.start = at(from);
+    rest.rrule = rule_from(series, rid, None, tz);
+    let taken_out = series.exdates.iter().map(|day| wall(day, old).date());
+    event.exdates = taken_out.filter(|day| *day > from).map(at).collect();
+    let moved = Moved::new(from, was, is);
+    let times = (event.start.clone(), event.end.clone());
+    moved.series(&rest, event, length, tz);
+    if !moved.to_another_day() {
+        (event.start, event.end) = times;
+    }
+}
+
+/// An event as a form changes it. One of a series may have been opened at its
+/// occurrence `rid` and saved for all of them: the form has the times of that
+/// occurrence, so the series keeps its beginning and moves only as far as the
+/// occurrence was moved. Without `rid` the form has those of the series itself.
+pub(crate) fn whole_series(
+    engine: &Engine,
+    cal: &CalendarRow,
+    row: &EventRow,
+    rid: Option<&EventTime>,
+    input: &EventInput,
+) -> Result<envelope_ical::Event> {
+    let mut event = engine.event_from_input(input, Some(&row.event), cal)?;
+    event.uid = row.uid.clone();
+    if row.is_recurring && input.rrule.is_none() {
+        // Keep the recurrence when the form did not touch it.
+        event.rrule = row.event.rrule.clone();
+    }
+    if !row.is_recurring {
+        return Ok(event);
+    }
+    let known = match rid {
+        Some(rid) => known_occurrence(engine, row, rid)?,
+        None => row.event.clone(),
+    };
+    // Each on its own clocks: put into another zone, a series stays at ten in the morning.
+    let tz = zone_of(&event.start).unwrap_or_else(|| engine.time_zone());
+    let old = zone_of(&row.event.start).unwrap_or(tz);
+    let long = |e: &envelope_ical::Event| {
+        let tz = zone_of(&e.start).unwrap_or(tz);
+        wall(&e.end, tz) - wall(&e.start, tz)
+    };
+    let (was, is) = (wall(&known.start, old), wall(&event.start, tz));
+    let length = if long(&event) == long(&known) {
+        long(&row.event)
+    } else {
+        long(&event)
+    };
+    let asked = input.timezone.as_deref();
+    if was == is
+        && length == long(&row.event)
+        && event.is_all_day() == row.event.is_all_day()
+        && (event.is_all_day()
+            || asked
+                .is_none_or(|zone| envelope_ical::resolve_tzid(zone) == zone_of(&row.event.start)))
+    {
+        event.start = row.event.start.clone();
+        event.end = row.event.end.clone();
+        return Ok(event);
+    }
+    let from = wall(rid.unwrap_or(&row.event.start), old).date();
+    Moved::new(from, was, is).series(&row.event, &mut event, length, old);
+    Ok(event)
+}
+
+/// The zone in which an event is planned.
+pub(crate) fn zone_of(time: &EventTime) -> Option<Tz> {
+    match time {
+        EventTime::Zoned { tzid, .. } => envelope_ical::resolve_tzid(tzid),
+        // Its days and its rule are those of this zone, wherever we are.
+        EventTime::Utc { .. } => Some(Tz::UTC),
+        _ => None,
+    }
+}
+
+/// What the clocks of `tz` show at `time`; of a day, its midnight.
+pub(crate) fn wall(time: &EventTime, tz: Tz) -> chrono::NaiveDateTime {
+    match time {
+        EventTime::Date { date } => date.and_time(chrono::NaiveTime::MIN),
+        EventTime::Floating { local } => *local,
+        time => envelope_ical::TzContext::new()
+            .to_utc(time, tz)
+            .with_timezone(&tz)
+            .naive_local(),
+    }
+}
+
+/// `wall` as a time of the same kind as `form`: a day, or in the same zone.
+fn in_form(form: &EventTime, wall: chrono::NaiveDateTime) -> EventTime {
+    match form {
+        EventTime::Date { .. } => EventTime::Date { date: wall.date() },
+        EventTime::Zoned { tzid, .. } => EventTime::Zoned {
+            local: wall,
+            tzid: tzid.clone(),
+        },
+        EventTime::Utc { .. } => EventTime::Utc { at: wall.and_utc() },
+        EventTime::Floating { .. } => EventTime::Floating { local: wall },
     }
 }
 
@@ -878,22 +1142,30 @@ async fn graph_write_occurrence(
                 .recurrence_id
                 .clone()
                 .unwrap_or_else(|| row.event.start.clone());
+            let tz = engine.time_zone();
+            if to_ms(&rid, tz) <= to_ms(&master.event.start, tz) {
+                // From its first day on: all of it.
+                let all =
+                    graph_write_occurrence(engine, cal, row, master_id, EditScope::All, input);
+                return Box::pin(all).await;
+            }
+            let mut fresh = input.clone();
+            fresh.rrule = rule_from(&master.event, &rid, input.rrule.as_deref(), tz);
+            let mut created = engine.event_from_input(&fresh, None, cal)?;
+            go_on(&master.event, &rid, &row.event, &mut created, tz);
+            created.attendees = master.event.attendees.clone();
+            created.organizer = master.event.organizer.clone();
+            // First the new series, then the end of the old one: if one of the two fails, there
+            // is an event too many rather than none.
+            write_create(engine, cal, &created, false).await?;
             let mut ended = master.event.clone();
             if let Some(rule) = &master.event.rrule {
-                ended.rrule = Some(rrule_with_until(rule, &until_before(&rid)));
+                ended.rrule = Some(rrule_with_until(rule, &until_before(&rid, tz)));
             }
             client
                 .update_event_diff(master_id, &master.event, &ended, &Default::default())
                 .await
                 .map_err(graph_err)?;
-            let mut fresh = input.clone();
-            fresh.rrule = input.rrule.clone().or(master.event.rrule.clone());
-            let mut created = engine.event_from_input(&fresh, None, cal)?;
-            created.attendees = master.event.attendees.clone();
-            created.organizer = master.event.organizer.clone();
-            // A new series: the calendar is read again as it is created.
-            write_create(engine, cal, &created, false).await?;
-            return Ok(());
         }
         EditScope::All => {
             let master = client
@@ -910,9 +1182,21 @@ async fn graph_write_occurrence(
                 new.rrule = Some(rule.clone());
             }
             // The series moves as far as this occurrence was moved, and takes its length.
-            let shift = to_ms(&event.start) - to_ms(&row.event.start);
-            let length = to_ms(&event.end) - to_ms(&event.start);
-            if shift != 0 || length != to_ms(&row.event.end) - to_ms(&row.event.start) {
+            let tz = engine.time_zone();
+            let ms = |t: &EventTime| to_ms(t, tz);
+            let shift = ms(&event.start) - ms(&row.event.start);
+            let length = ms(&event.end) - ms(&event.start);
+            let zone = zone_of(&master.event.start).unwrap_or(tz);
+            let rid = row.event.recurrence_id.as_ref();
+            let moved = Moved::new(
+                wall(rid.unwrap_or(&row.event.start), zone).date(),
+                wall(&row.event.start, zone),
+                wall(&event.start, zone),
+            );
+            if moved.to_another_day() {
+                let length = chrono::TimeDelta::milliseconds(length);
+                moved.series(&master.event, &mut new, length, zone);
+            } else if shift != 0 || length != ms(&row.event.end) - ms(&row.event.start) {
                 new.start = moved_by(&master.event.start, shift);
                 new.end = moved_by(&new.start, length);
             }
@@ -922,7 +1206,45 @@ async fn graph_write_occurrence(
                 .map_err(graph_err)?;
         }
     }
-    graph_sync_calendar(engine, &client, cal).await
+    graph_sync_calendar(engine, &client, cal).await?;
+    Ok(())
+}
+
+/// Deletes an event of a Microsoft 365 calendar, which keeps each occurrence
+/// of a series as an event of its own: its row does not say that it recurs,
+/// but which series it belongs to. Only that series' own id takes all of it.
+async fn graph_delete(
+    engine: &Engine,
+    cal: &CalendarRow,
+    row: &EventRow,
+    scope: EditScope,
+) -> Result<()> {
+    let account = account_of(engine, cal)?;
+    let client = graph_client(engine, account.id)?;
+    let id = provider_id(row).ok_or_else(|| Error::Invalid("event has no server id".into()))?;
+    match (graph_series_master(row), scope) {
+        (Some(series), EditScope::All) => client.delete_event(&series).await.map_err(graph_err)?,
+        (Some(series), EditScope::Following) => {
+            let master = client.get_series_master(&series).await.map_err(graph_err)?;
+            let tz = engine.time_zone();
+            let from = row.event.recurrence_id.as_ref().unwrap_or(&row.event.start);
+            match &master.event.rrule {
+                Some(rule) if to_ms(from, tz) > to_ms(&master.event.start, tz) => {
+                    let mut ended = master.event.clone();
+                    ended.rrule = Some(rrule_with_until(rule, &until_before(from, tz)));
+                    client
+                        .update_event_diff(&series, &master.event, &ended, &Default::default())
+                        .await
+                        .map_err(graph_err)?;
+                }
+                // From its first day on: all of it.
+                _ => client.delete_event(&series).await.map_err(graph_err)?,
+            }
+        }
+        (_, EditScope::This) | (None, _) => client.delete_event(&id).await.map_err(graph_err)?,
+    }
+    graph_sync_calendar(engine, &client, cal).await?;
+    Ok(())
 }
 
 /// Writes a changed series master / single event.
@@ -936,50 +1258,14 @@ async fn replace_master(
         "local" | "subscription" => {
             engine.store_event(cal.id, event, None, None, None, None, false)?;
         }
-        "caldav" => {
-            let account = account_of(engine, cal)?;
-            let client = dav_client(engine, &account).await?;
-            let href = row
-                .remote_id
-                .clone()
-                .ok_or_else(|| Error::Invalid("event has no server copy".into()))?;
-            let raw = row.raw.clone().unwrap_or_default();
-            let ics = if raw.is_empty() {
-                envelope_ical::create_calendar(event)
-            } else {
-                envelope_ical::upsert_event(&raw, event)
-            }
-            .map_err(|e| Error::Other(e.to_string()))?;
-            let cond = row
-                .etag
-                .clone()
-                .map(envelope_dav::Precondition::IfMatch)
-                .unwrap_or_default();
-            let etag = client.put(&href, &ics, cond).await.map_err(dav_err)?;
-            if !event.attendees.is_empty()
-                && event
-                    .organizer
-                    .as_ref()
-                    .is_some_and(|o| o.email.eq_ignore_ascii_case(&account.email))
-            {
-                send_itip(engine, &account, event, ItipMail::Update).await?;
-            }
-            store_ics(engine, cal.id, &href, etag.as_deref(), &ics)?;
-        }
+        "caldav" => caldav_replace(engine, cal, row, &row.event, event).await?,
         "google" => {
             let account = account_of(engine, cal)?;
             let client = google_client(engine, account.id)?;
             let mut ge = envelope_google::GoogleEvent::new(event.clone());
             ge.id =
                 provider_id(row).ok_or_else(|| Error::Invalid("event has no server id".into()))?;
-            let opts = envelope_google::WriteOptions {
-                send_updates: Some(if event.attendees.is_empty() {
-                    envelope_google::SendUpdates::None
-                } else {
-                    envelope_google::SendUpdates::All
-                }),
-                ..Default::default()
-            };
+            let opts = google_tells(has_guests(&row.event, event));
             let saved = client
                 .update_event(&cal.remote_id, &ge, &opts)
                 .await
@@ -1037,6 +1323,117 @@ async fn replace_master(
     Ok(())
 }
 
+/// Writes an event, or one occurrence of a series, to the CalDAV object that
+/// has it, and tells the guests that the server does not tell. `before` is
+/// what they know so far.
+async fn caldav_replace(
+    engine: &Engine,
+    cal: &CalendarRow,
+    row: &EventRow,
+    before: &envelope_ical::Event,
+    event: &envelope_ical::Event,
+) -> Result<()> {
+    let account = account_of(engine, cal)?;
+    let client = dav_client(engine, &account).await?;
+    let href = row
+        .remote_id
+        .clone()
+        .ok_or_else(|| Error::Invalid("event has no server copy".into()))?;
+    let raw = row.raw.clone().unwrap_or_default();
+    let ics = if raw.is_empty() {
+        envelope_ical::create_calendar(event)
+    } else {
+        envelope_ical::upsert_event(&raw, event)
+    }
+    .map_err(|e| Error::Other(e.to_string()))?;
+    let cond = row
+        .etag
+        .clone()
+        .map(envelope_dav::Precondition::IfMatch)
+        .unwrap_or_default();
+    let (was_mine, mine) = (
+        organized_by(before, &account),
+        organized_by(event, &account),
+    );
+    let guests = (was_mine || mine) && has_guests(before, event);
+    let server = Server::ask(&client, &cal.remote_id, &account.email, guests).await;
+    let known = envelope_ical::scheduling(&raw, &event.uid).unwrap_or_default();
+    let stored = server
+        .store(&href, &event.uid, ics, cond, mine, Some(&known))
+        .await?;
+    if mine {
+        tell(
+            engine,
+            &account,
+            &server,
+            &stored.said,
+            event,
+            Notice::Invited,
+        )
+        .await?;
+    }
+    let mut left_out = before.clone();
+    left_out.attendees.retain(|a| {
+        let still = |b: &envelope_ical::Attendee| b.email.eq_ignore_ascii_case(&a.email);
+        !event.attendees.iter().any(still)
+    });
+    if was_mine {
+        tell(
+            engine,
+            &account,
+            &server,
+            &known,
+            &left_out,
+            Notice::Uninvited,
+        )
+        .await?;
+    }
+    store_ics(engine, cal.id, &href, stored.etag.as_deref(), &stored.ics)
+}
+
+fn organized_by(event: &envelope_ical::Event, account: &AccountRow) -> bool {
+    let organizer = event.organizer.as_ref();
+    organizer.is_some_and(|o| o.email.eq_ignore_ascii_case(&account.email))
+}
+
+/// Whether an event has guests, or had some before it was changed.
+fn has_guests(before: &envelope_ical::Event, event: &envelope_ical::Event) -> bool {
+    !(before.attendees.is_empty() && event.attendees.is_empty())
+}
+
+/// Google mails the guests of an event about a change, when it is told to.
+fn google_tells(guests: bool) -> envelope_google::WriteOptions {
+    envelope_google::WriteOptions {
+        send_updates: Some(if guests {
+            envelope_google::SendUpdates::All
+        } else {
+            envelope_google::SendUpdates::None
+        }),
+        ..Default::default()
+    }
+}
+
+/// One occurrence of a series as its guests know it: as it was changed on its
+/// own, or as the series has it.
+fn known_occurrence(
+    engine: &Engine,
+    series: &EventRow,
+    rid: &EventTime,
+) -> Result<envelope_ical::Event> {
+    let tz = engine.time_zone();
+    let rows = engine
+        .db
+        .read(|c| cdb::series_rows(c, series.calendar_id, &series.uid))?;
+    let changed = rows.into_iter().find(|r| {
+        let own = r.recurrence_id.as_ref();
+        own.is_some_and(|own| to_ms(own, tz) == to_ms(rid, tz))
+    });
+    Ok(match changed {
+        Some(row) => row.event,
+        None => envelope_ical::occurrence_of(&series.event, rid),
+    })
+}
+
 /// Writes one changed occurrence of a series.
 async fn write_override(
     engine: &Engine,
@@ -1049,7 +1446,11 @@ async fn write_override(
         "local" | "subscription" => {
             engine.store_event(cal.id, event, None, None, None, None, false)?;
         }
-        "caldav" => replace_master(engine, cal, master, event).await?,
+        "caldav" => {
+            let rid = event.recurrence_id.as_ref().expect("override");
+            let before = known_occurrence(engine, master, rid)?;
+            caldav_replace(engine, cal, master, &before, event).await?;
+        }
         "google" => {
             let account = account_of(engine, cal)?;
             let client = google_client(engine, account.id)?;
@@ -1071,13 +1472,10 @@ async fn write_override(
                     .map_err(google_err)?,
             }
             .ok_or_else(|| Error::NotFound("occurrence".into()))?;
+            let opts = google_tells(has_guests(&instance.event, event));
             instance.event = event.clone();
             let saved = client
-                .update_event(
-                    &cal.remote_id,
-                    &instance,
-                    &envelope_google::WriteOptions::default(),
-                )
+                .update_event(&cal.remote_id, &instance, &opts)
                 .await
                 .map_err(google_err)?;
             let pd = serde_json::json!({ "id": saved.id, "recurringEventId": saved.recurring_event_id, "htmlLink": saved.html_link });
@@ -1115,17 +1513,21 @@ pub(crate) async fn write_delete(
     rid: Option<EventTime>,
     scope: EditScope,
 ) -> Result<()> {
-    if cal.kind == "ews" {
-        return super::ews::calendar::write_delete(engine, cal, row, scope).await;
+    match cal.kind.as_str() {
+        "ews" => return super::ews::calendar::write_delete(engine, cal, row, scope).await,
+        "graph" => return graph_delete(engine, cal, row, scope).await,
+        _ => {}
     }
-    let series = row.is_recurring && rid.is_some();
-    let scope = if series { scope } else { EditScope::All };
+    let scope = scope_of(row, rid.as_ref(), scope, engine.time_zone());
     match (cal.kind.as_str(), scope) {
         (_, EditScope::Following) => {
             let rid = rid.expect("series");
             let mut master = row.event.clone();
             if let Some(rule) = &master.rrule {
-                master.rrule = Some(rrule_with_until(rule, &until_before(&rid)));
+                master.rrule = Some(rrule_with_until(
+                    rule,
+                    &until_before(&rid, engine.time_zone()),
+                ));
             }
             replace_master(engine, cal, row, &master).await?;
         }
@@ -1134,10 +1536,11 @@ pub(crate) async fn write_delete(
             let mut master = row.event.clone();
             master.exdates.push(rid.clone());
             engine.store_event(cal.id, &master, None, None, None, None, false)?;
+            let tz = engine.time_zone();
             let overrides = engine.db.read(|c| cdb::series_rows(c, cal.id, &row.uid))?;
             for o in overrides
                 .into_iter()
-                .filter(|o| o.recurrence_id.as_ref().map(to_ms) == Some(to_ms(&rid)))
+                .filter(|o| o.recurrence_id.as_ref().map(|t| to_ms(t, tz)) == Some(to_ms(&rid, tz)))
             {
                 engine.db.write(|tx| cdb::delete_event_row(tx, o.id))?;
             }
@@ -1167,8 +1570,18 @@ pub(crate) async fn write_delete(
                 .clone()
                 .map(envelope_dav::Precondition::IfMatch)
                 .unwrap_or_default();
-            let etag = client.put(&href, &ics, cond).await.map_err(dav_err)?;
-            store_ics(engine, cal.id, &href, etag.as_deref(), &ics)?;
+            let day = known_occurrence(engine, row, &rid)?;
+            let mine = organized_by(&day, &account);
+            let guests = mine && !day.attendees.is_empty();
+            let server = Server::ask(&client, &cal.remote_id, &account.email, guests).await;
+            let known = envelope_ical::scheduling(&raw, &row.uid).unwrap_or_default();
+            let stored = server
+                .store(&href, &row.uid, ics, cond, mine, Some(&known))
+                .await?;
+            if mine {
+                tell(engine, &account, &server, &known, &day, Notice::Cancelled).await?;
+            }
+            store_ics(engine, cal.id, &href, stored.etag.as_deref(), &stored.ics)?;
         }
         ("caldav", _) => {
             let account = account_of(engine, cal)?;
@@ -1177,17 +1590,18 @@ pub(crate) async fn write_delete(
                 .remote_id
                 .clone()
                 .ok_or_else(|| Error::Invalid("event has no server copy".into()))?;
-            let organizer_is_me = row
-                .event
-                .organizer
-                .as_ref()
-                .is_some_and(|o| o.email.eq_ignore_ascii_case(&account.email));
+            let mine = organized_by(&row.event, &account);
+            let guests = mine && !row.event.attendees.is_empty();
+            let server = Server::ask(&client, &cal.remote_id, &account.email, guests).await;
             client
                 .delete(&href, row.etag.as_deref())
                 .await
                 .map_err(dav_err)?;
-            if organizer_is_me && !row.event.attendees.is_empty() {
-                send_itip(engine, &account, &row.event, ItipMail::Cancellation).await?;
+            if mine {
+                let raw = row.raw.as_deref().unwrap_or_default();
+                let known = envelope_ical::scheduling(raw, &row.uid).unwrap_or_default();
+                let cancelled = Notice::Cancelled;
+                tell(engine, &account, &server, &known, &row.event, cancelled).await?;
             }
             engine
                 .db
@@ -1205,11 +1619,7 @@ pub(crate) async fn write_delete(
                 .map_err(google_err)?
             {
                 client
-                    .delete_event(
-                        &cal.remote_id,
-                        &instance.id,
-                        &envelope_google::WriteOptions::default(),
-                    )
+                    .delete_event(&cal.remote_id, &instance.id, &google_tells(true))
                     .await
                     .map_err(google_err)?;
             }
@@ -1223,12 +1633,8 @@ pub(crate) async fn write_delete(
             let client = google_client(engine, account.id)?;
             let id =
                 provider_id(row).ok_or_else(|| Error::Invalid("event has no server id".into()))?;
-            let opts = envelope_google::WriteOptions {
-                send_updates: Some(envelope_google::SendUpdates::All),
-                ..Default::default()
-            };
             client
-                .delete_event(&cal.remote_id, &id, &opts)
+                .delete_event(&cal.remote_id, &id, &google_tells(true))
                 .await
                 .map_err(google_err)?;
             let rows = engine.db.read(|c| cdb::series_rows(c, cal.id, &row.uid))?;
@@ -1238,23 +1644,6 @@ pub(crate) async fn write_delete(
                 }
                 Ok(())
             })?;
-        }
-        ("graph", scope) => {
-            let account = account_of(engine, cal)?;
-            let client = graph_client(engine, account.id)?;
-            let id = match scope {
-                EditScope::All => row
-                    .provider_data
-                    .as_ref()
-                    .and_then(|p| p.get("seriesMasterId"))
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string)
-                    .or_else(|| provider_id(row)),
-                _ => provider_id(row),
-            }
-            .ok_or_else(|| Error::Invalid("event has no server id".into()))?;
-            client.delete_event(&id).await.map_err(graph_err)?;
-            graph_sync_calendar(engine, &client, cal).await?;
         }
         (other, _) => return Err(Error::Invalid(format!("unsupported calendar type {other}"))),
     }
@@ -1278,16 +1667,8 @@ pub(crate) async fn write_respond(
             let client = google_client(engine, account.id)?;
             let id =
                 provider_id(row).ok_or_else(|| Error::Invalid("event has no server id".into()))?;
-            let opts = envelope_google::WriteOptions {
-                send_updates: Some(if notify {
-                    envelope_google::SendUpdates::All
-                } else {
-                    envelope_google::SendUpdates::None
-                }),
-                ..Default::default()
-            };
             let saved = client
-                .respond_to_event(&cal.remote_id, &id, status, comment, &opts)
+                .respond_to_event(&cal.remote_id, &id, status, comment, &google_tells(notify))
                 .await
                 .map_err(google_err)?;
             let pd = serde_json::json!({ "id": saved.id, "recurringEventId": saved.recurring_event_id, "htmlLink": saved.html_link });
@@ -1338,6 +1719,7 @@ pub(crate) async fn write_respond(
             };
             if let (true, Some(email), Some(organizer)) =
                 (notify, my_email, row.event.organizer.clone())
+                && !answered_by_server(engine, cal, row, &source, &email).await?
             {
                 let reply = envelope_ical::build_reply(&source, &email, status, comment)
                     .map_err(|e| Error::Other(e.to_string()))?;
@@ -1367,45 +1749,112 @@ pub(crate) async fn write_respond(
     Ok(())
 }
 
-// Invitations and updates are both REQUESTs; cancellations are CANCELs.
-enum ItipMail {
-    Invitation,
-    Update,
-    Cancellation,
+/// Whether the server of a CalDAV calendar answers an invitation as the answer
+/// is stored in `ics`, its copy of the event `row`.
+async fn answered_by_server(
+    engine: &Engine,
+    cal: &CalendarRow,
+    row: &EventRow,
+    ics: &str,
+    me: &str,
+) -> Result<bool> {
+    if cal.kind != "caldav" {
+        return Ok(false);
+    }
+    let client = dav_client(engine, &account_of(engine, cal)?).await?;
+    let server = Server::ask(&client, &cal.remote_id, me, true).await;
+    let said = envelope_ical::scheduling(ics, &row.uid).unwrap_or_default();
+    let answers = server.teller(Some(&said.organizer)).await == ScheduleAgent::Server;
+    if answers {
+        engine.server_told();
+    }
+    Ok(answers)
 }
 
-/// E-mails an iTIP invitation, update, or cancellation to the attendees.
+/// Mails the guests of `event`, or of one occurrence of a series, unless their
+/// server tells them. `said` is what the event on the server says about that.
+async fn tell(
+    engine: &Engine,
+    account: &AccountRow,
+    server: &Server<'_>,
+    said: &envelope_ical::Scheduling,
+    event: &envelope_ical::Event,
+    notice: Notice,
+) -> Result<()> {
+    let mut to = Vec::new();
+    for guest in &event.attendees {
+        if guest.email.eq_ignore_ascii_case(&account.email) {
+            continue;
+        }
+        let told = said.guests.get(&guest.email.to_lowercase());
+        match server.teller(told).await {
+            ScheduleAgent::Client => to.push(crate::model::Address::new(
+                guest.name.clone(),
+                guest.email.clone(),
+            )),
+            ScheduleAgent::Server => engine.server_told(),
+            ScheduleAgent::Nobody => {}
+        }
+    }
+    if to.is_empty() {
+        return Ok(());
+    }
+    send_itip(engine, account, event, notice, to).await
+}
+
+/// What the guests of an event are told by mail.
+#[derive(Clone, Copy)]
+enum Notice {
+    /// They are invited, or something has changed.
+    Invited,
+    /// It does not take place.
+    Cancelled,
+    /// It takes place without them.
+    Uninvited,
+}
+
+/// E-mails an iTIP message to guests of an event, or of one occurrence of a
+/// series (when it has a recurrence id).
 async fn send_itip(
     engine: &Engine,
     account: &AccountRow,
     event: &envelope_ical::Event,
-    mail: ItipMail,
+    notice: Notice,
+    recipients: Vec<crate::model::Address>,
 ) -> Result<()> {
-    let (method, ics) = match mail {
-        ItipMail::Cancellation => ("CANCEL", envelope_ical::build_cancel(event, None)),
-        ItipMail::Invitation | ItipMail::Update => (
-            "REQUEST",
-            envelope_ical::build_request(std::slice::from_ref(event)),
-        ),
+    // Its notes can be somebody else's: of an event that was copied, or came
+    // out of a file.
+    let notes = event.description_html.clone();
+    let description_html =
+        tokio::task::spawn_blocking(move || notes.as_deref().and_then(crate::quoted::clean))
+            .await
+            .map_err(|e| Error::Other(e.to_string()))?;
+    let event = &envelope_ical::Event {
+        description_html,
+        ..event.clone()
     };
-    let ics = ics.map_err(|e| Error::Other(e.to_string()))?;
-    let recipients: Vec<crate::model::Address> = event
-        .attendees
-        .iter()
-        .filter(|a| !a.email.eq_ignore_ascii_case(&account.email))
-        .map(|a| crate::model::Address::new(a.name.clone(), a.email.clone()))
-        .collect();
-    if recipients.is_empty() {
-        return Ok(());
+    let ics = match notice {
+        Notice::Invited => envelope_ical::build_request(std::slice::from_ref(event)),
+        Notice::Cancelled => envelope_ical::build_cancel(event, None),
+        Notice::Uninvited => envelope_ical::build_uninvite(event),
     }
-    let (subject_prefix, locale) = invitation_locale::subject_text(engine, mail);
-    let when = chrono::DateTime::from_timestamp_millis(to_ms(&event.start))
-        .map(|d| invitation_locale::format_date(&d.with_timezone(&local_tz()), locale))
+    .map_err(|e| Error::Other(e.to_string()))?;
+    let tz = engine.time_zone();
+    let when = chrono::DateTime::from_timestamp_millis(to_ms(&event.start, tz))
+        .map(|d| {
+            d.with_timezone(&tz)
+                .format("%A, %B %-d, %Y %H:%M")
+                .to_string()
+        })
         .unwrap_or_default();
+    let (method, verb) = match notice {
+        Notice::Invited => ("REQUEST", "Invitation"),
+        Notice::Cancelled | Notice::Uninvited => ("CANCEL", "Cancelled"),
+    };
     let out = crate::compose::Outgoing {
         from: crate::model::Address::new(Some(account.name.clone()), account.email.clone()),
         to: recipients,
-        subject: format!("{subject_prefix}: {} @ {when}", event.summary),
+        subject: format!("{verb}: {} @ {when}", event.summary),
         html: format!(
             "<p><b>{}</b></p><p>{when}{}</p><p>{}</p>",
             html_escape::encode_text(&event.summary),
@@ -1475,13 +1924,13 @@ pub(crate) async fn graph_propose(
         .propose_new_time(&id, response, start, end, comment)
         .await
         .map_err(graph_err)?;
-    graph_sync_calendar(engine, &client, cal).await
+    graph_sync_calendar(engine, &client, cal).await?;
+    Ok(())
 }
 
-/// A time span as the mail about an event writes it, on this computer's
-/// clocks: "Thursday, November 5, 2026 11:00 – 12:00 (Europe/Istanbul)".
-pub(crate) fn span_text(start: i64, end: i64) -> String {
-    let tz = local_tz();
+/// A time span as the mail about an event writes it, on the clocks of the
+/// person's zone: "Thursday, November 5, 2026 11:00 – 12:00 (Europe/Istanbul)".
+pub(crate) fn span_text(start: i64, end: i64, tz: Tz) -> String {
     let at = |ms: i64| chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&tz));
     let (Some(from), Some(to)) = (at(start), at(end)) else {
         return String::new();
@@ -1572,6 +2021,7 @@ pub(crate) async fn send_decline_counter(
     queue_mail(engine, account_id, out).await
 }
 
+/// Puts a mail about an event into the outbox.
 async fn queue_mail(engine: &Engine, account_id: i64, out: crate::compose::Outgoing) -> Result<()> {
     let rendered = crate::compose::render(&out)?;
     let meta = crate::db::misc::OutboxMeta {
@@ -1582,12 +2032,20 @@ async fn queue_mail(engine: &Engine, account_id: i64, out: crate::compose::Outgo
         message_id: rendered.message_id.clone(),
         ..Default::default()
     };
-    engine.db.write(|tx| {
-        crate::db::misc::outbox_add(tx, account_id, None, &rendered.mime, &meta, now_ms())
+    let send_at = now_ms() + engine.mail_delay().as_millis() as i64;
+    let id = engine.db.write(|tx| {
+        crate::db::misc::outbox_add(tx, account_id, None, &rendered.mime, &meta, send_at)
     })?;
+    engine.mail_was_queued(id);
     engine.outbox_wake.notify_one();
+    engine.emit(EngineEvent::OutboxChanged);
+    // The calendar has the change already: those it concerns should hear of it even if this
+    // machine is gone in a moment.
+    let _ = engine.stored(crate::mail_api::SEND_STORE_PATIENCE).await;
     Ok(())
 }
 
+#[cfg(test)]
+mod google_tests;
 #[cfg(test)]
 mod graph_tests;

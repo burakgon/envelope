@@ -7,6 +7,7 @@
   import { t } from '../i18n';
   import { ChevronLeft, ChevronRight, Download, ExternalLink, X } from '../icons';
   import { modal } from '../actions/modal';
+  import { saved } from '../utils/saved';
 
   type Item = AttachmentInfo | { id?: undefined; src: string; filename: string; size?: undefined };
   let { items, start = 0, onclose }: { items: Item[]; start?: number; onclose: () => void } = $props();
@@ -36,7 +37,7 @@
     if (!target) return;
     try {
       await api.attachmentSave(id, target);
-      toasts.show(t('attachment.saved', { file: current.filename }), { kind: 'success', action: { label: t('attachment.showInFolder'), run: () => api.revealPath(target).catch((e) => toasts.error(errorMessage(e))) } });
+      saved(current.filename, target);
     } catch (e) {
       toasts.error(errorMessage(e));
     }

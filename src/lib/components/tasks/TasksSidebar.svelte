@@ -38,7 +38,7 @@
       let g = out.find((x) => x.key === key);
       if (!g) {
         const a = l.accountId != null ? mail.accountById.get(l.accountId) : null;
-        g = { key, accountId: l.accountId, label: a ? (a.label ?? a.email) : t('tasks.sidebar.onThisComputer'), color: a?.color ?? null, lists: [] };
+        g = { key, accountId: l.accountId, label: a ? (a.label ?? a.email) : t('tasks.sidebar.inEnvelope'), color: a?.color ?? null, lists: [] };
         out.push(g);
       }
       g.lists.push(l);

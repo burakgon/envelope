@@ -8,8 +8,8 @@
 use std::io::Cursor;
 
 use pgp::composed::{
-    ArmorOptions, EncryptionCaps, KeyType, PublicOrSecret, SecretKeyParamsBuilder, SignedPublicKey,
-    SignedPublicSubKey, SignedSecretKey, SubkeyParamsBuilder,
+    ArmorOptions, EncryptionCaps, KeyType, PublicOrSecret, SecretKeyParamsBuilder,
+    SignedKeyDetails, SignedPublicKey, SignedPublicSubKey, SignedSecretKey, SubkeyParamsBuilder,
 };
 use pgp::crypto::ecc_curve::ECCCurve;
 use pgp::crypto::hash::HashAlgorithm;
@@ -18,7 +18,8 @@ use pgp::crypto::sym::SymmetricKeyAlgorithm;
 use pgp::packet::{self, KeyFlags, Signature, SignatureType};
 use pgp::ser::Serialize;
 use pgp::types::{
-    CompressionAlgorithm, EcdhPublicParams, KeyDetails, Password, PublicParams, SignedUser, Tag,
+    CompressionAlgorithm, EcdhPublicParams, KeyDetails, Password, PublicParams, S2kParams,
+    SecretParams, SignedUser, StringToKey, Tag,
 };
 use smallvec::smallvec;
 
@@ -103,6 +104,109 @@ pub fn key_id_of_fingerprint(fingerprint: &str) -> String {
 // ---------------------------------------------------------------------------
 // Parsing
 
+/// How many certificates are read from one text: more than large key rings
+/// hold.
+const MAX_CERTS: usize = 5_000;
+
+/// How many user ids and how many subkeys are kept of a certificate, and how
+/// many signatures on each kind. All of them are checked, several times over,
+/// whenever the certificate is looked at. Honest certificates have some dozens
+/// of their own; a few were flooded with 100,000 of strangers, which say
+/// nothing here.
+const MAX_PARTS: usize = 100;
+
+/// How many signatures each part of a certificate keeps that has more than
+/// [`MAX_PARTS`]: only the newest counts.
+const MAX_NEWEST: usize = 10;
+
+/// The most memory (as a power of two of KiB: 256 MB) and passes that
+/// unlocking a key with Argon2 may take. Programs write 64 MB and 3 passes;
+/// 2 GB, which some offer, would be the end of a small server.
+const MAX_ARGON2_MEMORY: u8 = 18;
+const MAX_ARGON2_PASSES: u8 = 8;
+
+/// Keeps [`MAX_PARTS`] signatures when there are more: revocations and the
+/// newest of each part, and only those of the key itself.
+fn trim(key: &packet::PublicKey, lists: Vec<&mut Vec<Signature>>) {
+    if lists.iter().map(|l| l.len()).sum::<usize>() <= MAX_PARTS {
+        return;
+    }
+    let (id, fingerprint) = (key.legacy_key_id(), key.fingerprint());
+    let mut left = MAX_PARTS;
+    for list in lists {
+        list.retain(|s| {
+            let (ids, fingerprints) = (s.issuer_key_id(), s.issuer_fingerprint());
+            (ids.is_empty() && fingerprints.is_empty())
+                || ids.contains(&&id)
+                || fingerprints.contains(&&fingerprint)
+        });
+        list.sort_by_key(|s| {
+            let revokes = matches!(
+                s.typ(),
+                Some(
+                    SignatureType::KeyRevocation
+                        | SignatureType::SubkeyRevocation
+                        | SignatureType::CertRevocation
+                )
+            );
+            (!revokes, std::cmp::Reverse(sig_time(s)))
+        });
+        list.truncate(left.min(MAX_NEWEST));
+        left -= list.len();
+    }
+}
+
+fn trim_details(key: &packet::PublicKey, details: &mut SignedKeyDetails) {
+    details.users.truncate(MAX_PARTS);
+    details.user_attributes.truncate(MAX_PARTS);
+    trim(key, vec![&mut details.revocation_signatures]);
+    trim(key, vec![&mut details.direct_signatures]);
+    let users = details.users.iter_mut().map(|u| &mut u.signatures);
+    let attributes = details.user_attributes.iter_mut();
+    let attributes = attributes.map(|a| &mut a.signatures);
+    trim(key, users.chain(attributes).collect());
+}
+
+/// The certificate without what it has more than any honest one.
+fn trimmed(mut cert: Cert) -> Cert {
+    let public = &mut cert.public;
+    let key = public.primary_key.clone();
+    trim_details(&key, &mut public.details);
+    public.public_subkeys.truncate(MAX_PARTS);
+    let subkeys = public.public_subkeys.iter_mut();
+    trim(&key, subkeys.map(|s| &mut s.signatures).collect());
+    if let Some(secret) = &mut cert.secret {
+        trim_details(&key, &mut secret.details);
+        secret.public_subkeys.truncate(MAX_PARTS);
+        secret.secret_subkeys.truncate(MAX_PARTS);
+        let subkeys = secret.public_subkeys.iter_mut();
+        trim(&key, subkeys.map(|s| &mut s.signatures).collect());
+        let subkeys = secret.secret_subkeys.iter_mut();
+        trim(&key, subkeys.map(|s| &mut s.signatures).collect());
+    }
+    cert
+}
+
+/// Whether unlocking the key takes more than a server can give.
+fn costs_too_much(key: &SignedSecretKey) -> bool {
+    let subkeys = key.secret_subkeys.iter().map(|s| s.key.secret_params());
+    std::iter::once(key.primary_key.secret_params())
+        .chain(subkeys)
+        .any(|params| {
+            let SecretParams::Encrypted(params) = params else {
+                return false;
+            };
+            let (S2kParams::Aead { s2k, .. }
+            | S2kParams::Cfb { s2k, .. }
+            | S2kParams::MalleableCfb { s2k, .. }) = params.string_to_key_params()
+            else {
+                return false;
+            };
+            matches!(s2k, StringToKey::Argon2 { t, m_enc, .. }
+                if *t > MAX_ARGON2_PASSES || *m_enc > MAX_ARGON2_MEMORY)
+        })
+}
+
 /// Reads every certificate and secret key in `data`: binary or ASCII armored,
 /// one or many, several armored blocks in one text included.
 pub fn parse(data: &[u8]) -> Result<Vec<Cert>> {
@@ -116,12 +220,25 @@ pub fn parse(data: &[u8]) -> Result<Vec<Cert>> {
     };
     let mut last_error = None;
     for block in blocks {
-        match PublicOrSecret::from_reader_many(Cursor::new(block.to_vec())) {
-            Ok((keys, _)) => {
+        let packets = match crate::ops::unarmored(block) {
+            Ok(packets) => packets,
+            Err(e) => {
+                last_error = Some(e.to_string());
+                continue;
+            }
+        };
+        match PublicOrSecret::from_bytes_many(Cursor::new(packets)) {
+            Ok(keys) => {
                 for key in keys {
+                    if out.len() == MAX_CERTS {
+                        break;
+                    }
                     match key {
-                        Ok(PublicOrSecret::Public(k)) => out.push(Cert::from_public(k)),
-                        Ok(PublicOrSecret::Secret(k)) => out.push(Cert::from_secret(k)),
+                        Ok(PublicOrSecret::Public(k)) => out.push(trimmed(Cert::from_public(k))),
+                        Ok(PublicOrSecret::Secret(k)) if costs_too_much(&k) => {
+                            last_error = Some("unlocking it takes too much memory".into())
+                        }
+                        Ok(PublicOrSecret::Secret(k)) => out.push(trimmed(Cert::from_secret(k))),
                         Err(e) => last_error = Some(e.to_string()),
                     }
                 }
@@ -696,28 +813,34 @@ pub fn merge(old: &SignedPublicKey, new: &SignedPublicKey) -> SignedPublicKey {
             out.details.direct_signatures.push(sig.clone());
         }
     }
+    let users = &mut out.details.users;
     for user in &new.details.users {
-        match out.details.users.iter_mut().find(|u| u.id == user.id) {
-            Some(existing) => {
+        match users.iter().position(|u| u.id == user.id) {
+            Some(at) => {
+                let existing = &mut users[at];
                 for sig in &user.signatures {
                     if !existing.signatures.contains(sig) {
                         existing.signatures.push(sig.clone());
                     }
                 }
             }
-            None => out.details.users.push(user.clone()),
+            None if users.len() < MAX_PARTS => users.push(user.clone()),
+            None => {}
         }
     }
+    let subkeys = &mut out.public_subkeys;
     for sub in &new.public_subkeys {
-        match out.public_subkeys.iter_mut().find(|s| s.key == sub.key) {
-            Some(existing) => {
+        match subkeys.iter().position(|s| s.key == sub.key) {
+            Some(at) => {
+                let existing = &mut subkeys[at];
                 for sig in &sub.signatures {
                     if !existing.signatures.contains(sig) {
                         existing.signatures.push(sig.clone());
                     }
                 }
             }
-            None => out.public_subkeys.push(sub.clone()),
+            None if subkeys.len() < MAX_PARTS => subkeys.push(sub.clone()),
+            None => {}
         }
     }
     out
@@ -726,6 +849,22 @@ pub fn merge(old: &SignedPublicKey, new: &SignedPublicKey) -> SignedPublicKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Text with one fault in it, at every place.
+    #[test]
+    fn broken_armor_is_an_error_or_read_as_far_as_it_goes() {
+        let key = generate("Alex", "alex@envelope.test", None).unwrap();
+        let good = public_armored(&key.to_public_key()).unwrap();
+        for at in 0..good.len() {
+            for fault in ["", "-", "=", "!", "\n\n", "\u{fffd}"] {
+                let broken = [&good[..at], fault, &good[at + 1..]].concat();
+                let _ = parse(broken.as_bytes());
+                let _ = parse(&broken.as_bytes()[..at]);
+                let _ = crate::ops::verify_detached(b"", broken.as_bytes(), &|_| Vec::new());
+            }
+        }
+        assert_eq!(parse(good.as_bytes()).unwrap().len(), 1);
+    }
 
     #[test]
     fn generates_a_modern_key() {
@@ -756,6 +895,70 @@ mod tests {
             signing_key(&key, crate::now()),
             Some(SigningKey::Primary(_))
         ));
+    }
+
+    #[test]
+    fn a_key_that_takes_too_much_to_unlock_is_refused() {
+        use pgp::crypto::aead::AeadAlgorithm;
+        let salt = [7; 16];
+        let mut key = generate("Al", "al@example.com", None).unwrap();
+        let s2k = S2kParams::Aead {
+            sym_alg: SymmetricKeyAlgorithm::AES256,
+            aead_mode: AeadAlgorithm::Ocb,
+            s2k: StringToKey::Argon2 {
+                salt,
+                t: 1,
+                p: 1,
+                m_enc: 10,
+            },
+            nonce: vec![0; 15].into(),
+        };
+        let password = Password::from("secret");
+        key.primary_key
+            .set_password_with_s2k(&password, s2k)
+            .unwrap();
+        let bytes = key.to_bytes().unwrap();
+        let at = bytes.windows(16).position(|w| w == salt).unwrap() + 16;
+        assert_eq!(&bytes[at..at + 3], [1, 1, 10]);
+        // The same key, saying that it takes another number of passes and
+        // another amount of memory.
+        let with = |passes, memory| {
+            let mut bytes = bytes.clone();
+            (bytes[at], bytes[at + 2]) = (passes, memory);
+            parse_secret(&bytes)
+        };
+        check_passphrase(&with(1, 10).unwrap(), "secret").unwrap();
+        assert!(with(3, 16).is_ok(), "what other programs write");
+        for (passes, memory) in [(1, 21), (32, 16), (255, 31)] {
+            let refused = with(passes, memory).unwrap_err().to_string();
+            assert!(refused.contains("too much memory"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_flooded_certificate_still_works() {
+        let key = generate("Al", "al@example.com", None).unwrap();
+        let mut flooded = key.to_public_key();
+        let stranger = generate("Eve", "eve@example.com", None).unwrap();
+        let strange = stranger.details.users[0].signatures[0].clone();
+        let own = flooded.details.users[0].signatures[0].clone();
+        let signatures = &mut flooded.details.users[0].signatures;
+        signatures.splice(0..0, vec![strange; 10_000]);
+        signatures.extend(vec![own; 1_000]);
+        let user = flooded.details.users[0].clone();
+        let subkey = flooded.public_subkeys[0].clone();
+        let begun = std::time::Instant::now();
+        flooded.public_subkeys.extend(vec![subkey; 5_000]);
+        let bytes = public_bytes(&flooded).unwrap();
+        let back = parse_public(&bytes).unwrap();
+        assert_eq!(back.details.users[0].id, user.id);
+        assert_eq!(back.details.users[0].signatures.len(), MAX_NEWEST);
+        assert_eq!(back.public_subkeys.len(), MAX_PARTS);
+        let info = Cert::from_public(back.clone()).info();
+        assert!(info.can_encrypt && info.can_sign, "{info:?}");
+        assert_eq!(info.emails, ["al@example.com"]);
+        assert!(merge(&back, &flooded).public_subkeys.len() <= MAX_PARTS);
+        assert!(begun.elapsed().as_secs() < 60, "{:?}", begun.elapsed());
     }
 
     #[test]

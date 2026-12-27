@@ -205,6 +205,11 @@ pub fn format_utc_offset(seconds: i32) -> String {
     }
 }
 
+/// The longest `TZID` that is kept. The longest real ones are lists of cities
+/// in other alphabets, half this long. Each time has a copy of its own, and a
+/// series has thousands of times.
+const MAX_TZID: usize = 255;
+
 /// Parses a single date or date-time value in the context of a property's
 /// `VALUE` and `TZID` parameters. `tzid` is kept verbatim; resolving it is
 /// the job of the [`crate::tz`] module.
@@ -231,7 +236,10 @@ pub fn parse_event_time(
             at: local.and_utc(),
         });
     }
-    match tzid.map(str::trim).filter(|t| !t.is_empty()) {
+    match tzid
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && t.len() <= MAX_TZID)
+    {
         Some(tzid) => Some(EventTime::Zoned {
             local,
             tzid: tzid.to_owned(),
@@ -248,19 +256,25 @@ pub fn property_time(property: &Property) -> Option<EventTime> {
     parse_event_time(first, property.param("VALUE"), property.param("TZID"))
 }
 
+/// How many times one `RDATE` or `EXDATE` property, or all those of an event
+/// together, may name: every day for 27 years.
+pub(crate) const MAX_TIMES: usize = 10_000;
+
 /// Reads every [`EventTime`] of a multi-valued property (`RDATE`, `EXDATE`).
 /// PERIOD values (`start/end` or `start/duration`) contribute their start.
 pub fn property_times(property: &Property) -> Vec<EventTime> {
     let value_type = property
         .param("VALUE")
         .filter(|v| !v.eq_ignore_ascii_case("PERIOD"));
+    let tzid = property.param("TZID");
     property
         .value
         .split(',')
         .filter_map(|item| {
             let start = item.split('/').next().unwrap_or("");
-            parse_event_time(start, value_type, property.param("TZID"))
+            parse_event_time(start, value_type, tzid)
         })
+        .take(MAX_TIMES)
         .collect()
 }
 

@@ -325,6 +325,24 @@ fn maps_the_folder_tree_and_categories() {
     assert_eq!(by_id("category:Plain").and_then(|u| u.color.clone()), None);
 }
 
+/// What a server says about its folders and labels is kept and sent to every
+/// window.
+#[test]
+fn folders_and_labels_have_an_end() {
+    let name = "A folder in a folder";
+    let inside = |n: usize| {
+        let (id, parent) = (format!("f{n}"), format!("f{}", n - 1));
+        ews_folder(&id, name, &parent, "Folder", "IPF.Note", None)
+    };
+    let tree: Vec<_> = (1..=30_000).map(inside).collect();
+    let labels: Vec<_> = (0..30_000).map(|n| (format!("Label {n}"), None)).collect();
+    let rows = mapping::folder_upserts(&tree, &labels);
+    let (folders, labels): (Vec<_>, Vec<_>) = rows.iter().partition(|r| r.kind == "folder");
+    assert_eq!((folders.len(), labels.len()), (20_000, 5_000));
+    assert_eq!(folders[1].path, format!("{name}/{name}"));
+    assert!(folders.iter().all(|f| f.path.len() <= 2_000));
+}
+
 fn category_list_response(xml: &str) -> String {
     let data = base64::engine::general_purpose::STANDARD.encode(xml);
     response(
@@ -1239,7 +1257,12 @@ struct FakeState {
     canned: HashMap<String, String>,
     /// Every request: operation and body.
     requests: Vec<(String, String)>,
+    /// Asked at every `GetItem`, and what it said.
+    watch: Option<Watch>,
+    watched: Vec<i64>,
 }
+
+type Watch = Arc<dyn Fn() -> i64 + Send + Sync>;
 
 #[derive(Clone, Default)]
 struct FakeExchange(Arc<Mutex<FakeState>>);
@@ -1307,6 +1330,8 @@ impl wiremock::Respond for FakeExchange {
                 )
             }
             "GetItem" => {
+                let watched = state.watch.as_ref().map(|watch| watch());
+                state.watched.extend(watched);
                 let prefix = if body.contains("RecurringMasterItemId") {
                     "master:"
                 } else if body.contains("<t:IncludeMimeContent>true</t:IncludeMimeContent>") {
@@ -1702,8 +1727,20 @@ async fn syncs_folders_and_messages() {
     assert!(!m4.flags.seen);
     let notified: Vec<i64> = f.events.new_mail().concat().iter().map(|t| t.id).collect();
     assert_eq!(notified, vec![m4.thread_id]);
-    let state = ItemState::load(&f.folder("inbox-id").sync_state);
-    assert_eq!(state.sync_state.as_deref(), Some("inbox-2"));
+    let state = || ItemState::load(&f.folder("inbox-id").sync_state).sync_state;
+    assert_eq!(state().as_deref(), Some("inbox-2"));
+
+    // Rounds that find nothing write nothing: the state from before is as good as the new one.
+    f.round("inbox-id", Some("inbox-2"), &[], "inbox-3");
+    let notes = f.engine.db.notes();
+    for _ in 0..3 {
+        session.sync_folders(None).await.expect("nothing new");
+    }
+    assert_eq!(f.engine.db.notes(), notes);
+    // But not for longer than a day, states do not live forever.
+    f.engine.db.age(25 * 3_600_000);
+    session.sync_folders(None).await.expect("nothing new");
+    assert_eq!(state().as_deref(), Some("inbox-3"));
 }
 
 #[tokio::test]
@@ -1778,6 +1815,23 @@ async fn new_mail_shows_up_during_a_long_first_sync() {
         f.events.new_mail().is_empty(),
         "no notifications during a first sync"
     );
+}
+
+/// Nobody tells of the mail that came just before a subscription. The inbox is
+/// looked at for it, also when all folders were a moment ago.
+#[tokio::test]
+async fn a_new_subscription_has_the_inbox_looked_at() {
+    let f = fixture().await;
+    let mut session = f.session();
+    let push = Arc::new(PushState::default());
+    session.push = Some(push.clone());
+    let now = Some(Instant::now());
+    (session.last_full, session.last_poll) = (now, now);
+    session.take_pushed_folders();
+    assert!(session.last_poll.is_some(), "nobody asked for it");
+    push.resync.store(true, Ordering::SeqCst);
+    session.take_pushed_folders();
+    assert!(session.last_poll.is_none() && session.last_full.is_some());
 }
 
 #[tokio::test]
@@ -2053,6 +2107,20 @@ async fn sends_mime_and_keeps_a_copy() {
     );
     let err = send_with(&f.ews, mime, &[]).await.expect_err("too large");
     assert!(matches!(err, Error::Invalid(_)), "{err}");
+
+    // Whether the server took it, or did not even begin.
+    for (code, unclear) in [
+        ("ErrorTimeoutExpired", true),
+        ("ErrorMailboxStoreUnavailable", false),
+    ] {
+        f.state().canned.insert(
+            "CreateItem".into(),
+            response("CreateItem", &[failure("CreateItem", code)]),
+        );
+        let err = send_with(&f.ews, mime, &[]).await.expect_err(code);
+        assert_eq!(matches!(err, Error::MaybeSent(_)), unclear, "{err:?}");
+        assert_eq!(matches!(err, Error::Network(_)), !unclear, "{err:?}");
+    }
 }
 
 #[tokio::test]
@@ -2093,6 +2161,72 @@ async fn uploads_drafts_and_replaces_the_old_copy() {
         deleted
             .iter()
             .any(|b| b.contains(r#"<t:ItemId Id="old-draft"/>"#))
+    );
+}
+
+/// Ten Mondays: from the fourth on, seven go on as a series of their own.
+#[test]
+fn a_series_that_is_split_does_not_get_longer() {
+    let tz = chrono_tz::Tz::UTC;
+    let master = calendar_item(json!({
+        "itemType": "RecurringMaster",
+        "start": "2026-07-06T08:00:00Z",
+        "end": "2026-07-06T08:30:00Z",
+        "isAllDay": false,
+        "startTimeZone": "W. Europe Standard Time",
+        "recurrence": {
+            "pattern": { "type": "weekly", "interval": 1, "days": ["Monday"], "first_day_of_week": "Monday" },
+            "range": { "type": "numbered", "start": "2026-07-06", "count": 10 }
+        }
+    }));
+    let fourth = calendar_item(json!({
+        "uid": "series-1",
+        "itemType": "Occurrence",
+        "recurrenceId": "2026-07-27T08:00:00Z",
+        "start": "2026-07-27T08:00:00Z",
+        "end": "2026-07-27T08:30:00Z",
+        "isAllDay": false,
+        "startTimeZone": "W. Europe Standard Time"
+    }));
+    let cx = EventContext {
+        me: "jane@example.com",
+        default_tz: tz,
+        series_rule: None,
+    };
+    let event = mapping::calendar_event(&fourth, &cx);
+    let series = mapping::series(&master, &event, tz);
+    let from = event.recurrence_id.as_ref().expect("recurrence id");
+    let rule = |chosen: Option<&str>| {
+        crate::sync::calendar::rule_from(&series, from, chosen, tz).expect("rule")
+    };
+    let whole = series.rrule.clone().expect("rule of the series");
+    assert!(whole.contains("COUNT=10"), "{whole}");
+    for chosen in [None, Some(whole.as_str())] {
+        assert_eq!(rule(chosen), whole.replace("COUNT=10", "COUNT=7"));
+    }
+    assert_eq!(rule(Some("FREQ=DAILY;COUNT=3")), "FREQ=DAILY;COUNT=3");
+
+    // The fourth dragged to Tuesday, an hour later: they all are on Tuesdays then.
+    let hour = chrono::Duration::hours(25);
+    let time = |time: &EventTime| EventTime::Utc {
+        at: envelope_ical::to_utc(time, &envelope_ical::TzContext::new(), tz) + hour,
+    };
+    let mut dragged = event.clone();
+    (dragged.start, dragged.end) = (time(&event.start), time(&event.end));
+    let me = "jane@example.com";
+    let update = super::calendar::series_update(&master, &event, &dragged, me, tz);
+    let update = update.expect("update");
+    let Some(ews::EventTiming::Timed { start, end, .. }) = update.timing else {
+        panic!("{:?}", update.timing);
+    };
+    assert_eq!(start.to_rfc3339(), "2026-07-07T09:00:00+00:00");
+    assert_eq!((end - start).num_minutes(), 30);
+    let recurrence = update.recurrence.flatten().expect("recurrence");
+    assert_eq!(recurrence.range.start().to_string(), "2026-07-07");
+    let rule = recurrence.to_rrule(Some(tz), false);
+    assert!(
+        rule.contains("BYDAY=TU") && rule.contains("COUNT=10"),
+        "{rule}"
     );
 }
 
@@ -2233,6 +2367,39 @@ fn ms(y: i32, m: u32, d: u32) -> i64 {
         .single()
         .map(|t| t.timestamp_millis())
         .unwrap_or_default()
+}
+
+/// Events are stored part by part as they come: a server can answer with more
+/// than fits into memory.
+#[tokio::test(flavor = "multi_thread")]
+async fn events_are_stored_as_they_come() {
+    let f = fixture().await;
+    let engine = f.engine.clone();
+    let stored = move || {
+        let count = |c: &rusqlite::Connection| {
+            Ok(c.query_row("SELECT count(*) FROM events", [], |r| r.get(0))?)
+        };
+        engine.db.read(count).expect("count")
+    };
+    {
+        let mut state = f.state();
+        let (from, to) = ("2026-07-06T09:00:00Z", "2026-07-06T09:30:00Z");
+        let event = |n: usize, details| {
+            let id = format!("e{n}");
+            calendar_xml(&id, "Single", &id, "Lunch", from, to, None, details)
+        };
+        let all = (0..250).map(|n| event(n, false)).collect();
+        state.listings.insert("calendar-id".into(), all);
+        for n in 0..250 {
+            state.items.insert(format!("cal:e{n}"), event(n, true));
+        }
+        state.watch = Some(Arc::new(stored.clone()));
+    }
+    let synced = ews_calendar::sync_with(&f.engine, &f.account, &f.ews).await;
+    synced.expect("calendar sync");
+    assert_eq!(stored(), 250);
+    // Fifty at a time are asked for, and a hundred are kept until stored.
+    assert_eq!(f.state().watched, [0, 0, 100, 100, 200]);
 }
 
 #[tokio::test]
@@ -2793,7 +2960,13 @@ async fn automatic_sign_in_falls_back_to_basic() {
     tokio::time::timeout(Duration::from_secs(10), synced)
         .await
         .expect("synced with Basic");
-    assert!(basic_only().lock().contains(&(f.account.id, url)));
+    assert!(
+        f.engine
+            .ews
+            .basic_only
+            .lock()
+            .contains(&(f.account.id, url))
+    );
     stop.cancel();
     tokio::time::timeout(Duration::from_secs(10), worker)
         .await
@@ -3147,6 +3320,33 @@ async fn exchange_folders_are_created_renamed_moved_and_deleted() {
         Some(trash.id),
         "it waits in Deleted Items"
     );
+}
+
+#[tokio::test]
+async fn messages_bring_only_so_many_labels() {
+    let f = fixture().await;
+    let mut session = f.session();
+    let message = |first: usize| Incoming::State {
+        remote_id: format!("m{first}"),
+        seen: None,
+        flagged: None,
+        categories: Some(
+            (first..first + 4_000)
+                .map(|n| format!("Label {n}"))
+                .collect(),
+        ),
+    };
+    let labels = |session: &Session| session.folders.iter().filter(|f| f.kind == "label").count();
+    session
+        .ensure_categories(&[message(0), message(500)])
+        .expect("labels");
+    assert_eq!(labels(&session), 4_500);
+    session
+        .ensure_categories(&[message(9_000)])
+        .expect("labels");
+    assert_eq!(labels(&session), mapping::MAX_LABELS);
+    let ids = session.category_folders(&["label 7".into(), "Label 12999".into()]);
+    assert_eq!(ids.len(), 1, "the message is stored without the label");
 }
 
 #[tokio::test]

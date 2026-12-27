@@ -81,7 +81,7 @@
 </script>
 
 <div class="backdrop" role="presentation" onclick={onclose}>
-  <div class="dialog" role="dialog" aria-labelledby="{uid}-title" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={key} use:modal>
+  <div class="dialog screen-dialog" role="dialog" aria-labelledby="{uid}-title" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={key} use:modal>
     <header>
       <span class="icon"><Away size={18} /></span>
       <div>

@@ -1,7 +1,7 @@
 use chrono::TimeZone;
 
 use super::*;
-use crate::import::mailbox::Messages;
+use crate::import::Messages;
 
 #[test]
 fn the_from_line_has_the_sender_and_the_time_as_asctime_writes_it() {
@@ -73,7 +73,7 @@ async fn import_reads_back_what_export_wrote() {
         file.extend(mbox_entry(raw, None));
     }
     std::fs::write(&path, &file).unwrap();
-    let mut read = Messages::open(&path).await.unwrap();
+    let mut read = Messages::open(&path, &path).await.unwrap();
     let mut back = Vec::new();
     while let Some(m) = read.next().await.unwrap() {
         back.push(m);

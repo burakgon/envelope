@@ -10,6 +10,18 @@ body:
     validations:
       required: true
   - type: dropdown
+    id: where
+    attributes:
+      label: Where do you use Envelope?
+      multiple: true
+      options:
+        - App for Linux
+        - Web app on a computer
+        - Web app on a phone or tablet
+        - A server of my own
+    validations:
+      required: true
+  - type: dropdown
     id: account
     attributes:
       label: Account type
@@ -26,23 +38,21 @@ body:
     id: version
     attributes:
       label: Envelope version
-      placeholder: "e.g. 0.1.0 (Settings → About)"
+      placeholder: "e.g. 0.7.2 (Settings → About)"
     validations:
       required: true
   - type: input
     id: distro
     attributes:
-      label: Distribution and desktop
-      placeholder: "e.g. Fedora 43, GNOME 49, Wayland"
+      label: Distribution and desktop, or browser and device
+      placeholder: "e.g. Fedora 45, GNOME 49, Wayland, or Safari on an iPhone"
     validations:
       required: true
   - type: dropdown
     id: install
     attributes:
-      label: How did you install it?
+      label: How did you install the app for Linux?
       options:
-        - .deb
-        - .rpm
         - AppImage
         - Arch (PKGBUILD / AUR)
         - Built from source
@@ -50,5 +60,5 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: Start Envelope from a terminal with `ENVELOPE_LOG=info envelope` and paste the relevant lines. Remove anything private.
+      description: For the app for Linux, start it from a terminal with `ENVELOPE_LOG=info` before its name (`ENVELOPE_LOG=info ~/Applications/Envelope-x86_64.AppImage`) and paste the relevant lines. In the web app, the day and the time it happened help. Remove anything private.
       render: text

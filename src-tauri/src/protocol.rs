@@ -6,7 +6,11 @@
 use tauri::http::{Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
-use crate::AppState;
+use crate::state::AppState;
+
+/// What one of these files may do when something opens it as a page: draw. An
+/// SVG can have scripts in it, which run then, and not where it is a picture.
+const AS_A_PAGE: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
 fn not_found() -> Response<Vec<u8>> {
     Response::builder()
@@ -23,12 +27,19 @@ pub fn handle<R: Runtime>(
 ) {
     let app = ctx.app_handle().clone();
     let path = request.uri().path().to_string();
+    // Which file the number means, where numbers are used again (`?v=`).
+    let version = request
+        .uri()
+        .query()
+        .and_then(|query| query.split('&').find_map(|part| part.strip_prefix("v=")))
+        .map(str::to_owned);
     tauri::async_runtime::spawn(async move {
         let Some(state) = app.try_state::<AppState>() else {
             responder.respond(not_found());
             return;
         };
-        let engine = state.engine.clone();
+        let cloud = state.cloud();
+        let version = version.as_deref();
         let parts: Vec<String> = path
             .trim_start_matches('/')
             .split('/')
@@ -40,26 +51,21 @@ pub fn handle<R: Runtime>(
             .collect();
         let result = match parts.as_slice() {
             [kind, message, cid] if kind == "inline" => match message.parse::<i64>() {
-                Ok(id) => engine.inline_image(id, cid).await.ok(),
+                Ok(id) => cloud.inline_image(id, cid, version).await.ok(),
                 Err(_) => None,
             },
             [kind, id] if kind == "file" => match id.parse::<i64>() {
-                Ok(id) => match engine.attachment_file(id).await {
-                    Ok(path) => {
-                        let mime = mime_of(&path);
-                        Some((mime, path))
-                    }
-                    Err(_) => None,
-                },
+                Ok(id) => cloud.attachment(id, version).await.ok(),
                 Err(_) => None,
             },
             _ => None,
         };
         let response = match result {
-            Some((mime, path)) => match tokio::fs::read(&path).await {
+            Some(file) => match tokio::fs::read(&file.path).await {
                 Ok(data) => Response::builder()
                     .status(StatusCode::OK)
-                    .header("Content-Type", mime)
+                    .header("Content-Type", file.mime)
+                    .header("Content-Security-Policy", AS_A_PAGE)
                     .header("Cache-Control", "private, max-age=31536000, immutable")
                     .header("Access-Control-Allow-Origin", "*")
                     .body(data)
@@ -70,27 +76,4 @@ pub fn handle<R: Runtime>(
         };
         responder.respond(response);
     });
-}
-
-fn mime_of(path: &std::path::Path) -> String {
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "svg" => "image/svg+xml",
-        "bmp" => "image/bmp",
-        "pdf" => "application/pdf",
-        "txt" => "text/plain; charset=utf-8",
-        "mp4" => "video/mp4",
-        "webm" => "video/webm",
-        "mp3" => "audio/mpeg",
-        "ogg" => "audio/ogg",
-        _ => "application/octet-stream",
-    }
-    .to_string()
 }

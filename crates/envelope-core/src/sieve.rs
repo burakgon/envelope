@@ -5,20 +5,30 @@
 //! user keeps in the same script are left alone. The block's first line is a
 //! comment carrying the settings as JSON, which is how they are read back.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::net::TcpStream;
 
 use crate::error::{Error, Result};
 
 /// The standard ManageSieve port.
 pub const PORT: u16 = 4190;
 const TIMEOUT: Duration = Duration::from_secs(15);
+/// The longest that reading or changing the reply takes. Every line has
+/// [`TIMEOUT`]; there could be any number of them.
+const LONGEST: Duration = Duration::from_secs(90);
+/// The largest response taken, in bytes; servers allow scripts of about one
+/// megabyte.
+const MAX_RESPONSE: usize = 4 * 1024 * 1024;
+/// The longest line, in bytes. Scripts come apart from the lines; what else
+/// there is, is names.
+const MAX_LINE: usize = 64 * 1024;
+/// What a line and each word in it count for in a response: a word of one
+/// letter takes this much memory.
+const WORD: usize = 64;
 const BEGIN: &str = "# BEGIN Envelope automatic reply";
 const END: &str = "# END Envelope automatic reply";
 const SETTINGS: &str = "# envelope:";
@@ -324,8 +334,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
     /// Reads data lines up to the closing `OK`, `NO` or `BYE`.
     async fn response(&mut self) -> Result<(Vec<Vec<Token>>, Status)> {
         let mut lines = Vec::new();
+        let mut room = MAX_RESPONSE;
         loop {
-            let line = tokio::time::timeout(TIMEOUT, self.line())
+            let line = tokio::time::timeout(TIMEOUT, self.line(&mut room))
                 .await
                 .map_err(|_| err("timed out"))??;
             if let Some(Token::Atom(word)) = line.first() {
@@ -354,20 +365,36 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
         }
     }
 
-    /// Reads one response line, literals included.
-    async fn line(&mut self) -> Result<Vec<Token>> {
+    /// Reads one response line, literals included, and takes its size off
+    /// `room`, what the response may still take up.
+    async fn line(&mut self, room: &mut usize) -> Result<Vec<Token>> {
         let mut tokens = Vec::new();
         loop {
             let mut raw = Vec::new();
-            let n = self.io.read_until(b'\n', &mut raw).await.map_err(err)?;
+            let n = (&mut self.io)
+                .take(MAX_LINE as u64)
+                .read_until(b'\n', &mut raw)
+                .await
+                .map_err(err)?;
             if n == 0 {
                 return Err(err("connection closed"));
             }
+            let mut take = |size: usize| match room.checked_sub(size) {
+                Some(left) if n < MAX_LINE => {
+                    *room = left;
+                    Ok(())
+                }
+                _ => Err(err("the response is too large")),
+            };
             let text = String::from_utf8_lossy(&raw);
             let text = text.trim_end_matches(['\r', '\n']);
-            let Some(size) = tokenize(text, &mut tokens)? else {
+            let words = tokens.len();
+            let literal = tokenize(text, &mut tokens)?;
+            take(n + WORD * (1 + tokens.len() - words))?;
+            let Some(size) = literal else {
                 return Ok(tokens);
             };
+            take(size)?;
             let mut data = vec![0; size];
             self.io.read_exact(&mut data).await.map_err(err)?;
             tokens.push(Token::Str(String::from_utf8_lossy(&data).into_owned()));
@@ -421,7 +448,7 @@ impl Client {
         accept_invalid_certs: bool,
         allow_plain: bool,
     ) -> Result<Client> {
-        let tcp = tokio::time::timeout(TIMEOUT, TcpStream::connect((host, port)))
+        let tcp = tokio::time::timeout(TIMEOUT, envelope_net::connect(host, port))
             .await
             .map_err(|_| err("timed out"))?
             .map_err(err)?;
@@ -442,9 +469,7 @@ impl Client {
         if !plain.io.buffer().is_empty() {
             return Err(err("unexpected data before TLS"));
         }
-        let config: Arc<rustls::ClientConfig> =
-            envelope_imap::stream::tls_config(accept_invalid_certs)
-                .map_err(|e| Error::Network(e.to_string()))?;
+        let config = envelope_net::tls_for(accept_invalid_certs);
         let name = rustls_pki_types::ServerName::try_from(host.to_string()).map_err(err)?;
         let tls = tokio::time::timeout(
             TIMEOUT,
@@ -639,8 +664,19 @@ async fn open(login: &Login<'_>) -> Result<Client> {
     Ok(client)
 }
 
+/// Ends `talk` with the server after [`LONGEST`].
+async fn within<T>(talk: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::time::timeout(LONGEST, talk)
+        .await
+        .map_err(|_| err("timed out"))?
+}
+
 /// The automatic reply kept by Envelope, if the server has one.
 pub async fn load(login: &Login<'_>) -> Result<Option<Vacation>> {
+    within(load_reply(login)).await
+}
+
+async fn load_reply(login: &Login<'_>) -> Result<Option<Vacation>> {
     let mut client = open(login).await?;
     let (_, active) = client.scripts().await?;
     let found = match active {
@@ -653,6 +689,10 @@ pub async fn load(login: &Login<'_>) -> Result<Option<Vacation>> {
 
 /// Writes the automatic reply into the active script.
 pub async fn save(login: &Login<'_>, vacation: &Vacation) -> Result<()> {
+    within(save_reply(login, vacation)).await
+}
+
+async fn save_reply(login: &Login<'_>, vacation: &Vacation) -> Result<()> {
     let mut client = open(login).await?;
     if vacation.enabled && (vacation.start.is_some() || vacation.end.is_some()) {
         let ext = client.extensions();
@@ -822,5 +862,31 @@ mod tests {
         );
         tokens.clear();
         assert_eq!(tokenize("{42}", &mut tokens).unwrap(), Some(42));
+    }
+
+    /// Words of one letter and empty lines take many times their size.
+    #[tokio::test]
+    async fn a_response_has_an_end() {
+        for sent in [
+            "a ",
+            "a\r\n",
+            "\r\n",
+            "\"",
+            "{9000000}\r\n",
+            "{3000000}\r\n",
+        ] {
+            let (near, mut far) = tokio::io::duplex(1 << 20);
+            let server = tokio::spawn(async move {
+                let sent = sent.repeat(10_000);
+                while far.write_all(sent.as_bytes()).await.is_ok() {}
+            });
+            let mut conn = Conn {
+                io: BufReader::new(near),
+            };
+            let error = conn.response().await.unwrap_err().to_string();
+            assert!(error.contains("too large"), "{sent:?}: {error}");
+            drop(conn);
+            server.await.unwrap();
+        }
     }
 }

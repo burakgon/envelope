@@ -4,6 +4,7 @@
 
 import type * as T from './types';
 import * as data from './mockdata';
+import { same } from '../utils/same';
 
 interface Kept {
   id: number;
@@ -154,8 +155,13 @@ export function createMockDrafts(opts: {
       if (!m) throw { message: 'Conversation not found', kind: 'notFound' } satisfies T.ApiError;
       return view(adopt(m));
     },
-    save: (id: number | null, input: T.DraftInput, store: boolean): number => {
+    save: (id: number | null, { seen, ...input }: T.DraftInput, store: boolean): number => {
       let d = id != null ? kept.get(id) : undefined;
+      if (d && (d.data.writer ?? null) !== (input.writer ?? null)) {
+        if (same({ ...d.data, writer: null }, { ...input, writer: null })) return d.id;
+        // Somebody else wrote in it since: that stays, and this is another one.
+        if (seen != null && seen !== d.updatedAt) d = undefined;
+      }
       if (!d) {
         d = { id: seq++, data: input, updatedAt: Date.now(), serverMessageId: null, syncedAt: null };
         kept.set(d.id, d);

@@ -6,6 +6,8 @@
 //! (older Windows and OpenSSL). The password is checked against the file's
 //! MAC first.
 
+use std::cell::Cell;
+
 use hmac::{Hmac, Mac};
 use sha1::Sha1;
 use sha2::{Sha224, Sha256, Sha384, Sha512};
@@ -13,10 +15,19 @@ use zeroize::Zeroizing;
 
 use crate::algs::{Hash, cbc_decrypt};
 use crate::ber::{self, AlgorithmId, Tlv};
-use crate::cert::Certificate;
+use crate::cert::{Certificate, MAX_CERTIFICATES};
 use crate::key::PrivateKey;
 use crate::oid;
 use crate::{Error, Result, invalid};
+
+/// How many rounds of key derivation one file may ask for in all, its MAC,
+/// each of its parts and each form of the password together: a second or two
+/// of work, which cannot be stopped once begun. Programs use some thousands
+/// for each (Java once 100,000), and a file has three or four.
+const MAX_ROUNDS: u64 = 10_000_000;
+
+/// How many keys a file may hold: each is compared with every certificate.
+const MAX_KEYS: usize = 100;
 
 /// What a PKCS #12 file holds.
 #[derive(Debug, Clone, Default)]
@@ -94,6 +105,8 @@ pub fn parse(data: &[u8], password: &str) -> Result<Bundle> {
 struct Passwords {
     utf8: Zeroizing<Vec<u8>>,
     bmp: Vec<Zeroizing<Vec<u8>>>,
+    /// What is left of [`MAX_ROUNDS`].
+    rounds: Cell<u64>,
 }
 
 impl Passwords {
@@ -107,7 +120,18 @@ impl Passwords {
         Passwords {
             utf8: Zeroizing::new(password.as_bytes().to_vec()),
             bmp: forms,
+            rounds: Cell::new(MAX_ROUNDS),
         }
+    }
+
+    /// To be called before every key derivation.
+    fn spend(&self, rounds: u64) -> Result<()> {
+        let left = self.rounds.get().checked_sub(rounds);
+        let left = left
+            .filter(|_| rounds > 0)
+            .ok_or_else(|| invalid("unreasonable iteration count"))?;
+        self.rounds.set(left);
+        Ok(())
     }
 }
 
@@ -168,6 +192,7 @@ fn check_mac(mac: Tlv<'_>, contents: &[u8], passwords: &Passwords) -> Result<()>
         .ok_or_else(|| Error::Unsupported(format!("the PKCS #12 MAC {}", alg.oid)))?;
     let len = hash.digest(b"").len();
     for password in &passwords.bmp {
+        passwords.spend(rounds)?;
         let key = derive(hash, password, &salt, 3, rounds, len);
         if constant_time_eq(&hmac(hash, &key, contents), &expected) {
             return Ok(());
@@ -212,9 +237,6 @@ fn decrypt(
                 Some(t) => AlgorithmId::from_tlv(t)?.oid,
                 None => oid::HMAC_SHA1,
             };
-            if rounds == 0 || rounds > 10_000_000 {
-                return Err(invalid("unreasonable PBKDF2 iteration count"));
-            }
             let (key_len, iv) = match scheme.oid {
                 oid::AES128_CBC => (16, &scheme),
                 oid::AES192_CBC => (24, &scheme),
@@ -230,6 +252,7 @@ fn decrypt(
             let mut candidates: Vec<&[u8]> = vec![&passwords.utf8];
             candidates.extend(passwords.bmp.iter().map(|p| p.as_slice()));
             for password in candidates {
+                passwords.spend(rounds)?;
                 let mut key = Zeroizing::new(vec![0u8; key_len]);
                 let rounds = rounds as u32;
                 match prf {
@@ -269,10 +292,9 @@ fn decrypt(
             let mut r = params.children();
             let salt = r.any()?.octets()?;
             let rounds = r.read(ber::INTEGER)?.small_uint()?;
-            if rounds == 0 || rounds > 10_000_000 {
-                return Err(invalid("unreasonable PKCS #12 iteration count"));
-            }
             for password in &passwords.bmp {
+                // For the IV and for the key.
+                passwords.spend(rounds.saturating_mul(2))?;
                 let iv = derive(Hash::Sha1, password, &salt, 2, rounds, 8);
                 let plain = match alg.oid {
                     oid::PBE_SHA1_3DES => {
@@ -332,6 +354,9 @@ impl Bags {
         }
         let mut bags = Tlv::parse(safe_contents)?.children();
         while let Some(bag) = bags.next()? {
+            if self.keys.len() > MAX_KEYS || self.certs.len() > MAX_CERTIFICATES {
+                return Err(invalid("too many keys or certificates in the file"));
+            }
             let mut b = bag.children();
             let kind = b.read(ber::OID)?.oid()?;
             let value = b.read(ber::context_constructed(0))?.children().any()?;
@@ -412,4 +437,40 @@ fn local_key_id(attrs: Tlv<'_>) -> Result<Option<Vec<u8>>> {
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ber::tlv;
+
+    /// An empty file whose MAC takes so many rounds.
+    fn file(rounds: u32) -> Vec<u8> {
+        let seq = |parts: &[Vec<u8>]| tlv(ber::SEQUENCE, &parts.concat());
+        let id = |oid: const_oid::ObjectIdentifier| tlv(ber::OID, oid.as_bytes());
+        let int = |n: u32| {
+            let digits = [&[0], &n.to_be_bytes()[..]].concat();
+            tlv(ber::INTEGER, &digits)
+        };
+        let contents = tlv(ber::OCTET_STRING, &seq(&[]));
+        let safe = [id(oid::DATA), tlv(ber::context_constructed(0), &contents)];
+        let digest = [seq(&[id(oid::SHA256)]), tlv(ber::OCTET_STRING, &[0; 32])];
+        let salt = tlv(ber::OCTET_STRING, b"salt");
+        seq(&[int(3), seq(&safe), seq(&[seq(&digest), salt, int(rounds)])])
+    }
+
+    #[test]
+    fn rounds_have_a_limit() {
+        let refused = |rounds| parse(&file(rounds), "secret").unwrap_err();
+        assert!(matches!(refused(2_048), Error::BadPassword));
+        // This would take a quarter of an hour, and nothing could stop it.
+        assert!(matches!(refused(i32::MAX as u32), Error::Invalid(_)));
+        assert!(matches!(refused(0), Error::Invalid(_)));
+        // One limit for everything in a file.
+        let all = Passwords::new("secret");
+        all.spend(MAX_ROUNDS - 1).unwrap();
+        assert!(all.spend(2).is_err());
+        all.spend(1).unwrap();
+        assert!(all.spend(1).is_err());
+    }
 }

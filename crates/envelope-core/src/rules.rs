@@ -6,7 +6,8 @@
 //! through the same operations as the interface, so they sync to the server
 //! like any user action.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -333,33 +334,29 @@ impl Engine {
             .any(|c| matches!(c.field, Field::To | Field::Any));
         self.db.read(|c| {
             let mine: HashSet<String> = crate::crypto::my_emails(c)?;
+            // As they come, and in order at the end: SQLite sorts in memory, with
+            // everything that is asked for, and these are all messages.
             let mut st = c.prepare(
-                "SELECT m.account_id, m.thread_id, m.from_name, m.from_email, m.to_json, m.cc_json, m.subject
+                "SELECT m.account_id, m.thread_id, m.date, m.id, m.from_name, m.from_email, m.to_json,
+                        m.cc_json, m.subject
                  FROM messages m
                  WHERE (?1 IS NULL OR m.account_id = ?1) AND (m.flags & 8) = 0
                    AND EXISTS (SELECT 1 FROM message_folders mf JOIN folders f ON f.id = mf.folder_id
                                WHERE mf.message_id = m.id
-                                 AND (f.role IS NULL OR f.role NOT IN ('sent', 'drafts', 'trash', 'junk')))
-                 ORDER BY m.date DESC",
+                                 AND (f.role IS NULL OR f.role NOT IN ('sent', 'drafts', 'trash', 'junk')))",
             )?;
-            let rows = st.query_map([rule.account_id], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, String>(6)?,
-                ))
-            })?;
-            let mut seen: HashSet<i64> = HashSet::new();
-            let mut out = RuleMatches::default();
-            for row in rows {
-                let (account_id, thread_id, from_name, from_email, to, cc, subject) = row?;
-                if seen.contains(&thread_id) {
+            let mut rows = st.query([rule.account_id])?;
+            // The conversations, with where each comes: by the newest message
+            // that matches, of two as old as each other the one stored first.
+            let mut found: HashMap<i64, (Reverse<i64>, i64)> = HashMap::new();
+            while let Some(r) = rows.next()? {
+                let (account_id, thread_id): (i64, i64) = (r.get(0)?, r.get(1)?);
+                let place = (Reverse(r.get(2)?), r.get(3)?);
+                if found.get(&thread_id).is_some_and(|first| *first <= place) {
                     continue;
                 }
+                let from_name: Option<String> = r.get(4)?;
+                let from_email: Option<String> = r.get(5)?;
                 let from = from_email.map(|e| Address::new(from_name, e));
                 if from
                     .as_ref()
@@ -367,30 +364,32 @@ impl Engine {
                 {
                     continue;
                 }
-                let parse = |json: &str| {
-                    if needs_recipients {
-                        serde_json::from_str::<Vec<Address>>(json).unwrap_or_default()
+                let people = |column: usize| -> crate::Result<Vec<Address>> {
+                    Ok(if needs_recipients {
+                        serde_json::from_str(&r.get::<_, String>(column)?).unwrap_or_default()
                     } else {
                         Vec::new()
-                    }
+                    })
                 };
                 let message = Incoming {
                     account_id,
                     thread_id,
                     from,
-                    to: parse(&to),
-                    cc: parse(&cc),
-                    subject,
+                    to: people(6)?,
+                    cc: people(7)?,
+                    subject: r.get(8)?,
                 };
                 if rule.matches(&message) {
-                    seen.insert(thread_id);
-                    out.total += 1;
-                    if (out.thread_ids.len() as i64) < limit {
-                        out.thread_ids.push(thread_id);
-                    }
+                    found.insert(thread_id, place);
                 }
             }
-            Ok(out)
+            let mut found: Vec<_> = found.into_iter().collect();
+            found.sort_unstable_by_key(|(_, place)| *place);
+            let listed = found.iter().take(usize::try_from(limit).unwrap_or(0));
+            Ok(RuleMatches {
+                total: found.len() as i64,
+                thread_ids: listed.map(|(thread, _)| *thread).collect(),
+            })
         })
     }
 

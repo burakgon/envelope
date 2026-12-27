@@ -357,6 +357,20 @@ async fn actions_on_one_message_leave_the_rest_of_its_conversation() {
     fx.engine
         .move_messages(&[m1], None, &MoveTarget::Trash)
         .expect("trash");
+    // A search doesn't find it any more, but the other one in there.
+    let found = |text: &str| {
+        let everything = query(Mailbox::Everything, SortOrder::Newest, false);
+        let search = Some(text.into());
+        ids(
+            &fx,
+            &ThreadQuery {
+                search,
+                ..everything
+            },
+        )
+    };
+    assert_eq!(found("from:bob"), [t]);
+    assert!(found("from:ann").is_empty());
     fx.engine.delete_messages_forever(&[m1]).expect("delete");
     assert!(
         fx.engine

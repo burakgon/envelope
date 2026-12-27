@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../../api';
   import type { CalAttendee, EventDetail, Occurrence, PartStat } from '../../api';
-  import { cal, span } from '../../stores/calendar.svelte';
+  import { cal, span, calendarName } from '../../stores/calendar.svelte';
   import { errorMessage, toasts } from '../../stores/toasts.svelte';
   import { t } from '../../i18n';
   import { dateFormat, timeOf } from '../../utils/format';
@@ -128,7 +128,7 @@
       <button class="join" onclick={() => api.openUrl(o.conferenceUrl!)}><Video size={16} />{t('calendar.popover.joinMeeting')}</button>
     {/if}
     {#if detail}
-      <div class="line"><Calendar size={15} /><span>{detail.calendar.name}</span></div>
+      <div class="line"><Calendar size={15} /><span>{calendarName(detail.calendar)}</span></div>
       {#if guests.length}
         <div class="people">
           <div class="label"><Users size={14} />{t('calendar.popover.guestCount', { count: guests.length })}</div>

@@ -260,7 +260,9 @@ impl<'a> Tlv<'a> {
             let mut unused = 0;
             let mut r = self.children();
             while let Some(piece) = r.next()? {
-                let content = piece.to_der()?;
+                // Pieces may be in pieces themselves, only so deep.
+                let mut content = Vec::with_capacity(piece.raw.len());
+                piece.write_der(&mut content, depth + 1)?;
                 let inner = Tlv::parse(&content)?;
                 let (count, data) = inner
                     .value
@@ -403,6 +405,24 @@ mod tests {
             deep.extend_from_slice(&[0x30, 0x80]);
         }
         assert!(Tlv::parse(&deep).is_err(), "too deep");
+    }
+
+    /// Bit strings in bit strings: going down as far as they do would
+    /// overflow the stack, which ends the process.
+    #[test]
+    fn pieces_in_pieces_have_an_end() {
+        let nested = |levels| {
+            let mut bits = tlv(BIT_STRING, &[0, 1]);
+            for _ in 0..levels {
+                bits = tlv(BIT_STRING | CONSTRUCTED, &bits);
+            }
+            bits
+        };
+        let two = nested(2);
+        let der = Tlv::parse(&two).unwrap().to_der().unwrap();
+        assert_eq!(der, [0x03, 2, 0, 1]);
+        let deep = nested(20_000);
+        assert!(Tlv::parse(&deep).unwrap().to_der().is_err());
     }
 
     #[test]

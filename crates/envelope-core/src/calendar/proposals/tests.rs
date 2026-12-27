@@ -12,12 +12,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use chrono::{DateTime, TimeZone, Utc};
 use envelope_ical::{
-    Attendee, AttendeeRole, Event, EventTime, ItipMessage, ItipMethod, Organizer, PartStat,
+    Attendee, AttendeeRole, Event, EventStatus, EventTime, ItipMessage, ItipMethod, Organizer,
+    PartStat,
 };
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::ProposalState;
+use crate::calendar::{EditScope, EventInput};
 use crate::db::calendar::{self as cdb, CalendarUpsert};
 use crate::db::mail::{self, FolderUpsert};
 use crate::db::misc;
@@ -317,7 +319,7 @@ fn partstat_of(event: &Event, email: &str) -> Option<PartStat> {
 fn start_ms(itip: &ItipMessage) -> (i64, i64) {
     let event = &itip.events[0];
     let ms = |t: &EventTime| {
-        envelope_ical::to_utc(t, &itip.tz, crate::calendar::local_tz()).timestamp_millis()
+        envelope_ical::to_utc(t, &itip.tz, crate::calendar::system_time_zone()).timestamp_millis()
     };
     (ms(&event.start), ms(&event.end))
 }
@@ -562,7 +564,10 @@ async fn a_proposal_files_the_invitation_on_caldav_without_inviting_anyone() {
     let put = uploads(&server).await;
     assert_eq!(put.len(), 1);
     let filed = envelope_ical::parse_calendar(&put[0].1).unwrap();
-    assert_eq!(crate::calendar::to_ms(&filed.events[0].start), ms(5, 10, 0));
+    assert_eq!(
+        crate::calendar::to_ms(&filed.events[0].start, chrono_tz::Tz::UTC),
+        ms(5, 10, 0)
+    );
     assert_eq!(
         partstat_of(&filed.events[0], ALEX),
         Some(PartStat::Tentative)
@@ -625,7 +630,7 @@ async fn accepting_a_proposal_moves_the_event_and_updates_every_attendee() {
     let uploaded = envelope_ical::parse_calendar(&put[0].1).unwrap();
     assert_eq!(uploaded.events[0].sequence, 1);
     assert_eq!(
-        crate::calendar::to_ms(&uploaded.events[0].start),
+        crate::calendar::to_ms(&uploaded.events[0].start, chrono_tz::Tz::UTC),
         ms(4, 13, 0)
     );
     // Every attendee but the organizer gets the update.
@@ -634,7 +639,7 @@ async fn accepting_a_proposal_moves_the_event_and_updates_every_attendee() {
     assert_eq!(sent[0].method, "REQUEST");
     let when = chrono::DateTime::from_timestamp_millis(ms(4, 13, 0))
         .unwrap()
-        .with_timezone(&crate::calendar::local_tz())
+        .with_timezone(&f.engine.time_zone())
         .format_localized("%A, %-d. %B %Y %H:%M", chrono::Locale::de_DE);
     assert_eq!(
         sent[0].subject,
@@ -707,7 +712,10 @@ async fn accepting_a_proposal_for_one_occurrence_moves_only_it() {
     let update = &sent[0].itip.events;
     assert_eq!(update.len(), 1, "only the occurrence");
     assert_eq!(
-        update[0].recurrence_id.as_ref().map(crate::calendar::to_ms),
+        update[0]
+            .recurrence_id
+            .as_ref()
+            .map(|t| crate::calendar::to_ms(t, chrono_tz::Tz::UTC)),
         Some(ms(9, 9, 0))
     );
     assert_eq!(update[0].sequence, 4);
@@ -834,4 +842,175 @@ async fn proposals_for_changed_vanished_or_foreign_events_say_so() {
         f.engine.proposal_info(invitation).await,
         Err(Error::Invalid(_))
     ));
+}
+
+/// The weekly review on Wednesdays, four times, which Alex organizes.
+fn weekly() -> Event {
+    let mut series = meeting(
+        "weekly@example.com",
+        (ALEX, "Alex Morgan"),
+        at(4, 12, 0),
+        at(4, 12, 30),
+    );
+    series.rrule = Some("FREQ=WEEKLY;COUNT=4".into());
+    series
+}
+
+/// What the form of an event sends: `event` as it is, on `day`, with these guests.
+fn form(calendar: i64, event: &Event, day: u32, guests: &[&str]) -> EventInput {
+    EventInput {
+        calendar_id: calendar,
+        summary: event.summary.clone(),
+        description: None,
+        location: event.location.clone(),
+        all_day: false,
+        start: ms(day, 12, 0),
+        end: ms(day, 12, 30),
+        start_date: None,
+        end_date: None,
+        timezone: Some("UTC".into()),
+        rrule: event.rrule.clone(),
+        attendees: guests.iter().map(|g| Address::new(None, *g)).collect(),
+        alarms: Vec::new(),
+        color: None,
+        transparent: false,
+        add_conference: false,
+    }
+}
+
+impl Sent {
+    /// Who it goes to and what it says of which occurrence.
+    fn told(&self) -> (Vec<&str>, &str, Option<EventTime>) {
+        let mut to: Vec<&str> = self.to.iter().map(String::as_str).collect();
+        to.sort_unstable();
+        let event = &self.itip.events[0];
+        (to, &self.method, event.recurrence_id.clone())
+    }
+}
+
+#[tokio::test]
+async fn guests_hear_of_one_occurrence_that_is_called_off() {
+    let server = caldav_server().await;
+    let f = Fixture::new(Some(&server.uri()));
+    let collection = format!("{}/alex/work/", server.uri());
+    let calendar = f.caldav_calendar(&collection);
+    let row = f.put(
+        calendar,
+        &weekly(),
+        Some(&format!("{collection}weekly.ics")),
+    );
+    let off = |day: u32| {
+        f.engine
+            .delete_event(row, Some(at(day, 12, 0)), EditScope::This)
+    };
+    off(11).await.unwrap();
+    let sent = f.sent();
+    assert_eq!(sent.len(), 1);
+    let everybody = vec![MAYA, "sofia@example.com"];
+    assert_eq!(
+        sent[0].told(),
+        (everybody.clone(), "CANCEL", Some(at(11, 12, 0)))
+    );
+    assert_eq!(start_ms(&sent[0].itip), (ms(11, 12, 0), ms(11, 12, 30)));
+    let cancelled = &sent[0].itip.events[0];
+    assert_eq!(cancelled.status, EventStatus::Cancelled);
+    assert_eq!(cancelled.sequence, 1);
+    // The series is the same event as before, for a window that shows it and for an agent.
+    assert_eq!(f.rows("weekly@example.com")[0].id, row);
+
+    // One that had been moved is called off at the time that the guests have.
+    let input = form(calendar, &weekly(), 19, &[ALEX, MAYA, "sofia@example.com"]);
+    let moved = (Some(at(18, 12, 0)), EditScope::This);
+    f.engine
+        .update_event(row, moved.0, moved.1, input)
+        .await
+        .unwrap();
+    off(18).await.unwrap();
+    let sent = f.sent();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[2].told(), (everybody, "CANCEL", Some(at(18, 12, 0))));
+    assert_eq!(start_ms(&sent[2].itip), (ms(19, 12, 0), ms(19, 12, 30)));
+}
+
+#[tokio::test]
+async fn guests_who_are_left_out_hear_of_it() {
+    let server = caldav_server().await;
+    let f = Fixture::new(Some(&server.uri()));
+    let collection = format!("{}/alex/work/", server.uri());
+    let calendar = f.caldav_calendar(&collection);
+    let row = f.put(
+        calendar,
+        &weekly(),
+        Some(&format!("{collection}weekly.ics")),
+    );
+
+    // Sofia is not needed on the 18th.
+    let input = form(calendar, &weekly(), 18, &[ALEX, MAYA]);
+    let day = Some(at(18, 12, 0));
+    let changed = f
+        .engine
+        .update_event(row, day.clone(), EditScope::This, input);
+    changed.await.unwrap();
+    let sent = f.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].told(), (vec![MAYA], "REQUEST", day.clone()));
+    assert_eq!(sent[1].told(), (vec!["sofia@example.com"], "CANCEL", day));
+    // The others still meet: the event itself is not said to be cancelled.
+    assert_eq!(sent[1].itip.events[0].status, EventStatus::Confirmed);
+    assert_eq!(sent[1].itip.events[0].attendees.len(), 1);
+
+    // And Maya not at all: nobody is left to invite.
+    let input = form(calendar, &weekly(), 4, &[ALEX, "sofia@example.com"]);
+    let changed = f.engine.update_event(row, None, EditScope::All, input);
+    changed.await.unwrap();
+    let sent = f.sent();
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[2].told(), (vec!["sofia@example.com"], "REQUEST", None));
+    assert_eq!(sent[3].told(), (vec![MAYA], "CANCEL", None));
+}
+
+#[tokio::test]
+async fn a_series_that_is_split_does_not_get_longer() {
+    let server = caldav_server().await;
+    let f = Fixture::new(Some(&server.uri()));
+    let collection = format!("{}/alex/work/", server.uri());
+    let calendar = f.caldav_calendar(&collection);
+    let mut series = weekly();
+    // A day that was taken out counts all the same.
+    series.exdates.push(at(11, 12, 0));
+    let split = async |uid: &str, series: &Event, rule: Option<&str>| {
+        let event = Event {
+            uid: uid.into(),
+            ..series.clone()
+        };
+        let row = f.put(calendar, &event, Some(&format!("{collection}{uid}.ics")));
+        let mut input = form(calendar, &event, 18, &[ALEX, MAYA]);
+        input.rrule = rule.map(str::to_owned);
+        let from = Some(at(18, 12, 0));
+        let changed = f
+            .engine
+            .update_event(row, from, EditScope::Following, input);
+        changed.await.unwrap();
+        let put = uploads(&server).await;
+        // The new series is there before the old one ends.
+        let rules = put[put.len() - 2..].iter().rev().map(|(_, ics)| {
+            let event = envelope_ical::parse_calendar(ics).unwrap().events.remove(0);
+            event.rrule.unwrap()
+        });
+        rules.collect::<Vec<_>>()
+    };
+    let old = "FREQ=WEEKLY;UNTIL=20261118T115959Z";
+    for unchanged in [None, Some("FREQ=WEEKLY;COUNT=4")] {
+        assert_eq!(
+            split("a", &series, unchanged).await,
+            [old, "FREQ=WEEKLY;COUNT=2"]
+        );
+    }
+    // Chosen in the form, it is meant as it says.
+    assert_eq!(
+        split("b", &series, Some("FREQ=WEEKLY;COUNT=5")).await,
+        [old, "FREQ=WEEKLY;COUNT=5"]
+    );
+    series.rrule = Some("FREQ=WEEKLY".into());
+    assert_eq!(split("c", &series, None).await, [old, "FREQ=WEEKLY"]);
 }

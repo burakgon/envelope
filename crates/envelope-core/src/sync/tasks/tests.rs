@@ -14,12 +14,13 @@ use std::sync::Arc;
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
 use envelope_dav::{Auth, DavClient};
 use parking_lot::Mutex;
+use serde_json::json;
 use wiremock::matchers::{body_string_contains, header, method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::caldav::Caldav;
 use super::*;
-use crate::calendar::local_tz;
+use crate::calendar::system_time_zone;
 use crate::engine::{EventSink, Paths};
 use crate::model::{AccountConfig, Address, AuthMethod, FolderRole};
 use crate::oauth::{Provider, TokenSet};
@@ -153,7 +154,7 @@ fn input(list: i64, title: &str) -> TaskInput {
 }
 
 fn today() -> NaiveDate {
-    Utc::now().with_timezone(&local_tz()).date_naive()
+    Utc::now().with_timezone(&system_time_zone()).date_naive()
 }
 
 fn day(date: NaiveDate) -> String {
@@ -162,7 +163,7 @@ fn day(date: NaiveDate) -> String {
 
 /// `hour` o'clock on `date`, in the user's zone.
 fn local_at(date: NaiveDate, hour: u32) -> i64 {
-    local_tz()
+    system_time_zone()
         .from_local_datetime(&date.and_hms_opt(hour, 0, 0).expect("time"))
         .earliest()
         .expect("local time")
@@ -966,7 +967,7 @@ async fn days_of_timed_tasks_follow_the_time_zone() {
         .db
         .read(|c| crate::db::misc::kv_get(c, crate::tasks::TIME_ZONE_KEY))
         .expect("zone");
-    assert_eq!(zone.as_deref(), Some(local_tz().name()));
+    assert_eq!(zone.as_deref(), Some(system_time_zone().name()));
 }
 
 // ---------------------------------------------------------------------------
@@ -1298,6 +1299,90 @@ fn inbox_message(fx: &Fixture, account: &AccountRow) -> (i64, i64) {
         .expect("message")
 }
 
+/// What was asked for before each request, and what was stored by then: tasks
+/// are stored part by part as they come, since a server can answer with more
+/// than fits into memory.
+#[derive(Clone, Default)]
+struct Parts(Arc<Mutex<(i64, Vec<(i64, i64)>)>>);
+
+impl Parts {
+    fn stored(engine: &Engine) -> i64 {
+        let count = |c: &rusqlite::Connection| {
+            Ok(c.query_row("SELECT count(*) FROM tasks", [], |r| r.get(0))?)
+        };
+        engine.db.read(count).expect("count")
+    }
+
+    fn asked(&self, engine: &Engine, items: usize) {
+        let mut log = self.0.lock();
+        let asked = log.0;
+        log.1.push((asked, Parts::stored(engine)));
+        log.0 += items as i64;
+    }
+
+    fn check(&self, engine: &Engine, all: i64) {
+        assert_eq!(Parts::stored(engine), all);
+        let log = self.0.lock();
+        assert!(log.1.len() >= 3, "{log:?}");
+        assert!(
+            log.1.iter().all(|(asked, stored)| asked - stored <= 100),
+            "{log:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn caldav_tasks_are_stored_as_they_come() {
+    let fx = fixture();
+    let server = MockServer::start().await;
+    let (account, service) = caldav(&fx, &server);
+    mount_home(&server, "c1").await;
+    let href = |n: &str| format!("/dav/home/tasks/{n}.ics");
+    let all: String = (0..250)
+        .map(|n| object(&href(&n.to_string()), "1", None))
+        .collect();
+    Mock::given(method("REPORT"))
+        .and(path("/dav/home/tasks/"))
+        .and(body_string_contains("sync-collection"))
+        .respond_with(multistatus(&format!(
+            "{all}<d:sync-token>s1</d:sync-token>"
+        )))
+        .mount(&server)
+        .await;
+    let parts = Parts::default();
+    let (log, engine) = (parts.clone(), fx.engine.clone());
+    Mock::given(method("REPORT"))
+        .and(path("/dav/home/tasks/"))
+        .and(body_string_contains("calendar-multiget"))
+        .respond_with(move |request: &Request| {
+            let body = body(request);
+            let names = body
+                .split("/dav/home/tasks/")
+                .filter_map(|r| r.split_once(".ics"));
+            let objects: Vec<_> = names
+                .map(|(n, _)| {
+                    let task = vtodo(&format!("UID:{n}\r\nSUMMARY:{n}\r\n"));
+                    object(&href(n), "1", Some(&task))
+                })
+                .collect();
+            log.asked(&engine, objects.len());
+            multistatus(&objects.concat())
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("REPORT"))
+        .respond_with(multistatus(""))
+        .mount(&server)
+        .await;
+    let changes = sync_account(&fx.engine, &account, &service, true)
+        .await
+        .expect("sync");
+    let list = list_named(&fx, &account, "Tasks");
+    assert_eq!(changes.tasks, [list.id]);
+    assert_eq!(list.sync_state.sync_token.as_deref(), Some("s1"));
+    parts.check(&fx.engine, 250);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn caldav_lists_pull_and_push() {
     let fx = fixture();
@@ -1627,7 +1712,13 @@ async fn the_calendar_gets_the_tasks_due_in_its_range() {
 
 /// Stores one task of a CalDAV list as a pull would.
 async fn stored(fx: &Fixture, list: &ListRow, href: &str, etag: &str, data: &str) -> i64 {
-    let task = super::caldav::remote_task(href, Some(format!("\"{etag}\"")), data).expect("task");
+    let task = super::caldav::remote_task(
+        href,
+        Some(format!("\"{etag}\"")),
+        data,
+        fx.engine.time_zone(),
+    )
+    .expect("task");
     store_pulled(
         &fx.engine,
         list.id,
@@ -2002,4 +2093,63 @@ async fn moving_a_task_to_caldav_creates_it_there() {
     let cake = rows.iter().find(|r| r.title == "Cake").expect("cake");
     assert_eq!(cake.parent_id, Some(moved.id));
     assert_eq!(cake.parent_uid.as_deref(), Some(rows[0].uid.as_str()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pull_that_finds_nothing_writes_nothing() {
+    let fx = fixture();
+    let server = MockServer::start().await;
+    let (account, service) = caldav(&fx, &server);
+    let list = task_list(&fx, &server, &service, &account).await;
+    let state = || {
+        let list = fx.engine.db.read(|c| tdb::get_list(c, list.id));
+        list.expect("list").sync_state
+    };
+    let pull = async |cursor: &str, listed: Option<HashSet<String>>| {
+        let pulled = Pulled {
+            listed,
+            state: ListSyncState {
+                cursor: Some(json!(cursor)),
+                ..ListSyncState::default()
+            },
+            ..Pulled::default()
+        };
+        store_pulled(&fx.engine, list.id, pulled)
+            .await
+            .expect("pull")
+    };
+    assert!(!pull("one", None).await);
+    assert_eq!(state().cursor, Some(json!("one")));
+    // Each pull ends with a cursor of its own; the one from before is as good, for a day.
+    assert!(!pull("two", None).await);
+    assert_eq!(state().cursor, Some(json!("one")));
+    fx.engine.db.age(25 * 3_600_000);
+    assert!(!pull("three", None).await);
+    assert_eq!(state().cursor, Some(json!("three")));
+    // One from scratch is noted, or the next would start from scratch as well.
+    assert!(!pull("four", Some(HashSet::new())).await);
+    assert_eq!(state().cursor, Some(json!("four")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lists_that_are_as_they_were_are_not_written() {
+    let fx = fixture();
+    let account = fx.account("alex@example.com");
+    let store = |order: i64| {
+        let home = ListUpsert {
+            remote_id: "home".into(),
+            name: "Home".into(),
+            color: Some("#112233".into()),
+            read_only: false,
+            is_default: true,
+            sort_order: order,
+        };
+        let sync = fx.engine.db.write(|tx| {
+            let before = tx.total_changes();
+            tdb::sync_lists(tx, account.id, TaskListKind::Caldav, &[home])?;
+            Ok(tx.total_changes() - before)
+        });
+        sync.expect("lists")
+    };
+    assert_eq!((store(3), store(3), store(1), store(1)), (1, 0, 1, 0));
 }

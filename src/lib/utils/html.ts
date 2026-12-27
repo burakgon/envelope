@@ -1,10 +1,31 @@
 // Email HTML preparation: sanitizing, privacy protection and presentation.
+//
+// Mail is written by strangers, and the page that shows it can read all of a person's mail and
+// send as them. Each of these keeps a message from running a script there, by itself:
+//
+// 1. DOMPurify, held to the lists of elements and attributes below.
+// 2. `settle`, which goes over every element that is left by rules of its own. Once parsed, a
+//    message stays a tree of elements: it is never written out and read again, which is where
+//    cleaned HTML has come alive before.
+// 3. The content security policy of the frame. The frame starts with a page of ours, and the
+//    message is put into it when that policy already holds.
+// 4. The sandbox of the frame, which allows no scripts wherever our own listeners work without
+//    (frames.ts).
+//
+// `bun run test:hostile` sends some hundreds of hostile messages through each of them alone.
 
 import DOMPurify from 'dompurify';
 import { t } from '../i18n';
+import { addSheets, grows, hasRemotePictures, measuresHeight, tameStyle, type MayLoad } from './mailcss';
+import { ownPage, quiet } from './trusted';
 
 export interface PreparedEmail {
-  html: string;
+  /** The page the message's frame starts with: ours, without a word of the message. */
+  shell: string;
+  /** Puts the message into that page, once it has loaded. */
+  fill: (doc: Document) => void;
+  /** Tells one message, and one way to show it, from another. */
+  key: string;
   blockedRemote: number;
   trackers: number;
   /** The email paints its own backgrounds/colors (newsletters, receipts). */
@@ -17,7 +38,28 @@ export interface PrepareOptions {
   dark: boolean;
   darkenDesigned: boolean;
   collapseQuotes: boolean;
+  /** For the printer, which leaves out the colour of a page: then only the direction of its text is taken. */
+  paper?: boolean;
 }
+
+const words = (list: string) => list.trim().split(/\s+/);
+
+/** What mail may consist of. Nothing that runs, asks for input, or holds another page. */
+const TAGS = words(`
+  html head body a abbr acronym address area article aside audio b bdi bdo big blink blockquote br caption center cite code
+  col colgroup data dd del details dfn dir div dl dt em figcaption figure font footer h1 h2 h3 h4 h5 h6 header hgroup hr i
+  img ins kbd label li main map mark marquee menu nav nobr ol p picture pre q rp rt ruby s samp section small source span
+  strike strong style sub summary sup table tbody td tfoot th thead time tr tt u ul var video wbr
+`);
+const ATTRIBUTES = words(`
+  align alt axis background bgcolor border bordercolor cellpadding cellspacing class clear color cols colspan compact coords
+  datetime dir face headers height hidden href hreflang hspace id lang media name noshade nowrap open poster reversed role
+  rowspan rules scope shape size sizes span src srcset start style summary text title type usemap valign value vspace width
+`);
+const tags = new Set(TAGS);
+const attributes = new Set(ATTRIBUTES);
+/** Kinds of links that go somewhere. */
+const LINKS = new Set(['http:', 'https:', 'mailto:', 'tel:', 'webcal:', 'webcals:']);
 
 const TRACKER_HOSTS = [
   'list-manage.com/track', 'mailchimp.com/track', 'sendgrid.net/wf/open', 'mandrillapp.com/track', 'open.convertkit',
@@ -37,115 +79,283 @@ function isTracker(img: Element): boolean {
   return tiny || (hidden && /^https?:/i.test(src)) || (known && (tiny || !w));
 }
 
-const REMOTE = /^(https?:)?\/\//i;
-const CSS_URL = /url\(\s*(['"]?)(https?:)?\/\/[^)]*\1\s*\)/gi;
-
-export function prepareHtml(raw: string, opts: PrepareOptions): PreparedEmail {
-  let blocked = 0;
-  let trackers = 0;
-
-  DOMPurify.removeAllHooks();
-  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-    const el = node as Element;
-    if (!el.getAttribute) return;
-    const tag = el.tagName;
-    if (tag === 'IMG') {
-      if (isTracker(el)) {
-        trackers++;
-        el.remove();
-        return;
-      }
-      const src = el.getAttribute('src') ?? '';
-      if (src.toLowerCase().startsWith('cid:')) {
-        el.setAttribute('src', opts.inlineUrl(src.slice(4)));
-      } else if (REMOTE.test(src) && !opts.allowRemote) {
-        blocked++;
-        el.setAttribute('data-blocked-src', src);
-        el.removeAttribute('src');
-        el.removeAttribute('srcset');
-        el.classList.add('env-blocked');
-      }
-      el.setAttribute('loading', 'lazy');
-    }
-    if (el.hasAttribute('background')) {
-      const bg = el.getAttribute('background') ?? '';
-      if (REMOTE.test(bg) && !opts.allowRemote) {
-        blocked++;
-        el.removeAttribute('background');
-      }
-    }
-    const style = el.getAttribute('style');
-    if (style && !opts.allowRemote && CSS_URL.test(style)) {
-      blocked++;
-      el.setAttribute('style', style.replace(CSS_URL, 'none'));
-    }
-    if (tag === 'A') {
-      el.setAttribute('target', '_blank');
-      el.setAttribute('rel', 'noopener noreferrer');
-    }
-    if (tag === 'LINK') {
-      if (!opts.allowRemote) {
-        blocked++;
-        el.remove();
-      }
-    }
-  });
-  DOMPurify.addHook('uponSanitizeElement', (node, data) => {
-    if (data.tagName === 'style' && !opts.allowRemote && node.textContent && CSS_URL.test(node.textContent)) {
-      blocked++;
-      node.textContent = node.textContent.replace(CSS_URL, 'none');
-    }
-  });
-
-  const doc = DOMPurify.sanitize(raw, {
-    WHOLE_DOCUMENT: true,
-    RETURN_DOM: true,
-    ADD_TAGS: ['style', 'link', 'center', 'font'],
-    ADD_ATTR: ['target', 'bgcolor', 'background', 'align', 'valign', 'cellpadding', 'cellspacing', 'border', 'color', 'face', 'size', 'width', 'height'],
-    FORBID_TAGS: ['script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'base', 'meta', 'form', 'input', 'button', 'textarea', 'select', 'option', 'noscript', 'svg', 'math'],
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|cid|att|data|webcals?):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
-  }) as HTMLElement;
-  DOMPurify.removeAllHooks();
-
-  const root = doc.ownerDocument ?? document;
-  const html = doc.nodeName === 'HTML' ? doc : (root.documentElement as HTMLElement);
-  const body = html.querySelector('body') ?? html;
-
-  // Strip external stylesheets' links that survived sanitizing.
-  if (!opts.allowRemote) html.querySelectorAll('link').forEach((l) => l.remove());
-
-  const designed = isDesigned(html);
-
-  if (opts.collapseQuotes) collapseQuotes(body as HTMLElement);
-
-  const out = `<!DOCTYPE html><html><head><meta charset="utf-8">${cspMeta(opts.allowRemote)}<style>${baseCss(opts.dark, designed, opts.darkenDesigned)}</style>${[...html.querySelectorAll('style')].map((s) => s.outerHTML).join('')}</head><body class="${designed ? 'designed' : 'plain'}">${body.innerHTML}</body></html>`;
-  return { html: out, blockedRemote: blocked, trackers, designed };
-}
-
 /**
- * Sanitizes a fragment of mail HTML for display inside the app itself (not in the
- * sandboxed message frame), e.g. the quoted original below a reply. Remote images
- * are dropped so that opening a reply doesn't ping trackers.
+ * An address in a message as the browser reads it. Null for one that leads nowhere: a message has
+ * no place of its own that "page.html" could be next to, and in a browser that would be the app's,
+ * where an address does things in the person's name. Nothing of a stranger's points there.
  */
-export function sanitizeFragment(html: string): string {
-  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-    if (node.nodeName === 'IMG' && REMOTE.test(node.getAttribute('src') ?? '')) node.removeAttribute('src');
-    if (node.nodeName === 'A') node.setAttribute('target', '_blank');
-  });
+function address(text: string): URL | null {
   try {
-    return DOMPurify.sanitize(html, {
-      FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'iframe', 'object', 'embed', 'link', 'meta'],
-      FORBID_ATTR: ['srcset'],
-    }) as string;
-  } finally {
-    DOMPurify.removeAllHooks();
+    const url = new URL(text, 'https://nowhere.invalid/');
+    const ours = location.protocol.startsWith('http') && url.hostname === location.hostname;
+    return ours || url.hostname === 'nowhere.invalid' ? null : url;
+  } catch {
+    return null;
   }
 }
 
-function cspMeta(allowRemote: boolean): string {
-  const img = allowRemote ? 'data: att: http://att.localhost https: http:' : 'data: att: http://att.localhost';
-  const font = allowRemote ? 'data: https:' : 'data:';
-  return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${img}; media-src ${img}; style-src 'unsafe-inline' ${allowRemote ? 'https:' : ''}; font-src ${font};">`;
+/** Where a link goes, as the browser would follow it; null when it goes nowhere it may. */
+export function linkAddress(href: string): string | null {
+  const url = address(href);
+  return url && LINKS.has(url.protocol) ? url.href : null;
+}
+
+/** The address of something on the web, or null. */
+function onTheWeb(text: string): string | null {
+  const url = address(text);
+  return url && (url.protocol === 'https:' || url.protocol === 'http:') ? url.href : null;
+}
+
+/** DOMPurify's part: from text to a tree of what mail may consist of. */
+function purify(raw: string): HTMLElement {
+  return DOMPurify.sanitize(quiet(raw), {
+    WHOLE_DOCUMENT: true,
+    RETURN_DOM: true,
+    ALLOWED_TAGS: [...TAGS, '#text'],
+    ALLOWED_ATTR: ATTRIBUTES,
+    // For every attribute: a scheme of these, or no scheme. `settle` looks at the addresses.
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|cid|webcals?):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
+  }) as HTMLElement;
+}
+
+/**
+ * Goes over the message once more, without trusting that anything was cleaned: takes out every
+ * element and attribute that is not on the lists, and settles where links go and what is loaded.
+ */
+function settle(root: Element, opts: PrepareOptions): { blocked: number; trackers: number } {
+  let blocked = 0;
+  let trackers = 0;
+
+  /** Where to load a picture from: the message itself, or the web when that is allowed. */
+  const picture = (value: string | null): string | null => {
+    const text = value?.trim() ?? '';
+    if (/^cid:/i.test(text)) return opts.inlineUrl(text.slice(4));
+    if (/^data:image\//i.test(text)) return text;
+    const url = onTheWeb(text);
+    if (url && !opts.allowRemote) blocked++;
+    return opts.allowRemote ? url : null;
+  };
+  /** A list of pictures for different screens: all of them or none. */
+  const choices = (value: string): string | null => {
+    const list: string[] = [];
+    for (const [, from, size] of value.matchAll(/\s*(\S*[^\s,])((?:\s+[\d.]+[wx])?)\s*(?:,|$)/g)) {
+      const url = opts.allowRemote ? onTheWeb(from) : null;
+      if (!url) return null;
+      list.push(url + size);
+    }
+    return list.join(', ') || null;
+  };
+  const set = (el: Element, name: string, value: string | null) => (value ? el.setAttribute(name, value) : el.removeAttribute(name));
+  const may = mayLoad(opts.allowRemote);
+
+  const all: Element[] = [root, ...root.querySelectorAll('*')];
+  for (const el of all) {
+    const tag = el.localName;
+    // A form can call its fields "remove" or "attributes": its own properties are not to be trusted.
+    if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml' || !tags.has(tag)) {
+      Element.prototype.remove.call(el);
+      continue;
+    }
+    for (const { name } of [...el.attributes]) {
+      if (!attributes.has(name) && !/^(?:data|aria)-[\w.-]+$/.test(name)) el.removeAttribute(name);
+    }
+    // Sound and film are not played. In their place comes what the message has for mail apps that
+    // can't, or the picture that stands for the film.
+    if (tag === 'video' || tag === 'audio') {
+      const poster = el.querySelector('img') ? null : el.getAttribute('poster');
+      if (!poster) {
+        el.replaceWith(...el.childNodes);
+        continue;
+      }
+      const still = el.ownerDocument.createElement('img');
+      for (const name of ['width', 'height', 'style', 'class']) if (el.hasAttribute(name)) still.setAttribute(name, el.getAttribute(name)!);
+      still.setAttribute('src', poster);
+      el.replaceWith(still);
+      all.push(still);
+      continue;
+    }
+    el.removeAttribute('poster');
+    // Named pictures would stand in for the document's own properties.
+    if (el.hasAttribute('name') && tag !== 'a' && tag !== 'map') el.removeAttribute('name');
+
+    if (tag === 'a' || tag === 'area') {
+      const href = el.getAttribute('href')?.trim();
+      if (href && !href.startsWith('#')) {
+        set(el, 'href', linkAddress(href));
+        el.setAttribute('target', '_blank');
+      }
+      el.setAttribute('rel', 'noopener noreferrer');
+    } else {
+      el.removeAttribute('href');
+    }
+    if (tag === 'img') {
+      if (isTracker(el)) {
+        trackers++;
+        el.remove();
+        continue;
+      }
+      const before = blocked;
+      const src = picture(el.getAttribute('src'));
+      set(el, 'src', src);
+      if (blocked > before) el.classList.add('env-blocked');
+      // Pictures of the message wait until they are near. Those of others don't: their server
+      // would see how far the message is read.
+      if (!src || !/^https?:/i.test(src)) el.setAttribute('loading', 'lazy');
+    } else if (tag === 'style') {
+      if (!opts.allowRemote && hasRemotePictures(el.textContent ?? '')) blocked++;
+    }
+    if (tag !== 'img') el.removeAttribute('src');
+    if (el.hasAttribute('background')) set(el, 'background', picture(el.getAttribute('background')));
+    if (el.hasAttribute('srcset')) set(el, 'srcset', choices(el.getAttribute('srcset')!));
+    // A picture chosen by how tall its page is would tell how much is written there.
+    if (tag === 'source' && grows(el.getAttribute('media') ?? '')) el.remove();
+    if (/auto|height|orientation|aspect/i.test(el.getAttribute('sizes') ?? '')) el.removeAttribute('sizes');
+    const style = el.getAttribute('style');
+    if (style && (/[(\\]/.test(style) || measuresHeight(style))) {
+      if (!opts.allowRemote && hasRemotePictures(style)) blocked++;
+      tameStyle((el as HTMLElement).style, may, opts.allowRemote);
+    }
+  }
+  return { blocked, trackers };
+}
+
+const mayLoad =
+  (allowRemote: boolean): MayLoad =>
+  (from) =>
+    /^data:image\//i.test(from) || (allowRemote && !!onTheWeb(from));
+
+/** What `<body>` says about the text in it, and not about its own place on the page. */
+const OF_TEXT = /^(?:background|color$|font|letter-spacing|line-height|margin|max-width$|padding|text|word|--)/;
+
+/**
+ * What a message says about its whole page, for the page of ours it is shown in: without it, a dark
+ * message would be white on white. Taken from `<body>` when that is settled like everything else.
+ */
+function wholePage(html: HTMLElement, body: HTMLElement, opts: PrepareOptions, designed: boolean): (doc: Document, content: DocumentFragment) => void {
+  const { style, id, className } = body;
+  const [dir, lang] = ['dir', 'lang'].map((name) => body.getAttribute(name) ?? html.getAttribute(name));
+  const direction = style.getPropertyValue('direction') || dir;
+  for (const name of [...style]) if (!OF_TEXT.test(name)) style.removeProperty(name);
+  // Given up when something on the page is wider (`env-fit`), whatever weight it was given.
+  const width = style.getPropertyValue('max-width');
+  if (width) style.setProperty('max-width', width);
+  // Some give it to `<html>`: what is around the text, and what the text has from it.
+  if (html !== body) for (const name of [...html.style]) if (/^(?:background|color$|font)/.test(name) && !style.getPropertyValue(name)) style.setProperty(name, html.style.getPropertyValue(name));
+  // Its attributes count for less than any style, also one in a sheet.
+  const hints = html.ownerDocument.createElement('div').style;
+  const colour = (name: string, value: string | null) => {
+    if (!value) return;
+    hints.setProperty(name, value);
+    if (!hints.getPropertyValue(name)) hints.setProperty(name, `#${value}`);
+  };
+  colour('background-color', body.getAttribute('bgcolor'));
+  colour('color', body.getAttribute('text'));
+  const picture = body.getAttribute('background')?.replace(/["\\\s]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `);
+  if (picture) hints.setProperty('background-image', `url("${picture}")`);
+  tameStyle(hints, mayLoad(opts.allowRemote), opts.allowRemote);
+  // Dark words on a page that isn't given: ours is dark too in the dark theme.
+  if (opts.dark && !designed) for (const from of [style, hints]) from.removeProperty('color');
+  // As tall as what is in it, whatever a sheet says: its frame goes by that (MailFrame).
+  const tall = 'height: auto !important; min-height: 0 !important;';
+  const look = `${style.cssText} ${tall}`;
+
+  return (doc, content) => {
+    // Not for the page itself: what is too wide for it would stick out on the left, out of reach.
+    if (direction && direction.toLowerCase() !== 'ltr') {
+      const text = doc.createElement('div');
+      text.className = 'env-page';
+      text.dir = direction;
+      text.append(content);
+      content.append(text);
+    }
+    if (opts.paper) return;
+    const page = doc.body;
+    if (id) page.id = id;
+    page.classList.add(...className.split(/\s+/).filter(Boolean));
+    if (lang) page.lang = lang;
+    page.style.cssText = look;
+    doc.documentElement.style.cssText = tall;
+    if (!hints.length) return;
+    // What the page looks like with the message's sheets and without them.
+    const sheets = [...(doc.adoptedStyleSheets ?? [])];
+    const now = doc.defaultView!.getComputedStyle(page);
+    const names = [...hints].filter((name) => !page.style.getPropertyValue(name));
+    const said = names.map((name) => now.getPropertyValue(name));
+    if (sheets.length) doc.adoptedStyleSheets = [];
+    const free = names.filter((name, i) => now.getPropertyValue(name) === said[i]);
+    if (sheets.length) doc.adoptedStyleSheets = sheets;
+    for (const name of free) page.style.setProperty(name, hints.getPropertyValue(name));
+  };
+}
+
+export function prepareHtml(raw: string, opts: PrepareOptions): PreparedEmail {
+  const build = () => {
+    const html = purify(raw);
+    const found = settle(html, opts);
+    const designed = isDesigned(html);
+    // Apart from the rest: the page is given what is left of them (mailcss.ts).
+    const styles = [...html.querySelectorAll('style')];
+    for (const style of styles) style.remove();
+    const body = html.querySelector('body') ?? html;
+    const page = wholePage(html, body, opts, designed);
+    if (opts.collapseQuotes) collapseQuotes(body);
+    const content = html.ownerDocument.createDocumentFragment();
+    content.append(...body.childNodes);
+    return { ...found, designed, styles, page, content };
+  };
+
+  const first = build();
+  const { designed } = first;
+  // Let go of once it is shown: a frame that is moved about loads again, and then it is made again.
+  let next: typeof first | null = first;
+  return {
+    shell: shell(designed, opts),
+    fill(doc) {
+      // Its policy holds, or nothing of the message goes in.
+      if (!doc.querySelector('meta[http-equiv="Content-Security-Policy"]')) throw new Error('The page for a message came without its policy');
+      const { styles, page, content } = next ?? build();
+      next = null;
+      addSheets(doc, styles, mayLoad(opts.allowRemote), opts.allowRemote);
+      const shown = doc.importNode(content, true);
+      page(doc, shown);
+      doc.body.append(shown);
+    },
+    key: `${raw.length}.${+opts.allowRemote}${+designed}${+opts.dark}`,
+    blockedRemote: first.blocked,
+    trackers: first.trackers,
+    designed,
+  };
+}
+
+/**
+ * What the message's page may do, whatever has got into it: draw, with styles written into it, its
+ * own pictures and, once allowed, those on the web. No scripts, forms, frames, fonts or sheets
+ * from elsewhere, and nothing of the app but the pictures that belong to messages.
+ */
+function policy(allowRemote: boolean): string {
+  // The app's pictures: `att:` on the desktop, a path of the server in a browser.
+  const own = __TARGET__ === 'web' ? `${location.origin}/api/inline/` : 'att: http://att.localhost';
+  return [
+    "default-src 'none'",
+    "script-src 'none'",
+    `img-src data: ${own}${allowRemote ? ' https: http:' : ''}`,
+    "style-src 'unsafe-inline'",
+    'font-src data:',
+    "form-action 'none'",
+    "base-uri 'none'",
+  ].join('; ');
+}
+
+let shells = 0;
+
+/** The page a message is put into. Numbered: each message gets one of its own, also after one that looks the same. */
+function shell(designed: boolean, opts: PrepareOptions): string {
+  return ownPage(
+    `<!DOCTYPE html><html data-page="${++shells}"><head><meta charset="utf-8">` +
+      `<meta http-equiv="Content-Security-Policy" content="${policy(opts.allowRemote)}">` +
+      `<meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off">` +
+      `<style>${baseCss(opts.dark, designed, opts.darkenDesigned)}</style></head><body class="${designed ? 'designed' : 'plain'}"></body></html>`,
+  );
 }
 
 function isDesigned(root: HTMLElement): boolean {
@@ -153,9 +363,9 @@ function isDesigned(root: HTMLElement): boolean {
   const styles = [...root.querySelectorAll('style')].map((s) => s.textContent ?? '').join(' ');
   if (/background(-color)?\s*:/i.test(styles)) return true;
   let count = 0;
-  for (const el of root.querySelectorAll<HTMLElement>('[style]')) {
+  for (const el of [root, ...root.querySelectorAll('[style]')]) {
     const s = el.getAttribute('style') ?? '';
-    if (/background(-color)?\s*:\s*(?!transparent|none|inherit)/i.test(s)) count++;
+    if (/background(-color)?\s*:\s*(?!transparent|none|inherit|initial)/i.test(s)) count++;
     if (count >= 1) return true;
   }
   return false;
@@ -232,7 +442,8 @@ body{font:14px/1.6 'Inter Variable',Inter,-apple-system,'Segoe UI',Roboto,'Noto 
   -webkit-font-smoothing:antialiased;}
 body.plain{padding:2px 0;}
 body.designed{border-radius:10px;}
-${designed && dark && darken ? 'html{filter:invert(.9) hue-rotate(180deg);} img,video,picture,[style*="background-image"]{filter:invert(1) hue-rotate(180deg);}' : ''}
+:root.env-fit body{max-width:none!important;}
+${designed && dark && darken ? 'html{filter:invert(.9) hue-rotate(180deg);} img,video,picture,[style*="background-image"]:not(body){filter:invert(1) hue-rotate(180deg);}' : ''}
 a{color:${adaptPlain ? linkColor : '#3b5bdb'};}
 img{max-width:100%;height:auto;}
 table{max-width:100%;}

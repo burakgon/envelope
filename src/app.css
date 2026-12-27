@@ -1,4 +1,4 @@
-/* Envelope design tokens and base styles. */
+/* Envelope design tokens and base styles. A phone, and what its screens are made of: phone.css. */
 
 :root {
   --accent-h: 250;
@@ -81,6 +81,7 @@
   --shadow-lg: 0 16px 40px rgb(0 0 0 / 0.14), 0 2px 6px rgb(0 0 0 / 0.06), 0 0 0 1px rgb(0 0 0 / 0.09);
 
   --red: #c42b2b;
+  --red-solid: var(--red);
   --red-soft: rgb(196 43 43 / 0.09);
   --green: #1d7348;
   --green-soft: rgb(29 115 72 / 0.1);
@@ -133,6 +134,7 @@
   --shadow-lg: 0 20px 50px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.09);
 
   --red: #f36b6a;
+  --red-solid: #c42b2b;
   --red-soft: rgb(240 96 95 / 0.13);
   --green: #4cc38a;
   --green-soft: rgb(76 195 138 / 0.12);
@@ -303,7 +305,7 @@ select:focus-visible,
   background: var(--accent-solid-hover);
 }
 .btn.danger {
-  background: var(--red);
+  background: var(--red-solid);
   color: #fff;
   box-shadow: none;
 }

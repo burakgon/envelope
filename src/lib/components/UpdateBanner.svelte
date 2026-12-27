@@ -1,8 +1,8 @@
 <script lang="ts">
-  // A newer Envelope is out: its page opens from here, or the notice is put away until the next one.
-  import { api } from '../api';
+  // A newer Envelope is out: from here it is fetched and started, or its page opens where Envelope
+  // cannot replace itself. Or the notice is put away until the next one.
   import { t } from '../i18n';
-  import { Download, X } from '../icons';
+  import { Download, RotateCw, Spinner, X } from '../icons';
   import { ui } from '../stores/ui.svelte';
   import { updates } from '../stores/updates.svelte';
   import { restoreFocus } from '../utils/focus';
@@ -17,11 +17,11 @@
 {#if updates.notice}
   {@const release = updates.notice}
   <div class="banner">
-    <button class="open" onclick={() => api.openUrl(release.url)}>
-      <Download size={14} />
+    <button class="open" disabled={!!updates.fetching} onclick={() => updates.act(release)}>
+      {#if updates.fetching}<span class="spin"><Spinner size={14} /></span>{:else if release.installed}<RotateCw size={14} />{:else}<Download size={14} />{/if}
       <span class="text">
-        <b>{t('updates.available', { version: release.version })}</b>
-        <span>{t('updates.whatsNew')}</span>
+        <b>{t(release.installed ? 'updates.ready' : 'updates.available', { version: release.version })}</b>
+        <span>{t(updates.fetching ? 'updates.fetching' : release.installed ? 'updates.restart' : release.installs ? 'updates.install' : 'updates.whatsNew')}</span>
       </span>
     </button>
     <button class="icon-btn sm" aria-label={t('updates.dismiss')} title={t('updates.dismiss')} onclick={() => dismiss(release.version)}><X size={13} /></button>
@@ -51,9 +51,14 @@
     font-size: var(--text-sm);
     color: var(--text-2);
   }
-  .open > :global(svg) {
+  .open > :global(svg),
+  .spin {
     flex-shrink: 0;
     color: var(--accent-text);
+  }
+  .spin {
+    display: inline-grid;
+    animation: spin 0.9s linear infinite;
   }
   .text {
     min-width: 0;

@@ -20,6 +20,11 @@ export function createMockApi(): Api {
   const threads = data.threads;
   const messages = data.messages;
   let autostart = false;
+  const release = () => {
+    const kind = sessionStorage.getItem('envelope.demo.release');
+    if (!kind || kind === 'restarted') return null;
+    return { version: '0.9.0', url: 'https://github.com/burakgon/envelope/releases', installs: kind !== 'page', installed: kind === 'installed' };
+  };
   const autoReplies = new Map<number, T.AutoReply>();
   let outboxSeq = 1;
   let sentSeq = 30_000;
@@ -368,6 +373,8 @@ export function createMockApi(): Api {
 
   const api: Api = {
     isDemo: true,
+    platform: 'demo',
+    cloud: null,
     ready: async () => [],
     busy: () => 0,
     // Tests: the shell asking whether the hidden window can go is an `envelope:release` event on
@@ -389,9 +396,18 @@ export function createMockApi(): Api {
         return true;
       },
     },
-    info: async () => ({ version: '0.6.1', dataDir: '(demo)', googleConfigured: true, microsoftConfigured: true, trayAvailable: true }),
-    // Up to date, unless a test asks for a newer release.
-    newerRelease: async () => (sessionStorage.getItem('envelope.demo.release') ? { version: '0.9.0', url: 'https://github.com/burakgon/envelope/releases' } : null),
+    info: async () => ({ version: '0.7.2', googleConfigured: true, microsoftConfigured: true, trayAvailable: true, updatesItself: true }),
+    // Up to date, unless a test asks for a newer release: `page` has it only on its page, `metered`
+    // when the person asks for it, `fails` never arrives.
+    newerRelease: async () => release(),
+    installRelease: async (asked) => {
+      const kind = sessionStorage.getItem('envelope.demo.release');
+      await delay(null);
+      if (kind === 'fails') throw new Error('the connection broke off');
+      if (kind !== 'metered' || asked) sessionStorage.setItem('envelope.demo.release', 'installed');
+      return release()!;
+    },
+    restart: async () => sessionStorage.setItem('envelope.demo.release', 'restarted'),
     autostart: {
       get: async () => autostart,
       set: async (enabled) => {
@@ -402,7 +418,7 @@ export function createMockApi(): Api {
     accounts: () => delay(data.accounts),
     discover: async (email) => {
       const domain = email.split('@')[1] ?? '';
-      const provider = /gmail/.test(domain) ? 'gmail' : /(outlook|hotmail|live)/.test(domain) ? 'outlook' : /icloud|me\.com/.test(domain) ? 'icloud' : /yahoo/.test(domain) ? 'yahoo' : 'generic';
+      const provider = /gmail/.test(domain) ? 'gmail' : /(outlook|hotmail|live)/.test(domain) ? 'outlook' : /icloud|me\.com/.test(domain) ? 'icloud' : /yahoo/.test(domain) ? 'yahoo' : /^(ik|ikmail|etik)\./.test(domain) ? 'infomaniak' : 'generic';
       return delay({
         email, provider, providerName: provider === 'generic' ? 'IMAP' : provider[0].toUpperCase() + provider.slice(1),
         kind: provider === 'gmail' ? 'gmail' : provider === 'outlook' ? 'microsoft' : 'imap',
@@ -410,6 +426,7 @@ export function createMockApi(): Api {
         imap: { host: `imap.${domain}`, port: 993, security: 'tls', username: '' },
         smtp: { host: `smtp.${domain}`, port: 465, security: 'tls', username: '' },
         caldavUrl: null, carddavUrl: null,
+        ...(provider === 'infomaniak' && { davSignIn: 'https://sync.infomaniak.com/' }),
         passwordHint: provider === 'icloud' ? 'iCloud needs an app-specific password.' : null, passwordHelpUrl: null,
       } satisfies T.Discovery, 400);
     },
@@ -425,15 +442,34 @@ export function createMockApi(): Api {
       await delay(null, 900);
       throw { message: 'Adding accounts is disabled in the demo', kind: 'invalid' };
     },
-    addOAuthAccount: async () => { throw { message: 'Adding accounts is disabled in the demo', kind: 'invalid' }; },
-    // The demo's servers take any settings but a server named like a mistake.
-    verifyAccount: async (_id, config) => {
+    addOAuthAccount: async (provider, hint) => {
+      // One that is here with an app password goes over to Google's sign-in.
+      const a = data.accounts.find((x) => x.email === hint && x.kind === 'gmail' && x.config.auth === 'password');
+      if (provider !== 'google' || !a) throw { message: 'Adding accounts is disabled in the demo', kind: 'invalid' };
+      Object.assign(a, { hasCalendar: true, hasContacts: true, config: { ...a.config, auth: 'oAuthGoogle' } });
+      emit({ type: 'accountsChanged' });
+      return structuredClone(a);
+    },
+    // Its calendars take every password but one that says it is wrong.
+    signInToCalendars: async (id, username, password) => {
       await delay(null, 500);
+      if (/wrong/.test(password)) throw { message: 'The server refused this user name and password.', kind: 'calendarAuth' } satisfies T.ApiError;
+      const a = data.accounts.find((x) => x.id === id)!;
+      const url = a.davSignIn ?? a.config.caldavUrl;
+      Object.assign(a, { hasCalendar: true, hasContacts: true, davSignIn: undefined, davRefused: undefined });
+      Object.assign(a.config, { caldavUrl: url, carddavUrl: url, davUsername: username });
+      emit({ type: 'accountsChanged' });
+      return structuredClone(a);
+    },
+    // The demo's servers take any settings but a server named like a mistake.
+    verifyAccount: async (_id, config, _password, davPassword) => {
+      await delay(null, 500);
+      if (/wrong/.test(davPassword ?? '')) throw { message: 'The server refused this user name and password.', kind: 'calendarAuth' } satisfies T.ApiError;
       if (config.imap?.host.includes('wrong')) throw { message: `Could not connect to the incoming (IMAP) server ${config.imap.host}:${config.imap.port}. Check the server name and port.`, kind: 'network' };
     },
     updateAccount: async (id, patch) => {
       const a = data.accounts.find((x) => x.id === id)!;
-      const { password, ...rest } = patch;
+      const { password, davPassword: _, ...rest } = patch;
       Object.assign(a, { ...rest, config: patch.config ?? a.config });
       // A new password signs the account in again.
       if (password && a.sync.state === 'authError') {
@@ -445,8 +481,6 @@ export function createMockApi(): Api {
     },
     removeAccount: async () => {},
     reorderAccounts: async () => {},
-    oauthClient: async () => ({ clientId: '' }),
-    setOAuthClient: async () => {},
     syncNow: async (accountId) => {
       for (const a of data.accounts.filter((x) => !accountId || x.id === accountId)) {
         // An account in trouble (see `envelope.demo.sync`) stays in it, one failure more.
@@ -830,7 +864,11 @@ export function createMockApi(): Api {
     drafts: async () => drafts.list(),
     draft: async (id) => drafts.get(id),
     draftForMessage: async (messageId) => delay(drafts.forMessage(messageId), 120),
-    saveDraft: async (id, d, upload) => drafts.save(id, d, upload),
+    saveDraft: async (id, d, upload) => {
+      const draftId = drafts.save(id, d, upload);
+      emit({ type: 'draftChanged', draftId, writer: d.writer ?? null });
+      return draftId;
+    },
     deleteDraft: async (id) => drafts.remove(id),
     composeReply: async (messageId, mode, quote) => {
       const m = messages.find((x) => x.id === messageId)!;

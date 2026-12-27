@@ -14,7 +14,8 @@ use crate::model::MessageView;
 
 const SETTINGS_KEY: &str = "ai.settings";
 
-fn key_secret(provider: &str) -> String {
+/// Where the keyring has the key for a provider.
+pub fn key_secret(provider: &str) -> String {
     format!("ai:{provider}:key")
 }
 
@@ -144,7 +145,7 @@ fn ai_err(e: envelope_ai::AiError) -> Error {
     Error::Other(e.to_string())
 }
 
-fn message_ctx(m: &MessageView) -> MailMessageCtx {
+fn message_ctx(m: &MessageView, tz: chrono_tz::Tz) -> MailMessageCtx {
     let fmt = |a: &crate::model::Address| a.to_header();
     let body = m
         .body
@@ -161,7 +162,7 @@ fn message_ctx(m: &MessageView) -> MailMessageCtx {
         to: m.to.iter().map(fmt).collect(),
         cc: m.cc.iter().map(fmt).collect(),
         date: chrono::DateTime::from_timestamp_millis(m.date)
-            .map(|d| d.with_timezone(&chrono::Local).to_rfc3339())
+            .map(|d| d.with_timezone(&tz).to_rfc3339())
             .unwrap_or_default(),
         subject: m.subject.clone(),
         body_text: body,
@@ -295,11 +296,12 @@ impl Engine {
         let account = account_id
             .and_then(|id| accounts.iter().find(|a| a.id == id))
             .or(accounts.first());
+        let tz = self.time_zone();
         Ok(UserCtx {
             name: account.map(|a| a.name.clone()).unwrap_or_default(),
             email: account.map(|a| a.email.clone()).unwrap_or_default(),
-            timezone: iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into()),
-            now: chrono::Local::now().to_rfc3339(),
+            timezone: tz.name().to_string(),
+            now: chrono::Utc::now().with_timezone(&tz).to_rfc3339(),
             language: settings.language.clone().filter(|l| !l.is_empty()),
             writing_style: Some(settings.custom_instructions.clone())
                 .filter(|s| !s.trim().is_empty()),
@@ -320,9 +322,10 @@ impl Engine {
             let ids: Vec<i64> = detail.messages.iter().map(|m| m.id).collect();
             self.load_bodies(ids).await.unwrap_or(detail.messages)
         };
+        let tz = self.time_zone();
         Ok((
             detail.thread.account_id,
-            messages.iter().map(message_ctx).collect(),
+            messages.iter().map(|m| message_ctx(m, tz)).collect(),
         ))
     }
 
@@ -462,7 +465,8 @@ impl Engine {
                         }
                     }
                 }
-                let ctx: Vec<MailMessageCtx> = sources.iter().map(message_ctx).collect();
+                let tz = self.time_zone();
+                let ctx: Vec<MailMessageCtx> = sources.iter().map(|m| message_ctx(m, tz)).collect();
                 emit(AiEvent::Sources {
                     sources: sources
                         .iter()
@@ -499,7 +503,7 @@ impl Engine {
                     Task::ExtractEvents,
                     prompts::extract_events(
                         &self.user_ctx(Some(m.account_id))?,
-                        &message_ctx(m),
+                        &message_ctx(m, self.time_zone()),
                         budget,
                     ),
                 )
