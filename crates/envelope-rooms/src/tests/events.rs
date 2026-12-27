@@ -102,7 +102,11 @@ fn lively() -> Server {
 async fn a_device_hears_what_happens_and_what_it_missed() {
     let server = Server::new();
     let who = server.people.join();
-    let response = server.get(&who, "/api/events?tz=Asia/Tokyo").await;
+    let mut request = ask(&who, "GET", "/api/events?tz=Asia/Tokyo", "");
+    let said = "ja-JP, ja;q=0.9, *;q=0.5, no_tag, en;q=0.8";
+    let languages = http::HeaderValue::from_static(said);
+    request.headers_mut().insert("accept-language", languages);
+    let response = server.send(request).await;
     let headers = response.headers();
     assert_eq!(headers["cache-control"], "no-store, no-transform");
     assert_eq!(headers["x-accel-buffering"], "no");
@@ -113,6 +117,7 @@ async fn a_device_hears_what_happens_and_what_it_missed() {
     let epoch = hello.data["epoch"].as_str().unwrap().to_owned();
     let room = server.room(&who).await;
     assert_eq!(room.engine.time_zone(), chrono_tz::Asia::Tokyo);
+    assert_eq!(room.engine.languages(), ["ja-JP", "ja", "en"]);
 
     let account = files::seed_account(&room.engine);
     room.engine.emit(EngineEvent::FoldersChanged {

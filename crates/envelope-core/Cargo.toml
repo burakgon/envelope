@@ -12,7 +12,7 @@ async-trait = "0.1.92"
 aws-lc-rs = "1.18"
 base64 = "0.23.1"
 bytes = "1.12.1"
-chrono = { version = "0.4.45", features = ["serde"] }
+chrono = { version = "0.4.45", features = ["serde", "unstable-locales"] }
 chrono-tz = "0.10.4"
 cssparser = "0.38"
 ego-tree = "0.11"

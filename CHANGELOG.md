@@ -5,6 +5,7 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 ## [Unreleased]
 
 ### Fixed
+- Invitations, changes and cancellations that Envelope sends by mail for a CalDAV calendar are in your language, with the date as it is written there. Before, they were in English for everybody. By [@juanjoballesteros](https://github.com/juanjoballesteros), thank you! ([#9](https://github.com/burakgon/envelope/pull/9))
 - Notifications of the web app and on phones: when two reports of new mail arrive at the same moment, all of the mail is counted, and no longer only that of one of them. Now and then a click on one of two such notifications did nothing.
 
 ## [0.7.2] — 2026-12-27

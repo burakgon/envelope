@@ -80,7 +80,7 @@ number, or a string of up to 64 characters). Lines may begin with spaces (they k
 
 ## Events
 
-`GET /api/events?tz=Europe/Istanbul`, `text/event-stream`. `tz` (optional) becomes the time zone of the mailbox.
+`GET /api/events?tz=Europe/Istanbul`, `text/event-stream`. `tz` (optional) becomes the time zone of the mailbox. The languages in `Accept-Language` become those of the person: mail that the server writes for them, such as invitations, is in the first one it knows when their settings say "System".
 
 ```
 id: 6f1c9a20b7d3e455.41

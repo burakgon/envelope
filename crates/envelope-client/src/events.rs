@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use reqwest::header::{ACCEPT, ACCEPT_ENCODING};
+use reqwest::header::{ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, HeaderValue};
 use reqwest::{StatusCode, Version};
 use serde::Deserialize;
 use tokio::sync::watch;
@@ -213,6 +213,11 @@ impl Client {
             .header(ACCEPT_ENCODING, "identity");
         if let Ok(zone) = iana_time_zone::get_timezone() {
             request = request.query(&[("tz", zone)]);
+        }
+        // Browsers say it by themselves.
+        let languages: Vec<_> = sys_locale::get_locales().take(8).collect();
+        if let Ok(languages) = HeaderValue::from_str(&languages.join(",")) {
+            request = request.header(ACCEPT_LANGUAGE, languages);
         }
         if let Some(last) = last {
             request = request.header("Last-Event-ID", last.as_str());
