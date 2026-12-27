@@ -241,10 +241,10 @@ impl Times {
 pub struct Listed {
     pub id: String,
     pub title: String,
-    /// In words, on the person's clock.
+    /// In words.
     pub when: String,
     pub start: String,
-    /// The last day for events of whole days.
+    /// The last day, for whole days.
     pub end: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calendar: Option<String>,
@@ -256,6 +256,9 @@ pub struct Listed {
     /// The person's answer to an invitation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<&'static str>,
+    /// The time of this task: change the task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
 }
 
 fn listed(o: &Occurrence, calendar: Option<&CalendarView>, tz: Tz) -> Listed {
@@ -287,6 +290,7 @@ fn listed(o: &Occurrence, calendar: Option<&CalendarView>, tz: Tz) -> Listed {
             .filter(|l| !l.is_empty()),
         marks,
         answer: o.my_status.map(answer_name),
+        task: o.task_id.map(|id| Kind::Task.id(id)),
     }
 }
 
@@ -352,7 +356,7 @@ pub struct Events {
     from: String,
     to: String,
     events: Vec<Listed>,
-    /// How many more there are after these.
+    /// How many more.
     more: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     next_cursor: Option<String>,
@@ -1837,7 +1841,7 @@ pub struct FreeArgs {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Slot {
-    /// In words, on the person's clock.
+    /// In words.
     when: String,
     start: String,
     end: String,

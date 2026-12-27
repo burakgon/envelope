@@ -158,7 +158,8 @@ CREATE TABLE IF NOT EXISTS attachments (
     size        INTEGER NOT NULL DEFAULT 0,
     content_id  TEXT,
     inline      INTEGER NOT NULL DEFAULT 0,
-    encoding    TEXT
+    encoding    TEXT,
+    measured    INTEGER NOT NULL DEFAULT 0  -- 1: size is the file's own; 0: worked out from what is sent
 );
 CREATE INDEX IF NOT EXISTS attachments_message ON attachments(message_id);
 
@@ -251,8 +252,10 @@ CREATE TABLE IF NOT EXISTS events (
     data           TEXT NOT NULL,           -- JSON envelope_ical::Event
     raw            TEXT,                    -- source iCalendar text (CalDAV) for lossless edits
     provider_data  TEXT,                    -- JSON provider specifics
-    local_state    INTEGER NOT NULL DEFAULT 0 -- 0 synced 1 created 2 modified 3 deleted
+    local_state    INTEGER NOT NULL DEFAULT 0, -- 0 synced 1 created 2 modified 3 deleted
+    task           TEXT                     -- the time of a Google task: its id in links to it
 );
+CREATE INDEX IF NOT EXISTS events_task ON events(task) WHERE task IS NOT NULL;
 CREATE INDEX IF NOT EXISTS events_range ON events(calendar_id, start_ts);
 CREATE INDEX IF NOT EXISTS events_uid ON events(calendar_id, uid);
 CREATE INDEX IF NOT EXISTS events_remote ON events(calendar_id, remote_id);

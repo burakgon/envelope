@@ -490,6 +490,113 @@ await step('the agenda puts a task due at a time among the events, in time order
   }
 });
 
+/** The calendar on a Monday morning, for steps with tasks that have a time. */
+async function mondaysCalendar(view = 'Week') {
+  const p = await open(new Date(2026, 11, 28, 9, 12));
+  await p.goto(url);
+  await p.locator('.row').first().waitFor({ state: 'visible', timeout: 5000 });
+  await p.locator('.sidebar [title^="Calendar"]').first().click();
+  await p.getByRole('tab', { name: view, exact: true }).click();
+  await p.locator(view === 'Month' ? '.month .cell' : '.grid-wrap').first().waitFor({ timeout: 5000 });
+  return p;
+}
+const taskTitle = 'Prepare for the Q4 roadmap review';
+
+await step('a task is dragged to an hour, made longer, moved to another day and back above the hours', async () => {
+  const p = await mondaysCalendar();
+  try {
+    const lane = p.locator('.lane-task', { hasText: taskTitle });
+    const grid = p.locator('.ev .tchip', { hasText: taskTitle });
+    const says = async (text) => eventually(p, async () => (await grid.innerText()).replace(/\s+/g, ' ').endsWith(text), async () => `not ${text}: ${(await p.locator('.ev .tchip').allInnerTexts()).join(' | ')}`);
+    const drag = async (from, dx, dy, end = 'up') => {
+      await p.mouse.move(from.x, from.y);
+      await p.mouse.down();
+      await p.mouse.move(from.x + dx, from.y + dy, { steps: 6 });
+      if (end === 'Escape') await p.keyboard.press('Escape');
+      await p.mouse.up();
+    };
+    const top = async () => {
+      const b = await grid.boundingBox();
+      return { x: b.x + b.width / 2, y: b.y + 10, bottom: b.y + b.height };
+    };
+    /** Where an hour of the day begins on the screen. */
+    const hour = async (h) => (await p.locator('.cols').boundingBox()).y + h * 52;
+
+    const first = await lane.boundingBox();
+    const from = { x: first.x + first.width / 2, y: first.y + first.height / 2 };
+    await drag(from, 0, (await hour(11)) + 3 - from.y);
+    await says('11:00 AM');
+    if (await lane.count()) throw new Error('it is above the hours as well');
+    // Its lower edge says how long it takes.
+    const edge = await top();
+    await drag({ x: edge.x, y: edge.bottom - 2 }, 0, 52);
+    await says('11:00 AM – 12:30 PM');
+    const day = (await p.locator('.cols').boundingBox()).width / 7;
+    await drag(await top(), day, 26);
+    await says('11:30 AM – 1:00 PM');
+    const left = (await grid.boundingBox()).x;
+    if (left < first.x + day * 0.9) throw new Error('it is still on its first day');
+    await drag(await top(), 0, 104, 'Escape');
+    await says('11:30 AM – 1:00 PM');
+    // A click opens it, with the times just given.
+    await grid.locator('.open').click();
+    const due = p.locator('.detail .due');
+    await due.waitFor({ timeout: 5000 });
+    const times = await due.locator('.times input').evaluateAll((all) => all.map((i) => i.value));
+    if (times.join() !== '11:30 AM,1:00 PM') throw new Error(`the panel says ${times}`);
+    await p.locator('.sidebar [title^="Calendar"]').first().click();
+    await grid.waitFor({ timeout: 5000 });
+    const now = await top();
+    await drag(now, 0, from.y - now.y);
+    await lane.waitFor({ timeout: 5000 });
+    if (await grid.count()) throw new Error('it is among the hours as well');
+  } finally {
+    await p.close();
+  }
+});
+
+await step('the month puts tasks with a time among the events, and one dragged to another day keeps its time', async () => {
+  const p = await mondaysCalendar('Month');
+  try {
+    const cell = (n) => p.locator('.month .cell:not(.out)').filter({ has: p.locator('.num', { hasText: new RegExp(`^\\s*${n}\\s*$`) }) }).first();
+    const list = async (n) => (await cell(n).locator('.tchip, .chip, .ev, [draggable]').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')).join(' | ');
+    const task = p.locator('.month .tchip', { hasText: 'Draft the release notes' });
+    await task.waitFor({ timeout: 5000 });
+    const before = await list(31);
+    if (before.indexOf('10:30 AM Draft the release notes') < before.indexOf('10:00 AM Product sync')) throw new Error(`out of time order: ${before}`);
+    await task.locator('.open').dragTo(cell(24));
+    await eventually(p, async () => (await list(24)).includes('10:30 AM Draft the release notes'), async () => `the 24th has ${await list(24)}`);
+    if ((await list(31)).includes('Draft the release notes')) throw new Error('it is on its first day too');
+  } finally {
+    await p.close();
+  }
+});
+
+await step('the calendar says why tasks of Google have no time, once; a time given here says that it stays here', async () => {
+  const p = await mondaysCalendar();
+  try {
+    const tip = p.locator('.grid-wrap .tip');
+    await tip.getByText('Google only shares the time of tasks that have an end too.').waitFor({ timeout: 5000 });
+    await tip.getByRole('button', { name: 'Dismiss' }).click();
+    await tip.waitFor({ state: 'detached', timeout: 5000 });
+    await p.locator('.lane-task .tchip', { hasText: taskTitle }).locator('.open').click();
+    const due = p.locator('.detail .due');
+    await due.getByRole('button', { name: 'Open in Google Tasks' }).waitFor({ timeout: 5000 });
+    await due.getByRole('button', { name: 'Add a time' }).click();
+    await due.getByText('Google Tasks only keeps the day. The time stays in Envelope.').waitFor({ timeout: 5000 });
+    await due.getByRole('button', { name: 'Add an end' }).click();
+    await due.locator('.times input').nth(1).waitFor({ timeout: 5000 });
+    // One that Google's calendar has a time for says nothing of the kind.
+    await p.locator('.sidebar [title^="Calendar"]').first().click();
+    if (await tip.count()) throw new Error('the calendar says it again');
+    await p.locator('.ev .tchip', { hasText: 'Draft the release notes' }).locator('.open').click();
+    await due.locator('.times input').nth(1).waitFor({ timeout: 5000 });
+    if (await due.locator('.about').count()) throw new Error(`it says ${await due.locator('.about').innerText()}`);
+  } finally {
+    await p.close();
+  }
+});
+
 await step('a short plain-text reply shows its text, its quote folded away', async () => {
   await openConversation('Book recommendations');
   const frame = w.frameLocator('.reader iframe').first();

@@ -38,6 +38,8 @@ pub const UNDO_DELETE_MS: i64 = 12_000;
 /// Tasks due longer ago than this when Envelope notices them (it was not
 /// running, the computer slept) are not announced any more.
 const LATE_NOTICE_MS: i64 = 60 * 60_000;
+/// The longest a task can take, in minutes.
+const MAX_MINUTES: i64 = 7 * 24 * 60;
 
 /// Setting with the time zone the days of tasks due at a time of day were
 /// worked out in.
@@ -63,7 +65,8 @@ pub enum TaskListKind {
 /// whether they are done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListFeatures {
-    /// A time of day on due dates.
+    /// A time of day on due dates. Where a service has none, one given in
+    /// Envelope stays in Envelope ([`crate::db::blocks`]).
     pub due_times: bool,
     /// Importance.
     pub importance: bool,
@@ -106,11 +109,11 @@ impl TaskListKind {
         })
     }
 
-    /// What lists of this kind can store. Google Tasks has due days only
-    /// and no importance, Microsoft To Do keeps the time in reminders
-    /// rather than on the due date, and Exchange task folders have no
-    /// subtasks. Neither To Do nor Exchange lets an order be written (To Do
-    /// keeps the order of steps, but puts them back in it on the next
+    /// What lists of this kind can store. Google Tasks tells programs due
+    /// days only and has no importance, Microsoft To Do keeps the time in
+    /// reminders rather than on the due date, and Exchange task folders have
+    /// no subtasks. Neither To Do nor Exchange lets an order be written (To
+    /// Do keeps the order of steps, but puts them back in it on the next
     /// pull).
     pub fn features(self) -> ListFeatures {
         let (due_times, importance, subtasks, reorder) = match self {
@@ -159,6 +162,8 @@ pub struct TaskList {
     pub open_count: i64,
     /// Completed top-level tasks: what clearing the completed ones deletes.
     pub completed_count: i64,
+    /// The service keeps times of day; without that, one given to a task
+    /// here stays in Envelope.
     pub due_times: bool,
     pub importance: bool,
     pub subtasks: bool,
@@ -194,6 +199,12 @@ pub struct Task {
     /// When it is due, if at a time of day; `due_date` is then that local
     /// day.
     pub due_at: Option<i64>,
+    /// How long it takes, from `due_at` on, in minutes.
+    pub minutes: Option<i64>,
+    /// Its time is in Google's calendar too (and moves there with it).
+    pub in_calendar: bool,
+    /// Where Google shows it: it keeps more of a task than it tells.
+    pub url: Option<String>,
     /// When it was completed; `None` while open.
     pub completed_at: Option<i64>,
     pub important: bool,
@@ -235,7 +246,7 @@ pub enum TaskView {
 /// When updating, fields left out keep their value and `null` clears it.
 /// Giving only `dueDate` makes the task due on that day without a time;
 /// `dueAt` sets both, and `dueAt: null` alone keeps the day without the
-/// time.
+/// time. A task without a time takes none up: `minutes` goes with it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskInput {
@@ -250,6 +261,8 @@ pub struct TaskInput {
     pub due_date: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     pub due_at: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "present")]
+    pub minutes: Option<Option<i64>>,
     #[serde(default)]
     pub important: Option<bool>,
     /// Database id of a message to link the task to (only when creating).
@@ -289,15 +302,13 @@ fn parse_day(text: &str) -> Result<String> {
 /// The due date an input asks for: `None` when it leaves the due date
 /// alone, else `(due_date, due_at)`. Clearing only the time keeps
 /// `current_day`, the day the task is due now. Times are kept to the
-/// second, as servers store them; lists without times on due dates keep
-/// only the day.
+/// second, as servers store them.
 fn due_change(
     input: &TaskInput,
-    due_times: bool,
     current_day: Option<&str>,
     tz: Tz,
 ) -> Result<Option<(Option<String>, Option<i64>)>> {
-    let due = match (&input.due_at, &input.due_date) {
+    Ok(match (&input.due_at, &input.due_date) {
         (Some(Some(at)), _) => {
             let at = at - at.rem_euclid(1000);
             Some((Some(day_in(at, tz)), Some(at)))
@@ -306,8 +317,19 @@ fn due_change(
         (_, Some(None)) => Some((None, None)),
         (Some(None), None) => Some((current_day.map(str::to_owned), None)),
         (None, None) => None,
-    };
-    Ok(due.map(|(day, at)| (day, at.filter(|_| due_times))))
+    })
+}
+
+/// How long the task takes after an input, given how long it took: only a
+/// task that is due at a time takes up time.
+fn minutes_after(input: &TaskInput, due_at: Option<i64>, now: Option<i64>) -> Result<Option<i64>> {
+    let minutes = input.minutes.unwrap_or(now);
+    if minutes.is_some_and(|m| !(1..=MAX_MINUTES).contains(&m)) {
+        return Err(Error::Invalid(
+            "A task can take from a minute to a week.".into(),
+        ));
+    }
+    Ok(minutes.filter(|_| due_at.is_some()))
 }
 
 // ---------------------------------------------------------------------------
@@ -346,6 +368,15 @@ fn task_view(c: &rusqlite::Connection, row: &TaskRow) -> Result<Task> {
         notes: row.notes.clone(),
         due_date: row.due_date.clone(),
         due_at: row.due_at,
+        minutes: row.minutes,
+        in_calendar: row.due_at.is_some()
+            && row
+                .block
+                .is_some_and(|b| Some(b.at) == row.due_at || row.local_state != tdb::SYNCED),
+        url: row
+            .web_id
+            .as_ref()
+            .map(|id| format!("https://tasks.google.com/task/{id}")),
         completed_at: row.completed_at,
         important: row.important,
         repeats: row.repeats,
@@ -381,6 +412,29 @@ fn live_task(c: &rusqlite::Connection, id: i64) -> Result<TaskRow> {
         return Err(Error::NotFound(format!("task {id}")));
     }
     Ok(row)
+}
+
+/// The state of a task after its fields became `fields` here. What only
+/// Envelope keeps is not uploaded: how long the task takes, and its time
+/// where the service has the day alone, unless Google's calendar shows it.
+fn state_with(list: &ListRow, row: &TaskRow, fields: &TaskFields) -> i64 {
+    let before = row.fields();
+    let same_due = (&before.due_date, before.due_at) == (&fields.due_date, fields.due_at);
+    let there = |fields: &TaskFields, day: Option<&str>| TaskFields {
+        due_date: day.map(str::to_owned),
+        due_at: fields.due_at.filter(|_| list.kind.features().due_times),
+        minutes: None,
+        ..fields.clone()
+    };
+    let day = if same_due {
+        row.service_day()
+    } else {
+        fields.due_date.as_deref()
+    };
+    if row.block.is_none() && there(fields, day) == there(&before, row.service_day()) {
+        return row.local_state;
+    }
+    edited_state(list, row.local_state)
 }
 
 /// The state of a task after a local change.
@@ -534,12 +588,13 @@ fn create_task_tx(
     if title.is_empty() {
         return Err(Error::Invalid("Give the task a title.".into()));
     }
-    let (due_date, due_at) = due_change(input, features.due_times, None, tz)?.unwrap_or_default();
+    let (due_date, due_at) = due_change(input, None, tz)?.unwrap_or_default();
     let fields = TaskFields {
         title,
         notes: clean_notes(input.notes.as_deref().unwrap_or("")),
         due_date,
         due_at,
+        minutes: minutes_after(input, due_at, None)?,
         completed_at: None,
         important: input.important.unwrap_or(false) && features.importance,
         parent_id: parent.as_ref().map(|p| p.id),
@@ -584,14 +639,11 @@ fn apply_edits(
     if let Some(notes) = &input.notes {
         fields.notes = clean_notes(notes);
     }
-    if let Some((day, at)) = due_change(input, features.due_times, fields.due_date.as_deref(), tz)?
-    {
+    if let Some((day, at)) = due_change(input, fields.due_date.as_deref(), tz)? {
         fields.due_date = day;
         fields.due_at = at;
     }
-    if !features.due_times {
-        fields.due_at = None;
-    }
+    fields.minutes = minutes_after(input, fields.due_at, fields.minutes)?;
     if let Some(important) = input.important {
         fields.important = important;
     }
@@ -633,8 +685,13 @@ fn update_task_tx(
     if fields == row.fields() {
         return Ok((row.id, Written::of(&list, false)));
     }
-    tdb::update_local(tx, row.id, &fields, edited_state(&list, row.local_state))?;
-    Ok((row.id, Written::of(&list, true)))
+    let state = state_with(&list, &row, &fields);
+    tdb::update_local(tx, row.id, &fields, state)?;
+    let written = Written {
+        lists: vec![list.id],
+        remote: state != tdb::SYNCED,
+    };
+    Ok((row.id, written))
 }
 
 /// Moves a task (with its subtasks) to another list. Between lists on this
@@ -686,9 +743,6 @@ fn move_task_tx(
         let uid = uuid::Uuid::new_v4().to_string();
         let mut fields = fields.clone();
         fields.important &= list.kind.features().importance;
-        if !list.kind.features().due_times {
-            fields.due_at = None;
-        }
         check_lengths(&list, &fields)?;
         let id = tdb::insert_local(
             tx,
@@ -1282,6 +1336,9 @@ mod tests {
             notes: String::new(),
             due_date: Some("2026-10-30".into()),
             due_at: Some(1_793_365_200_000),
+            minutes: Some(45),
+            in_calendar: true,
+            url: Some("https://tasks.google.com/task/x".into()),
             completed_at: None,
             important: true,
             repeats: false,
@@ -1303,7 +1360,8 @@ mod tests {
             serde_json::to_value(&task).ok(),
             Some(serde_json::json!({
                 "id": 1, "listId": 3, "parentId": null, "title": "Call Maya", "notes": "",
-                "dueDate": "2026-10-30", "dueAt": 1_793_365_200_000_i64, "completedAt": null,
+                "dueDate": "2026-10-30", "dueAt": 1_793_365_200_000_i64, "minutes": 45,
+                "inCalendar": true, "url": "https://tasks.google.com/task/x", "completedAt": null,
                 "important": true, "repeats": false,
                 "source": { "messageId": "m@x", "threadId": 9, "accountId": 2, "subject": "Offer", "from": null },
                 "subtaskCount": 0, "subtasksDone": 0, "createdAt": 1, "updatedAt": 2,
@@ -1323,36 +1381,28 @@ mod tests {
         };
         let now = Some("2026-02-01");
         assert_eq!(
-            due_change(&input(None, Some(Some(at))), true, now, TZ).ok(),
+            due_change(&input(None, Some(Some(at))), now, TZ).ok(),
             Some(Some((Some(day_in(at, TZ)), Some(at))))
         );
         assert_eq!(
-            due_change(&input(None, Some(Some(at))), false, now, TZ).ok(),
-            Some(Some((Some(day_in(at, TZ)), None))),
-            "lists without times keep the day"
-        );
-        assert_eq!(
-            due_change(&input(Some(Some("2026-03-01")), None), true, now, TZ).ok(),
+            due_change(&input(Some(Some("2026-03-01")), None), now, TZ).ok(),
             Some(Some((Some("2026-03-01".into()), None))),
             "only a day clears the time"
         );
         assert_eq!(
-            due_change(&input(Some(None), Some(None)), true, now, TZ).ok(),
+            due_change(&input(Some(None), Some(None)), now, TZ).ok(),
             Some(Some((None, None)))
         );
         assert_eq!(
-            due_change(&input(None, Some(None)), true, now, TZ).ok(),
+            due_change(&input(None, Some(None)), now, TZ).ok(),
             Some(Some((Some("2026-02-01".into()), None))),
             "clearing only the time keeps the day"
         );
         assert_eq!(
-            due_change(&input(None, Some(None)), true, None, TZ).ok(),
+            due_change(&input(None, Some(None)), None, TZ).ok(),
             Some(Some((None, None)))
         );
-        assert_eq!(
-            due_change(&input(None, None), true, now, TZ).ok(),
-            Some(None)
-        );
-        assert!(due_change(&input(Some(Some("tomorrow")), None), true, now, TZ).is_err());
+        assert_eq!(due_change(&input(None, None), now, TZ).ok(), Some(None));
+        assert!(due_change(&input(Some(Some("tomorrow")), None), now, TZ).is_err());
     }
 }

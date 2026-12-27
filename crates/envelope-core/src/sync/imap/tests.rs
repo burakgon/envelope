@@ -69,6 +69,8 @@ struct Mailbox {
     monsters: Vec<u32>,
     /// Messages with this much more in their headers, in megabytes.
     heavy: BTreeMap<u32, usize>,
+    /// The message that comes with a file.
+    file: Option<u32>,
     /// Gmail: the labels of messages, as it writes them. The others are in the
     /// inbox.
     labels: BTreeMap<u32, Vec<String>>,
@@ -546,7 +548,17 @@ fn answer(
                     return Ok(false);
                 }
                 let id = uid - inbox.shift;
-                let text = format!("Subject: Letter {id}\r\n\r\nDear reader {id}\r\n");
+                let mut text = format!("Subject: Letter {id}\r\n\r\nDear reader {id}\r\n");
+                if inbox.file == Some(id) {
+                    text = format!(
+                        "Subject: Letter {id}\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n\
+                         --x\r\nContent-Type: text/plain\r\n\r\nDear reader {id}\r\n\
+                         --x\r\nContent-Type: application/pdf; name=plan.pdf\r\n\
+                         Content-Transfer-Encoding: base64\r\n\
+                         Content-Disposition: attachment; filename=plan.pdf\r\n\r\n{}--x--\r\n",
+                        sent_file()
+                    );
+                }
                 let len = text.len();
                 write!(
                     out,
@@ -573,6 +585,15 @@ fn answer(
             let (uid, flags, labels) = (m.uid, m.flags, inbox.labels(caps, m.uid));
             let much = "x".repeat(inbox.heavy.get(&uid).map_or(0, |mb| mb << 20));
             let id = uid - inbox.shift;
+            let mut structure =
+                r#"("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 500 9 NIL NIL NIL NIL)"#
+                    .to_string();
+            if inbox.file == Some(id) {
+                structure = format!(
+                    r#"({structure}("APPLICATION" "PDF" ("NAME" "plan.pdf") NIL NIL "BASE64" {} NIL ("ATTACHMENT" ("FILENAME" "plan.pdf")) NIL NIL) "MIXED" ("BOUNDARY" "x") NIL NIL NIL)"#,
+                    sent_file().len()
+                );
+            }
             let header = format!(
                 "From: Sender {id} <{id}@example.org>\r\nTo: me@example.com\r\nSubject: Letter {id}\r\n\
                  Date: Tue, 01 Dec 2026 10:00:00 +0000\r\nMessage-ID: <{id}@example.org>\r\n\
@@ -581,7 +602,7 @@ fn answer(
             write!(
                 out,
                 "* {} FETCH (UID {uid} FLAGS ({flags}){labels} INTERNALDATE \"01-Dec-2026 10:00:00 +0000\" RFC822.SIZE 900 \
-                 BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 500 9 NIL NIL NIL NIL) \
+                 BODYSTRUCTURE {structure} \
                  BODY[HEADER.FIELDS (FROM)] {{{}}}\r\n{header})\r\n",
                 i + 1,
                 header.len()
@@ -589,6 +610,13 @@ fn answer(
         }
     }
     Ok(true)
+}
+
+/// A file of 115 bytes, as it is sent: 76 characters and a line end for 57 of
+/// them, twice, and one more.
+fn sent_file() -> String {
+    let line = "QUJD".repeat(19);
+    format!("{line}\r\n{line}\r\nQQ==\r\n")
 }
 
 /// Keeps what the interface is told.
@@ -1568,6 +1596,38 @@ fn the_end_of_a_very_long_text_is_not_read() {
     assert!(!whole && kept < mime::MAX_SENT / 3);
 }
 
+/// How large a file is follows from how much of it is sent, to a byte or two.
+/// Once the message is here, it is known.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_of_a_message_that_is_here_are_measured() {
+    let server = Server::start(QRESYNC);
+    server.receive(1, "");
+    server.inbox.lock().file = Some(1);
+    let me = Person::new();
+    me.sync(&server).await.unwrap();
+    let mut opens = me.session(&server).await.unwrap();
+    let id = "SELECT id FROM messages";
+    let id = me
+        .engine
+        .db
+        .read(|c| Ok(c.query_row(id, [], |r| r.get(0))?));
+    let id: i64 = id.unwrap();
+    let file = || {
+        let files = me.engine.db.read(|c| mail::attachments_of(c, id)).unwrap();
+        assert_eq!(files.len(), 1);
+        (files[0].id, files[0].size, files[0].exact)
+    };
+    let (number, size, exact) = file();
+    assert_eq!((size, exact), (117, false));
+    let (engine, account) = (&me.engine, &opens.account);
+    let fetched = fetch_bodies(engine, account, &mut opens.client, &[id]).await;
+    assert_eq!(fetched.unwrap(), 1);
+    // The same file as before for everybody who saw it.
+    assert_eq!(file(), (number, 115, true));
+    let body = engine.db.read(|c| mail::get_message(c, id)).unwrap().body;
+    assert_eq!(body.unwrap().text.unwrap().trim(), "Dear reader 1");
+}
+
 /// A connection does not know the mail that came since it opened a folder. Who
 /// opens such a message at once reads it all the same.
 #[tokio::test(flavor = "multi_thread")]
@@ -1952,6 +2012,9 @@ async fn a_server_that_lets_nobody_stay_is_visited() {
 
     // There is something to do.
     tokio::time::sleep(Duration::from_millis(500)).await;
+    // From the end of one visit to the next.
+    let again = me.engine.in_step(me.account).unwrap().again.unwrap();
+    assert!(again > VISITS / 2 && again < VISITS, "{again:?}");
     let star = FlagChange {
         flagged: Some(true),
         ..FlagChange::default()
@@ -2117,6 +2180,10 @@ async fn it_knows_when_it_had_all_mail() {
     assert_eq!(me.list().len(), 3);
     let first = step().unwrap().at;
     assert!((before..=now_ms()).contains(&first));
+    until("the next look", || {
+        step().is_some_and(|s| s.again == Some(ROUNDS))
+    })
+    .await;
     // This one says nothing by itself, so it is looked at again.
     server.receive(1, "");
     me.engine.sync_now(Some(me.account));

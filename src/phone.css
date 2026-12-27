@@ -951,6 +951,37 @@ html:root[data-layout='phone'] {
     display: none;
   }
 
+  /* A task among the hours is as tall as it takes: a tap anywhere on it opens it, and none completes it by mistake. */
+  .grid-wrap .ev .tchip {
+    position: relative;
+  }
+  .grid-wrap .ev .tchip .check {
+    pointer-events: none;
+  }
+  .grid-wrap .ev .tchip .open::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+  .grid-wrap.many .ev .tchip {
+    padding: 2px 0 0 2px;
+    line-height: 1.15;
+  }
+  .grid-wrap.many .ev .tchip .open {
+    justify-content: flex-start;
+    padding: 0;
+  }
+  .grid-wrap.many .ev .tchip .title {
+    white-space: normal;
+    overflow-wrap: break-word;
+    text-overflow: clip;
+    font-size: 10px;
+    letter-spacing: -0.02em;
+  }
+  .grid-wrap.many .ev .tchip :is(.check, .t) {
+    display: none;
+  }
+
   .grid-wrap .lane {
     max-height: 150px;
     overflow-y: auto;

@@ -560,7 +560,10 @@ export interface TaskList {
   openCount: number;
   /** Completed top-level tasks: what `clearCompleted` deletes (with their subtasks). */
   completedCount: number;
-  /** What the service stores: a time of day on due dates, importance, subtasks. */
+  /**
+   * What the service stores: a time of day on due dates (elsewhere a time stays in Envelope),
+   * importance, subtasks.
+   */
   dueTimes: boolean;
   importance: boolean;
   subtasks: boolean;
@@ -590,6 +593,12 @@ export interface Task {
   dueDate: string | null;
   /** When it is due, if at a time of day (ms since epoch); `dueDate` is then that local day. */
   dueAt: number | null;
+  /** How long it takes from then on, in minutes. */
+  minutes: number | null;
+  /** Its time is in Google's calendar too, and moves there with it. */
+  inCalendar: boolean;
+  /** Where Google shows it. */
+  url: string | null;
   /** When it was completed (ms); null while open. */
   completedAt: number | null;
   important: boolean;
@@ -617,6 +626,8 @@ export interface TaskInput {
   notes?: string;
   dueDate?: string | null;
   dueAt?: number | null;
+  /** Goes with the time: without one a task takes none up. */
+  minutes?: number | null;
   important?: boolean;
   /** Database id of a message to link the task to (only when creating). */
   fromMessage?: number | null;
@@ -852,6 +863,8 @@ export interface Occurrence {
   hasAttendees: boolean;
   conferenceUrl: string | null;
   readOnly: boolean;
+  /** The task whose time this is: the calendar shows that task instead. */
+  taskId?: number | null;
 }
 
 export interface CalAttendee {

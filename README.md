@@ -114,10 +114,11 @@ You sign in to one Envelope account, with a passkey, Google or Microsoft. New ac
 - **Subscribe to published calendars** by URL (`webcal:` links included): holidays, sports, school or team calendars, refreshed by themselves.
 
 ### Tasks
-- A **Tasks** view with *Today*, *Upcoming*, *Important* and *All*, and the lists of each account: due dates (with a time where the service keeps one), notes, subtasks and importance; repeating tasks from CalDAV servers move on to their next date when you complete them.
+- A **Tasks** view with *Today*, *Upcoming*, *Important* and *All*, and the lists of each account: due dates, with a time and an end if you like, notes, subtasks and importance; repeating tasks from CalDAV servers move on to their next date when you complete them.
 - **Quick add** that understands dates and times in your language — "call Maya tomorrow 3pm !" — and shows what it understood before you press Enter.
 - **From mail:** press `t` on a conversation to make it a task that links back to it.
-- Tasks with a due date appear **in the calendar**, and a notification tells you when one with a time is due.
+- Tasks with a due date appear **in the calendar**, those with a time at their hour. Drag one onto an hour to plan it, to another day to put it off, or pull at its end to give it longer. A notification tells you when one with a time is due.
+- **Times of Google's tasks:** Google tells other apps the time of a task only when it has an end as well. Envelope shows such a task at its time, and moving it in Envelope moves it in Google Calendar. Any other time you give a task of Google, Microsoft To Do or Exchange stays in Envelope, on all your devices, as these services take only the day from other apps.
 - Two-way sync with **Google Tasks**, **Microsoft To Do**, **Exchange** and **CalDAV** servers that keep tasks (Nextcloud, Radicale, …), plus a list that is in Envelope only. Keyboard shortcuts throughout (`g k` to get there).
 
 ### Contacts

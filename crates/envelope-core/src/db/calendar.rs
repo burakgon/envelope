@@ -172,6 +172,8 @@ pub struct EventRow {
     pub event: Event,
     pub raw: Option<String>,
     pub provider_data: Option<serde_json::Value>,
+    /// The time of a Google task: its id in links to it.
+    pub task: Option<String>,
 }
 
 fn event_from_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
@@ -194,6 +196,7 @@ fn event_from_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
         event,
         raw: r.get("raw")?,
         provider_data: pd.and_then(|s| serde_json::from_str(&s).ok()),
+        task: r.get("task")?,
     })
 }
 
@@ -250,6 +253,9 @@ pub fn remote_etags(c: &Connection, calendar_id: i64) -> Result<Vec<(String, Opt
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// What names the task in the provider data of an event that is the time of one.
+pub const TASK: &str = "task";
+
 /// Data to store for one event.
 pub struct EventWrite<'a> {
     pub calendar_id: i64,
@@ -278,6 +284,7 @@ pub fn upsert_event(tx: &Transaction<'_>, w: &EventWrite<'_>) -> Result<i64> {
     let is_recurring = w.event.is_recurring() && !w.expanded;
     let data = serde_json::to_string(w.event)?;
     let pd = w.provider_data.map(serde_json::to_string).transpose()?;
+    let task = w.provider_data.and_then(|d| d[TASK].as_str());
     let existing: Option<(i64, bool)> = tx
         .prepare_cached(
             "SELECT id, remote_id IS ?4 AND etag IS ?5 AND start_ts IS ?6 AND end_ts IS ?7 AND until_ts IS ?8
@@ -310,7 +317,8 @@ pub fn upsert_event(tx: &Transaction<'_>, w: &EventWrite<'_>) -> Result<i64> {
         Some((id, false)) => {
             tx.execute(
                 "UPDATE events SET remote_id = ?, etag = ?, start_ts = ?, end_ts = ?, until_ts = ?, all_day = ?,
-                   is_recurring = ?, summary = ?, data = ?, raw = ?, provider_data = ?, local_state = 0 WHERE id = ?",
+                   is_recurring = ?, summary = ?, data = ?, raw = ?, provider_data = ?, task = ?, local_state = 0
+                 WHERE id = ?",
                 params![
                     w.remote_id,
                     w.etag,
@@ -323,6 +331,7 @@ pub fn upsert_event(tx: &Transaction<'_>, w: &EventWrite<'_>) -> Result<i64> {
                     data,
                     w.raw,
                     pd,
+                    task,
                     id
                 ],
             )?;
@@ -332,8 +341,8 @@ pub fn upsert_event(tx: &Transaction<'_>, w: &EventWrite<'_>) -> Result<i64> {
             let id = super::new_id(tx, "events")?;
             tx.execute(
                 "INSERT INTO events (id, calendar_id, remote_id, etag, uid, recurrence_id, start_ts, end_ts, until_ts, all_day,
-                   is_recurring, summary, data, raw, provider_data)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   is_recurring, summary, data, raw, provider_data, task)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
                     id,
                     w.calendar_id,
@@ -349,7 +358,8 @@ pub fn upsert_event(tx: &Transaction<'_>, w: &EventWrite<'_>) -> Result<i64> {
                     w.event.summary,
                     data,
                     w.raw,
-                    pd
+                    pd,
+                    task
                 ],
             )?;
             Ok(id)
@@ -427,7 +437,7 @@ pub fn range_rows(
 ) -> Result<Vec<EventRow>> {
     let mut st = c.prepare_cached(
         "SELECT e.id, e.calendar_id, e.remote_id, e.etag, e.uid, e.recurrence_id, e.start_ts, e.end_ts,
-                e.is_recurring, e.data, NULL AS raw, e.provider_data
+                e.is_recurring, e.data, NULL AS raw, e.provider_data, e.task
          FROM events e
          WHERE e.calendar_id = ?1 AND e.local_state != 3 AND (
            (e.is_recurring = 0 AND (e.recurrence_id IS NULL OR ?4) AND e.start_ts < ?3 AND e.end_ts > ?2)

@@ -184,9 +184,9 @@ An agent that you let in on Envelope's page is shown all of these. When it calls
 | Tool | What it does | Permission |
 | --- | --- | --- |
 | `overview` | What waits for you: unread mail from people, mail nobody answered, open invitations, today and tomorrow, tasks due | One of the three to see mail, calendar or tasks; shows what it may |
-| `list_accounts` | Your accounts and shared mailboxes, the addresses you write from, mailboxes, labels, calendars, task lists and address books; whether each account is in step with its server, since when, and what is wrong if not; what the agent may do | Any to read or see |
+| `list_accounts` | Your accounts and shared mailboxes, the addresses you write from, mailboxes, labels, calendars, task lists and address books; whether each account is in step with its server, how far behind it is (`lag_seconds`), how often Envelope looks by itself (`expected_interval_seconds`) and what is wrong if it is not; what the agent may do | Any to read or see |
 | `search_mail` | Finds conversations, with the operators of Envelope's own search, and says which message in each matches, from whom and when. The newest match comes first. With `group_by: "message"` it lists the messages one by one. Says how many conversations and messages match in all | Read mail |
-| `read_conversation` | A conversation or one message as text; marks nothing as read. With `original` also the headers of a message, and an address for all of it as `.eml` | Read mail |
+| `read_conversation` | A conversation or one message as text; marks nothing as read. Says how large each file is, and with `bytes_exact: false` that this is an estimate until the file is opened. With `original` also the headers of a message, and an address for all of it as `.eml` | Read mail |
 | `read_attachment` | An attachment as text, PDF and office files too, and an address for [the file itself](#files) | Read mail |
 | `update_conversations` | One change to up to 50 conversations: read, star, archive, move, label, snooze, mute, Trash, Junk | Organize mail |
 | `undo_change` | Takes back such a change, for an hour | Organize mail |
@@ -195,14 +195,14 @@ An agent that you let in on Envelope's page is shown all of these. When it calls
 | `update_draft` | Changes a draft, its files and the address it is from | Write drafts, Read mail |
 | `send_draft` | Sends a draft after a minute, or at a time up to a year ahead | Send mail |
 | `cancel_send` | Takes a message out of the Outbox; it is a draft again | Send mail |
-| `list_events` · `read_event` | Events between two times · one in full | See your calendar |
+| `list_events` · `read_event` | Events between two times · one in full. The time that a Google task takes up in the calendar names its task (`task`) and is changed with that | See your calendar |
 | `find_free_time` | When you, and others if asked, have nothing on | See your calendar |
 | `create_event` | Adds an event | Change your calendar; with guests also Send mail |
 | `update_event` · `delete_event` | Changes or deletes an event, one occurrence or all | Change and see your calendar; with other people in it also Send mail |
 | `respond_to_event` | Accepts an invitation, declines it or answers “maybe” | Change your calendar and Send mail; also See your calendar for an event, Read mail for an invitation in a message |
 | `search_contacts` | Finds people in your address books | See your contacts |
 | `save_contact` | Adds or changes a contact | Change and see your contacts |
-| `list_tasks` | Tasks by list, day or words | See your tasks |
-| `create_task` · `update_task` | Adds a task · changes, completes or reopens one | Change your tasks |
+| `list_tasks` | Tasks by list, day or words, with the time and length of those that have one | See your tasks |
+| `create_task` · `update_task` | Adds a task, for a day or a time and with a length (`minutes`) · changes, completes or reopens one | Change your tasks |
 
 The code is in [`crates/envelope-mcp`](../crates/envelope-mcp).

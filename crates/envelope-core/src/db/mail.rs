@@ -1297,9 +1297,25 @@ pub struct AttachmentMeta {
     pub filename: String,
     pub mime_type: String,
     pub size: i64,
+    /// `size` is the file's own, not worked out from how much of it is sent.
+    pub measured: bool,
     pub content_id: Option<String>,
     pub inline: bool,
     pub encoding: Option<String>,
+}
+
+impl AttachmentMeta {
+    /// Which file it is, whatever is known of its size.
+    fn file(&self) -> impl PartialEq + '_ {
+        (
+            &self.part_id,
+            &self.filename,
+            &self.mime_type,
+            &self.content_id,
+            self.inline,
+            &self.encoding,
+        )
+    }
 }
 
 /// Stores message content and refreshes snippet and search index.
@@ -1336,27 +1352,38 @@ pub fn replace_attachments(
     // ids that they were shown with.
     let known = {
         let mut st = tx.prepare_cached(
-            "SELECT part_id, filename, mime_type, size, content_id, inline, encoding
+            "SELECT id, part_id, filename, mime_type, size, measured, content_id, inline, encoding
              FROM attachments WHERE message_id = ? ORDER BY id",
         )?;
         let rows = st.query_map([message_id], |r| {
-            Ok(AttachmentMeta {
-                part_id: r.get(0)?,
-                filename: r.get(1)?,
-                mime_type: r.get(2)?,
-                size: r.get(3)?,
-                content_id: r.get(4)?,
-                inline: r.get(5)?,
-                encoding: r.get(6)?,
-            })
+            Ok((
+                r.get::<_, i64>(0)?,
+                AttachmentMeta {
+                    part_id: r.get(1)?,
+                    filename: r.get(2)?,
+                    mime_type: r.get(3)?,
+                    size: r.get(4)?,
+                    measured: r.get(5)?,
+                    content_id: r.get(6)?,
+                    inline: r.get(7)?,
+                    encoding: r.get(8)?,
+                },
+            ))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    if known != atts {
+    let pairs = || known.iter().zip(atts);
+    if known.len() == atts.len() && pairs().all(|((_, k), a)| k.file() == a.file()) {
+        for ((id, k), a) in pairs() {
+            if a.measured && k != a {
+                set_attachment_size(tx, *id, a.size)?;
+            }
+        }
+    } else {
         tx.execute("DELETE FROM attachments WHERE message_id = ?", [message_id])?;
         let mut st = tx.prepare_cached(
-            "INSERT INTO attachments (id, message_id, part_id, filename, mime_type, size, content_id, inline, encoding)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO attachments (id, message_id, part_id, filename, mime_type, size, measured, content_id, inline, encoding)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )?;
         for a in atts {
             st.execute(params![
@@ -1366,6 +1393,7 @@ pub fn replace_attachments(
                 a.filename,
                 a.mime_type,
                 a.size,
+                a.measured,
                 a.content_id,
                 a.inline as i64,
                 a.encoding
@@ -2398,19 +2426,35 @@ fn message_from_row(r: &Row<'_>) -> rusqlite::Result<MessageView> {
 
 pub fn attachments_of(c: &Connection, message_id: i64) -> Result<Vec<AttachmentInfo>> {
     let mut st = c.prepare_cached(
-        "SELECT id, filename, mime_type, size, content_id, inline FROM attachments WHERE message_id = ? ORDER BY id",
+        "SELECT id, filename, mime_type, size, measured, content_id, inline, part_id FROM attachments WHERE message_id = ? ORDER BY id",
     )?;
     let rows = st.query_map([message_id], |r| {
-        Ok(AttachmentInfo {
+        let info = AttachmentInfo {
             id: r.get(0)?,
             filename: r.get(1)?,
             mime_type: r.get(2)?,
             size: r.get(3)?,
-            content_id: r.get(4)?,
-            inline: r.get::<_, i64>(5)? != 0,
-        })
+            exact: r.get(4)?,
+            content_id: r.get(5)?,
+            inline: r.get::<_, i64>(6)? != 0,
+        };
+        Ok((info, r.get::<_, String>(7)?))
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    if all.iter().any(|(a, _)| !a.exact)
+        && let Some(structure) = structure_of(c, message_id)?
+    {
+        for (a, part) in all.iter_mut().filter(|(a, _)| !a.exact) {
+            (a.size, a.exact) = crate::mime::told_size(&structure, part, a.size);
+        }
+    }
+    Ok(all.into_iter().map(|(a, _)| a).collect())
+}
+
+/// The structure of a message as its server told it (IMAP).
+fn structure_of(c: &Connection, message_id: i64) -> Result<Option<envelope_imap::BodyPart>> {
+    let (structure, _) = message_structure(c, message_id)?;
+    Ok(structure.and_then(|s| serde_json::from_str(&s).ok()))
 }
 
 pub fn body_of(c: &Connection, message_id: i64) -> Result<Option<MessageBody>> {
@@ -2437,36 +2481,61 @@ pub struct AttachmentRow {
     pub filename: String,
     pub mime_type: String,
     pub size: i64,
+    /// `size` is the file's own, not worked out from how much of it is sent.
+    pub measured: bool,
     pub content_id: Option<String>,
     pub encoding: Option<String>,
 }
 
-/// How large a file turned out to be. Before it was fetched, that was only
-/// known from how much of it is sent.
+/// How large a file turned out to be, now that it is here.
 pub fn set_attachment_size(tx: &Transaction<'_>, id: i64, size: i64) -> Result<()> {
-    tx.execute("UPDATE attachments SET size = ? WHERE id = ?", [size, id])?;
+    tx.prepare_cached("UPDATE attachments SET size = ?, measured = 1 WHERE id = ?")?
+        .execute([size, id])?;
+    Ok(())
+}
+
+/// The same for files of a message that is here as a whole, by their part.
+pub fn set_attachment_sizes(
+    tx: &Transaction<'_>,
+    message_id: i64,
+    sizes: &[(String, i64)],
+) -> Result<()> {
+    let mut st = tx.prepare_cached(
+        "UPDATE attachments SET size = ?, measured = 1 WHERE message_id = ? AND part_id = ?",
+    )?;
+    for (part_id, size) in sizes {
+        st.execute(params![size, message_id, part_id])?;
+    }
     Ok(())
 }
 
 pub fn get_attachment(c: &Connection, id: i64) -> Result<AttachmentRow> {
-    c.query_row(
-        "SELECT id, message_id, part_id, filename, mime_type, size, content_id, encoding FROM attachments WHERE id = ?",
-        [id],
-        |r| {
-            Ok(AttachmentRow {
-                id: r.get(0)?,
-                message_id: r.get(1)?,
-                part_id: r.get(2)?,
-                filename: r.get(3)?,
-                mime_type: r.get(4)?,
-                size: r.get(5)?,
-                content_id: r.get(6)?,
-                encoding: r.get(7)?,
-            })
-        },
-    )
-    .optional()?
-    .ok_or_else(|| Error::NotFound(format!("attachment {id}")))
+    let mut a = c
+        .query_row(
+            "SELECT id, message_id, part_id, filename, mime_type, size, measured, content_id, encoding FROM attachments WHERE id = ?",
+            [id],
+            |r| {
+                Ok(AttachmentRow {
+                    id: r.get(0)?,
+                    message_id: r.get(1)?,
+                    part_id: r.get(2)?,
+                    filename: r.get(3)?,
+                    mime_type: r.get(4)?,
+                    size: r.get(5)?,
+                    measured: r.get(6)?,
+                    content_id: r.get(7)?,
+                    encoding: r.get(8)?,
+                })
+            },
+        )
+        .optional()?
+        .ok_or_else(|| Error::NotFound(format!("attachment {id}")))?;
+    if !a.measured
+        && let Some(structure) = structure_of(c, a.message_id)?
+    {
+        (a.size, a.measured) = crate::mime::told_size(&structure, &a.part_id, a.size);
+    }
+    Ok(a)
 }
 
 pub fn attachment_by_cid(

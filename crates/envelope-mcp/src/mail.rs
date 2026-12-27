@@ -156,7 +156,7 @@ pub struct Found {
     /// Accounts of which some mail may be missing here.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     problems: Vec<String>,
-    /// How many more there are after these.
+    /// How many more.
     more: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     next_cursor: Option<String>,
@@ -588,8 +588,9 @@ pub struct Attached {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: String,
-    // To a byte or two, and exact once the file was read or fetched.
     pub bytes: i64,
+    /// false: worked out, to a byte or two. Exact once it was read.
+    pub bytes_exact: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -597,7 +598,7 @@ pub struct Invitation {
     /// REQUEST invites, CANCEL calls off, REPLY answers, COUNTER proposes another time.
     kind: String,
     title: String,
-    /// In words, on the person's clock.
+    /// In words.
     when: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     start: Option<String>,
@@ -853,6 +854,7 @@ fn message(
                 name: line(&a.filename, 150),
                 kind: line(&a.mime_type, 100),
                 bytes: a.size,
+                bytes_exact: a.exact,
             })
             .collect(),
         ..Message::default()

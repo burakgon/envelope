@@ -446,8 +446,56 @@ async fn google_sync(engine: &Engine, account: &AccountRow) -> Result<()> {
         engine.emit(EngineEvent::CalendarChanged {
             calendar_ids: changed,
         });
+        follow_task_times(engine, account_id).await?;
     }
     Ok(())
+}
+
+/// Some of the events may be the times of tasks.
+async fn follow_task_times(engine: &Engine, account_id: i64) -> Result<()> {
+    use crate::db::{blocks, tasks as tdb};
+    let list_ids = super::tasks::google::follow_blocks(engine, account_id).await?;
+    if !list_ids.is_empty() {
+        engine.emit(EngineEvent::TasksChanged { list_ids });
+    }
+    // A new task: its time is here first.
+    let is_new = engine.db.read(|c| {
+        Ok(!tdb::account_lists(c, account_id)?.is_empty()
+            && blocks::any_without_task(c, account_id)?)
+    })?;
+    if is_new {
+        super::tasks::wake(engine);
+    }
+    Ok(())
+}
+
+/// Stores an event as Google has it now.
+pub(crate) fn store_google_event(
+    engine: &Engine,
+    tx: &rusqlite::Transaction<'_>,
+    calendar_id: i64,
+    event: &envelope_google::GoogleEvent,
+) -> Result<i64> {
+    let mut data = serde_json::json!({ "id": event.id, "recurringEventId": event.recurring_event_id, "htmlLink": event.html_link });
+    if let Some(task) = event.task() {
+        data[cdb::TASK] = task.into();
+    }
+    let (start_ts, end_ts, until_ts) = placed(&event.event, engine.time_zone());
+    cdb::upsert_event(
+        tx,
+        &EventWrite {
+            calendar_id,
+            remote_id: Some(&event.id),
+            etag: event.etag.as_deref(),
+            event: &event.event,
+            raw: None,
+            provider_data: Some(&data),
+            start_ts,
+            end_ts,
+            until_ts,
+            expanded: false,
+        },
+    )
 }
 
 async fn google_sync_calendar(
@@ -474,16 +522,11 @@ async fn google_sync_calendar(
                         || !page.deleted_event_ids.is_empty()
                         || !page.cancelled_occurrences.is_empty();
                     for ge in &page.events {
-                        let pd = serde_json::json!({ "id": ge.id, "recurringEventId": ge.recurring_event_id, "htmlLink": ge.html_link });
-                        kept.insert(engine.store_event(
-                            row.id,
-                            &ge.event,
-                            Some(&ge.id),
-                            ge.etag.as_deref(),
-                            None,
-                            Some(&pd),
-                            false,
-                        )?);
+                        kept.insert(
+                            engine
+                                .db
+                                .write(|tx| store_google_event(engine, tx, row.id, ge))?,
+                        );
                     }
                     for co in &page.cancelled_occurrences {
                         let master = engine
@@ -756,16 +799,9 @@ pub(crate) async fn write_create(
                 )
                 .await
                 .map_err(google_err)?;
-            let pd = serde_json::json!({ "id": ge.id, "recurringEventId": ge.recurring_event_id, "htmlLink": ge.html_link });
-            engine.store_event(
-                cal.id,
-                &ge.event,
-                Some(&ge.id),
-                ge.etag.as_deref(),
-                None,
-                Some(&pd),
-                false,
-            )
+            engine
+                .db
+                .write(|tx| store_google_event(engine, tx, cal.id, &ge))
         }
         "graph" => {
             let account = account_of(engine, cal)?;

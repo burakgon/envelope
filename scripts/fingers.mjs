@@ -7,8 +7,8 @@ export function small() {
   const targets = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab], [role=option], [role=checkbox], [role=switch]';
   for (const el of document.querySelectorAll(targets)) {
     if (el.disabled || el.closest('[inert]') || el.closest('[aria-hidden=true]')) continue;
-    // An event is as tall as it is long, and a week has seven columns.
-    if (el.matches('.evc')) continue;
+    // An event is as tall as it is long, a task with a time too, and a week has seven columns.
+    if (el.matches('.evc, .ev .tchip .open')) continue;
     const r = el.getBoundingClientRect();
     const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
     if (r.width < 1 || r.height < 1 || x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue;

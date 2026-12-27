@@ -25,6 +25,9 @@
 //! subtask whose parent is not on the server yet waits for it (and goes to
 //! the list on this computer with it, should the server never take it).
 //!
+//! The last three of these keep the day a task is due and no time: one given
+//! here is kept here ([`crate::db::blocks`]).
+//!
 //! [`caldav`] serves CalDAV, [`google`] Google Tasks, [`graph`] Microsoft To
 //! Do and [`ews`] Exchange task folders. Google and Microsoft accounts get
 //! task lists only when their sign-in granted access to tasks; accounts
@@ -41,6 +44,7 @@ use std::time::{Duration, Instant};
 
 use super::contacts::{Failure, backoff};
 use super::dav::{self, Dav};
+use crate::db::blocks;
 use crate::db::mail::{self, AccountRow};
 use crate::db::now_ms;
 use crate::db::tasks::{
@@ -121,10 +125,11 @@ impl Pulled {
     pub async fn store_found(&mut self, engine: &Engine, list_id: i64) -> Result<()> {
         let found = std::mem::take(&mut self.changed);
         if !found.is_empty() {
+            let zone = engine.time_zone();
             let store = move |tx: &rusqlite::Transaction<'_>| {
                 let mut any = false;
                 for task in &found {
-                    any |= tdb::upsert_synced(tx, list_id, task)?.is_some();
+                    any |= tdb::upsert_synced(tx, list_id, task, zone)?.is_some();
                 }
                 Ok(any)
             };
@@ -380,6 +385,19 @@ pub(crate) async fn sync_account(
             Err(e) => tracing::warn!("task list {} sync failed: {e}", list.id),
         }
     }
+    if service.kind() == TaskListKind::Google {
+        let pulled = !changes.tasks.is_empty();
+        let lists = google::follow_blocks(engine, account_id).await?;
+        changes.tasks.extend(lists);
+        // A task that is gone takes its time in the calendar along.
+        if pulled
+            && engine
+                .db
+                .read(|c| blocks::any_without_task(c, account_id))?
+        {
+            engine.calendar_wake.notify_one();
+        }
+    }
     Ok(changes)
 }
 
@@ -400,12 +418,13 @@ pub(crate) async fn pull_list(
 
 /// Stores what a pull found.
 pub(crate) async fn store_pulled(engine: &Engine, list_id: i64, pulled: Pulled) -> Result<bool> {
+    let zone = engine.time_zone();
     engine
         .db
         .write_async(move |tx| {
             let mut any = pulled.stored;
             for task in &pulled.changed {
-                any |= tdb::upsert_synced(tx, list_id, task)?.is_some();
+                any |= tdb::upsert_synced(tx, list_id, task, zone)?.is_some();
             }
             for remote_id in &pulled.removed {
                 any |= tdb::delete_synced(tx, list_id, remote_id)?;
@@ -526,6 +545,7 @@ fn give_up(
     row: &TaskRow,
 ) -> Result<Vec<i64>> {
     let local = engine.ensure_local_task_list()?;
+    let zone = engine.time_zone();
     engine.db.write(|tx| {
         let Ok(current) = tdb::get_task(tx, row.id) else {
             return Ok(Vec::new());
@@ -547,7 +567,7 @@ fn give_up(
             lists.push(local);
         }
         match base {
-            Some(base) => tdb::revert(tx, current.id, list.id, &base)?,
+            Some(base) => tdb::revert(tx, current.id, list.id, &base, zone)?,
             None => tdb::discard_local_change(tx, current.id, list.id)?,
         }
         Ok(lists)
@@ -570,13 +590,19 @@ fn settle(
     };
     match outcome {
         Ok(Done::Saved(task)) => {
+            let zone = engine.time_zone();
             engine
                 .db
-                .write(|tx| tdb::finish_push(tx, row.id, row.version, &task))?;
+                .write(|tx| tdb::finish_push(tx, row.id, row.version, &task, zone))?;
             Ok(of_list())
         }
         Ok(Done::Deleted) => {
-            engine.db.write(|tx| tdb::delete_row(tx, row.id))?;
+            engine.db.write(|tx| {
+                if let (Some(web_id), Some(account_id)) = (&row.web_id, list.account_id) {
+                    blocks::delete_events(tx, account_id, web_id)?;
+                }
+                tdb::delete_row(tx, row.id)
+            })?;
             Ok(of_list())
         }
         Err(Failure::Transient(message)) => {

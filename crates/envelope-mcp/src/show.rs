@@ -336,7 +336,6 @@ pub fn account_name(a: &Account) -> String {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Clock {
     pub now: String,
-    /// With the day of the week.
     pub today: String,
     pub time_zone: String,
 }

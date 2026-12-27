@@ -366,7 +366,7 @@ class Tasks {
   }
 
   private inputOf(task: Task): TaskInput {
-    return { listId: task.listId, parentId: task.parentId, title: task.title, notes: task.notes, dueDate: task.dueDate, dueAt: task.dueAt, important: task.important };
+    return { listId: task.listId, parentId: task.parentId, title: task.title, notes: task.notes, dueDate: task.dueDate, dueAt: task.dueAt, minutes: task.minutes, important: task.important };
   }
 
   /** Saves a change: shown at once, written in the background. */
@@ -374,7 +374,8 @@ class Tasks {
     if (!this.writableList(task)) return null;
     const input: TaskInput = { ...this.inputOf(task), ...patch };
     const dueDate = input.dueAt != null ? dayKey(input.dueAt) : (input.dueDate ?? null);
-    this.put({ ...task, listId: input.listId, title: input.title, notes: input.notes ?? '', dueDate, dueAt: input.dueAt ?? null, important: !!input.important });
+    const minutes = input.dueAt != null ? (input.minutes ?? null) : null;
+    this.put({ ...task, listId: input.listId, title: input.title, notes: input.notes ?? '', dueDate, dueAt: input.dueAt ?? null, minutes, important: !!input.important });
     try {
       const saved = await api.tasks.update(task.id, input);
       if (saved.id !== task.id) this.renumber(task.id, saved.id);
@@ -431,7 +432,7 @@ class Tasks {
     }
     if (updated.completedAt == null) {
       // A repeating task comes back with its next due date.
-      toasts.undoable(t('tasks.toast.repeats', { when: dueLabel(updated, 'day') }), () => this.save(updated, { dueDate: task.dueDate, dueAt: task.dueAt }));
+      toasts.undoable(t('tasks.toast.repeats', { when: dueLabel(updated, 'day') }), () => this.save(updated, { dueDate: task.dueDate, dueAt: task.dueAt, minutes: task.minutes }));
     } else {
       toasts.undoable(t('tasks.toast.completed'), () => this.setCompleted(updated, false));
     }

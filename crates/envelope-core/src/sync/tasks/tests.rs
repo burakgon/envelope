@@ -4,6 +4,7 @@
 //! changes), all with a real (temporary) database. Google Tasks, Microsoft
 //! To Do and Exchange have modules of their own.
 
+mod blocks;
 mod ews;
 mod google;
 mod graph;

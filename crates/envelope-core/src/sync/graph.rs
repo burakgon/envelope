@@ -668,6 +668,7 @@ impl Session {
             .saturating_sub(since(self.last_poll))
             .min(FULL_SYNC_INTERVAL.saturating_sub(since(self.last_full)));
         let account_id = self.id();
+        self.engine.looks_again(account_id, POLL_INTERVAL);
         if let Some(next) = self.engine.db.read(|c| misc::next_op_time(c, account_id))? {
             wait = wait.min(Duration::from_millis((next - now_ms()).max(0) as u64));
         }

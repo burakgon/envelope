@@ -314,6 +314,8 @@ async fn until_next_visit(
     wake: &Notify,
     stop: &CancellationToken,
 ) {
+    let again = VISITS.saturating_sub(last.elapsed());
+    engine.looks_again(account_id, again);
     let due = engine.db.read(|c| misc::next_op_time(c, account_id));
     let due = due.unwrap_or_default().map(|at| at - now_ms());
     let due = due.map_or(VISITS, |ms| Duration::from_millis(ms.max(0) as u64));
@@ -325,7 +327,7 @@ async fn until_next_visit(
         _ = stop.cancelled() => {}
         _ = wake.notified() => {}
         _ = seen => {}
-        _ = tokio::time::sleep(VISITS.saturating_sub(last.elapsed()).min(due)) => {}
+        _ = tokio::time::sleep(again.min(due)) => {}
     }
 }
 
@@ -643,6 +645,7 @@ impl Session {
             return Ok(());
         }
         self.client.rest();
+        self.engine.looks_again(account_id, self.every);
         if self.client.has_cap("IDLE")
             && let Some(folder) = self.idle_folder()
             && !self.refused.contains_key(&folder.id)
@@ -2518,7 +2521,7 @@ pub(crate) async fn fetch_bodies(
                     .iter_mut()
                     .find(|i| i.uid == Some(t.uid))
                     .and_then(|i| i.body.take());
-                results.push((t.message_id, t.structure.is_some(), raw));
+                results.push((t.message_id, t.structure.clone(), raw));
             }
             if !fresh && results.iter().any(|(_, _, raw)| raw.is_none()) {
                 client.select(&folder, None).await?;
@@ -2647,7 +2650,7 @@ async fn reconnect(
 
 async fn store_full_bodies(
     engine: &Engine,
-    results: Vec<(i64, bool, Option<Vec<u8>>)>,
+    results: Vec<(i64, Option<BodyPart>, Option<Vec<u8>>)>,
 ) -> Result<usize> {
     let hosted = engine.is_hosted();
     let (n, encrypted) = engine
@@ -2655,7 +2658,7 @@ async fn store_full_bodies(
         .write_async(move |tx| {
             let mut n = 0;
             let mut encrypted = Vec::new();
-            for (id, has_structure, raw) in results {
+            for (id, structure, raw) in results {
                 let parsed = raw
                     .as_deref()
                     .and_then(|r| mime::parse_full(r).map(|p| (r, p)));
@@ -2666,11 +2669,13 @@ async fn store_full_bodies(
                             encrypted.push(id);
                         }
                         // Attachments with IMAP part ids came from BODYSTRUCTURE
-                        // already (an encrypted message's are only known
-                        // after decryption).
+                        // already, and their sizes are known now (an encrypted
+                        // message's are only known after decryption).
                         let atts = if pgp.is_some_and(|k| k.is_encrypted()) {
                             Some(&[][..])
-                        } else if has_structure {
+                        } else if let Some(structure) = &structure {
+                            let sizes = mime::measure(raw, structure);
+                            mail::set_attachment_sizes(tx, id, &sizes)?;
                             None
                         } else {
                             Some(body.attachments.as_slice())

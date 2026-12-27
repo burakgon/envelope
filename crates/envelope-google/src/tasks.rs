@@ -3,9 +3,11 @@
 //!
 //! A list is pulled page by page with [`GoogleClient::task_changes`]: the
 //! first run lists every task, later runs only what changed since the
-//! previous one (`updatedMin`), deletions included. Google keeps only the
+//! previous one (`updatedMin`), deletions included. The API has only the
 //! day of a due date — `due` is midnight UTC of that day, and the time of
-//! day can be neither read nor written — so it is a [`NaiveDate`] here.
+//! day can be neither read nor written — so it is a [`NaiveDate`] here. A
+//! task that takes up time in Google Calendar is an event there too, which
+//! has the time ([`GoogleEvent::task`](crate::GoogleEvent::task)).
 //! Tasks have no importance; subtasks name their parent task (`parent`),
 //! and siblings are ordered by `position`, which only
 //! [`GoogleClient::move_task`] changes.
@@ -114,6 +116,22 @@ pub struct GoogleTask {
     /// cannot have notes, subtasks or a parent, and deleting one deletes it
     /// in the Doc or space as well.
     pub assigned: bool,
+}
+
+impl GoogleTask {
+    /// The id that names the task in links to it. The API's own id is this
+    /// one in base64.
+    pub fn web_id(&self) -> Option<&str> {
+        linked_task(self.web_view_link.as_deref()?)
+    }
+}
+
+/// The id of the task that a text links to.
+pub(crate) fn linked_task(text: &str) -> Option<&str> {
+    let (_, link) = text.split_once("https://tasks.google.com/task/")?;
+    let of_id = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let end = link.find(|c| !of_id(c)).unwrap_or(link.len());
+    Some(&link[..end]).filter(|id| !id.is_empty())
 }
 
 /// Which tasks `tasks.list` returns.
@@ -802,6 +820,23 @@ mod tests {
         assert!(bare.deleted && bare.assigned);
         assert_eq!(bare.due, None);
         assert!(task(json!({"title": "no id"})).is_none());
+    }
+
+    #[test]
+    fn links_name_the_task_as_the_calendar_does() {
+        let task = |link: &str| GoogleTask {
+            web_view_link: Some(link.into()),
+            ..GoogleTask::default()
+        };
+        let linked = task("https://tasks.google.com/task/Ab-_1x?sa=6");
+        assert_eq!(linked.web_id(), Some("Ab-_1x"));
+        assert_eq!(task("https://tasks.google.com/task/").web_id(), None);
+        assert_eq!(task("https://example.com/task/Ab-_1x").web_id(), None);
+        assert_eq!(GoogleTask::default().web_id(), None);
+        // Among other words, as in the description of an event.
+        let text =
+            "To change it, open <a href=\"https://tasks.google.com/task/Ab-_1x\">the task</a>.";
+        assert_eq!(linked_task(text), Some("Ab-_1x"));
     }
 
     #[test]

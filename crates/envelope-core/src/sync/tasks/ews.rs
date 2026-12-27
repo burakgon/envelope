@@ -71,8 +71,10 @@ impl Ews {
                     uid: id.id,
                     title: row.title.clone(),
                     notes: row.notes.clone(),
-                    due_date: row.due_date.clone(),
+                    due_date: row.service_day().map(str::to_owned),
                     due_at: None,
+                    only_days: true,
+                    web_id: None,
                     completed_at: row.completed_at,
                     important: row.important,
                     parent_uid: None,
@@ -92,7 +94,7 @@ impl Ews {
             body: Some(row.notes.clone()).filter(|n| !n.is_empty()),
             importance: row.important.then_some(Importance::High),
             start_date: None,
-            due_date: parse_day(row.due_date.as_deref()),
+            due_date: parse_day(row.service_day()),
             completed: row.completed_at.map(instant),
         };
         let id = self
@@ -324,6 +326,8 @@ fn remote_task(task: &Task) -> RemoteTask {
         notes: task.body.as_deref().unwrap_or("").trim().to_owned(),
         due_date: task.due_date.map(|d| d.format("%Y-%m-%d").to_string()),
         due_at: None,
+        only_days: true,
+        web_id: None,
         completed_at: task.is_completed().then(|| {
             task.completed_at()
                 .map_or_else(now_ms, |at| at.timestamp_millis())
@@ -351,8 +355,8 @@ fn update_for(row: &TaskRow, base: Option<&RemoteTask>) -> TaskUpdate {
             Importance::Normal
         }),
         start_date: None,
-        due_date: changed(&|b| b.due_date == row.due_date)
-            .then(|| parse_day(row.due_date.as_deref())),
+        due_date: changed(&|b| b.due_date.as_deref() == row.service_day())
+            .then(|| parse_day(row.service_day())),
         completed: changed(&|b| b.completed_at.is_some() == row.completed_at.is_some())
             .then(|| row.completed_at.map(instant)),
     }

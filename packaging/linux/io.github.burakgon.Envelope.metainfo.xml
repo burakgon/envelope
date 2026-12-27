@@ -97,6 +97,16 @@
     <color type="primary" scheme_preference="dark">#16304d</color>
   </branding>
   <releases>
+    <release version="0.10.0" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Tasks with a time stand at their hour in the calendar, and can be dragged to another hour or day and made longer</li>
+          <li>Tasks that have a start and an end in Google Calendar are at that time in Envelope, and move there with it</li>
+          <li>Every task can have a time and an end, also those of Google, Microsoft To Do and Exchange</li>
+          <li>Messages with large files go out from shared mailboxes, too</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.9.0" date="2026-12-27">
       <description>
         <ul>

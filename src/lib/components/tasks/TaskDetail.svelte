@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
+  import { api } from '../../api';
   import type { Task } from '../../api';
   import { listName, maxLengths, tasks } from '../../stores/tasks.svelte';
   import { mail } from '../../stores/mail.svelte';
@@ -32,6 +33,7 @@
   let notes = $state('');
   let dueDate = $state('');
   let dueTime = $state('09:00');
+  let endTime = $state('09:30');
   let newSub = $state('');
   let editing: 'title' | 'notes' | null = null;
   let shown: Task | null = null;
@@ -40,6 +42,13 @@
   let datePick = $state<{ x: number; y: number } | null>(null);
 
   const pad = (n: number) => String(n).padStart(2, '0');
+  const clock = (at: number) => `${pad(new Date(at).getHours())}:${pad(new Date(at).getMinutes())}`;
+  const minutesOf = (time: string) => {
+    const [h, m] = time.split(':').map(Number);
+    return h * 60 + m;
+  };
+  /** The service of a list that keeps the day alone: a time given here stays in Envelope. */
+  const service = $derived(list && !list.dueTimes ? ({ google: 'Google Tasks', graph: 'Microsoft To Do', ews: 'Exchange' } as Record<string, string>)[list.kind] : undefined);
 
   $effect(() => {
     const cur = task;
@@ -53,8 +62,8 @@
     if (editing !== 'notes') notes = cur.notes;
     dueDate = dueDay(cur) ?? today;
     if (cur.dueAt != null) {
-      const d = new Date(cur.dueAt);
-      dueTime = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      dueTime = clock(cur.dueAt);
+      endTime = clock(cur.dueAt + (cur.minutes ?? 30) * 60_000);
     }
     shown = cur;
     tick().then(() => [titleEl, notesEl].forEach(grow));
@@ -85,8 +94,12 @@
 
   function setDue(date: string | null, time: string | null = null) {
     if (!task) return;
-    const [h, m] = (time ?? '').split(':').map(Number);
-    tasks.save(task, { dueDate: date, dueAt: date && time ? atTime(date, h * 60 + m) : null });
+    tasks.save(task, { dueDate: date, dueAt: date && time ? atTime(date, minutesOf(time)) : null });
+  }
+
+  /** An end before the start is on the next day. */
+  function setEnd() {
+    if (task) tasks.save(task, { minutes: (minutesOf(endTime) - minutesOf(dueTime) + 24 * 60) % (24 * 60) || 24 * 60 });
   }
 
   function addTime() {
@@ -219,16 +232,31 @@
           {#if task.dueDate}
             <div class="due">
               <DatePicker bind:value={dueDate} onchange={() => setDue(dueDate, task.dueAt != null ? dueTime : null)} />
-              {#if list?.dueTimes}
-                {#if task.dueAt != null}
-                  <TimePicker bind:value={dueTime} onchange={() => setDue(dueDate, dueTime)} />
-                  <button class="icon-btn sm" title={t('tasks.detail.removeTime')} aria-label={t('tasks.detail.removeTime')} onclick={() => setDue(dueDate)}><X size={13} /></button>
-                {:else}
-                  <button class="link" onclick={addTime}><Clock size={13} />{t('tasks.detail.addTime')}</button>
-                {/if}
+              {#if task.dueAt == null}
+                <button class="link" onclick={addTime}><Clock size={13} />{t('tasks.detail.addTime')}</button>
               {/if}
               <span class="grow"></span>
               <button class="link quiet" onclick={() => setDue(null)}>{t('tasks.detail.removeDue')}</button>
+              {#if task.dueAt != null}
+                <div class="times">
+                  <TimePicker bind:value={dueTime} onchange={() => setDue(dueDate, dueTime)} />
+                  {#if task.minutes != null}
+                    <span class="to">–</span>
+                    <TimePicker bind:value={endTime} after={dueTime} onchange={setEnd} />
+                  {:else}
+                    <button class="link" onclick={() => tasks.save(task, { minutes: 30 })}>{t('tasks.detail.addEnd')}</button>
+                  {/if}
+                  <button class="icon-btn sm" title={t('tasks.detail.removeTime')} aria-label={t('tasks.detail.removeTime')} onclick={() => setDue(dueDate)}><X size={13} /></button>
+                </div>
+              {/if}
+              {#if service && task.dueAt != null && !task.inCalendar}
+                <p class="about">{t('tasks.detail.timeStays', { service })}</p>
+              {:else if list?.kind === 'google' && task.dueAt == null}
+                <p class="about">
+                  {t('tasks.detail.googleTime')}
+                  {#if task.url}<button class="inline-link" onclick={() => api.openUrl(task.url!)}>{t('tasks.detail.openGoogle')}</button>{/if}
+                </p>
+              {/if}
             </div>
           {:else}
             <div class="presets">
@@ -577,6 +605,30 @@
     align-items: center;
     gap: 6px;
     min-width: 0;
+  }
+  .times {
+    flex-basis: 100%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .to {
+    color: var(--text-3);
+  }
+  .about {
+    flex-basis: 100%;
+    margin: 0 0 4px;
+    font-size: var(--text-sm);
+    line-height: 1.45;
+    color: var(--text-3);
+  }
+  .inline-link {
+    color: var(--accent-text);
+    font-weight: 500;
+  }
+  .inline-link:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
   .preset {
     height: 30px;

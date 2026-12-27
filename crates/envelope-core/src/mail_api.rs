@@ -1648,7 +1648,8 @@ impl Engine {
 
     /// Writes down how large a file is, now that it is here.
     fn has_size(&self, att: &mail::AttachmentRow, len: u64) {
-        let Some(size) = i64::try_from(len).ok().filter(|size| *size != att.size) else {
+        let size = i64::try_from(len).ok();
+        let Some(size) = size.filter(|size| *size != att.size || !att.measured) else {
             return;
         };
         let written = self

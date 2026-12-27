@@ -59,6 +59,21 @@ export function dueDay(task: Pick<Task, 'dueDate' | 'dueAt'>): string | null {
   return task.dueAt != null ? dayKey(task.dueAt) : task.dueDate;
 }
 
+/** How long the calendar draws a task that says only when it begins. */
+const USUAL_MINUTES = 30;
+
+/** When a task with a time of day is over, as the calendar draws it. */
+export function dueEnd(task: Pick<Task, 'minutes'> & { dueAt: number }): number {
+  return task.dueAt + (task.minutes ?? USUAL_MINUTES) * 60_000;
+}
+
+/** The time of day of a task, with its end where it has one: "3:00 PM", "3:00 – 3:45 PM". */
+export function dueSpan(task: Pick<Task, 'dueAt' | 'minutes'>): string {
+  const { dueAt, minutes } = task;
+  if (dueAt == null) return '';
+  return minutes == null ? timeOf(dueAt) : t('calendar.event.timeRange', { start: timeOf(dueAt), end: timeOf(dueEnd({ dueAt, minutes })) });
+}
+
 /** When a task is due: "Tomorrow, 3:00 PM"; with `time` only the time when there is one ("3:00 PM"). */
 export function dueLabel(task: Pick<Task, 'dueDate' | 'dueAt'>, only: 'day' | 'time' | 'both' = 'both', now = Date.now()): string {
   const key = dueDay(task);
@@ -70,14 +85,15 @@ export function dueLabel(task: Pick<Task, 'dueDate' | 'dueAt'>, only: 'day' | 't
   return t('time.dateAt', { date: day, time });
 }
 
-/** The moment a task is late after: its time, or the end of its day (not always 24 hours after its start). */
-export function dueMoment(task: Pick<Task, 'dueDate' | 'dueAt'>): number | null {
+/** The moment a task is late after: its time, or its end if it has one; else the end of its day (not always 24 hours after its start). */
+export function dueMoment(task: Pick<Task, 'dueDate' | 'dueAt' | 'minutes'>): number | null {
   if (!task.dueDate) return null;
-  return task.dueAt ?? dayDate(addDays(task.dueDate, 1)).getTime() - 1;
+  if (task.dueAt != null) return task.dueAt + (task.minutes ?? 0) * 60_000;
+  return dayDate(addDays(task.dueDate, 1)).getTime() - 1;
 }
 
 /** How a due date stands: late, due today, or later. */
-export function dueState(task: Pick<Task, 'dueDate' | 'dueAt' | 'completedAt'>, now = Date.now()): 'overdue' | 'today' | 'later' | null {
+export function dueState(task: Pick<Task, 'dueDate' | 'dueAt' | 'minutes' | 'completedAt'>, now = Date.now()): 'overdue' | 'today' | 'later' | null {
   const day = dueDay(task);
   if (!day || task.completedAt != null) return null;
   if ((dueMoment(task) ?? Infinity) < now) return 'overdue';

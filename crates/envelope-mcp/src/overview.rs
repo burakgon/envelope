@@ -1,6 +1,7 @@
 //! Where an agent starts: what waits for the person, and what there is.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use envelope_cloud::Scope;
 use envelope_core::InStep;
@@ -35,7 +36,8 @@ pub fn tools() -> Vec<Tool> {
             Needs::Any(&[Scope::MailRead, Scope::CalendarRead, Scope::TasksRead]),
             Does::Reads,
             overview,
-        ),
+        )
+        .never_has("/properties/mail/properties/from_people/items", "match"),
         tool(
             (
                 "list_accounts",
@@ -149,9 +151,12 @@ pub fn problems(access: &Access, only: Option<i64>) -> Vec<String> {
     accounts.filter_map(problem).collect()
 }
 
-/// An account that looks for mail right now is well if it had all of it so
-/// short a time ago: some servers are only visited every quarter of an hour.
-const LATELY: i64 = 20 * 60_000;
+/// So much longer than planned an account may take for a look at its server,
+/// and is well still, in milliseconds.
+const LATE: i64 = 2 * 60_000;
+/// How long it is from one look to the next where that is not known yet: some
+/// servers are only visited every quarter of an hour.
+const LATELY: i64 = 18 * 60_000;
 
 // Whether what is here of an account is all there is.
 #[derive(Debug, PartialEq, Serialize, JsonSchema)]
@@ -164,6 +169,9 @@ pub struct Sync {
     /// Seconds since then. 0 while the server tells Envelope of new mail in the inbox as it comes.
     #[serde(skip_serializing_if = "Option::is_none")]
     lag_seconds: Option<i64>,
+    /// How large lag_seconds gets, give or take a minute, while all is well.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_interval_seconds: Option<i64>,
     /// What went wrong, while it does.
     #[serde(skip_serializing_if = "Option::is_none")]
     last_error: Option<String>,
@@ -172,24 +180,37 @@ pub struct Sync {
     imported: Option<String>,
 }
 
+/// In seconds, and in full minutes from the first one on: when a server is
+/// visited again depends on when it ended the last visit.
+fn rhythm(again: Duration) -> i64 {
+    let seconds = again.as_secs_f64().ceil() as i64;
+    if seconds <= 60 {
+        seconds
+    } else {
+        (seconds + 59) / 60 * 60
+    }
+}
+
 impl Sync {
     fn new(state: &SyncState, last: Option<InStep>, now: i64, tz: chrono_tz::Tz) -> Sync {
-        let since = last.map(|l| (now - l.at).max(0));
+        // As long as its server would say so, nothing is new.
+        let since = last.map(|l| if l.told { 0 } else { (now - l.at).max(0) });
+        let again = last.and_then(|l| l.again).map(rhythm);
+        let late = again.map_or(LATELY, |seconds| seconds * 1000) + LATE;
         let imported = imported(state);
         let (status, error) = match state {
             SyncState::AuthError { message } => ("sign_in_needed", Some(message)),
             SyncState::Offline { message, .. } => ("offline", Some(message)),
             SyncState::Error { message, .. } => ("error", Some(message)),
             _ if imported.is_some() => ("importing", None),
-            _ if since.is_some_and(|since| since < LATELY) => ("healthy", None),
+            _ if since.is_some_and(|since| since < late) => ("healthy", None),
             _ => ("connecting", None),
         };
         Sync {
             status,
-            last_success: last.map(|l| when::rfc3339(if l.told { now } else { l.at }, tz)),
-            lag_seconds: last
-                .zip(since)
-                .map(|(l, since)| if l.told { 0 } else { since / 1000 }),
+            last_success: since.map(|since| when::rfc3339(now - since, tz)),
+            lag_seconds: since.map(|since| since / 1000),
+            expected_interval_seconds: again,
             last_error: error.map(|e| line(e, 300)).filter(|e| !e.is_empty()),
             imported,
         }
@@ -241,10 +262,14 @@ async fn overview(cx: Arc<Cx>, _: Nothing) -> Result<Overview> {
             let tomorrow = when::next_day(today);
             let next = when::day_start(tomorrow, tz);
             let end = when::day_start(when::next_day(tomorrow), tz);
+            // The times of tasks are told with the tasks.
+            let tasks = due.is_some();
             let on = |from, to| -> Result<Vec<_>> {
                 let mut all = calendar::occurrences(access, from, to, tz)?;
                 all.retain(|o| {
-                    o.status != EventStatus::Cancelled && o.my_status != Some(PartStat::Declined)
+                    o.status != EventStatus::Cancelled
+                        && o.my_status != Some(PartStat::Declined)
+                        && !(tasks && o.task_id.is_some())
                 });
                 Ok(all)
             };
@@ -475,25 +500,42 @@ mod tests {
     #[test]
     fn an_account_says_how_far_behind_it_is() {
         let now = 1_798_373_400_000;
-        let sync = |state: SyncState, last: Option<(i64, bool)>| {
+        let every = |state: SyncState, last: Option<(i64, bool)>, again: Option<u64>| {
             let last = last.map(|(ago, told)| InStep {
                 at: now - ago,
                 told,
+                again: again.map(Duration::from_secs),
             });
             Sync::new(&state, last, now, chrono_tz::UTC)
         };
+        let sync = |state, last| every(state, last, Some(300));
         let well = sync(SyncState::Idle, Some((42_500, false)));
         assert_eq!((well.status, well.lag_seconds), ("healthy", Some(42)));
+        assert_eq!(well.expected_interval_seconds, Some(300));
         // Its server tells of new mail by itself: nothing is new since.
         let told = sync(SyncState::Idle, Some((600_000, true)));
         assert_eq!((told.status, told.lag_seconds), ("healthy", Some(0)));
         assert_eq!(told.last_success, Some(when::rfc3339(now, chrono_tz::UTC)));
 
-        // A look that is on its way changes nothing, unless the last one is long over.
-        let looks = |last| sync(SyncState::Connecting, last).status;
-        assert_eq!(looks(Some((60_000, false))), "healthy");
-        assert_eq!(looks(Some((LATELY, false))), "connecting");
-        assert_eq!(looks(None), "connecting");
+        // A look that is on its way changes nothing, unless the last one is long over: that
+        // depends on how often there is one.
+        let looks = |ago: i64, again| {
+            let sync = every(SyncState::Connecting, Some((ago * 1000, false)), again);
+            (sync.status, sync.expected_interval_seconds)
+        };
+        assert_eq!(looks(60, Some(300)), ("healthy", Some(300)));
+        assert_eq!(looks(419, Some(300)), ("healthy", Some(300)));
+        assert_eq!(looks(420, Some(300)), ("connecting", Some(300)));
+        assert_eq!(looks(100, Some(45)), ("healthy", Some(45)));
+        assert_eq!(looks(468, Some(45)), ("connecting", Some(45)));
+        // One that ends every connection after five minutes, and is visited every fifteen.
+        assert_eq!(looks(468, Some(597)), ("healthy", Some(600)));
+        assert_eq!(looks(719, Some(597)), ("healthy", Some(600)));
+        assert_eq!(looks(720, Some(597)), ("connecting", Some(600)));
+        // It waited for nothing yet.
+        assert_eq!(looks(60, None), ("healthy", None));
+        assert_eq!(looks(1200, None), ("connecting", None));
+        assert_eq!(sync(SyncState::Connecting, None).status, "connecting");
 
         let comes = SyncState::Syncing {
             folder: None,

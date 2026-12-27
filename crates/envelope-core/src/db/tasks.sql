@@ -42,7 +42,12 @@ CREATE TABLE IF NOT EXISTS tasks (
     push_error    TEXT,
     deleted_state INTEGER,                    -- deleted by task_delete: the local_state undoing it brings back
     deleted_with  INTEGER,                    -- ...and the task whose deletion took it along (itself, or its parent)
-    sent_at       INTEGER                     -- a create whose answer got lost, when: it may be on the server
+    sent_at       INTEGER,                    -- a create whose answer got lost, when: it may be on the server
+    minutes       INTEGER,                    -- how long it takes, from due_at on
+    -- Of tasks whose service keeps the day only, and a time is known (blocks.rs):
+    day_there     TEXT,                       -- that day, where due_at falls on another one in the present time zone
+    web_id        TEXT,                       -- a Google task's id in links to it
+    block         TEXT                        -- JSON Block: its time in Google's calendar, as last seen
 );
 CREATE INDEX IF NOT EXISTS tasks_list ON tasks(list_id, parent_id, position);
 CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parent_id) WHERE parent_id IS NOT NULL;
@@ -50,3 +55,5 @@ CREATE INDEX IF NOT EXISTS tasks_remote ON tasks(list_id, remote_id);
 CREATE INDEX IF NOT EXISTS tasks_due ON tasks(due_date) WHERE completed_at IS NULL;
 CREATE INDEX IF NOT EXISTS tasks_notify ON tasks(due_at) WHERE notified = 0 AND completed_at IS NULL;
 CREATE INDEX IF NOT EXISTS tasks_dirty ON tasks(list_id) WHERE local_state != 0;
+CREATE INDEX IF NOT EXISTS tasks_web ON tasks(web_id) WHERE web_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS tasks_timed ON tasks(list_id, title) WHERE due_at IS NOT NULL;

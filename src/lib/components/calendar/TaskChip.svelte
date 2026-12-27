@@ -2,12 +2,28 @@
   import type { Task } from '../../api';
   import { cal } from '../../stores/calendar.svelte';
   import { listName, tasks } from '../../stores/tasks.svelte';
+  import { ui } from '../../stores/ui.svelte';
   import { t } from '../../i18n';
-  import { dueState } from '../../utils/due';
+  import { dueSpan, dueState } from '../../utils/due';
   import { timeOf } from '../../utils/format';
   import TaskCheck from '../tasks/TaskCheck.svelte';
 
-  let { task, variant }: { task: Task; variant: 'month' | 'lane' | 'agenda' } = $props();
+  let {
+    task,
+    variant,
+    compact = false,
+    ondown,
+    ondrag,
+  }: {
+    task: Task;
+    variant: 'month' | 'lane' | 'agenda' | 'grid';
+    /** Among the hours, without room for a second line. */
+    compact?: boolean;
+    /** Pressed with a mouse: the calendar moves it, or opens it when it stays where it is. */
+    ondown?: (e: PointerEvent) => void;
+    /** Picked up with a mouse, to be dropped on another day. */
+    ondrag?: () => void;
+  } = $props();
 
   const list = $derived(tasks.listById.get(task.listId));
   const color = $derived(list?.color ?? 'var(--text-3)');
@@ -15,16 +31,36 @@
   const late = $derived(dueState(task, tasks.now) === 'overdue');
   const time = $derived(task.dueAt != null ? timeOf(task.dueAt) : null);
   const label = $derived(`${task.title}${list ? ` · ${listName(list)}` : ''} — ${t('tasks.calendar.open')}`);
+
+  /** The press was handed to the calendar, and so is the click that ends it. */
+  let taken = false;
+  function press(e: PointerEvent) {
+    taken = !!ondown && e.pointerType === 'mouse' && e.button === 0;
+    if (taken) ondown!(e);
+  }
 </script>
 
 <!-- The circle completes the task; the rest opens it in Tasks. -->
-<div class="tchip {variant}" class:done style:--c={color}>
+<div class="tchip {variant}" class:compact class:done style:--c={color}>
   <TaskCheck checked={done} {color} size={variant === 'agenda' ? 18 : 13} label={t('tasks.row.complete', { title: task.title })} onclick={() => cal.completeTask(task)} />
-  <button class="open" title={label} aria-label={label} onclick={() => tasks.reveal(task.id)}>
+  <button
+    class="open"
+    title={label}
+    aria-label={label}
+    draggable={!!ondrag && !ui.touch}
+    ondragstart={ondrag}
+    onpointerdown={press}
+    onclick={(e) => {
+      if (!taken || e.detail === 0) tasks.reveal(task.id);
+    }}
+  >
     {#if variant === 'agenda'}
-      <span class="when" class:late>{time ?? t('tasks.calendar.due')}</span>
+      <span class="when" class:late>{dueSpan(task) || t('tasks.calendar.due')}</span>
       <span class="title">{task.title}</span>
       {#if list}<span class="list"><span class="dot"></span>{listName(list)}</span>{/if}
+    {:else if variant === 'grid'}
+      <span class="title">{task.title}{#if compact}<span class="t" class:late>{time}</span>{/if}</span>
+      {#if !compact}<span class="t" class:late>{dueSpan(task)}</span>{/if}
     {:else}
       {#if time}<span class="t" class:late>{time}</span>{/if}
       <span class="title">{task.title}</span>
@@ -95,6 +131,55 @@
   }
   .lane:hover {
     background: color-mix(in oklab, var(--c) 10%, var(--bg-elevated));
+  }
+  /* Among the hours: as tall as it takes, with the look of the tasks above them. */
+  .grid {
+    height: 100%;
+    align-items: flex-start;
+    padding: 0 7px 0 5px;
+    border-radius: var(--r-sm);
+    font-size: var(--text-sm);
+    line-height: 1.3;
+    overflow: hidden;
+    user-select: none;
+    background: var(--bg-elevated);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c) 45%, var(--border));
+  }
+  .grid:hover {
+    background: color-mix(in oklab, var(--c) 10%, var(--bg-elevated));
+  }
+  .grid :global(.check) {
+    margin-top: 5px;
+  }
+  .grid .open {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding-top: 3px;
+    cursor: grab;
+  }
+  .grid .title {
+    font-weight: 500;
+  }
+  .grid .t {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-xs);
+  }
+  .grid.compact {
+    align-items: center;
+    font-size: var(--text-xs);
+  }
+  .grid.compact :global(.check) {
+    margin-top: 0;
+  }
+  .grid.compact .open {
+    justify-content: center;
+    padding-top: 0;
+  }
+  .grid.compact .t {
+    margin-left: 5px;
   }
   /* The circle sits where an event's color bar is, so the times line up. */
   .agenda {

@@ -295,6 +295,9 @@ async fn tools_are_described_for_every_client() {
     // Every conversation pays for the list.
     let size = a.body["result"]["tools"].to_string().len();
     println!("{} tools in {size} bytes", tools.len());
+    if let Ok(path) = std::env::var("TOOLS_JSON") {
+        std::fs::write(path, a.body["result"]["tools"].to_string()).unwrap();
+    }
     assert!(size < 60_000, "{size}");
 }
 
@@ -2461,6 +2464,69 @@ async fn people_and_tasks_are_kept() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_task_has_a_time_and_a_length() {
+    let w = new_world();
+    w.grant("a", ALL, None);
+    w.grant("events", "calendar.read", None);
+    let wanted =
+        json!({ "title": "Draft the newsletter", "due": "2027-03-22T09:00", "minutes": 45 });
+    let a = call(&w, "a", "create_task", wanted).await;
+    let task = a.ok()["task"].clone();
+    assert_eq!(task["due"], "2027-03-22T09:00:00+01:00");
+    assert_eq!(task["minutes"], 45);
+    let change = async |change: serde_json::Value| {
+        let mut args = json!({ "id": task["id"] });
+        for (key, value) in change.as_object().unwrap() {
+            args[key] = value.clone();
+        }
+        let a = call(&w, "a", "update_task", args).await;
+        let task = a.ok()["task"].clone();
+        (task["due"].clone(), task["minutes"].clone())
+    };
+    let nine = json!("2027-03-23T09:30:00+01:00");
+    let moved = change(json!({ "due": "2027-03-23T09:30" })).await;
+    assert_eq!(moved, (nine.clone(), json!(45)));
+    assert_eq!(change(json!({ "title": "News" })).await, moved);
+    let longer = change(json!({ "minutes": 60 })).await;
+    assert_eq!(longer, (nine.clone(), json!(60)));
+
+    // Google shows it in the calendar: the event says whose time it is.
+    let start = json!({ "title": "News", "start": "2027-03-23T09:30", "end": "2027-03-23T10:30" });
+    let a = call(&w, "a", "create_event", start).await;
+    let event = a.ok()["event"]["id"].clone();
+    w.engine
+        .db
+        .write(|tx| {
+            tx.execute("UPDATE events SET task = 'x' WHERE summary = 'News'", [])?;
+            tx.execute("UPDATE tasks SET web_id = 'x' WHERE title = 'News'", [])?;
+            let account = "SELECT account_id FROM calendars c JOIN events e ON e.calendar_id = c.id
+                           WHERE e.task = 'x'";
+            Ok(tx.execute(
+                &format!(
+                    "UPDATE task_lists SET account_id = ({account})
+                     WHERE id = (SELECT list_id FROM tasks WHERE web_id = 'x')"
+                ),
+                [],
+            )?)
+        })
+        .unwrap();
+    let of = async |agent: &str| {
+        let day = json!({ "from": "2027-03-23", "to": "2027-03-23" });
+        let a = call(&w, agent, "list_events", day).await;
+        a.ok()["events"][0]["task"].clone()
+    };
+    assert_eq!(of("a").await, task["id"]);
+    let refusal = call(&w, "a", "delete_event", json!({ "id": event })).await;
+    assert!(refusal.refusal().contains("time of a task"));
+
+    // Without a time there is no length.
+    let day = change(json!({ "due": "2027-03-24" })).await;
+    assert_eq!(day, (json!("2027-03-24"), serde_json::Value::Null));
+    let none = change(json!({ "due": "" })).await;
+    assert_eq!(none, (serde_json::Value::Null, serde_json::Value::Null));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_busy_agent_waits() {
     let w = Arc::new(new_world());
     w.grant("a", ALL, None);
@@ -2731,7 +2797,34 @@ async fn documents_are_read_page_by_page() {
         ("scan.png", "image/png"),
     ];
     let invoice = pdf(&["Invoice 42", "Total: 99.50", "Thank you"]);
-    let (_, ids) = with_files(&w, 1, &files, &invoice);
+    let (message, ids) = with_files(&w, 1, &files, &invoice);
+    // As their server told of them, before they were here.
+    w.engine
+        .db
+        .write(|tx| Ok(tx.execute("UPDATE attachments SET size = 7, measured = 0", [])?))
+        .unwrap();
+    let thread = "SELECT thread_id FROM messages WHERE id = ?";
+    let thread = w
+        .engine
+        .db
+        .read(|c| Ok(c.query_row(thread, [message], |r| r.get(0))?));
+    let thread: i64 = thread.unwrap();
+    let sizes = async || {
+        let args = json!({ "id": format!("conv_{thread}") });
+        let a = call(&w, "a", "read_conversation", args).await;
+        let files = a.ok()["messages"][0]["attachments"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let size = |f: &Value| {
+            (
+                f["bytes"].as_i64().unwrap(),
+                f["bytes_exact"].as_bool().unwrap(),
+            )
+        };
+        files.iter().map(size).collect::<Vec<_>>()
+    };
+    assert_eq!(sizes().await, [(7, false), (7, false)]);
     let read = async |id: i64, more: Value| {
         let mut args = more;
         args["id"] = json!(format!("att_{id}"));
@@ -2746,6 +2839,11 @@ async fn documents_are_read_page_by_page() {
     );
     assert!(a.ok()["next_cursor"].is_null() && a.ok()["hint"].is_null());
     assert!(a.ok()["warnings"].is_null() && a.ok()["sheets"].is_null());
+    let size = invoice.len() as i64;
+    assert_eq!(
+        (&a.ok()["bytes"], &a.ok()["bytes_exact"]),
+        (&json!(size), &json!(true))
+    );
     let a = read(ids[0], json!({ "page": 3 })).await;
     assert_eq!(a.ok()["text"], "[Page 3]\nThank you");
     let a = read(ids[0], json!({ "cursor": "p1.0", "page": 3 })).await;
@@ -2762,6 +2860,8 @@ async fn documents_are_read_page_by_page() {
     // before: here it does not even answer.
     let a = read(ids[1], json!({})).await;
     assert!(a.ok()["text"].is_null());
+    assert_eq!(a.ok()["bytes_exact"], false);
+    assert_eq!(sizes().await, [(size, true), (7, false)]);
     let hint = a.ok()["hint"].as_str().unwrap();
     assert!(
         hint.contains("can't be read as text") && hint.contains("`download`"),

@@ -374,6 +374,7 @@ fn read_full(raw: &[u8]) -> Option<(MessageMeta, ParsedBody)> {
                     filename: "invite.ics".into(),
                     mime_type: mime.clone(),
                     size: part.decoded_len() as i64,
+                    measured: true,
                     content_id: None,
                     inline: true,
                     encoding: None,
@@ -402,6 +403,7 @@ fn read_full(raw: &[u8]) -> Option<(MessageMeta, ParsedBody)> {
             filename,
             mime_type: mime,
             size: part.decoded_len() as i64,
+            measured: true,
             content_id,
             inline,
             encoding: None,
@@ -684,6 +686,7 @@ fn walk_plan<'a>(p: &'a BodyPart, plan: &mut BodyPlan<'a>, in_attachment: bool) 
             filename: part_filename(p).unwrap_or_else(|| "forwarded-message.eml".into()),
             mime_type: p.mime_type.clone(),
             size: p.size as i64,
+            measured: false,
             content_id: None,
             inline: false,
             encoding: Some(p.encoding.clone()),
@@ -710,7 +713,8 @@ fn walk_plan<'a>(p: &'a BodyPart, plan: &mut BodyPlan<'a>, in_attachment: bool) 
                     part_id: p.part_id.clone(),
                     filename: "invite.ics".into(),
                     mime_type: "text/calendar".into(),
-                    size: p.size as i64,
+                    size: size_of_sent(p),
+                    measured: false,
                     content_id: None,
                     inline: true,
                     encoding: Some(p.encoding.clone()),
@@ -729,7 +733,8 @@ fn walk_plan<'a>(p: &'a BodyPart, plan: &mut BodyPlan<'a>, in_attachment: bool) 
         filename: filename
             .unwrap_or_else(|| default_filename(&p.mime_type, plan.attachments.len())),
         mime_type: p.mime_type.clone(),
-        size: estimated_decoded_size(p),
+        size: size_of_sent(p),
+        measured: false,
         content_id,
         inline,
         encoding: Some(p.encoding.clone()),
@@ -739,15 +744,65 @@ fn walk_plan<'a>(p: &'a BodyPart, plan: &mut BodyPlan<'a>, in_attachment: bool) 
 /// How large a file is, as far as the server tells: it only says how much of
 /// it is sent. In Base64 that is a line of 76 characters and its end for each
 /// 57 bytes, from nearly every program. So it is right but for the one or two
-/// bytes that the last line may be filled up with, until the file is fetched
-/// ([`crate::db::mail::set_attachment_size`]).
-fn estimated_decoded_size(p: &BodyPart) -> i64 {
+/// bytes that the last line may be filled up with, until the file is here
+/// ([`measure`], [`crate::db::mail::set_attachment_size`]).
+fn size_of_sent(p: &BodyPart) -> i64 {
     let sent = p.size as i64;
     if p.encoding != "base64" {
         return sent;
     }
     // The last line may have an end as well, which is no four characters.
     sent / 78 * 57 + sent % 78 / 4 * 3
+}
+
+/// The size of a file that was not measured, by the structure of its message,
+/// and whether `kept` is the file's own after all.
+///
+/// Until 27 December 2026 the line ends counted as a part of the file, and a
+/// size that was put right was not marked as such.
+pub(crate) fn told_size(root: &BodyPart, part_id: &str, kept: i64) -> (i64, bool) {
+    let mut parts = vec![root];
+    while let Some(p) = parts.pop() {
+        if p.part_id == part_id && !p.is_multipart() {
+            let (sent, now) = (p.size as i64, size_of_sent(p));
+            let guessed = p.encoding != "base64" || [now, sent, sent * 3 / 4].contains(&kept);
+            return if guessed { (now, false) } else { (kept, true) };
+        }
+        parts.extend(&p.children);
+    }
+    (kept, false)
+}
+
+/// The sizes of the files of a message that is here as a whole, by their part
+/// in its structure. One that is not the same for its server and for us is
+/// left out.
+pub(crate) fn measure(raw: &[u8], structure: &BodyPart) -> Vec<(String, i64)> {
+    let files = body_plan(structure).attachments;
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let Some(message) = parts_of(raw) else {
+        return Vec::new();
+    };
+    let mut sizes = Vec::new();
+    let mut pairs = vec![(message.root_part(), structure)];
+    while let Some((ours, theirs)) = pairs.pop() {
+        if ours.is_multipart() != theirs.is_multipart() {
+            continue;
+        }
+        if ours.is_multipart() {
+            if ours.children().len() == theirs.children.len() {
+                pairs.extend(ours.children().zip(&theirs.children));
+            }
+            continue;
+        }
+        // Servers do not agree on whose the last line end is.
+        let same = ours.raw_body().len().abs_diff(theirs.size as usize) <= 2;
+        if same && files.iter().any(|f| f.part_id == theirs.part_id) {
+            sizes.push((theirs.part_id.clone(), ours.decoded_len() as i64));
+        }
+    }
+    sizes
 }
 
 /// Converts HTML to readable plain text.
@@ -899,6 +954,62 @@ mod tests {
             extract_part(raw, &body.attachments[0].part_id).unwrap(),
             b"%PDF-"
         );
+    }
+
+    #[test]
+    fn files_are_measured_where_they_are_here() {
+        // 76 characters and a line end for 57 bytes, twice, and one byte more.
+        let line = "QUJD".repeat(19);
+        let file = format!("{line}\r\n{line}\r\nQQ==\r\n");
+        let part = |name: &str, encoding: &str, content: &str| {
+            format!(
+                "--x\r\nContent-Type: application/pdf; name={name}\r\nContent-Disposition: attachment; filename={name}\r\n\
+                 Content-Transfer-Encoding: {encoding}\r\n\r\n{content}"
+            )
+        };
+        let raw = [
+            "Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nHello\r\n",
+            &part("a.pdf", "base64", &file),
+            &part("b.pdf", "base64", &file),
+            &part("c.pdf", "quoted-printable", "one=3Dtwo\r\n"),
+            "--x--\r\n",
+        ];
+        let raw = raw.concat();
+        let told = |id: &str, mime: &str, encoding: &str, size: usize| BodyPart {
+            part_id: id.into(),
+            mime_type: mime.into(),
+            encoding: encoding.into(),
+            size: size as _,
+            disposition: (mime != "text/plain").then(|| "attachment".into()),
+            ..Default::default()
+        };
+        let structure = BodyPart {
+            mime_type: "multipart/mixed".into(),
+            children: vec![
+                told("1", "text/plain", "7bit", 7),
+                told("2", "application/pdf", "base64", file.len() - 2),
+                // Another file than the one that is here, by its length.
+                told("3", "application/pdf", "base64", file.len() + 40),
+                told("4", "application/pdf", "quoted-printable", 11),
+            ],
+            ..Default::default()
+        };
+        let mut sizes = measure(raw.as_bytes(), &structure);
+        sizes.sort();
+        assert_eq!(sizes, [("2".to_string(), 115), ("4".to_string(), 7)]);
+        assert!(measure(b"", &structure).is_empty());
+        assert!(measure(b"Content-Type: text/plain\r\n\r\nHello", &structure).is_empty());
+
+        // Otherwise it is worked out, and what was stored in another way is put right: the
+        // earlier guesses are no sizes of a file.
+        let sent = file.len() as i64 - 2;
+        assert_eq!(sent, 160);
+        for guess in [117, sent, sent * 3 / 4] {
+            assert_eq!(told_size(&structure, "2", guess), (117, false), "{guess}");
+        }
+        assert_eq!(told_size(&structure, "2", 115), (115, true));
+        assert_eq!(told_size(&structure, "4", 7), (11, false));
+        assert_eq!(told_size(&structure, "9", 7), (7, false));
     }
 
     #[test]

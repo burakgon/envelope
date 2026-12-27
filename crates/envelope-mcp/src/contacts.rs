@@ -125,7 +125,7 @@ pub struct SearchArgs {
 pub struct Found {
     note: &'static str,
     contacts: Vec<Contact>,
-    /// How many more there are after these.
+    /// How many more.
     more: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     next_cursor: Option<String>,

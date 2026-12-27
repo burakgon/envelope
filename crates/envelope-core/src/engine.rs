@@ -109,6 +109,9 @@ pub struct InStep {
     pub at: i64,
     /// The server says at once when something is new, and has not since then.
     pub told: bool,
+    /// How long it is until Envelope looks again by itself, as long as nothing
+    /// goes wrong. Known once it waits for that.
+    pub again: Option<Duration>,
 }
 
 pub(crate) struct Worker {
@@ -549,6 +552,16 @@ impl Engine {
         }))
     }
 
+    /// Ends everything that runs in the background, and leaves the database
+    /// open: for tests that do each round themselves.
+    #[cfg(test)]
+    pub(crate) async fn end_background(&self) {
+        self.abandon.cancel();
+        self.shutdown.cancel();
+        self.background.close();
+        self.background.wait().await;
+    }
+
     /// Runs `task` for this mailbox: whoever calls the engine from a task of
     /// their own does so in here. What other servers answer then takes of the
     /// mailbox's share of the memory that a server has for it.
@@ -802,7 +815,16 @@ impl Engine {
     /// that changes, until [`Engine::is_told_no_more`].
     pub(crate) fn is_in_step(&self, account_id: i64, told: bool) {
         let at = crate::db::now_ms();
-        self.in_step.lock().insert(account_id, InStep { at, told });
+        let mut all = self.in_step.lock();
+        let again = all.get(&account_id).and_then(|before| before.again);
+        all.insert(account_id, InStep { at, told, again });
+    }
+
+    /// The account waits, and is looked at again after so long at the latest.
+    pub(crate) fn looks_again(&self, account_id: i64, after: Duration) {
+        if let Some(step) = self.in_step.lock().get_mut(&account_id) {
+            step.again = Some(after);
+        }
     }
 
     pub(crate) fn is_told_no_more(&self, account_id: i64) {

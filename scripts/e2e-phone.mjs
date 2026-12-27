@@ -315,6 +315,29 @@ async function walk({ size: [width, height], theme, lang }) {
     await $('.calendar .seg button').nth(1).tap();
   });
 
+  await step('a task with a time stands at its hour, and a tap opens it', async () => {
+    await $('.tabbar button').nth(1).tap();
+    await $('.calendar .seg button').nth(1).tap();
+    await shown('.grid-wrap');
+    const task = $('.ev .tchip', { hasText: 'Call Mom about her birthday dinner' }).first();
+    await task.scrollIntoViewIfNeeded();
+    await look('task-in-the-day');
+    // Nothing can be dragged with a finger, so nothing says so.
+    const tip = $('.grid-wrap .tip');
+    if (await tip.count()) {
+      if (/drag/i.test(await tip.innerText())) throw new Error('the tip speaks of dragging');
+      await tip.locator('button').tap();
+      await gone('.grid-wrap .tip');
+    }
+    await task.locator('.open').tap();
+    await shown('.detail .times');
+    await $('.detail .times .link').first().tap();
+    await until(async () => (await $('.detail .times input').count()) === 2, 'no end was added');
+    await look('task-times');
+    await back();
+    await gone('.detail');
+  });
+
   await step('an event is added', async () => {
     await $('.tabbar button').nth(1).tap();
     await $('.fab').tap();
