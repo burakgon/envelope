@@ -116,6 +116,8 @@ pub struct Inner {
     pub(crate) hosted: bool,
     /// The person's time zone, when it is not the computer's.
     pub(crate) time_zone: Mutex<Option<chrono_tz::Tz>>,
+    /// The languages the person reads ([`Engine::languages`]).
+    languages: Mutex<Vec<String>>,
     events: Box<dyn EventSink>,
     pub(crate) workers: Mutex<HashMap<i64, Worker>>,
     sync_states: Mutex<HashMap<i64, SyncState>>,
@@ -189,6 +191,8 @@ pub struct Inner {
 
 /// Where the database keeps the person's time zone.
 const TIME_ZONE_KEY: &str = "timeZone";
+/// Where it keeps the languages the person reads.
+const LANGUAGES_KEY: &str = "languages";
 /// Where it keeps the time zone events without one of their own were placed
 /// in ([`Engine::apply_time_zone`]).
 const EVENTS_ZONE_KEY: &str = "calendar.timeZone";
@@ -301,6 +305,8 @@ impl Engine {
         let secrets = Arc::new(Secrets::new(db.clone(), &secrets));
         let kept: Option<String> = db.read(|c| crate::db::misc::kv_get(c, TIME_ZONE_KEY))?;
         let time_zone = kept.and_then(|name| name.parse().ok()).or(time_zone);
+        let languages: Option<Vec<String>> =
+            db.read(|c| crate::db::misc::kv_get(c, LANGUAGES_KEY))?;
         let engine = Engine {
             inner: Arc::new(Inner {
                 db,
@@ -309,6 +315,7 @@ impl Engine {
                 paths,
                 hosted,
                 time_zone: Mutex::new(time_zone),
+                languages: Mutex::new(languages.unwrap_or_default()),
                 events: Box::new(events),
                 workers: Mutex::new(HashMap::new()),
                 sync_states: Mutex::new(HashMap::new()),
@@ -447,6 +454,26 @@ impl Engine {
             Ok(())
         })?;
         self.apply_time_zone()
+    }
+
+    /// The languages the person reads, the one they like best first: tags such
+    /// as `pt-BR`. None are known until a device has said so.
+    pub fn languages(&self) -> Vec<String> {
+        self.languages.lock().clone()
+    }
+
+    /// The device used last is set to these languages. What is written for the
+    /// person goes by them where their settings say "System".
+    pub fn set_languages(&self, languages: Vec<String>) -> Result<()> {
+        if *self.languages.lock() == languages {
+            return Ok(());
+        }
+        self.db.write(|tx| {
+            crate::db::use_reserve(tx)?;
+            crate::db::misc::kv_set(tx, LANGUAGES_KEY, &languages)?;
+            *self.languages.lock() = languages;
+            Ok(())
+        })
     }
 
     /// Places events that have no time zone of their own (all-day ones, and

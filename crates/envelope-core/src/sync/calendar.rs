@@ -1,6 +1,7 @@
 //! Calendar synchronization and writes for CalDAV, Google Calendar,
 //! Microsoft Graph and local calendars.
 
+mod invitation_locale;
 mod moved;
 mod scheduling;
 #[cfg(test)]
@@ -1839,22 +1840,19 @@ async fn send_itip(
         Notice::Uninvited => envelope_ical::build_uninvite(event),
     }
     .map_err(|e| Error::Other(e.to_string()))?;
+    let (label, locale) = invitation_locale::subject_text(engine, notice);
     let tz = engine.time_zone();
     let when = chrono::DateTime::from_timestamp_millis(to_ms(&event.start, tz))
-        .map(|d| {
-            d.with_timezone(&tz)
-                .format("%A, %B %-d, %Y %H:%M")
-                .to_string()
-        })
+        .map(|d| invitation_locale::format_date(&d.with_timezone(&tz), locale))
         .unwrap_or_default();
-    let (method, verb) = match notice {
-        Notice::Invited => ("REQUEST", "Invitation"),
-        Notice::Cancelled | Notice::Uninvited => ("CANCEL", "Cancelled"),
+    let method = match notice {
+        Notice::Invited => "REQUEST",
+        Notice::Cancelled | Notice::Uninvited => "CANCEL",
     };
     let out = crate::compose::Outgoing {
         from: crate::model::Address::new(Some(account.name.clone()), account.email.clone()),
         to: recipients,
-        subject: format!("{verb}: {} @ {when}", event.summary),
+        subject: format!("{label}: {} @ {when}", event.summary),
         html: format!(
             "<p><b>{}</b></p><p>{when}{}</p><p>{}</p>",
             html_escape::encode_text(&event.summary),

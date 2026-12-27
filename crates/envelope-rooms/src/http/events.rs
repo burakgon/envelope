@@ -10,6 +10,7 @@ use axum::response::Response;
 use bytes::{Bytes, BytesMut};
 use envelope_cloud::Error;
 use futures::stream;
+use http::header::ACCEPT_LANGUAGE;
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 use serde_json::json;
@@ -62,6 +63,21 @@ impl Drop for Stream {
     }
 }
 
+/// The languages a device is set to, as it says with every request.
+fn languages(headers: &HeaderMap) -> Vec<String> {
+    let said = headers
+        .get(ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    said.split(',')
+        .filter_map(|one| Some(one.split(';').next()?.trim()))
+        .filter(|tag| (2..=35).contains(&tag.len()))
+        .filter(|tag| tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        .take(8)
+        .map(str::to_owned)
+        .collect()
+}
+
 /// `GET /api/events`
 pub(super) async fn listen(
     State(inner): State<Arc<Inner>>,
@@ -84,6 +100,13 @@ pub(super) async fn listen(
             Ok(_) => {}
             Err(_) => tracing::debug!("a time zone that is not known"),
         }
+    }
+
+    let languages = languages(&headers);
+    if !languages.is_empty() && room.engine.languages() != languages {
+        let engine = room.engine.clone();
+        let set = move || Ok(engine.set_languages(languages)?);
+        caller.person.limits.on_a_thread(set).await?;
     }
 
     let last = headers

@@ -1,4 +1,5 @@
-//! Invitation subjects use the interface catalogs even when no web view is open.
+//! Invitations are written in the person's language, with the words of the
+//! interface's catalogs: no interface has to be open for it.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -7,7 +8,7 @@ use chrono::format::{Fixed, Item, StrftimeItems};
 use chrono::{DateTime, Locale};
 use chrono_tz::Tz;
 
-use super::ItipMail;
+use super::Notice;
 use crate::engine::Engine;
 
 #[derive(serde::Deserialize)]
@@ -49,29 +50,31 @@ static LABELS: LazyLock<HashMap<&str, (CalendarMailText, Locale)>> = LazyLock::n
     .collect()
 });
 
-pub(super) fn subject_text(engine: &Engine, mail: ItipMail) -> (&'static str, Locale) {
+/// What the subject begins with, and how dates are written with it. "System"
+/// is the language of the device used last, not that of the server.
+pub(super) fn subject_text(engine: &Engine, notice: Notice) -> (&'static str, Locale) {
     let setting = engine.get_setting("language").ok().flatten();
     match setting.as_ref().and_then(serde_json::Value::as_str) {
-        None | Some("system") => text_for_locales(sys_locale::get_locales(), mail),
-        Some(locale) => text_for_locales([locale], mail),
+        None | Some("system") => text_for_locales(engine.languages(), notice),
+        Some(locale) => text_for_locales([locale], notice),
     }
 }
 
 fn text_for_locales(
     locales: impl IntoIterator<Item = impl AsRef<str>>,
-    mail: ItipMail,
+    notice: Notice,
 ) -> (&'static str, Locale) {
     let label = |(text, locale): &'static (CalendarMailText, Locale)| {
-        match mail {
-            ItipMail::Invitation | ItipMail::Update => text.invitation.as_deref(),
-            ItipMail::Cancellation => text.cancelled.as_deref(),
+        match notice {
+            Notice::Invited => text.invitation.as_deref(),
+            Notice::Cancelled | Notice::Uninvited => text.cancelled.as_deref(),
         }
         .filter(|label| !label.trim().is_empty())
         .map(|label| (label, *locale))
     };
-    let english = match mail {
-        ItipMail::Invitation | ItipMail::Update => "Invitation",
-        ItipMail::Cancellation => "Event cancelled",
+    let english = match notice {
+        Notice::Invited => "Invitation",
+        Notice::Cancelled | Notice::Uninvited => "Event cancelled",
     };
     locales
         .into_iter()
@@ -132,19 +135,19 @@ mod tests {
     #[test]
     fn invitation_label_uses_the_first_supported_locale() {
         assert_eq!(
-            text_for_locales(["de-AT", "en"], ItipMail::Invitation),
+            text_for_locales(["de-AT", "en"], Notice::Invited),
             ("Einladung", Locale::de_DE)
         );
         assert_eq!(
-            text_for_locales(["nl-NL", "pt-PT"], ItipMail::Invitation),
+            text_for_locales(["nl-NL", "pt-PT"], Notice::Invited),
             ("Convite", Locale::pt_BR)
         );
         assert_eq!(
-            text_for_locales(["zh-Hant", "it"], ItipMail::Invitation),
+            text_for_locales(["zh-Hant", "it"], Notice::Invited),
             ("Invito", Locale::it_IT)
         );
         assert_eq!(
-            text_for_locales(["zh-Hans-TW", "en"], ItipMail::Invitation),
+            text_for_locales(["zh-Hans-TW", "en"], Notice::Invited),
             ("日程邀请", Locale::zh_CN)
         );
     }
@@ -152,11 +155,11 @@ mod tests {
     #[test]
     fn invitation_label_falls_back_to_english() {
         assert_eq!(
-            text_for_locales(["nl-NL"], ItipMail::Invitation),
+            text_for_locales(["nl-NL"], Notice::Invited),
             ("Invitation", Locale::en_US)
         );
         assert_eq!(
-            text_for_locales(std::iter::empty::<&str>(), ItipMail::Invitation),
+            text_for_locales(std::iter::empty::<&str>(), Notice::Invited),
             ("Invitation", Locale::en_US)
         );
     }
@@ -164,13 +167,39 @@ mod tests {
     #[test]
     fn cancellation_uses_the_existing_label_and_locale() {
         assert_eq!(
-            text_for_locales(["de-AT"], ItipMail::Cancellation),
+            text_for_locales(["de-AT"], Notice::Cancelled),
             ("Termin abgesagt", Locale::de_DE)
         );
         assert_eq!(
-            text_for_locales(["nl-NL"], ItipMail::Cancellation),
+            text_for_locales(["nl-NL"], Notice::Cancelled),
             ("Event cancelled", Locale::en_US)
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn system_is_the_language_of_the_device_used_last() {
+        let dir = std::env::temp_dir().join(format!("envelope-languages-{}", uuid::Uuid::new_v4()));
+        let engine = crate::calendar::tests::engine(&dir);
+        let begins = |engine: &Engine| subject_text(engine, Notice::Invited);
+        assert_eq!(begins(&engine), ("Invitation", Locale::en_US));
+        let said = ["nl-NL", "tr-TR", "en"].map(str::to_owned).to_vec();
+        engine.set_languages(said.clone()).unwrap();
+        assert_eq!(begins(&engine), ("Davet", Locale::tr_TR));
+        engine
+            .set_setting("language", &serde_json::json!("fr"))
+            .unwrap();
+        assert_eq!(begins(&engine), ("Invitation", Locale::fr_FR));
+        engine
+            .set_setting("language", &serde_json::json!("system"))
+            .unwrap();
+        // It outlives the engine: these mails are written while no device is there, too.
+        engine.close().await;
+        drop(engine);
+        let engine = crate::calendar::tests::engine(&dir);
+        assert_eq!(engine.languages(), said);
+        assert_eq!(begins(&engine), ("Davet", Locale::tr_TR));
+        engine.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
