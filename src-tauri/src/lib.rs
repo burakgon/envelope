@@ -101,6 +101,15 @@ fn shell_commands(invoke: Invoke) -> bool {
 }
 
 pub fn run() {
+    // For people, and for the Envelope that is about to make place for this
+    // one (updates.rs).
+    if std::env::args()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version")
+    {
+        println!("Envelope {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("ENVELOPE_LOG")
@@ -128,6 +137,9 @@ pub fn run() {
             std::process::exit(1);
         }
     };
+    if updates::makes_place() {
+        return;
+    }
 
     let result = tauri::Builder::default()
         // Size and position of the main window are restored each time it is
@@ -175,6 +187,7 @@ pub fn run() {
                 tracing::warn!("could not create the tray icon: {e}");
             }
             badge::start(app.handle());
+            updates::keep_up(app.handle());
             tauri::async_runtime::spawn_blocking(|| {
                 appimage::join_menu();
                 autostart::refresh();
@@ -191,7 +204,10 @@ pub fn run() {
                 main_window::hidden(window.app_handle());
             }
             tauri::WindowEvent::Resized(size) => windows::resized(window, *size),
-            tauri::WindowEvent::Focused(_) => signals::focus_changed(window.app_handle()),
+            tauri::WindowEvent::Focused(focused) => {
+                signals::focus_changed(window.app_handle());
+                updates::focus_changed(*focused);
+            }
             tauri::WindowEvent::Destroyed => {
                 windows::closed(window);
                 signals::focus_changed(window.app_handle());
@@ -224,6 +240,7 @@ pub fn run() {
                 }
                 #[cfg(target_os = "linux")]
                 drawing::works();
+                updates::runs();
                 updates::start_again();
             }
             _ => {}

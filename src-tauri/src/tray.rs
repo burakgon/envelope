@@ -110,6 +110,13 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Takes the icon away, for another Envelope to show its own.
+pub fn hide(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_visible(false);
+    }
+}
+
 /// Shows the unread count on the tray icon.
 pub fn set_unread(app: &AppHandle, count: i64) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {

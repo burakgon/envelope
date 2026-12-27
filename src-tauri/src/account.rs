@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::cloud::Cloud;
 use crate::state::AppState;
-use crate::{desktop, main_window, windows};
+use crate::{desktop, main_window, updates, windows};
 
 pub type R<T> = Result<T, Failure>;
 
@@ -122,6 +122,7 @@ pub fn upload_cancel(state: State<'_, AppState>, path: String) {
 #[tauri::command]
 pub fn page_shown(app: AppHandle, window: tauri::WebviewWindow) {
     if window.label() == "main" {
+        updates::loaded();
         main_window::page_shown(&app);
     } else {
         // Nobody is signed in any more to show it something.

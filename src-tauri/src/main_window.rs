@@ -15,7 +15,7 @@
 use std::time::Duration;
 
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder};
 
 const LABEL: &str = "main";
@@ -80,6 +80,35 @@ struct Main {
     late: bool,
 }
 
+/// What an Envelope leaves to the one that starts in its place
+/// (`again.json`).
+#[derive(Serialize, Deserialize)]
+struct Left {
+    /// What the main window showed.
+    view: Option<serde_json::Value>,
+}
+
+impl Left {
+    fn file() -> std::path::PathBuf {
+        crate::here::Paths::standard().data.join("again.json")
+    }
+
+    /// Once.
+    fn take() -> Option<Left> {
+        let text = std::fs::read(Left::file()).ok()?;
+        let _ = std::fs::remove_file(Left::file());
+        serde_json::from_slice(&text).ok()
+    }
+}
+
+/// How the Envelope that comes after this one starts.
+pub struct Next {
+    /// With its main window, not in the tray.
+    pub shown: bool,
+    /// Lets the window take the focus.
+    pub token: Option<String>,
+}
+
 static MAIN: Mutex<Main> = Mutex::new(Main {
     phase: Phase::Absent,
     show: None,
@@ -91,14 +120,17 @@ static MAIN: Mutex<Main> = Mutex::new(Main {
 });
 
 /// Makes the main window as Envelope starts, shown once its interface has
-/// loaded; started in the tray (`in_tray`), none, unless the texts of the tray
-/// menu and the notifications are not this version's yet (on the first start
-/// after an update): then one is made hidden to give them, and let go of like
-/// any hidden window.
+/// loaded; started in the tray (`in_tray`), none, unless this version has yet
+/// to show that it runs, or the texts of the tray menu and the notifications
+/// are not its own yet (both after an update): then one is made hidden, and let
+/// go of like any hidden window.
 pub fn start(app: &AppHandle, in_tray: bool) -> tauri::Result<()> {
+    if let Some(left) = Left::take() {
+        MAIN.lock().view = left.view;
+    }
     if !in_tray {
         MAIN.lock().show = Some(None);
-    } else if crate::strings::known() {
+    } else if crate::strings::known() && !crate::updates::on_trial() {
         return Ok(());
     }
     make(app)
@@ -245,6 +277,45 @@ fn wait_for_interface(main: &mut Main) {
 /// What the main window showed when it was let go of, once.
 pub fn restored() -> Option<serde_json::Value> {
     MAIN.lock().view.take()
+}
+
+/// Whether there is no main window, and nobody has asked for one.
+pub fn is_gone() -> bool {
+    let main = MAIN.lock();
+    main.phase == Phase::Absent && main.show.is_none() && main.pending.is_empty()
+}
+
+/// Puts the main window away for the Envelope that starts in this one's place,
+/// and leaves to it what the window shows (`view`), or showed when it was let
+/// go of. On the main thread.
+pub fn leave(app: &AppHandle, view: Option<serde_json::Value>) -> Next {
+    let shown = visible(app) || MAIN.lock().show.is_some();
+    let left = Left {
+        view: view.or_else(|| MAIN.lock().view.take()),
+    };
+    let kept = serde_json::to_vec(&left).map_err(std::io::Error::other);
+    if let Err(e) = kept.and_then(|text| crate::here::write(&Left::file(), &text)) {
+        tracing::warn!("the next Envelope will not know where this one was: {e}");
+    }
+    let token = crate::windows::in_front(app).then(token).flatten();
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.hide();
+    }
+    Next { shown, token }
+}
+
+/// What the window with the focus can give away, for another to take it.
+#[cfg(target_os = "linux")]
+fn token() -> Option<String> {
+    use gtk::gio::prelude::AppLaunchContextExt;
+    let context = gtk::gdk::Display::default()?.app_launch_context()?;
+    let token = context.startup_notify_id(None::<&gtk::gio::AppInfo>, &[])?;
+    Some(token.into())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn token() -> Option<String> {
+    None
 }
 
 /// The main window was hidden: it is let go of if it stays so.

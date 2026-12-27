@@ -109,10 +109,10 @@ bun run tauri build --no-bundle && dbus-run-session -- bun scripts/desktop-e2e.m
 # the same as people have it, drawn by the graphics card, and how smoothly it scrolls then (on a screen of KWin that nobody sees)
 SIZE=3840x2160 SCALE=1.5 SCREEN=session scripts/hidden-kwin.sh /tmp/hidden bun scripts/desktop-e2e.mjs
 
-# the AppImage: its place in the menu, and that it replaces itself with a newer version
+# the AppImage: its place in the menu, that a newer version comes and takes over by itself, and that one that does not run makes place for the one before
 bun tauri signer generate --ci -p test -w /tmp/test.key
 ENVELOPE_UPDATE_KEY=$(base64 -d /tmp/test.key.pub | tail -1) bun run tauri build
-KEY=/tmp/test.key dbus-run-session -- bun scripts/update-e2e.mjs
+KEY=/tmp/test.key dbus-run-session -- bun scripts/update-e2e.mjs      # needs mksquashfs
 
 # a draft before it is published: whether the version that people have takes it (on Ubuntu 22.04, for its WebKitWebDriver)
 gh release download v1.2.3 --dir /tmp/draft && gh release download v1.2.2 --dir /tmp/before

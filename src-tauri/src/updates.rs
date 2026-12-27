@@ -4,20 +4,30 @@
 //! An AppImage is one file, so Envelope replaces it by itself. What takes its
 //! place was signed with the project's key, as the version it is said to be:
 //! whoever gets hold of the downloads can neither slip in a program of their
-//! own nor an old Envelope with a hole in it. It runs from the next start on.
+//! own nor an old Envelope with a hole in it.
+//!
+//! It runs from the next start on, and that comes by itself when nobody would
+//! notice: while Envelope is in the tray, or is what the person has left the
+//! computer with (`away.rs`). Until it has shown that it runs, the one before
+//! is kept (`trial.rs`).
+
+mod away;
+mod trial;
 
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use minisign_verify::{PublicKey, Signature};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use serde_json::Value;
+use tauri::{AppHandle, Emitter};
 
-use crate::{appimage, windows};
+use self::trial::Trials;
+use crate::{appimage, main_window, notify, state, tray, windows};
 
 const RELEASES: &str = "https://github.com/burakgon/envelope/releases";
 /// The same name in every release, so that a link to the latest one lasts.
@@ -28,13 +38,47 @@ const KEY: &str = match option_env!("ENVELOPE_UPDATE_KEY") {
     Some(key) => key,
     None => "RWSbhcoj5+8lnFlLY77vkF9oGsiXA9VgvlnmpE1DjNn6isXfTir8xW+Y",
 };
-const CURRENT: &str = env!("CARGO_PKG_VERSION");
-/// What was found is good for this long.
-const KEPT: Duration = Duration::from_secs(12 * 60 * 60);
 /// No Envelope is larger than this.
 const LARGEST: u64 = 400 * 1024 * 1024;
 /// A download that brings nothing for this long has broken off.
 const STALLED: Duration = Duration::from_secs(60);
+/// A version runs once its interface has been there for this long. By then the
+/// graphics card has shown whether it works, too (`drawing.rs`).
+const RUNS_AFTER: Duration = Duration::from_secs(10);
+/// How long the one that starts the next is there to help it.
+const WATCHED: Duration = Duration::from_secs(120);
+/// Whoever clicks a notification wants the Envelope that has shown it.
+const SILENT: Duration = Duration::from_secs(10 * 60);
+
+/// This version. The compiler puts it nowhere else, as a test makes newer
+/// versions by writing another number over it (scripts/update-e2e.mjs).
+fn current() -> &'static str {
+    std::hint::black_box(env!("CARGO_PKG_VERSION"))
+}
+
+/// How the time goes by.
+struct Pace {
+    /// From the start to the first look, and from one look to the next.
+    first: Duration,
+    every: Duration,
+    /// How often it is seen whether a version that waits can take over.
+    again: Duration,
+    /// When nobody has touched the computer for so long, nobody is there.
+    away: Duration,
+}
+
+const PACE: Pace = Pace {
+    first: Duration::from_secs(20),
+    every: Duration::from_secs(60 * 60),
+    again: Duration::from_secs(60),
+    away: Duration::from_secs(30 * 60),
+};
+const PACE_OF_TESTS: Pace = Pace {
+    first: Duration::from_secs(2),
+    every: Duration::from_secs(3),
+    again: Duration::from_secs(1),
+    away: Duration::from_secs(4),
+};
 
 /// A version newer than the one that runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -48,6 +92,10 @@ pub struct Release {
     pub installs: bool,
     /// It is there, and runs from the next start on.
     pub installed: bool,
+    /// It is on its way.
+    pub fetching: bool,
+    /// It was here, and did not run on this computer.
+    pub refused: bool,
 }
 
 /// What a release says of itself (`latest.json`, made in
@@ -64,52 +112,136 @@ struct Latest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Look {
-    /// Ask GitHub now (the person asked).
+    /// Ask GitHub now.
     Now,
-    /// What was found within the last half day, else ask: a main window made
-    /// anew looks as it starts, which needs no new answer.
-    Kept,
     /// Only what was found, without asking.
     Known,
 }
 
-/// What was found, and when.
-static FOUND: Mutex<Option<(Instant, Option<Latest>)>> = Mutex::new(None);
+/// What was found last.
+static FOUND: Mutex<Option<Latest>> = Mutex::new(None);
 /// The version that took this one's place in the file.
 static INSTALLED: Mutex<Option<String>> = Mutex::new(None);
 /// One is fetched at a time.
 static FETCHING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-static AGAIN: AtomicBool = AtomicBool::new(false);
+/// How the next Envelope starts, once this one has ended.
+static AGAIN: Mutex<Option<main_window::Next>> = Mutex::new(None);
+/// The interface of this version has loaded.
+static LOADED: AtomicBool = AtomicBool::new(false);
+/// The screen is locked, and was when Envelope was in front.
+static BEHIND_LOCK: AtomicBool = AtomicBool::new(false);
 
-/// Where releases are. Another place is for tests: whatever comes from there
-/// has to be signed all the same.
-fn releases() -> String {
-    std::env::var("ENVELOPE_RELEASES").unwrap_or_else(|_| RELEASES.into())
+/// Where releases are, and how the time goes by. Another place is for tests:
+/// whatever comes from there has to be signed all the same.
+fn releases() -> (String, Pace) {
+    match std::env::var("ENVELOPE_RELEASES") {
+        Ok(place) => (place, PACE_OF_TESTS),
+        Err(_) => (RELEASES.into(), PACE),
+    }
+}
+
+/// Keeps Envelope up to date from now on, unless the person has turned that
+/// off: newer versions are looked for and fetched, and take over.
+pub fn keep_up(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let (_, pace) = releases();
+        tokio::time::sleep(pace.first).await;
+        loop {
+            if is_wanted(&app) {
+                match look(Look::Now).await {
+                    Ok(found) => {
+                        if found.is_some_and(|r| r.installs && !r.installed && !r.refused)
+                            && let Err(e) = install(&app, false).await
+                        {
+                            tracing::warn!("the new version did not come: {e}");
+                        }
+                        let _ = app.emit("newer-release", told(FOUND.lock().clone()));
+                    }
+                    Err(e) => tracing::debug!("nothing is known of newer versions: {e}"),
+                }
+            }
+            tokio::time::sleep(pace.every).await;
+        }
+    });
+}
+
+fn is_wanted(app: &AppHandle) -> bool {
+    state::setting(app, "checkUpdates")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+}
+
+/// The focus came to a window of Envelope, or left it.
+pub fn focus_changed(focused: bool) {
+    static CHANGES: AtomicU32 = AtomicU32::new(0);
+    let change = CHANGES.fetch_add(1, Ordering::Relaxed) + 1;
+    BEHIND_LOCK.store(false, Ordering::Relaxed);
+    if focused {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        if away::is_being_locked().await && CHANGES.load(Ordering::Relaxed) == change {
+            BEHIND_LOCK.store(true, Ordering::Relaxed);
+        }
+    });
+}
+
+/// Starts the version that waits when nobody would notice. A window that comes
+/// takes the focus, and has no place but the one that the desktop gives it. So
+/// one that the person sees goes by itself only when it is in front and they
+/// are not there: they find it as they left it.
+async fn take_over(app: AppHandle) {
+    // In the tray, with nothing on screen that leads to this one.
+    let unseen =
+        || main_window::is_gone() && windows::others(&app).is_empty() && notify::silent_for(SILENT);
+    let (_, pace) = releases();
+    loop {
+        let mut idle = std::pin::pin!(away::for_long(pace.away));
+        let left = loop {
+            tokio::select! {
+                () = &mut idle => break windows::in_front(&app),
+                () = tokio::time::sleep(pace.again) => {
+                    if unseen() && is_wanted(&app) {
+                        tracing::info!("the new version takes over, as nobody looks");
+                        return restart(&app, None);
+                    }
+                    if BEHIND_LOCK.load(Ordering::Relaxed) {
+                        break true;
+                    }
+                }
+            }
+        };
+        // The interface knows whether something would be lost, and restarts.
+        if left && is_wanted(&app) && windows::others(&app).is_empty() && notify::silent_for(SILENT)
+        {
+            tracing::info!("the new version could take over, as nobody is here");
+            let _ = app.emit_to("main", "restart-asked", ());
+        }
+    }
 }
 
 /// The latest version, when it is newer than this one.
 pub async fn look(look: Look) -> Result<Option<Release>, String> {
-    let known = FOUND.lock().clone();
-    match (known, look) {
-        (None, Look::Known) => return Ok(told(None)),
-        (Some((_, latest)), Look::Known) => return Ok(told(latest)),
-        (Some((at, latest)), Look::Kept) if at.elapsed() < KEPT => return Ok(told(latest)),
-        _ => {}
+    if look == Look::Known {
+        return Ok(told(FOUND.lock().clone()));
     }
-    let latest = latest(&releases()).await?;
-    *FOUND.lock() = Some((Instant::now(), latest.clone()));
+    let latest = latest(&releases().0).await?;
+    FOUND.lock().clone_from(&latest);
     Ok(told(latest))
 }
 
 /// What there is to say of the latest release.
 fn told(latest: Option<Latest>) -> Option<Release> {
     let installed = INSTALLED.lock().clone();
-    let newest = installed.as_deref().unwrap_or(CURRENT);
+    let newest = installed.as_deref().unwrap_or(current());
     let release = |version: String, installs, installed| Release {
         url: format!("{RELEASES}/tag/v{version}"),
-        version,
         installs,
         installed,
+        fetching: !installed && FETCHING.try_lock().is_err(),
+        refused: Trials::standard().refused().as_ref() == Some(&version),
+        version,
     };
     match latest {
         Some(latest) if is_newer(&latest.version, newest) => {
@@ -184,26 +316,50 @@ async fn is_metered() -> bool {
 }
 
 /// Puts the version that was found in the place of this one. A download that
-/// nobody `asked` for waits for a connection that costs nothing.
-pub async fn install(asked: bool) -> Result<Release, String> {
-    let _alone = FETCHING.lock().await;
-    let latest = FOUND.lock().clone().and_then(|(_, latest)| latest);
-    let waits = told(latest.clone()).ok_or("Envelope is up to date")?;
-    let (Some(latest), false) = (latest, waits.installed) else {
-        return Ok(waits);
+/// nobody `asked` for waits for a connection that costs nothing. How far it is
+/// goes to the interface.
+pub async fn install(app: &AppHandle, asked: bool) -> Result<Release, String> {
+    static TAKES_OVER: AtomicBool = AtomicBool::new(false);
+    let alone = FETCHING.lock().await;
+    let latest = FOUND.lock().clone();
+    let waits = |latest| {
+        let waits = told(latest).ok_or("Envelope is up to date")?;
+        Ok(Release {
+            fetching: false,
+            ..waits
+        })
+    };
+    let (
+        Some(latest),
+        Release {
+            installed: false, ..
+        },
+    ) = (latest.clone(), waits(latest)?)
+    else {
+        return waits(FOUND.lock().clone());
     };
     if !asked && is_metered().await {
-        return Ok(waits);
+        return waits(Some(latest));
     }
     let file = place().ok_or("Envelope cannot replace itself here")?;
-    let url = format!("{}/download/v{}/{FILE}", releases(), latest.version);
-    replace(&file, &url, &latest, KEY).await?;
+    let url = format!("{}/download/v{}/{FILE}", releases().0, latest.version);
+    let part = fetch(&file, &url, &latest, KEY, |percent| {
+        let _ = app.emit("update-progress", percent);
+    })
+    .await?;
+    part.says_its_version(&latest.version).await?;
+    Trials::standard().begin(&file, &latest.version);
+    part.take_place(file).await?;
     tracing::info!("Envelope {} runs from the next start on", latest.version);
     *INSTALLED.lock() = Some(latest.version.clone());
-    Ok(told(Some(latest)).expect("one is installed"))
+    drop(alone);
+    if !TAKES_OVER.swap(true, Ordering::Relaxed) {
+        tauri::async_runtime::spawn(take_over(app.clone()));
+    }
+    waits(Some(latest))
 }
 
-/// A download, which goes unless it is needed.
+/// A new version beside the old one, which goes unless it takes its place.
 struct Part(PathBuf);
 
 impl Drop for Part {
@@ -212,52 +368,106 @@ impl Drop for Part {
     }
 }
 
-/// Fetches what is at `url` beside `file`, and puts it there when it is what
-/// `latest` says. Until then the file stays as it is, and so it does when the
-/// computer stops in the middle.
-async fn replace(file: &Path, url: &str, latest: &Latest, key: &str) -> Result<(), String> {
+fn not_stored(e: io::Error) -> String {
+    format!("the new version could not be stored: {e}")
+}
+
+/// Fetches what is at `url` to beside `file`, when it is what `latest` says.
+async fn fetch(
+    file: &Path,
+    url: &str,
+    latest: &Latest,
+    key: &str,
+    progress: impl Fn(u64),
+) -> Result<Part, String> {
     if latest.size > LARGEST {
         return Err("the new version is too large to be one".into());
     }
-    let failed = |e: io::Error| format!("the new version could not be stored: {e}");
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     // One from a computer that stopped meanwhile is written over.
     let part = Part(file.with_file_name(format!(".{name}.next")));
-    let mut out = File::create(&part.0).map_err(failed)?;
+    let mut out = File::create(&part.0).map_err(not_stored)?;
     let mut answer = http()?
         .get(url)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(shown)?;
-    let mut size = 0;
+    let (mut size, mut percent) = (0, 0);
+    progress(percent);
     while let Some(bytes) = answer.chunk().await.map_err(shown)? {
         size += bytes.len() as u64;
         if size > latest.size {
             break;
         }
         // Short, and written behind by the system.
-        out.write_all(&bytes).map_err(failed)?;
+        out.write_all(&bytes).map_err(not_stored)?;
+        let now = size * 100 / latest.size;
+        if now > percent {
+            percent = now;
+            progress(percent);
+        }
     }
     if size != latest.size {
         return Err("the new version did not come as it was announced".into());
     }
     let (file, latest, key) = (file.to_owned(), latest.clone(), key.to_owned());
     tauri::async_runtime::spawn_blocking(move || {
-        out.sync_all().map_err(failed)?;
+        out.sync_all().map_err(not_stored)?;
         drop(out);
         check(&part.0, &latest, &key)?;
-        let as_before = std::fs::metadata(&file).map_err(failed)?.permissions();
-        std::fs::set_permissions(&part.0, as_before).map_err(failed)?;
-        std::fs::rename(&part.0, &file).map_err(failed)?;
-        // The name is on the disk only then.
-        if let Some(dir) = file.parent().and_then(|dir| File::open(dir).ok()) {
-            let _ = dir.sync_all();
-        }
-        Ok(())
+        let as_before = std::fs::metadata(file).map_err(not_stored)?.permissions();
+        std::fs::set_permissions(&part.0, as_before).map_err(not_stored)?;
+        Ok(part)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+impl Part {
+    /// Has it say what it is. One that cannot do even that (something of the
+    /// computer is too old for it) would not start here.
+    async fn says_its_version(&self, version: &str) -> Result<(), String> {
+        let mut ask = std::process::Command::new(&self.0);
+        crate::desktop::outside(&mut ask);
+        ask.arg("--version").stdin(std::process::Stdio::null());
+        let mut ask = tokio::process::Command::from(ask);
+        let answer = tokio::time::timeout(STALLED, ask.kill_on_drop(true).output()).await;
+        let said = match answer {
+            Ok(Ok(said)) => said,
+            Ok(Err(e)) => return Err(format!("the new version does not start here: {e}")),
+            Err(_) => return Err("the new version does not start here".into()),
+        };
+        // The runtime of an AppImage may have something to say, too.
+        let answer = format!("Envelope {version}");
+        if String::from_utf8_lossy(&said.stdout)
+            .lines()
+            .any(|line| line.trim() == answer)
+        {
+            return Ok(());
+        }
+        let why = String::from_utf8_lossy(&said.stderr);
+        let why = why.lines().rfind(|line| !line.trim().is_empty());
+        Err(format!(
+            "the new version does not start here: {}",
+            why.unwrap_or("it does not say what it is")
+        ))
+    }
+
+    /// Puts it in the place of `file`, at once: until then the file stays as
+    /// it is, also when the computer stops in the middle.
+    async fn take_place(self, file: PathBuf) -> Result<(), String> {
+        tauri::async_runtime::spawn_blocking(move || {
+            std::fs::rename(&self.0, &file).map_err(not_stored)?;
+            // The name is on the disk only then.
+            if let Some(dir) = file.parent().and_then(|dir| File::open(dir).ok()) {
+                let _ = dir.sync_all();
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
 }
 
 /// Whether the file is the version it is said to be, by our word.
@@ -289,26 +499,133 @@ fn check(file: &Path, latest: &Latest, key: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Ends Envelope as quitting does, and starts it from its file again.
-pub fn restart(app: &AppHandle) {
-    AGAIN.store(true, Ordering::SeqCst);
-    windows::quit(app);
+/// Ends Envelope as quitting does, and starts it from its file again. The next
+/// one shows what this one does: `view`, as its interface knows it, or what
+/// the main window showed when it was let go of.
+pub fn restart(app: &AppHandle, view: Option<Value>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        windows::close_others(&app).await;
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            *AGAIN.lock() = Some(main_window::leave(&handle, view));
+            tray::hide(&handle);
+            handle.exit(0);
+        });
+    });
 }
 
-/// Called as Envelope ends.
+/// Called as Envelope ends. This one stays until the next has shown that it
+/// runs, as there may be nobody to start it a second time.
 pub fn start_again() {
-    if !AGAIN.load(Ordering::SeqCst) {
+    let Some(next) = AGAIN.lock().take() else {
         return;
-    }
+    };
     let Some(file) = appimage::file().or_else(|| std::env::current_exe().ok()) else {
         return;
     };
     // Else it would find this one, and leave it to it.
     tauri::async_runtime::block_on(crate::single_instance::step_down());
-    let mut next = std::process::Command::new(&file);
-    crate::desktop::outside(&mut next);
-    if let Err(e) = next.spawn() {
-        tracing::error!("{} does not start: {e}", file.display());
+    // What was hidden is gone from the screen only then.
+    #[cfg(target_os = "linux")]
+    if let Some(display) = gtk::gdk::Display::default() {
+        display.flush();
+    }
+    let trials = Trials::standard();
+    for _ in 0..trial::STARTS {
+        match begin(&file, &next) {
+            Ok(it) => {
+                if !ended_badly(it, &trials) {
+                    return;
+                }
+            }
+            Err(e) => {
+                tracing::error!("{} does not start: {e}", file.display());
+                break;
+            }
+        }
+    }
+    if let Some(before) = trials.go_back()
+        && let Err(e) = begin(&before, &next)
+    {
+        tracing::error!("{} does not start: {e}", before.display());
+    }
+}
+
+fn begin(file: &Path, next: &main_window::Next) -> io::Result<std::process::Child> {
+    let mut command = std::process::Command::new(file);
+    crate::desktop::outside(&mut command);
+    if !next.shown {
+        command.arg("--minimized");
+    }
+    // As a desktop does it, so that the window may take the focus.
+    for name in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {
+        match &next.token {
+            Some(token) => command.env(name, token),
+            None => command.env_remove(name),
+        };
+    }
+    command.spawn()
+}
+
+/// Whether a version on trial ends before it has shown that it runs. One that
+/// the person quits has not failed.
+fn ended_badly(mut it: std::process::Child, trials: &Trials) -> bool {
+    let since = Instant::now();
+    while trials.is_on() && since.elapsed() < WATCHED {
+        match it.try_wait() {
+            Ok(None) => std::thread::sleep(Duration::from_millis(200)),
+            Ok(Some(status)) => {
+                tracing::warn!("the new version has ended: {status}");
+                return !status.success();
+            }
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// Called as Envelope starts. A version that was started before and never came
+/// to run makes place for the one before and starts it: then this one ends.
+pub fn makes_place() -> bool {
+    if appimage::file().is_none() {
+        return false;
+    }
+    let Some(before) = Trials::standard().started(current()) else {
+        return false;
+    };
+    tauri::async_runtime::block_on(crate::single_instance::step_down());
+    let mut command = std::process::Command::new(&before);
+    crate::desktop::outside(&mut command);
+    match command.args(std::env::args_os().skip(1)).spawn() {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::error!("{} does not start: {e}", before.display());
+            false
+        }
+    }
+}
+
+/// Whether this version has yet to show that it runs here, with a window.
+pub fn on_trial() -> bool {
+    Trials::standard().is_on()
+}
+
+/// The interface has loaded: this version runs here, unless it ends right
+/// after.
+pub fn loaded() {
+    if !LOADED.swap(true, Ordering::Relaxed) {
+        tauri::async_runtime::spawn(async {
+            tokio::time::sleep(RUNS_AFTER).await;
+            runs();
+        });
+    }
+}
+
+/// Nothing has gone wrong: some time has passed, or Envelope is being quit.
+pub fn runs() {
+    if LOADED.load(Ordering::Relaxed) {
+        Trials::standard().works(current());
     }
 }
 

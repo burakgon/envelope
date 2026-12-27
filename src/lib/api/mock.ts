@@ -20,11 +20,18 @@ export function createMockApi(): Api {
   const threads = data.threads;
   const messages = data.messages;
   let autostart = false;
-  const release = () => {
-    const kind = sessionStorage.getItem('envelope.demo.release');
+  // A newer version, as the backend finds it: it comes by itself, over a phone's connection only when
+  // asked for (`metered`), or not at all (`fails`, `page`, `refused`).
+  const kindOfRelease = () => sessionStorage.getItem('envelope.demo.release');
+  const release = (): T.Release | null => {
+    const kind = kindOfRelease();
     if (!kind || kind === 'restarted') return null;
-    return { version: '0.9.0', url: 'https://github.com/burakgon/envelope/releases', installs: kind !== 'page', installed: kind === 'installed' };
+    return {
+      version: '9.0.0', url: 'https://github.com/burakgon/envelope/releases',
+      installs: kind !== 'page', installed: kind === 'installed', fetching: false, refused: kind === 'refused',
+    };
   };
+  const progress = new Set<(percent: number) => void>();
   const autoReplies = new Map<number, T.AutoReply>();
   let outboxSeq = 1;
   let sentSeq = 30_000;
@@ -396,18 +403,44 @@ export function createMockApi(): Api {
         return true;
       },
     },
-    info: async () => ({ version: '0.7.2', googleConfigured: true, microsoftConfigured: true, trayAvailable: true, updatesItself: true }),
+    info: async () => ({ version: '0.8.0', googleConfigured: true, microsoftConfigured: true, trayAvailable: true, updatesItself: true }),
     // Up to date, unless a test asks for a newer release: `page` has it only on its page, `metered`
     // when the person asks for it, `fails` never arrives.
-    newerRelease: async () => release(),
-    installRelease: async (asked) => {
-      const kind = sessionStorage.getItem('envelope.demo.release');
-      await delay(null);
-      if (kind === 'fails') throw new Error('the connection broke off');
-      if (kind !== 'metered' || asked) sessionStorage.setItem('envelope.demo.release', 'installed');
-      return release()!;
+    updates: {
+      find: async (look) => (look === 'now' ? release() : null),
+      onFound: (cb) => {
+        const timer = setTimeout(() => {
+          if (kindOfRelease() === 'any') sessionStorage.setItem('envelope.demo.release', 'installed');
+          cb(release());
+        }, 400);
+        return () => clearTimeout(timer);
+      },
+      install: async (asked) => {
+        const kind = kindOfRelease();
+        if (kind !== 'metered' || asked) {
+          for (const percent of [0, 42, 100]) {
+            progress.forEach((cb) => cb(percent));
+            await new Promise((r) => setTimeout(r, 250));
+            if (kind === 'fails') throw new Error('the connection broke off');
+          }
+          sessionStorage.setItem('envelope.demo.release', 'installed');
+        }
+        return release()!;
+      },
+      onProgress: (cb) => {
+        progress.add(cb);
+        return () => progress.delete(cb);
+      },
+      restart: async (view) => {
+        (view as { writing: { draft: number }[] }).writing.forEach((w) => drafts.stash(w.draft));
+        sessionStorage.setItem('envelope.demo.restore', JSON.stringify(view));
+        sessionStorage.setItem('envelope.demo.release', 'restarted');
+      },
+      onRestartAsked: (cb) => {
+        window.addEventListener('envelope:restart-asked', cb);
+        return () => window.removeEventListener('envelope:restart-asked', cb);
+      },
     },
-    restart: async () => sessionStorage.setItem('envelope.demo.release', 'restarted'),
     autostart: {
       get: async () => autostart,
       set: async (enabled) => {

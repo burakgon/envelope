@@ -1,12 +1,13 @@
-// Acceptance test of the AppImage: it puts itself into the menu, replaces itself with a newer version,
-// and starts again as that one.
+// Acceptance test of the AppImage: it puts itself into the menu, replaces itself with a newer version
+// and starts again as that one, by itself where nobody would notice; and it comes back when the newer
+// one does not run.
 //
 //   bun tauri signer generate --ci -p test -w /tmp/test.key
 //   ENVELOPE_UPDATE_KEY=$(base64 -d /tmp/test.key.pub | tail -1) bun run tauri build
 //   KEY=/tmp/test.key dbus-run-session -- bun scripts/update-e2e.mjs
 //
 // The key is one for tests, with the password `test`: what is signed here must never pass for a
-// release. The newer version is the same AppImage with another number in it. APP names another
+// release. The newer versions are the same AppImage with another number in it. APP names another
 // AppImage than the one just built, OUT a directory for pictures. It needs WebKitWebDriver, Xvfb,
 // xwd and ImageMagick, and mksquashfs, in the PATH or as MKSQUASHFS.
 //
@@ -17,11 +18,12 @@
 // signed. The earlier one is the same AppImage too, with a lower number, or, with EARLIER, the one
 // that people have: a directory with the files of the release before. The WebDriver has to be of
 // the WebKit that is in the file, so this wants the system that the release is built on.
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 const repo = new URL('..', import.meta.url).pathname;
 const files = (at) => at && { ...JSON.parse(readFileSync(join(at, 'latest.json'), 'utf8')), file: join(at, 'Envelope-x86_64.AppImage') };
@@ -34,13 +36,21 @@ const KEY = process.env.KEY;
 const PORT = Number(process.env.PORT ?? 19300);
 if (!KEY && !release) throw new Error('KEY: the key for tests that the AppImage was built for');
 if (earlier && !release) throw new Error('EARLIER: the release that comes after it goes into RELEASE');
-// Another number is as long as the one it takes the place of in the program.
-const changed = (by) => built.replace(/^(\d+)\.(\d)/, (_, major, minor) => `${major}.${Number(minor) + by}`);
-const [version, newer] = release ? [earlier?.version ?? changed(-1), built] : [built, changed(1)];
+/** Another number, as long as the one it takes the place of in the program. */
+function changed(by) {
+  const [major, minor, patch] = built.split('.');
+  const others = by > 0
+    ? [[major, +minor + 1], [+major + 1, '0'.repeat(minor.length)]].map((v) => [...v, String(by).padStart(patch.length, '0')])
+    : [[major, minor - 1, patch], [major, minor, patch - 1], [major - 1, '9'.repeat(minor.length), patch]];
+  return others.map((v) => v.join('.')).find((v) => v.length === built.length && !v.includes('-'));
+}
+// Up to 0.7 a newer version came only when the interface asked for it.
+const byItself = !earlier || !/^0\.[0-7]\./.test(earlier.version);
 const root = mkdtempSync(join(tmpdir(), 'envelope-update-e2e-'));
 const out = process.env.OUT ?? join(root, 'out');
 mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const run = promisify(execFile);
 const env = { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PATH: KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'test' };
 
 async function until(check, what, seconds = 30) {
@@ -52,9 +62,10 @@ async function until(check, what, seconds = 30) {
 }
 let failed = 0;
 async function step(name, run) {
+  const since = Date.now();
   try {
     await run();
-    console.log(`ok   ${name}`);
+    console.log(`ok   ${name} (${((Date.now() - since) / 1000).toFixed(1)} s)`);
   } catch (e) {
     failed++;
     console.log(`FAIL ${name}\n     ${e.message}`);
@@ -64,46 +75,72 @@ const equal = (a, b, what) => {
   if (a !== b) throw new Error(`${what}: ${a}, not ${b}`);
 };
 
-// ----- the two versions ------------------------------------------------------------
+// ----- the versions ----------------------------------------------------------------
 
 const home = join(root, 'home');
 const share = join(home, '.local/share');
 // Wherever people put it, with whatever is in the path.
-const file = join(home, 'My $Apps', 'Envelope 100%.AppImage');
-mkdirSync(join(home, 'My $Apps'), { recursive: true });
-const next = join(root, 'Envelope-x86_64.AppImage');
+const folder = join(home, 'My $Apps');
+const file = join(folder, 'Envelope 100%.AppImage');
+mkdirSync(folder, { recursive: true });
+chmodSync(APP, 0o755);
+const runtime = Number(execFileSync(APP, ['--appimage-offset'], { encoding: 'utf8' }));
 
-/** The AppImage with another number in it. What the compiler has put into its code stays: `app_info` says the old one. */
-function renumbered(number, at) {
-  execFileSync(APP, ['--appimage-extract'], { cwd: root, stdio: 'ignore' });
-  const program = join(root, 'squashfs-root/usr/bin/envelope');
+/**
+ * The AppImage with another number in it. What the compiler has put into its code stays: `app_info` says
+ * the old one. `inside` changes what else is in it.
+ */
+async function renumbered(number, inside = () => {}) {
+  const at = join(root, number);
+  mkdirSync(at);
+  await run(APP, ['--appimage-extract'], { cwd: at, maxBuffer: 1 << 26 });
+  const tree = join(at, 'squashfs-root');
+  const program = join(tree, 'usr/bin/envelope');
   const bytes = readFileSync(program);
   for (let at = -1; (at = bytes.indexOf(built, at + 1, 'latin1')) >= 0; ) bytes.write(number, at, 'latin1');
   writeFileSync(program, bytes);
-  const squashfs = join(root, 'squashfs');
-  execFileSync(process.env.MKSQUASHFS ?? 'mksquashfs', [join(root, 'squashfs-root'), squashfs, '-comp', 'zstd', '-Xcompression-level', '1', '-root-owned', '-noappend', '-quiet', '-no-progress'], { stdio: 'ignore' });
-  const runtime = Number(execFileSync(APP, ['--appimage-offset'], { encoding: 'utf8' }));
-  writeFileSync(at, Buffer.concat([readFileSync(APP).subarray(0, runtime), readFileSync(squashfs)]));
-  rmSync(join(root, 'squashfs-root'), { recursive: true });
+  inside(tree);
+  const squashfs = join(at, 'squashfs');
+  await run(process.env.MKSQUASHFS ?? 'mksquashfs', [tree, squashfs, '-comp', 'zstd', '-Xcompression-level', '1', '-root-owned', '-noappend', '-quiet', '-no-progress']);
+  const image = join(at, 'Envelope-x86_64.AppImage');
+  writeFileSync(image, Buffer.concat([readFileSync(APP).subarray(0, runtime), readFileSync(squashfs)]));
+  chmodSync(image, 0o755);
+  rmSync(tree, { recursive: true });
   rmSync(squashfs);
+  return image;
 }
-chmodSync(APP, 0o755);
-if (earlier) copyFileSync(earlier.file, file);
-else renumbered(release ? version : newer, release ? file : next);
-copyFileSync(APP, release ? next : file);
+
+/** What a release says of itself (`latest.json`), signed as that version. */
+async function offer(version, file) {
+  await run('bun', ['tauri', 'signer', 'sign', '--app-version', version, file], { cwd: repo, env });
+  return { version, size: statSync(file).size, signature: Buffer.from(readFileSync(`${file}.sig`, 'utf8'), 'base64').toString(), file };
+}
+
+/** Says what it is, and does nothing else. */
+const doesNotRun = (tree) => {
+  renameSync(join(tree, 'AppRun'), join(tree, 'AppRun.good'));
+  writeFileSync(join(tree, 'AppRun'), '#!/bin/sh\n[ "$1" = --version ] && exec "$(dirname "$0")/AppRun.good" "$@"\necho "this one does not run" >&2\nexit 1\n', { mode: 0o755 });
+};
+const text = join(root, 'text');
+writeFileSync(text, 'no program');
+/** The version that runs, the one after it, and what comes after that. */
+const [version, next, later, broken, noProgram] = release
+  ? [earlier?.version ?? changed(-1), { ...release }]
+  : await Promise.all([
+      built,
+      renumbered(changed(1)).then((at) => offer(changed(1), at)),
+      renumbered(changed(2)).then((at) => offer(changed(2), at)),
+      renumbered(changed(3), doesNotRun).then((at) => offer(changed(3), at)),
+      offer(changed(9), text),
+    ]);
+copyFileSync(earlier?.file ?? (release ? await renumbered(version) : APP), file);
 chmodSync(file, 0o755);
 
-/** Signs a file as a version. */
-const sign = (version) => {
-  execFileSync('bun', ['tauri', 'signer', 'sign', '--app-version', version, next], { cwd: repo, env, stdio: 'ignore' });
-  return Buffer.from(readFileSync(`${next}.sig`, 'utf8'), 'base64').toString();
-};
-const honest = release ? { version: release.version, size: release.size, signature: release.signature } : { version: newer, size: statSync(next).size, signature: sign(newer) };
-let latest = honest;
+let latest = null;
 let fetched = 0;
 const releases = createServer((ask, answer) => {
-  if (ask.url === '/latest/download/latest.json') return void answer.end(JSON.stringify(latest));
-  if (ask.url === `/download/v${latest.version}/Envelope-x86_64.AppImage`) return void (fetched++, answer.end(readFileSync(next)));
+  if (latest && ask.url === '/latest/download/latest.json') return void answer.end(JSON.stringify({ ...latest, file: undefined }));
+  if (latest && ask.url === `/download/v${latest.version}/Envelope-x86_64.AppImage`) return void (fetched++, answer.end(readFileSync(latest.file)));
   answer.statusCode = 404;
   answer.end();
 }).listen(PORT, '127.0.0.1');
@@ -116,7 +153,9 @@ mkdirSync(join(root, 'runtime'), { mode: 0o700 });
 const theirs = {
   ...process.env,
   HOME: home, XDG_DATA_HOME: share, XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_STATE_HOME: join(home, '.state'), XDG_RUNTIME_DIR: join(root, 'runtime'),
-  ENVELOPE_SECRETS: 'file', ENVELOPE_RELEASES: `http://127.0.0.1:${PORT}`,
+  ENVELOPE_SECRETS: 'file',
+  // It looks there every few seconds, and does not wait for hours either.
+  ENVELOPE_RELEASES: `http://127.0.0.1:${PORT}`,
   // Nobody signs in here.
   ENVELOPE_SERVER: `http://localhost:${PORT + 1}`,
   DISPLAY: ':94', GDK_BACKEND: 'x11', LIBGL_ALWAYS_SOFTWARE: '1', NO_AT_BRIDGE: '1', GSETTINGS_BACKEND: 'memory', LANG: 'en_US.UTF-8',
@@ -162,9 +201,33 @@ class App {
     return value?.ok;
   }
 }
+/** One that starts as when somebody logs in, in the tray. */
+class InTray {
+  log = '';
+  constructor() {
+    this.process = spawn(file, ['--minimized'], { env: theirs, stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const stream of [this.process.stdout, this.process.stderr]) stream.on('data', (d) => (this.log += d));
+  }
+}
 const picture = (name) => spawnSync('sh', ['-c', `xwd -root -display :94 -silent | magick xwd:- '${join(out, name)}.png'`]);
-const content = () => execFileSync('sha256sum', [file], { encoding: 'utf8' }).split(' ')[0].replace('\\', '');
-const expected = execFileSync('sha256sum', [next], { encoding: 'utf8' }).split(' ')[0];
+const content = (of = file) => execFileSync('sha256sum', [of], { encoding: 'utf8' }).split(' ')[0].replace('\\', '');
+const kept = () => {
+  try {
+    return JSON.parse(readFileSync(join(share, 'envelope/update.json'), 'utf8'));
+  } catch {
+    return {};
+  }
+};
+/** Waits for another program than `old` that runs from the file, alone. */
+const another = (old, log, seconds = 30) =>
+  until(() => {
+    const pids = running();
+    return pids.length === 1 && !old.includes(pids[0]) && pids[0];
+  }, () => `it did not start again: ${running()}\n${log().slice(-3000)}`, seconds);
+async function end(pid) {
+  process.kill(pid);
+  await until(() => !running().length, 'it did not end');
+}
 
 const app = new App();
 const entry = join(share, 'applications/io.github.burakgon.Envelope.desktop');
@@ -190,57 +253,99 @@ try {
     picture('before');
   });
 
-  await step('what is not signed as what it is said to be does not replace it', async () => {
+  await step('what is not signed as what it is said to be does not replace it, nor what does not start', async () => {
     const before = content();
+    // Nothing comes by itself meanwhile.
+    await app.invoke('setting_here', { key: 'checkUpdates', value: false });
+    await sleep(500);
     for (const [what, wrong] of [
-      ['an older version passed off as a newer one', { ...honest, version: '9.0.0' }],
-      ['a signature of something else', { ...honest, signature: honest.signature.replace(/^RU../m, 'RUQA') }],
-      ['another length', { ...honest, size: honest.size - 1 }],
+      ['an older version passed off as a newer one', { ...next, version: '9.0.0' }],
+      ['a signature of something else', { ...next, signature: next.signature.replace(/^RU../m, 'RUQA') }],
+      ['another length', { ...next, size: next.size - 1 }],
+      ...(noProgram ? [['what is no program', noProgram]] : []),
     ]) {
       latest = wrong;
       equal((await app.invoke('newer_release', { look: 'now' })).installs, true, 'it can be replaced');
       const error = await app.invoke('release_install', { asked: true }).then(() => null, (e) => e.message);
       if (!error) throw new Error(`${what} was installed`);
+      if (wrong === noProgram && !error.includes('does not start here')) throw new Error(error);
       equal(content(), before, what);
     }
-    latest = honest;
-    equal(readdirSync(join(home, 'My $Apps')).length, 1, 'files beside it');
+    equal(readdirSync(folder).length, 1, 'files beside it');
   });
 
+  const expected = content(next.file);
   let old;
-  await step('a newer version takes its place while it runs', async () => {
-    const found = await app.invoke('newer_release', { look: 'now' });
-    equal(JSON.stringify([found.version, found.installs, found.installed]), JSON.stringify([newer, true, false]), 'what is found');
+  await step(`a newer version takes its place while it runs${byItself ? ', by itself' : ''}`, async () => {
+    latest = next;
     fetched = 0;
-    equal((await app.invoke('release_install', { asked: false })).installed, true, 'it is there');
+    if (byItself) {
+      await app.invoke('setting_here', { key: 'checkUpdates', value: true });
+      await until(async () => (await app.invoke('newer_release', { look: 'known' }))?.installed, () => `it did not come\n${app.log.slice(-3000)}`);
+    } else {
+      const found = await app.invoke('newer_release', { look: 'now' });
+      equal(JSON.stringify([found.version, found.installs, found.installed]), JSON.stringify([next.version, true, false]), 'what is found');
+      equal((await app.invoke('release_install', { asked: false })).installed, true, 'it is there');
+    }
     equal(content(), expected, 'the file');
     equal(statSync(file).mode & 0o777, 0o755, 'who may run it');
-    // Nothing is fetched twice, and the one that runs goes on.
+    // Nothing is fetched twice, and the one that runs goes on, as somebody sees it.
     await app.invoke('release_install', { asked: true });
+    await sleep(byItself ? 4000 : 0);
     equal(fetched, 1, 'times it was fetched');
     old = running();
     equal(old.length, 1, 'programs that run');
   });
 
-  await step('a restart brings it', async () => {
-    await app.invoke('restart').catch(() => {});
-    const [now] = await until(() => {
-      const pids = running();
-      return pids.length === 1 && pids[0] !== old[0] && pids;
-    }, () => `it did not start again: ${running()}\n${app.log.slice(-3000)}`, 20);
-    await until(() => app.log.includes(`Envelope ${newer}`), () => `the log does not say so\n${app.log.slice(-3000)}`, 10);
-    if (/already running|does not start|error retrieving/i.test(app.log)) throw new Error(app.log.slice(-3000));
+  await step('a restart brings it, and the one before goes once it runs', async () => {
+    await app.invoke('restart', { view: { view: 'mail' } }).catch(() => {});
+    const now = await another(old, () => app.log);
+    await until(() => app.log.includes(`Envelope ${next.version}`), () => `the log does not say so\n${app.log.slice(-3000)}`, 10);
+    if (/already running|does not start|error retrieving|has ended/i.test(app.log)) throw new Error(app.log.slice(-3000));
     await sleep(2500);
     equal(String(running()), String(now), 'it keeps running');
+    equal(existsSync(join(share, 'envelope/again.json')), false, 'where the old one was is still to be read');
     picture('after');
-    process.kill(now);
-    await until(() => !running().length, 'it did not end');
+    await until(() => !kept().trial && readdirSync(folder).length === 1, () => `still on trial: ${JSON.stringify(kept())}, ${readdirSync(folder)}`, 15);
+    await end(now);
   });
+
+  if (!release) {
+    await step('in the tray, where nobody sees it, the next one takes over by itself', async () => {
+      const tray = new InTray();
+      const [first] = await until(() => running().length && running(), () => tray.log);
+      latest = later;
+      const now = await another([first], () => tray.log);
+      await until(() => tray.log.includes(`Envelope ${later.version}`), () => tray.log.slice(-3000), 10);
+      if (!readFileSync(`/proc/${now}/cmdline`, 'utf8').includes('--minimized')) throw new Error('it is not in the tray');
+      equal(content(), content(later.file), 'the file');
+      await until(() => !kept().trial, () => `still on trial: ${JSON.stringify(kept())}`, 15);
+      await end(now);
+    });
+
+    await step('one that does not run makes place for the one before, and does not come again', async () => {
+      const tray = new InTray();
+      const [first] = await until(() => running().length && running(), () => tray.log);
+      latest = broken;
+      fetched = 0;
+      const now = await another([first], () => tray.log);
+      equal(tray.log.split('this one does not run').length - 1, 2, 'times it was tried');
+      equal(content(), content(later.file), 'the file');
+      equal(kept().refused, broken.version, 'what is not taken again');
+      await sleep(8000);
+      equal(fetched, 1, 'times it was fetched');
+      equal(String(running()), String(now), 'it keeps running');
+      equal(readdirSync(folder).length, 1, 'files beside it');
+      await end(now);
+    });
+  }
 
   await step('and so it is from then on', async () => {
     const again = new App();
     await again.open();
-    if (!again.log.includes(`Envelope ${newer}`)) throw new Error(`not the newer one\n${again.log}`);
+    const now = release ? next : later;
+    if (!again.log.includes(`Envelope ${now.version}`)) throw new Error(`not the newer one\n${again.log}`);
+    latest = now;
     equal(await again.invoke('newer_release', { look: 'now' }), null, 'anything newer');
   });
 } finally {

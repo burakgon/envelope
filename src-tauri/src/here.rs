@@ -20,6 +20,7 @@ const OF_THIS_COMPUTER: &[&str] = &[
     "listHeight",
     "checkUpdates",
     "dismissedUpdate",
+    "lastVersion",
 ];
 /// Where the server of the account is kept with them. No setting: the
 /// interface changes it by signing in there.
