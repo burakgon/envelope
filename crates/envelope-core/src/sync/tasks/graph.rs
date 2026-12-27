@@ -217,7 +217,7 @@ impl Graph {
             title: row.title.clone(),
             notes: Some(row.notes.clone()).filter(|n| !n.is_empty()),
             importance: importance(row.important),
-            due_date: parse_day(row.due_date.as_deref()),
+            due_date: parse_day(row.service_day()),
             completed: row.completed_at.map(instant),
             linked_resources,
         };
@@ -538,6 +538,8 @@ fn remote_task(task: &TodoTask, tz: Tz) -> RemoteTask {
         notes: task.notes().trim().to_owned(),
         due_date: task.due_date(tz).map(|d| d.format("%Y-%m-%d").to_string()),
         due_at: None,
+        only_days: true,
+        web_id: None,
         completed_at: completed.then(|| task.completed_at().map_or_else(now_ms, ms)),
         important: task.importance == Importance::High,
         parent_uid: None,
@@ -572,6 +574,8 @@ fn remote_step(task_id: &str, item: ChecklistItem, position: Option<i64>) -> Rem
         notes: String::new(),
         due_date: None,
         due_at: None,
+        only_days: true,
+        web_id: None,
         completed_at: item
             .is_checked
             .then(|| item.checked_date_time.map_or_else(now_ms, ms)),
@@ -608,8 +612,8 @@ fn patch_for(row: &TaskRow, base: Option<&RemoteTask>, tz: Tz) -> TodoTaskPatch 
     if changed(&|b| b.important == row.important) {
         patch = patch.importance(importance(row.important));
     }
-    if changed(&|b| b.due_date == row.due_date) {
-        patch = patch.due_date(parse_day(row.due_date.as_deref()), tz);
+    if changed(&|b| b.due_date.as_deref() == row.service_day()) {
+        patch = patch.due_date(parse_day(row.service_day()), tz);
     }
     if changed(&|b| b.completed_at.is_some() == row.completed_at.is_some()) {
         patch = patch.completed(row.completed_at.map(instant));

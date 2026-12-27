@@ -156,7 +156,7 @@ pub struct Found {
     /// Accounts of which some mail may be missing here.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     problems: Vec<String>,
-    /// How many more there are after these.
+    /// How many more.
     more: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     next_cursor: Option<String>,
@@ -598,7 +598,7 @@ pub struct Invitation {
     /// REQUEST invites, CANCEL calls off, REPLY answers, COUNTER proposes another time.
     kind: String,
     title: String,
-    /// In words, on the person's clock.
+    /// In words.
     when: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     start: Option<String>,

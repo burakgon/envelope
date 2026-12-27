@@ -1,7 +1,8 @@
 import { api } from '../api';
-import type { Birthday, CalendarInfo, EditScope, EventInput, ExtractedEvent, Occurrence, Task } from '../api';
+import type { Birthday, CalendarInfo, EditScope, EventInput, ExtractedEvent, Occurrence, Task, TaskInput } from '../api';
 import { birthdayOccurrences } from '../utils/birthdays';
 import { t } from '../i18n';
+import { dayKey } from '../utils/due';
 import { dateFormat } from '../utils/format';
 import { tasks } from './tasks.svelte';
 import { errorMessage, outOfReach, toasts } from './toasts.svelte';
@@ -167,7 +168,8 @@ class Cal {
     this.loading = true;
     this.loadTasks();
     try {
-      const list = await api.calendar.occurrences(from - DAY, to + DAY);
+      // The time of a task that is here as well is shown as the task.
+      const list = (await api.calendar.occurrences(from - DAY, to + DAY)).filter((o) => o.taskId == null);
       const birthdays = ui.settings.calendarBirthdays ? birthdayOccurrences(this.birthdays, from - DAY, to + DAY) : [];
       if (seq === this.seq) this.occurrences = [...(ui.settings.showDeclined ? list : list.filter((o) => o.myStatus !== 'declined')), ...birthdays];
     } catch (e) {
@@ -198,6 +200,17 @@ class Cal {
   /** Ticks a task off from the calendar; it goes once its check has played. */
   async completeTask(task: Task) {
     await tasks.complete(task);
+    this.loadTasks();
+  }
+
+  /** Gives a task another time or day: shown there at once, then saved. */
+  async moveTask(task: Task, change: Pick<TaskInput, 'dueDate' | 'dueAt' | 'minutes'>) {
+    const dueAt = change.dueAt === undefined ? task.dueAt : change.dueAt;
+    const minutes = change.minutes === undefined ? task.minutes : change.minutes;
+    const dueDate = dueAt != null ? dayKey(dueAt) : (change.dueDate ?? task.dueDate);
+    const moved: Task = { ...task, dueAt, dueDate, minutes: dueAt != null ? minutes : null };
+    this.dueTasks = this.dueTasks.map((x) => (x.id === task.id ? moved : x));
+    await tasks.save(task, { dueDate, dueAt, minutes: moved.minutes });
     this.loadTasks();
   }
 

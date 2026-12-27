@@ -552,6 +552,16 @@ impl Engine {
         }))
     }
 
+    /// Ends everything that runs in the background, and leaves the database
+    /// open: for tests that do each round themselves.
+    #[cfg(test)]
+    pub(crate) async fn end_background(&self) {
+        self.abandon.cancel();
+        self.shutdown.cancel();
+        self.background.close();
+        self.background.wait().await;
+    }
+
     /// Runs `task` for this mailbox: whoever calls the engine from a task of
     /// their own does so in here. What other servers answer then takes of the
     /// mailbox's share of the memory that a server has for it.

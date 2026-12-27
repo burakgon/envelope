@@ -18,7 +18,7 @@ use envelope_ical::{
 use serde::{Deserialize, Serialize};
 
 use crate::db::calendar::{self as cdb, CalendarRow, EventRow, EventWrite};
-use crate::db::{mail, misc, now_ms};
+use crate::db::{blocks, mail, misc, now_ms};
 use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::model::{Address, EngineEvent};
@@ -182,6 +182,9 @@ pub struct Occurrence {
     pub has_attendees: bool,
     pub conference_url: Option<String>,
     pub read_only: bool,
+    /// The task whose time in Google's calendar this is. It is shown as the
+    /// task, which it goes along with.
+    pub task_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -379,7 +382,34 @@ impl Engine {
             has_attendees: !event.attendees.is_empty(),
             conference_url: event.conference_url.clone(),
             read_only: cal.read_only,
+            task_id: None,
         }
+    }
+
+    /// The tasks whose times some of these events of a calendar are, by the
+    /// id of the event.
+    fn tasks_of(&self, rows: &[EventRow]) -> Result<HashMap<i64, i64>> {
+        let named = rows.iter().filter_map(|r| Some((r, r.task.as_deref()?)));
+        let named: Vec<(&EventRow, &str)> = named.collect();
+        let Some((first, _)) = named.first() else {
+            return Ok(HashMap::new());
+        };
+        let web_ids: Vec<&str> = named.iter().map(|(_, web_id)| *web_id).collect();
+        let tasks = self
+            .db
+            .read(|c| blocks::tasks_of(c, first.calendar_id, &web_ids))?;
+        let task_of = |(row, web_id): &(&EventRow, &str)| Some((row.id, *tasks.get(*web_id)?));
+        Ok(named.iter().filter_map(task_of).collect())
+    }
+
+    /// Fails for the time of a task, which goes along with its task.
+    fn not_of_a_task(&self, row: &EventRow) -> Result<()> {
+        if self.tasks_of(std::slice::from_ref(row))?.is_empty() {
+            return Ok(());
+        }
+        Err(Error::Invalid(
+            "This is the time of a task. Change the task instead.".into(),
+        ))
     }
 
     /// Occurrences of visible calendars overlapping `[from, to)`.
@@ -413,6 +443,12 @@ impl Engine {
                 self.occurrences_of(cal, &rows, (from, to), room, &me, &ctx, budget)
             });
             found.truncate(room);
+            let tasks = self.tasks_of(&rows)?;
+            if !tasks.is_empty() {
+                for o in &mut found {
+                    o.task_id = tasks.get(&o.event_id).copied();
+                }
+            }
             out.append(&mut found);
         }
         out.sort_by_key(|o| (o.start, -(o.end - o.start)));
@@ -555,6 +591,10 @@ impl Engine {
             &me,
         );
         occurrence.event_id = row.id;
+        occurrence.task_id = self
+            .tasks_of(std::slice::from_ref(&row))?
+            .get(&row.id)
+            .copied();
         occurrence.start_date = date_str(&event.start);
         occurrence.end_date = date_str(&event.end);
         let organizer_is_me = event
@@ -804,6 +844,7 @@ impl Engine {
         if cal.read_only {
             return Err(Error::Invalid("This calendar is read-only".into()));
         }
+        self.not_of_a_task(&row)?;
         if input.calendar_id != row.calendar_id {
             return self
                 .change_calendar(&cal, &row, recurrence_id, scope, input)
@@ -933,6 +974,7 @@ impl Engine {
         if cal.read_only {
             return Err(Error::Invalid("This calendar is read-only".into()));
         }
+        self.not_of_a_task(&row)?;
         crate::sync::calendar::write_delete(self, &cal, &row, recurrence_id, scope).await?;
         self.emit(EngineEvent::CalendarChanged {
             calendar_ids: vec![cal.id],
@@ -974,6 +1016,10 @@ impl Engine {
         let mut next = None;
         for o in occurrences {
             if o.status == EventStatus::Cancelled || o.my_status == Some(PartStat::Declined) {
+                continue;
+            }
+            // The task is announced when it is due.
+            if o.task_id.is_some() {
                 continue;
             }
             let alarms = alarms.entry(o.event_id).or_insert_with(|| {

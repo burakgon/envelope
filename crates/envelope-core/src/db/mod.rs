@@ -1,6 +1,7 @@
 //! SQLite storage: one writer connection plus a small pool of readers (WAL mode
 //! lets them run concurrently), migrations, and typed query modules.
 
+pub mod blocks;
 pub mod calendar;
 pub mod contacts;
 pub mod crypto;
@@ -35,7 +36,7 @@ const SCHEMA: &str = concat!(
 );
 /// There is no 19 here: servers of December 2026 gave it to their mailboxes, with the tables `moved`
 /// and `moved_marks`, which nothing uses any more.
-const SCHEMA_VERSION: i64 = 20;
+const SCHEMA_VERSION: i64 = 21;
 /// The oldest version that can still work with a database of this one: on a server the release
 /// before takes over again when a new one does not come up (infra/README.md).
 ///
@@ -115,6 +116,12 @@ const NEW_COLUMNS: &[(i64, &str, &str, &str)] = &[
     (14, "messages", "importance", "INTEGER NOT NULL DEFAULT 0"),
     // Which sizes are the files' own.
     (20, "attachments", "measured", "INTEGER NOT NULL DEFAULT 0"),
+    // Times of tasks whose service keeps the day only.
+    (21, "tasks", "minutes", "INTEGER"),
+    (21, "tasks", "day_there", "TEXT"),
+    (21, "tasks", "web_id", "TEXT"),
+    (21, "tasks", "block", "TEXT"),
+    (21, "events", "task", "TEXT"),
 ];
 
 /// The key of an encrypted database: 32 bytes, used as they are.
@@ -657,6 +664,16 @@ fn migrate(conn: &Connection) -> Result<()> {
         // Parts without an encoding come from messages that were here as a whole.
         if version < 20 {
             conn.execute_batch("UPDATE attachments SET measured = 1 WHERE encoding IS NULL;")?;
+        }
+        if version < 21 {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(
+                "CREATE INDEX IF NOT EXISTS events_task ON events(task) WHERE task IS NOT NULL;
+                 CREATE INDEX IF NOT EXISTS tasks_web ON tasks(web_id) WHERE web_id IS NOT NULL;
+                 CREATE INDEX IF NOT EXISTS tasks_timed ON tasks(list_id, title) WHERE due_at IS NOT NULL;",
+            )?;
+            blocks::fill(&tx)?;
+            tx.commit()?;
         }
     }
     let tx = conn.unchecked_transaction()?;
@@ -1254,6 +1271,85 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    #[test]
+    fn finds_the_times_of_tasks_of_version_20_databases() {
+        let path = std::env::temp_dir().join(format!("envelope-v20-{}.db", uuid::Uuid::new_v4()));
+        let google = |id: &str, link: Option<&str>| {
+            serde_json::json!({
+                "id": id, "etag": null, "title": id, "notes": null, "status": "needsAction", "due": null,
+                "completed": null, "updated": null, "parent": null, "position": "1", "links": [],
+                "webViewLink": link, "deleted": false, "hidden": false, "assigned": false,
+            })
+            .to_string()
+        };
+        {
+            let db = Db::open(&path).unwrap();
+            db.write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO accounts (id, kind, provider, email, name, color, config, created_at)
+                       VALUES (1, 'google', 'gmail', 'me@example.com', 'Me', '#000', '{}', 0);
+                     INSERT INTO task_lists (id, account_id, kind, remote_id, name)
+                       VALUES (1, 1, 'google', 'g', 'My Tasks'), (2, NULL, 'local', 'l', 'Tasks');
+                     INSERT INTO calendars (id, account_id, kind, remote_id, name, color, sync_state)
+                       VALUES (1, 1, 'google', 'me@example.com', 'Me', '#000', '{\"cursor\":\"a\"}'),
+                              (2, 1, 'google', 'team', 'Team', '#000', '{\"cursor\":\"b\"}');
+                     INSERT INTO events (calendar_id, uid, start_ts, end_ts, data) VALUES
+                       (1, 'a', 0, 60000, '{\"description\":\"https://tasks.google.com/task/Ab-_1\"}'),
+                       (2, 'b', 0, 60000, '{\"description\":\"Standup\"}');",
+                )?;
+                let mut add = tx.prepare(
+                    "INSERT INTO tasks (id, list_id, title, due_date, due_at, data, created_at, updated_at)
+                     VALUES (?, ?, 't', '2026-12-28', ?, ?, 0, 0)",
+                )?;
+                let link = "https://tasks.google.com/task/Ab-_1?sa=6";
+                add.execute(rusqlite::params![1, 1, None::<i64>, google("x", Some(link))])?;
+                add.execute(rusqlite::params![2, 1, None::<i64>, google("y", None)])?;
+                add.execute(rusqlite::params![3, 2, 1_798_000_000_000_i64, None::<String>])?;
+                tx.execute_batch(
+                    "DROP INDEX tasks_web; DROP INDEX tasks_timed; DROP INDEX events_task;
+                     ALTER TABLE tasks DROP COLUMN minutes; ALTER TABLE tasks DROP COLUMN day_there;
+                     ALTER TABLE tasks DROP COLUMN web_id; ALTER TABLE tasks DROP COLUMN block;
+                     ALTER TABLE events DROP COLUMN task; PRAGMA user_version = 20;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let all = |sql: &str| -> Vec<(i64, Option<String>, Option<i64>)> {
+            db.read(|c| {
+                let mut st = c.prepare(sql)?;
+                let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            all("SELECT id, web_id, due_at FROM tasks ORDER BY id"),
+            [
+                (1, Some("Ab-_1".to_owned()), None),
+                (2, None, None),
+                (3, None, Some(1_798_000_000_000)),
+            ]
+        );
+        // The calendar with something like a task's time is read again as a whole.
+        assert_eq!(
+            all("SELECT id, sync_state, NULL FROM calendars ORDER BY id"),
+            [
+                (1, Some("{}".to_owned()), None),
+                (2, Some("{\"cursor\":\"b\"}".to_owned()), None),
+            ]
+        );
+        // As in a new one, so that both are searched as fast.
+        assert_eq!(
+            all("SELECT count(*), NULL, NULL FROM sqlite_master
+                 WHERE name IN ('tasks_web', 'tasks_timed', 'events_task')"),
+            [(3, None, None)]
+        );
+        drop(db);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

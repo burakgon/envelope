@@ -1,6 +1,7 @@
 // Captures README screenshots from the in-browser demo.
 // Usage: bun run demo (in another terminal), then: bun scripts/screenshots.mjs [outDir]
-// (CHROMIUM=/path/to/chromium to use a system browser instead of Playwright's)
+// (CHROMIUM=/path/to/chromium to use a system browser instead of Playwright's,
+// NOW=2026-12-28T09:12 for another day than today)
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 
@@ -15,9 +16,10 @@ const browser = await chromium.launch({
 
 async function shot(name, { theme = 'light', width = 1440, height = 900, actions = async () => {} } = {}) {
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: theme });
+  if (process.env.NOW) await page.clock.install({ time: new Date(process.env.NOW) });
   await page.addInitScript((t) => {
     localStorage.setItem('envelope.theme', t);
-    localStorage.setItem('envelope.demo.settings', JSON.stringify({ theme: t }));
+    localStorage.setItem('envelope.demo.settings', JSON.stringify({ theme: t, taskTimeTip: false }));
     sessionStorage.setItem('envelope.demo.banner', 'hidden');
   }, theme);
   await page.goto(url);

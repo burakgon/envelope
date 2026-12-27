@@ -12,6 +12,7 @@ use chrono_tz::Tz;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
+use crate::db::blocks::{self, Block};
 use crate::db::now_ms;
 use crate::error::{Error, Result};
 use crate::tasks::{LOCAL_LIST_NAME, TaskListKind, TaskSource, day_in};
@@ -366,6 +367,8 @@ pub struct TaskFields {
     /// `YYYY-MM-DD`, local.
     pub due_date: Option<String>,
     pub due_at: Option<i64>,
+    /// How long it takes, from `due_at` on.
+    pub minutes: Option<i64>,
     pub completed_at: Option<i64>,
     pub important: bool,
     pub parent_id: Option<i64>,
@@ -389,6 +392,15 @@ pub struct TaskRow {
     pub notes: String,
     pub due_date: Option<String>,
     pub due_at: Option<i64>,
+    /// How long it takes, from `due_at` on.
+    pub minutes: Option<i64>,
+    /// The day its service has, where that keeps no times and `due_at` is on
+    /// another day in the present time zone ([`TaskRow::service_day`]).
+    pub day_there: Option<String>,
+    /// A Google task's id in links to it.
+    pub web_id: Option<String>,
+    /// Its time in Google's calendar, as last seen.
+    pub block: Option<Block>,
     pub completed_at: Option<i64>,
     pub important: bool,
     pub position: i64,
@@ -423,6 +435,7 @@ impl TaskRow {
             notes: self.notes.clone(),
             due_date: self.due_date.clone(),
             due_at: self.due_at,
+            minutes: self.minutes,
             completed_at: self.completed_at,
             important: self.important,
             parent_id: self.parent_id,
@@ -450,6 +463,7 @@ const BY_DUE: &str = "t.due_date, t.due_at IS NULL, t.due_at, t.important DESC, 
 
 fn task_from_row(r: &Row<'_>) -> rusqlite::Result<TaskRow> {
     let source: Option<String> = r.get("source")?;
+    let block: Option<String> = r.get("block")?;
     Ok(TaskRow {
         id: r.get("id")?,
         list_id: r.get("list_id")?,
@@ -462,6 +476,10 @@ fn task_from_row(r: &Row<'_>) -> rusqlite::Result<TaskRow> {
         notes: r.get("notes")?,
         due_date: r.get("due_date")?,
         due_at: r.get("due_at")?,
+        minutes: r.get("minutes")?,
+        day_there: r.get("day_there")?,
+        web_id: r.get("web_id")?,
+        block: block.and_then(|b| serde_json::from_str(&b).ok()),
         completed_at: r.get("completed_at")?,
         important: r.get::<_, i64>("important")? != 0,
         position: r.get("position")?,
@@ -660,8 +678,9 @@ pub fn insert_local(tx: &Transaction<'_>, task: &NewTask<'_>) -> Result<i64> {
     let id = super::new_id(tx, "tasks")?;
     tx.execute(
         "INSERT INTO tasks (id, list_id, parent_id, parent_uid, uid, remote_id, title, notes, due_date, due_at,
-           completed_at, important, position, source, data, repeats, created_at, updated_at, local_state, version)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+           minutes, completed_at, important, position, source, data, repeats, created_at, updated_at, local_state,
+           version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
         params![
             id,
             task.list_id,
@@ -673,6 +692,7 @@ pub fn insert_local(tx: &Transaction<'_>, task: &NewTask<'_>) -> Result<i64> {
             f.notes,
             f.due_date,
             f.due_at,
+            f.minutes,
             f.completed_at,
             f.important as i64,
             f.position,
@@ -687,14 +707,16 @@ pub fn insert_local(tx: &Transaction<'_>, task: &NewTask<'_>) -> Result<i64> {
     Ok(id)
 }
 
-/// Stores a local edit of a task. A new due time is announced again.
+/// Stores a local edit of a task. A new due time is announced again, and its
+/// day is the one the service is to have.
 pub fn update_local(tx: &Transaction<'_>, id: i64, f: &TaskFields, state: i64) -> Result<()> {
     tx.execute(
         "UPDATE tasks SET title = ?1, notes = ?2,
            notified = CASE WHEN due_at IS ?4 THEN notified ELSE 0 END,
+           day_there = CASE WHEN due_date IS ?3 AND due_at IS ?4 THEN day_there END,
            due_date = ?3, due_at = ?4, completed_at = ?5, important = ?6, parent_id = ?7,
            parent_uid = ?8, position = ?9, local_state = ?10, updated_at = ?11, version = version + 1,
-           push_attempts = 0, push_after = 0, push_error = NULL
+           push_attempts = 0, push_after = 0, push_error = NULL, minutes = ?13
          WHERE id = ?12",
         params![
             f.title,
@@ -708,7 +730,8 @@ pub fn update_local(tx: &Transaction<'_>, id: i64, f: &TaskFields, state: i64) -
             f.position,
             state,
             now_ms(),
-            id
+            id,
+            f.minutes
         ],
     )?;
     Ok(())
@@ -892,21 +915,28 @@ pub fn mark_notified(tx: &Transaction<'_>, ids: &[i64]) -> Result<()> {
 }
 
 /// Works out again, in `zone`, the day of every task due at a time of day
-/// (after the time zone changed). Returns the lists whose tasks changed.
+/// (after the time zone changed). Services that keep the day only keep the
+/// one they have. Returns the lists whose tasks changed.
 pub fn redo_due_days(tx: &Transaction<'_>, zone: Tz) -> Result<Vec<i64>> {
-    let timed: Vec<(i64, i64, i64, Option<String>)> = {
-        let mut st =
-            tx.prepare("SELECT id, list_id, due_at, due_date FROM tasks WHERE due_at IS NOT NULL")?;
-        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-            .collect::<rusqlite::Result<_>>()?
+    type Timed = (i64, i64, i64, Option<String>, Option<String>);
+    let timed: Vec<Timed> = {
+        let mut st = tx.prepare(
+            "SELECT id, list_id, due_at, due_date, coalesce(day_there, due_date) FROM tasks
+             WHERE due_at IS NOT NULL",
+        )?;
+        st.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?
     };
     let mut lists = Vec::new();
-    for (id, list_id, at, day) in timed {
+    for (id, list_id, at, day, there) in timed {
         let local = day_in(at, zone);
         if day.as_deref() != Some(local.as_str()) {
+            let there = there.filter(|there| *there != local);
             tx.execute(
-                "UPDATE tasks SET due_date = ? WHERE id = ?",
-                params![local, id],
+                "UPDATE tasks SET due_date = ?, day_there = ? WHERE id = ?",
+                params![local, there, id],
             )?;
             lists.push(list_id);
         }
@@ -943,6 +973,12 @@ pub struct RemoteTask {
     pub due_date: Option<String>,
     /// Due at a time of day.
     pub due_at: Option<i64>,
+    /// The service keeps the day only: that there is no `due_at` says nothing
+    /// about the time.
+    pub only_days: bool,
+    /// A Google task's id in links to it, by which its time in the calendar
+    /// names it.
+    pub web_id: Option<String>,
     pub completed_at: Option<i64>,
     pub important: bool,
     /// The parent's `uid`.
@@ -970,34 +1006,48 @@ pub fn remote_index(c: &Connection, list_id: i64) -> Result<RemoteIndex> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The task of a list with this id on the server.
+pub fn by_remote(c: &Connection, list_id: i64, remote_id: &str) -> Result<Option<i64>> {
+    Ok(c.query_row(
+        "SELECT id FROM tasks WHERE list_id = ? AND remote_id = ? ORDER BY id LIMIT 1",
+        params![list_id, remote_id],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
 /// Inserts or updates a task from the server. Rows with local changes are
 /// left alone (`None`); the push step reconciles them. A changed due time
 /// is announced again.
-pub fn upsert_synced(tx: &Transaction<'_>, list_id: i64, task: &RemoteTask) -> Result<Option<i64>> {
-    let existing: Option<(i64, i64)> = tx
-        .query_row(
-            "SELECT id, local_state FROM tasks WHERE list_id = ? AND remote_id = ? ORDER BY id LIMIT 1",
-            params![list_id, task.remote_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
+pub fn upsert_synced(
+    tx: &Transaction<'_>,
+    list_id: i64,
+    task: &RemoteTask,
+    zone: Tz,
+) -> Result<Option<i64>> {
+    let existing = match by_remote(tx, list_id, &task.remote_id)? {
+        Some(id) => Some(get_task(tx, id)?),
+        None => None,
+    };
     match existing {
-        Some((_, state)) if state != SYNCED => Ok(None),
-        Some((id, _)) => {
+        Some(row) if row.local_state != SYNCED => Ok(None),
+        Some(row) => {
+            let (id, due) = (row.id, task.due(Some(&row), zone));
             tx.execute(
                 "UPDATE tasks SET uid = ?1, etag = ?2, title = ?3, notes = ?4,
                    notified = CASE WHEN due_at IS ?6 THEN notified ELSE 0 END,
                    due_date = ?5, due_at = ?6, completed_at = ?7, important = ?8, parent_uid = ?9,
                    position = coalesce(?10, position), repeats = ?11, data = ?12,
-                   created_at = coalesce(?13, created_at), updated_at = coalesce(?14, updated_at)
+                   created_at = coalesce(?13, created_at), updated_at = coalesce(?14, updated_at),
+                   day_there = ?16, minutes = CASE WHEN ?6 IS NOT NULL THEN minutes END, web_id = ?17
                  WHERE id = ?15",
                 params![
                     task.uid,
                     task.etag,
                     task.title,
                     task.notes,
-                    task.due_date,
-                    task.due_at,
+                    due.day,
+                    due.at,
                     task.completed_at,
                     task.important as i64,
                     task.parent_uid,
@@ -1006,7 +1056,9 @@ pub fn upsert_synced(tx: &Transaction<'_>, list_id: i64, task: &RemoteTask) -> R
                     task.data,
                     task.created_at,
                     task.updated_at,
-                    id
+                    id,
+                    due.there,
+                    task.web_id
                 ],
             )?;
             Ok(Some(id))
@@ -1014,7 +1066,7 @@ pub fn upsert_synced(tx: &Transaction<'_>, list_id: i64, task: &RemoteTask) -> R
         None => {
             if let Some(id) = unanswered_create(tx, list_id, task)? {
                 adopt(tx, id, task)?;
-                return upsert_synced(tx, list_id, task).map(|_| Some(id));
+                return upsert_synced(tx, list_id, task, zone).map(|_| Some(id));
             }
             let position = match task.position {
                 Some(position) => position,
@@ -1030,8 +1082,8 @@ pub fn upsert_synced(tx: &Transaction<'_>, list_id: i64, task: &RemoteTask) -> R
             let id = super::new_id(tx, "tasks")?;
             tx.execute(
                 "INSERT INTO tasks (id, list_id, parent_uid, uid, remote_id, etag, title, notes, due_date, due_at,
-                   completed_at, important, position, data, repeats, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   web_id, completed_at, important, position, data, repeats, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
                     id,
                     list_id,
@@ -1043,6 +1095,7 @@ pub fn upsert_synced(tx: &Transaction<'_>, list_id: i64, task: &RemoteTask) -> R
                     task.notes,
                     task.due_date,
                     task.due_at,
+                    task.web_id,
                     task.completed_at,
                     task.important as i64,
                     position,
@@ -1052,6 +1105,9 @@ pub fn upsert_synced(tx: &Transaction<'_>, list_id: i64, task: &RemoteTask) -> R
                     task.updated_at.unwrap_or(now)
                 ],
             )?;
+            if task.only_days {
+                blocks::carry_time(tx, id, zone)?;
+            }
             Ok(Some(id))
         }
     }
@@ -1065,7 +1121,7 @@ fn unanswered_create(tx: &Transaction<'_>, list_id: i64, task: &RemoteTask) -> R
         .query_row(
             "SELECT t.id FROM tasks t WHERE t.list_id = ?1 AND t.remote_id IS NULL
                AND t.sent_at IS NOT NULL AND t.local_state IN (?2, ?3) AND t.title = ?4
-               AND t.notes = ?5 AND t.due_date IS ?6
+               AND t.notes = ?5 AND coalesce(t.day_there, t.due_date) IS ?6
                AND coalesce((SELECT p.remote_id FROM tasks p WHERE p.id = t.parent_id), '')
                  = coalesce(?7, '')
                AND (?8 IS NULL OR ?8 >= t.sent_at - ?9)
@@ -1095,12 +1151,20 @@ fn adopt(tx: &Transaction<'_>, id: i64, task: &RemoteTask) -> Result<()> {
         && row.completed_at.is_some() == task.completed_at.is_some()
         && row.important == task.important;
     tx.execute(
-        "UPDATE tasks SET remote_id = ?1, etag = ?2, uid = ?3, data = ?4,
+        "UPDATE tasks SET remote_id = ?1, etag = ?2, uid = ?3, data = ?4, web_id = ?7,
            local_state = CASE WHEN ?5 THEN 0 WHEN local_state = 1 THEN 2 ELSE local_state END,
            sent_at = NULL, push_attempts = 0, push_error = NULL,
            push_after = CASE WHEN local_state = 3 THEN push_after ELSE 0 END
          WHERE id = ?6",
-        params![task.remote_id, task.etag, task.uid, task.data, agree, id],
+        params![
+            task.remote_id,
+            task.etag,
+            task.uid,
+            task.data,
+            agree,
+            id,
+            task.web_id
+        ],
     )?;
     Ok(())
 }
@@ -1201,7 +1265,13 @@ pub fn next_push_at(c: &Connection) -> Result<Option<i64>> {
 /// Records a successful upload of the task as it was at `version`, as the
 /// server now has it. If it changed meanwhile, the newer local state is kept
 /// (and pushed next time).
-pub fn finish_push(tx: &Transaction<'_>, id: i64, version: i64, pushed: &RemoteTask) -> Result<()> {
+pub fn finish_push(
+    tx: &Transaction<'_>,
+    id: i64,
+    version: i64,
+    pushed: &RemoteTask,
+    zone: Tz,
+) -> Result<()> {
     let current: Option<(i64, i64, i64)> = tx
         .query_row(
             "SELECT version, local_state, list_id FROM tasks WHERE id = ?",
@@ -1213,12 +1283,14 @@ pub fn finish_push(tx: &Transaction<'_>, id: i64, version: i64, pushed: &RemoteT
         return Ok(());
     };
     if current_version == version {
+        let due = pushed.due(Some(&get_task(tx, id)?), zone);
         tx.execute(
             "UPDATE tasks SET remote_id = ?1, etag = ?2, uid = ?3, data = ?4, title = ?5, notes = ?6,
                notified = CASE WHEN due_at IS ?8 THEN notified ELSE 0 END,
                due_date = ?7, due_at = ?8, completed_at = ?9, important = ?10, parent_uid = ?11,
                position = coalesce(?12, position), repeats = ?13, local_state = 0, push_attempts = 0,
-               push_after = 0, push_error = NULL, sent_at = NULL
+               push_after = 0, push_error = NULL, sent_at = NULL, day_there = ?15,
+               minutes = CASE WHEN ?8 IS NOT NULL THEN minutes END, web_id = ?16
              WHERE id = ?14",
             params![
                 pushed.remote_id,
@@ -1227,14 +1299,16 @@ pub fn finish_push(tx: &Transaction<'_>, id: i64, version: i64, pushed: &RemoteT
                 pushed.data,
                 pushed.title,
                 pushed.notes,
-                pushed.due_date,
-                pushed.due_at,
+                due.day,
+                due.at,
                 pushed.completed_at,
                 pushed.important as i64,
                 pushed.parent_uid,
                 pushed.position,
                 pushed.repeats as i64,
-                id
+                id,
+                due.there,
+                pushed.web_id
             ],
         )?;
         resolve_parents(tx, list_id)?;
@@ -1245,7 +1319,8 @@ pub fn finish_push(tx: &Transaction<'_>, id: i64, version: i64, pushed: &RemoteT
         // be undone keeps waiting.
         let state = if state == CREATED { MODIFIED } else { state };
         tx.execute(
-            "UPDATE tasks SET remote_id = ?, etag = ?, uid = ?, data = ?, local_state = ?, push_attempts = 0,
+            "UPDATE tasks SET remote_id = ?, etag = ?, uid = ?, data = ?, web_id = ?, local_state = ?,
+               push_attempts = 0,
                push_after = CASE WHEN local_state = 3 THEN push_after ELSE 0 END, push_error = NULL,
                deleted_state = CASE WHEN deleted_state = 1 THEN 2 ELSE deleted_state END,
                sent_at = NULL
@@ -1255,6 +1330,7 @@ pub fn finish_push(tx: &Transaction<'_>, id: i64, version: i64, pushed: &RemoteT
                 pushed.etag,
                 pushed.uid,
                 pushed.data,
+                pushed.web_id,
                 state,
                 id
             ],
@@ -1276,27 +1352,35 @@ pub fn push_failed(tx: &Transaction<'_>, id: i64, error: &str, retry_at: i64) ->
 /// server copy the change started from again (`base`), and the list is
 /// synced from scratch, which brings the server's latest. Its subtasks stay
 /// with it.
-pub fn revert(tx: &Transaction<'_>, id: i64, list_id: i64, base: &RemoteTask) -> Result<()> {
+pub fn revert(
+    tx: &Transaction<'_>,
+    id: i64,
+    list_id: i64,
+    base: &RemoteTask,
+    zone: Tz,
+) -> Result<()> {
+    let due = base.due(Some(&get_task(tx, id)?), zone);
     tx.execute(
         "UPDATE tasks SET title = ?1, notes = ?2,
            notified = CASE WHEN due_at IS ?4 THEN notified ELSE 0 END,
            due_date = ?3, due_at = ?4, completed_at = ?5, important = ?6, parent_uid = ?7,
            position = coalesce(?8, position), repeats = ?9, data = ?10, etag = NULL, local_state = 0,
            push_attempts = 0, push_after = 0, push_error = NULL, deleted_state = NULL,
-           deleted_with = NULL
+           deleted_with = NULL, day_there = ?12, minutes = CASE WHEN ?4 IS NOT NULL THEN minutes END
          WHERE id = ?11",
         params![
             base.title,
             base.notes,
-            base.due_date,
-            base.due_at,
+            due.day,
+            due.at,
             base.completed_at,
             base.important as i64,
             base.parent_uid,
             base.position,
             base.repeats as i64,
             base.data,
-            id
+            id,
+            due.there
         ],
     )?;
     resolve_parents(tx, list_id)?;
@@ -1374,6 +1458,7 @@ fn move_to_local(tx: &Transaction<'_>, id: i64, local_list: i64) -> Result<()> {
     )?;
     tx.execute(
         "UPDATE tasks SET list_id = ?1, remote_id = NULL, etag = NULL, data = NULL, repeats = 0,
+           day_there = NULL, web_id = NULL, block = NULL,
            local_state = 0, push_attempts = 0, push_after = 0, push_error = NULL, sent_at = NULL,
            position = CASE WHEN id = ?3 THEN ?2 ELSE position END,
            parent_id = CASE WHEN id = ?3 THEN NULL ELSE parent_id END,
@@ -1534,8 +1619,8 @@ mod tests {
         child.parent_uid = Some("p".into());
         child.position = Some(5);
         db.write(|tx| {
-            upsert_synced(tx, list, &child)?;
-            upsert_synced(tx, list, &remote("p", "Parent"))?;
+            upsert_synced(tx, list, &child, Tz::UTC)?;
+            upsert_synced(tx, list, &remote("p", "Parent"), Tz::UTC)?;
             resolve_parents(tx, list)
         })
         .expect("store");
@@ -1554,7 +1639,7 @@ mod tests {
         let mut newer = child.clone();
         newer.title = "Theirs".into();
         assert_eq!(
-            db.write(|tx| upsert_synced(tx, list, &newer))
+            db.write(|tx| upsert_synced(tx, list, &newer, Tz::UTC))
                 .expect("upsert"),
             None
         );
@@ -1610,7 +1695,7 @@ mod tests {
         pushed.uid = row.uid.clone();
         pushed.etag = Some("\"1\"".into());
         pushed.data = Some("BEGIN:VCALENDAR…".into());
-        db.write(|tx| finish_push(tx, id, row.version, &pushed))
+        db.write(|tx| finish_push(tx, id, row.version, &pushed, Tz::UTC))
             .expect("finish");
         let row = db.read(|c| get_task(c, id)).expect("row");
         assert_eq!(row.local_state, SYNCED);
@@ -1622,7 +1707,7 @@ mod tests {
         f.title = "Final".into();
         db.write(|tx| update_local(tx, id, &f, MODIFIED))
             .expect("edit");
-        db.write(|tx| finish_push(tx, id, row.version, &pushed))
+        db.write(|tx| finish_push(tx, id, row.version, &pushed, Tz::UTC))
             .expect("finish");
         let row = db.read(|c| get_task(c, id)).expect("row");
         assert_eq!((row.title.as_str(), row.local_state), ("Final", MODIFIED));

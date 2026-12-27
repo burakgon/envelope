@@ -45,7 +45,7 @@ const lists: StoredList[] = [
   L(5, 2, 'caldav', 'Home', '#f59e0b', false, 1),
 ];
 
-interface Stored extends Omit<T.Task, 'subtaskCount' | 'subtasksDone' | 'pending'> {
+interface Stored extends Omit<T.Task, 'subtaskCount' | 'subtasksDone' | 'pending' | 'url'> {
   position: number;
   /** Repeats every this many days (the demo's stand-in for an RRULE). */
   every: number | null;
@@ -66,6 +66,9 @@ function sourceOf(subject: string): T.TaskSource | null {
 
 interface Seed {
   due?: number | [number, number, number?];
+  minutes?: number;
+  /** Its time is in Google's calendar. */
+  inCalendar?: boolean;
   important?: boolean;
   notes?: string;
   done?: number;
@@ -82,7 +85,7 @@ function add(listId: number, title: string, s: Seed = {}, parentId: number | nul
   const siblings = tasks.filter((t) => t.listId === listId && t.parentId === parentId);
   const created = at(-12 - (seq % 9), 9 + (seq % 8));
   const task: Stored = {
-    id: seq++, listId, parentId, title, notes: s.notes ?? '', dueDate, dueAt,
+    id: seq++, listId, parentId, title, notes: s.notes ?? '', dueDate, dueAt, minutes: s.minutes ?? null, inCalendar: !!s.inCalendar,
     completedAt: s.done != null ? at(-s.done, 17, 20) : null, important: !!s.important, repeats: s.every != null, every: s.every ?? null,
     source: s.source ? sourceOf(s.source) : null, createdAt: created, updatedAt: created, error: null,
     position: siblings.length, pendingUntil: 0,
@@ -97,7 +100,7 @@ add(1, 'Renew passport', { due: 12, important: true, notes: 'Book the appointmen
 add(1, 'Back up the laptop before the Berlin trip', { due: 14 });
 add(1, 'Return the library books', { done: 1 });
 
-// Work: Google Tasks (dates without times, no importance).
+// Work: Google Tasks (no importance; the time of a task only where it also has an end).
 const daysToFriday = (5 - today.getDay() + 7) % 7;
 add(2, 'Send onboarding notes to Maya', {
   due: 0,
@@ -114,7 +117,7 @@ add(2, 'Expense the Lumen Cloud receipt');
 add(2, 'Merge the design tokens v2', { done: 1 });
 add(2, 'Reply to Kenji about the Tokyo visit', { done: 2 });
 
-add(3, 'Draft the release notes', { due: 3 });
+add(3, 'Draft the release notes', { due: [3, 10, 30], minutes: 45, inCalendar: true });
 add(3, 'Record the demo video', { due: 5 });
 add(3, 'Update the screenshots in the README');
 add(3, 'Ask Sofia for the new app icon', { done: 3 });
@@ -163,6 +166,7 @@ function view(t: Stored): T.Task {
     ...rest,
     subtaskCount: children.length,
     subtasksDone: children.filter((c) => c.completedAt != null).length,
+    url: listOf(t.listId).kind === 'google' ? `https://tasks.google.com/task/demo${t.id}` : null,
     pending: pendingUntil > Date.now(),
   });
 }
@@ -265,8 +269,8 @@ function writable(listId: number): StoredList {
 }
 
 /**
- * Applies an input with the rules of the target list: a time only where it keeps times, importance
- * only where it has it. A field left out keeps its value, `null` clears it; a day alone clears the time.
+ * Applies an input with the rules of the target list: importance only where it has it. A field left
+ * out keeps its value, `null` clears it; a day alone clears the time.
  */
 function apply(t: Stored, input: T.TaskInput, list: StoredList) {
   t.title = input.title.trim() || t.title || 'Untitled';
@@ -280,7 +284,11 @@ function apply(t: Stored, input: T.TaskInput, list: StoredList) {
   } else if (input.dueAt === null) {
     t.dueAt = null;
   }
-  if (!list.dueTimes) t.dueAt = null;
+  if (input.minutes !== undefined) t.minutes = input.minutes;
+  if (t.dueAt == null) {
+    t.minutes = null;
+    t.inCalendar = false;
+  }
   if (input.important !== undefined) t.important = !!input.important;
   if (!list.importance) t.important = false;
 }
@@ -298,7 +306,7 @@ export function create(input: T.TaskInput): T.Task {
   const position = Math.max(-1, ...siblings.map((s) => s.position)) + 1;
   const now = Date.now();
   const t: Stored = {
-    id: seq++, listId: input.listId, parentId, title: '', notes: '', dueDate: null, dueAt: null, completedAt: null, important: false,
+    id: seq++, listId: input.listId, parentId, title: '', notes: '', dueDate: null, dueAt: null, minutes: null, inCalendar: false, completedAt: null, important: false,
     repeats: false, every: null, source: null, createdAt: now, updatedAt: now, error: null, position, pendingUntil: 0,
   };
   apply(t, input, list);

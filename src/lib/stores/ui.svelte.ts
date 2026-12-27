@@ -95,6 +95,8 @@ export interface Settings {
   showDeclined: boolean;
   /** Open tasks with a due date appear in the calendar. */
   calendarTasks: boolean;
+  /** The calendar says why tasks of Google have no time, until that is dismissed. */
+  taskTimeTip: boolean;
   /** The day and week views show the hours of `secondTimeZone` too. */
   showSecondTimeZone: boolean;
   /** An IANA zone ("America/New_York"). */
@@ -164,6 +166,7 @@ export const defaultSettings: Settings = {
   defaultAlarm: 10,
   showDeclined: true,
   calendarTasks: true,
+  taskTimeTip: true,
   showSecondTimeZone: false,
   secondTimeZone: 'UTC',
   defaultTaskListId: null,

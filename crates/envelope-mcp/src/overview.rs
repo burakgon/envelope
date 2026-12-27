@@ -262,10 +262,14 @@ async fn overview(cx: Arc<Cx>, _: Nothing) -> Result<Overview> {
             let tomorrow = when::next_day(today);
             let next = when::day_start(tomorrow, tz);
             let end = when::day_start(when::next_day(tomorrow), tz);
+            // The times of tasks are told with the tasks.
+            let tasks = due.is_some();
             let on = |from, to| -> Result<Vec<_>> {
                 let mut all = calendar::occurrences(access, from, to, tz)?;
                 all.retain(|o| {
-                    o.status != EventStatus::Cancelled && o.my_status != Some(PartStat::Declined)
+                    o.status != EventStatus::Cancelled
+                        && o.my_status != Some(PartStat::Declined)
+                        && !(tasks && o.task_id.is_some())
                 });
                 Ok(all)
             };

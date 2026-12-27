@@ -2,11 +2,13 @@
   import { onMount } from 'svelte';
   import type { Occurrence, Task } from '../../api';
   import { cal, DAY, addDays, sameDay, span, startOfDay } from '../../stores/calendar.svelte';
+  import { tasks } from '../../stores/tasks.svelte';
   import { ui } from '../../stores/ui.svelte';
   import { t } from '../../i18n';
   import { dateFormat, timeOf } from '../../utils/format';
-  import { dayDate, dueDay } from '../../utils/due';
+  import { atTime, dayDate, dayKey, dueDay, dueEnd } from '../../utils/due';
   import { isZone, localZone, offsetMinutes, zoneName } from '../../utils/timezone';
+  import { Info, X } from '../../icons';
   import EventChip from './EventChip.svelte';
   import TaskChip from './TaskChip.svelte';
 
@@ -24,7 +26,7 @@
   const rangeStart = $derived(dayStarts[0]);
   const rangeEnd = $derived(addDays(days[days.length - 1], 1).getTime());
 
-  // All-day and multi-day events go into the lane above the grid, and tasks on their day.
+  // All-day and multi-day events go into the lane above the grid, and tasks that are due on a day.
   type LaneItem = ({ o: Occurrence; task?: undefined } | { task: Task; o?: undefined }) & { first: number; last: number };
   const laneItems = $derived.by(() => {
     const items: LaneItem[] = cal.occurrences
@@ -41,7 +43,7 @@
       })
       .sort((a, b) => a.first - b.first || b.last - b.first - (a.last - a.first));
     for (const task of cal.dueTasks) {
-      const key = dueDay(task);
+      const key = task.dueAt == null ? dueDay(task) : null;
       const day = key ? dayStarts.indexOf(dayDate(key).getTime()) : -1;
       if (day >= 0) items.push({ task, first: day, last: day });
     }
@@ -58,6 +60,8 @@
     }
     return { placed, rows: rows.length };
   });
+  /** Tasks of Google are here without a time, which may well have one there. */
+  const noTime = $derived(laneItems.placed.some((p) => p.task && tasks.listById.get(p.task.listId)?.kind === 'google'));
   // A day column has room for more of them than a week's.
   const laneMax = $derived(days.length === 1 ? (ui.phone ? 50 : 8) : 4);
   /** How tall a row of the lane is: as a finger needs it on a phone's day, where the lane scrolls. */
@@ -66,8 +70,24 @@
   const laneShown = $derived(laneItems.rows > laneMax ? laneMax - 1 : laneMax);
   const laneMore = $derived(days.map((_, i) => laneItems.placed.filter((p) => p.row >= laneShown && p.first <= i && i <= p.last).length));
 
+  /** What has a time of day: an event, or a task. */
+  type Timed = { key: string; start: number; end: number; locked: boolean } & ({ o: Occurrence; task?: undefined } | { task: Task; o?: undefined });
+
+  const isLocked = (task: Task) => !!tasks.listById.get(task.listId)?.readOnly;
+  const timed = $derived.by((): Timed[] => {
+    const items: Timed[] = [];
+    for (const o of cal.occurrences) {
+      if (!o.allDay && o.end - o.start < DAY) items.push({ key: o.key, start: o.start, end: o.end, locked: o.readOnly, o });
+    }
+    for (const task of cal.dueTasks) {
+      const start = task.dueAt;
+      if (start != null) items.push({ key: `task-${task.id}`, start, end: dueEnd({ ...task, dueAt: start }), locked: isLocked(task), task });
+    }
+    return items;
+  });
+
   interface Placed {
-    o: Occurrence;
+    it: Timed;
     top: number;
     height: number;
     col: number;
@@ -76,9 +96,9 @@
 
   function layoutDay(dayStart: number): Placed[] {
     const dayEnd = dayStart + DAY;
-    const evs = cal.occurrences
-      .filter((o) => !o.allDay && o.end - o.start < DAY && o.end > dayStart && o.start < dayEnd)
-      .map((o) => ({ o, s: Math.max(o.start, dayStart), e: Math.min(Math.max(o.end, o.start + 15 * 60_000), dayEnd) }))
+    const evs = timed
+      .filter((it) => it.end > dayStart && it.start < dayEnd)
+      .map((it) => ({ it, s: Math.max(it.start, dayStart), e: Math.min(Math.max(it.end, it.start + 15 * 60_000), dayEnd) }))
       .sort((a, b) => a.s - b.s || b.e - a.e);
     const out: Placed[] = [];
     let cluster: { item: (typeof evs)[number]; col: number }[] = [];
@@ -87,7 +107,7 @@
     const flush = () => {
       for (const c of cluster) {
         out.push({
-          o: c.item.o,
+          it: c.item.it,
           top: ((c.item.s - dayStart) / 60_000) * pxPerMin,
           height: Math.max(20, ((c.item.e - c.item.s) / 60_000) * pxPerMin - 2),
           col: c.col,
@@ -114,7 +134,7 @@
   const laidOut = $derived(dayStarts.map((d) => layoutDay(d)));
 
   onMount(() => {
-    const first = cal.occurrences.filter((o) => !o.allDay).map((o) => new Date(o.start).getHours());
+    const first = timed.map((it) => new Date(it.start).getHours());
     const todayVisible = dayStarts.some((d) => sameDay(d, Date.now()));
     const h = todayVisible ? Math.max(0, new Date().getHours() - 2) : Math.min(8, ...first, 8);
     if (scroller) scroller.scrollTop = h * HOUR;
@@ -137,9 +157,19 @@
 
   type Drag =
     | { kind: 'create'; day: number; a: number; b: number }
-    | { kind: 'move'; o: Occurrence; dayOffset: number; minutes: number; startX: number; startY: number; moved: boolean; locked: boolean; rect: DOMRect }
-    | { kind: 'resize'; o: Occurrence; minutes: number; startY: number };
+    | { kind: 'move'; it: Timed; dayOffset: number; minutes: number; startX: number; startY: number; moved: boolean; day: number; toLane: boolean; rect: DOMRect }
+    | { kind: 'resize'; it: Timed; minutes: number; startY: number }
+    /** A task of the lane, on its way to another day or, with `at` (minutes after midnight), to an hour. */
+    | { kind: 'place'; task: Task; from: number; day: number; at: number | null; startX: number; startY: number; moved: boolean };
   let drag = $state<Drag | null>(null);
+  /** The day whose lane the task being moved would go to. */
+  const laneTarget = $derived(
+    drag?.kind === 'move' && drag.moved && drag.toLane ? drag.day : drag?.kind === 'place' && drag.moved && drag.at == null ? drag.day : null,
+  );
+  const laneRows = $derived(Math.max(laneTarget != null ? 1 : 0, Math.min(laneItems.rows, laneMax)));
+
+  /** Above the hours, where the tasks of a whole day are. */
+  const overLane = (clientY: number) => !!scroller && clientY < scroller.getBoundingClientRect().top;
 
   function minutesAt(clientY: number): number {
     const r = cols!.getBoundingClientRect();
@@ -183,19 +213,28 @@
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
 
-  function onEventDown(e: PointerEvent, o: Occurrence, resize = false) {
+  function onItemDown(e: PointerEvent, it: Timed, resize = false) {
     touched = e.pointerType !== 'mouse';
-    if (touched || e.button !== 0 || (resize && o.readOnly)) return;
+    if (touched || e.button !== 0 || (resize && it.locked)) return;
     e.stopPropagation();
     const target = (e.currentTarget as HTMLElement).closest('.ev') as HTMLElement;
-    if (resize) drag = { kind: 'resize', o, minutes: 0, startY: e.clientY };
+    if (resize) drag = { kind: 'resize', it, minutes: 0, startY: e.clientY };
     else
       drag = {
-        kind: 'move', o, dayOffset: 0, minutes: 0, startX: e.clientX, startY: e.clientY, moved: false, locked: o.readOnly,
+        kind: 'move', it, dayOffset: 0, minutes: 0, startX: e.clientX, startY: e.clientY, moved: false, day: dayAt(e.clientX), toLane: false,
         rect: target.getBoundingClientRect(),
       };
     cols?.setPointerCapture(e.pointerId);
   }
+
+  function onLaneTaskDown(e: PointerEvent, task: Task, day: number) {
+    touched = false;
+    drag = { kind: 'place', task, from: day, day, at: null, startX: e.clientX, startY: e.clientY, moved: false };
+    cols?.setPointerCapture(e.pointerId);
+  }
+
+  /** Whether the pointer went far enough to move something rather than to open it. */
+  const went = (e: PointerEvent, d: { startX: number; startY: number; moved: boolean }) => d.moved || Math.hypot(e.clientX - d.startX, e.clientY - d.startY) >= 5;
 
   function onMove(e: PointerEvent) {
     if (!drag) return;
@@ -203,14 +242,19 @@
       const m = minutesAt(e.clientY);
       drag.b = m === drag.a ? drag.a + SNAP : m;
     } else if (drag.kind === 'move') {
-      const dy = e.clientY - drag.startY;
-      const dx = e.clientX - drag.startX;
-      if (drag.locked || (!drag.moved && Math.hypot(dx, dy) < 5)) return;
+      if (drag.it.locked || !went(e, drag)) return;
       drag.moved = true;
-      drag.minutes = Math.round(dy / pxPerMin / SNAP) * SNAP;
-      const start = drag.o.start;
+      drag.minutes = Math.round((e.clientY - drag.startY) / pxPerMin / SNAP) * SNAP;
+      const start = drag.it.start;
       const startDay = dayStarts.findIndex((d) => d <= start && start < d + DAY);
-      drag.dayOffset = dayAt(e.clientX) - Math.max(0, startDay);
+      drag.day = dayAt(e.clientX);
+      drag.dayOffset = drag.day - Math.max(0, startDay);
+      drag.toLane = !!drag.it.task && overLane(e.clientY);
+    } else if (drag.kind === 'place') {
+      if (isLocked(drag.task) || !went(e, drag)) return;
+      drag.moved = true;
+      drag.day = dayAt(e.clientX);
+      drag.at = overLane(e.clientY) ? null : Math.min(24 * 60 - SNAP, minutesAt(e.clientY));
     } else {
       drag.minutes = Math.round((e.clientY - drag.startY) / pxPerMin / SNAP) * SNAP;
     }
@@ -225,25 +269,48 @@
       const base = dayStarts[d.day];
       cal.newEvent(base + a * 60_000, base + Math.max(b, a + SNAP) * 60_000);
     } else if (d.kind === 'move') {
-      if (!d.moved) return onopen(d.o, d.rect);
-      const delta = d.minutes * 60_000;
-      const ns = addDays(d.o.start + delta, d.dayOffset).getTime();
-      cal.move(d.o, ns, ns + (d.o.end - d.o.start));
+      const { o, task } = d.it;
+      if (!d.moved) return void (task ? tasks.reveal(task.id) : onopen(o, d.rect));
+      const { start, end } = moved(d);
+      if (o) cal.move(o, start, end);
+      else if (d.toLane) cal.moveTask(task, { dueDate: dayKey(dayStarts[d.day]), dueAt: null });
+      else if (start !== task.dueAt) cal.moveTask(task, { dueAt: start });
+    } else if (d.kind === 'place') {
+      if (!d.moved) return void tasks.reveal(d.task.id);
+      const day = dayKey(dayStarts[d.day]);
+      if (d.at != null) cal.moveTask(d.task, { dueAt: atTime(day, d.at) });
+      else if (d.day !== d.from) cal.moveTask(d.task, { dueDate: day, dueAt: null });
     } else {
-      const ne = Math.max(d.o.start + SNAP * 60_000, d.o.end + d.minutes * 60_000);
-      if (ne !== d.o.end) cal.move(d.o, d.o.start, ne);
+      const { o, task, start } = d.it;
+      const { end } = resized(d);
+      if (end === d.it.end) return;
+      if (o) cal.move(o, start, end);
+      else cal.moveTask(task, { minutes: Math.round((end - start) / 60_000) });
     }
   }
 
-  function preview(p: Placed, dayIndex: number): { top: number; height: number; day: number } {
+  /** The time that what is being moved would get, and the one of what is being stretched. */
+  function moved(d: Extract<Drag, { kind: 'move' }>): { start: number; end: number } {
+    const start = addDays(d.it.start + d.minutes * 60_000, d.dayOffset).getTime();
+    return { start, end: start + (d.it.end - d.it.start) };
+  }
+  function resized(d: Extract<Drag, { kind: 'resize' }>): { start: number; end: number } {
+    return { start: d.it.start, end: Math.max(d.it.start + SNAP * 60_000, d.it.end + d.minutes * 60_000) };
+  }
+
+  /** Where something is drawn, and what is drawn there: while it is dragged, as it would be. */
+  function preview(p: Placed, dayIndex: number): { top: number; height: number; day: number; o?: Occurrence; task?: Task } {
     const d = drag;
-    if (d && d.kind === 'move' && d.moved && d.o.key === p.o.key) {
-      return { top: p.top + d.minutes * pxPerMin, height: p.height, day: dayIndex + d.dayOffset };
+    const { o, task } = p.it;
+    const as = (at: { start: number; end: number }) =>
+      o ? { o: { ...o, ...at } } : { task: { ...task, dueAt: at.start, minutes: task.minutes == null && at.end === dueEnd({ ...task, dueAt: at.start }) ? null : Math.round((at.end - at.start) / 60_000) } };
+    if (d && d.kind === 'move' && d.moved && d.it.key === p.it.key) {
+      return { top: p.top + d.minutes * pxPerMin, height: p.height, day: dayIndex + d.dayOffset, ...as(moved(d)) };
     }
-    if (d && d.kind === 'resize' && d.o.key === p.o.key) {
-      return { top: p.top, height: Math.max(SNAP * pxPerMin, p.height + d.minutes * pxPerMin), day: dayIndex };
+    if (d && d.kind === 'resize' && d.it.key === p.it.key) {
+      return { top: p.top, height: Math.max(SNAP * pxPerMin, p.height + d.minutes * pxPerMin), day: dayIndex, ...as(resized(d)) };
     }
-    return { top: p.top, height: p.height, day: dayIndex };
+    return { top: p.top, height: p.height, day: dayIndex, o, task };
   }
 
   const hours = Array.from({ length: 24 }, (_, i) => i);
@@ -264,6 +331,11 @@
   });
 </script>
 
+<svelte:window onkeydown={(e) => {
+  // Escape leaves everything where it was.
+  if (e.key === 'Escape') drag = null;
+}} />
+
 <div class="grid-wrap" class:zones={!!second} class:many={days.length > 1} style:--n={days.length}>
   <div class="head">
     <div class="gutter">
@@ -283,11 +355,11 @@
     {/each}
   </div>
 
-  {#if laneItems.rows > 0}
+  {#if laneRows > 0}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
       class="lane"
-      style:height="{Math.min(laneItems.rows, laneMax) * LANE + 6}px"
+      style:height="{laneRows * LANE + 6}px"
       onclick={(e) => {
         // On a phone the days of a week are too narrow for what is in them: a tap opens the day.
         if (ui.phone && days.length > 1) cal.openDay(dayStarts[dayAt(e.clientX)]);
@@ -296,8 +368,15 @@
       <div class="lane-body">
         {#each laneItems.placed.filter((p) => p.row < laneShown) as p (p.o ? p.o.key : `task-${p.task.id}`)}
           {#if p.task}
-            <div class="lane-task" style:left="calc({p.first} * 100% / var(--n) + 2px)" style:width="calc(100% / var(--n) - 4px)" style:top="{p.row * LANE + 3}px">
-              <TaskChip task={p.task} variant="lane" />
+            {@const task = p.task}
+            <div
+              class="lane-task"
+              class:leaving={drag?.kind === 'place' && drag.moved && drag.task.id === task.id}
+              style:left="calc({p.first} * 100% / var(--n) + 2px)"
+              style:width="calc(100% / var(--n) - 4px)"
+              style:top="{p.row * LANE + 3}px"
+            >
+              <TaskChip {task} variant="lane" ondown={(e) => onLaneTaskDown(e, task, p.first)} />
             </div>
           {:else}
             {@const o = p.o}
@@ -325,7 +404,18 @@
               onclick={() => cal.openDay(days[i].getTime())}>{label}</button>
           {/if}
         {/each}
+        {#if laneTarget != null}
+          <div class="lane-target" style:left="calc({laneTarget} * 100% / var(--n) + 2px)" style:width="calc(100% / var(--n) - 4px)"></div>
+        {/if}
       </div>
+    </div>
+  {/if}
+
+  {#if noTime && ui.settings.taskTimeTip}
+    <div class="tip" role="note">
+      <Info size={14} />
+      <span>{t(ui.touch ? 'calendar.timeGrid.googleTasksTouch' : 'calendar.timeGrid.googleTasks')}</span>
+      <button class="icon-btn sm" title={t('toasts.dismiss')} aria-label={t('toasts.dismiss')} onclick={() => ui.set('taskTimeTip', false)}><X size={13} /></button>
     </div>
   {/if}
 
@@ -337,7 +427,7 @@
           <div class="hour-label" style:top="{h * HOUR}px">{h === 0 ? '' : fmtHour(h)}</div>
         {/each}
       </div>
-      <div class="cols" bind:this={cols} onpointermove={onMove} onpointerup={onUp} role="grid" tabindex="-1">
+      <div class="cols" bind:this={cols} onpointermove={onMove} onpointerup={onUp} onpointercancel={() => (drag = null)} role="grid" tabindex="-1">
         {#each hours as h (h)}
           <div class="hline" style:top="{h * HOUR}px"></div>
           <div class="hline half" style:top="{h * HOUR + HOUR / 2}px"></div>
@@ -371,25 +461,44 @@
             onclick={takeSlot}>+{#if days.length === 1} {fmtTime(slot.at)}{/if}</button>
         {/if}
         {#each laidOut as dayItems, i (i)}
-          {#each dayItems as p (p.o.key)}
+          {#each dayItems as p (p.it.key)}
             {@const pv = preview(p, i)}
+            {@const held = (drag?.kind === 'move' || drag?.kind === 'resize') && drag.it.key === p.it.key}
             <div
               class="ev"
-              class:dragging={drag && drag.kind !== 'create' && drag.o.key === p.o.key}
+              class:dragging={held}
+              class:leaving={held && drag?.kind === 'move' && drag.toLane}
               style:left="calc({pv.day} * 100% / var(--n) + {p.col} * (100% / var(--n) - 8px) / {p.cols} + 2px)"
               style:width="calc((100% / var(--n) - 8px) / {p.cols} - 2px + {p.col === p.cols - 1 ? 4 : 0}px)"
               style:top="{pv.top}px"
               style:height="{pv.height}px"
               role="presentation"
-              onclick={(e) => touched && onopen(p.o, e.currentTarget.getBoundingClientRect())}
+              onclick={(e) => touched && p.it.o && onopen(p.it.o, e.currentTarget.getBoundingClientRect())}
             >
-              <EventChip occurrence={p.o} compact={pv.height < 34} onpointerdown={(e) => onEventDown(e, p.o)} />
-              {#if !p.o.readOnly}
-                <div class="resize" role="separator" aria-orientation="horizontal" onpointerdown={(e) => onEventDown(e, p.o, true)}></div>
+              {#if pv.o}
+                <EventChip occurrence={pv.o} compact={pv.height < 34} onpointerdown={(e) => onItemDown(e, p.it)} />
+              {:else if pv.task}
+                <TaskChip task={pv.task} variant="grid" compact={pv.height < 34} ondown={(e) => onItemDown(e, p.it)} />
+              {/if}
+              {#if !p.it.locked}
+                <div class="resize" role="separator" aria-orientation="horizontal" onpointerdown={(e) => onItemDown(e, p.it, true)}></div>
               {/if}
             </div>
           {/each}
         {/each}
+        {#if drag?.kind === 'place' && drag.moved && drag.at != null}
+          {@const dueAt = atTime(dayKey(dayStarts[drag.day]), drag.at)}
+          {@const height = ((dueEnd({ ...drag.task, dueAt }) - dueAt) / 60_000) * pxPerMin - 2}
+          <div
+            class="ev dragging"
+            style:left="calc({drag.day} * 100% / var(--n) + 2px)"
+            style:width="calc(100% / var(--n) - 6px)"
+            style:top="{drag.at * pxPerMin}px"
+            style:height="{height}px"
+          >
+            <TaskChip task={{ ...drag.task, dueAt }} variant="grid" compact={height < 34} />
+          </div>
+        {/if}
         {#if drag?.kind === 'create'}
           {@const a = Math.min(drag.a, drag.b)}
           {@const b = Math.max(drag.a, drag.b)}
@@ -527,6 +636,20 @@
   .lane-task {
     position: absolute;
   }
+  .lane-task.leaving,
+  .ev.leaving {
+    opacity: 0.4;
+  }
+  /* The day a task being dragged goes to, without a time. */
+  .lane-target {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    border-radius: var(--r);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1.5px var(--accent);
+    pointer-events: none;
+  }
   .lane-more {
     position: absolute;
     height: 23px;
@@ -543,6 +666,25 @@
   .lane-more:hover {
     color: var(--text);
     background: var(--bg-hover);
+  }
+  .tip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    padding: 5px 10px 5px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: var(--text-sm);
+    color: var(--text-2);
+    background: var(--bg-sunken);
+  }
+  .tip > :global(svg) {
+    flex-shrink: 0;
+    color: var(--text-3);
+  }
+  .tip span {
+    flex: 1;
+    min-width: 0;
   }
   .scroll {
     flex: 1;

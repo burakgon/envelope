@@ -64,6 +64,9 @@ pub struct Shown {
     /// The day, or day and time, it is due.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due: Option<String>,
+    /// How long it takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<i64>,
     /// overdue, important, repeats, done
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<&'static str>,
@@ -89,7 +92,8 @@ fn due_day(t: &Task, tz: Tz) -> Option<NaiveDate> {
 pub fn shown(t: &Task, lists: &[TaskList], now: i64, tz: Tz) -> Shown {
     let due = due_day(t, tz);
     let late = match t.due_at {
-        Some(at) => at < now,
+        // With an end, not before that.
+        Some(at) => at + t.minutes.unwrap_or_default() * 60_000 < now,
         None => due.is_some_and(|d| d < when::local(now, tz).date_naive()),
     };
     let mut marks = Vec::new();
@@ -110,6 +114,7 @@ pub fn shown(t: &Task, lists: &[TaskList], now: i64, tz: Tz) -> Shown {
             Some(at) => Some(when::rfc3339(at, tz)),
             None => due.map(|d| d.to_string()),
         },
+        minutes: t.minutes,
         marks,
         notes: Some(line(&t.notes, 500)).filter(|n| !n.is_empty()),
         list: lists
@@ -171,7 +176,7 @@ pub struct Tasks {
     #[serde(flatten)]
     clock: Clock,
     tasks: Vec<Shown>,
-    /// How many more there are after these.
+    /// How many more.
     more: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     next_cursor: Option<String>,
@@ -240,8 +245,10 @@ async fn list(cx: Arc<Cx>, args: ListArgs) -> Result<Tasks> {
 pub struct CreateArgs {
     title: String,
     notes: Option<String>,
-    /// 2026-12-28, or 2026-12-28T09:00 where the list knows times.
+    /// 2026-12-28, or 2026-12-28T09:00.
     due: Option<String>,
+    /// How long it takes from the time it is due.
+    minutes: Option<u32>,
     #[serde(default)]
     important: bool,
     /// The list, by id or name; the person's usual one unless given.
@@ -261,7 +268,7 @@ pub struct Saved {
 type Due = (Option<Option<String>>, Option<Option<i64>>);
 
 /// An empty text takes the day away.
-fn due(text: Option<&str>, list: &TaskList, tz: Tz) -> Result<Due> {
+fn due(text: Option<&str>, tz: Tz) -> Result<Due> {
     Ok(match text.map(str::trim) {
         None => (None, None),
         Some("") => (Some(None), Some(None)),
@@ -269,11 +276,15 @@ fn due(text: Option<&str>, list: &TaskList, tz: Tz) -> Result<Due> {
             When::Day(day) => (Some(Some(day.to_string())), Some(None)),
             When::At(at) => {
                 let day = when::local(at, tz).date_naive().to_string();
-                // A list that knows days only keeps the day.
-                (Some(Some(day)), Some(list.due_times.then_some(at)))
+                (Some(Some(day)), Some(Some(at)))
             }
         },
     })
+}
+
+/// How long a task takes, as the engine has it: 0 takes it away.
+fn length(minutes: Option<u32>) -> Option<Option<i64>> {
+    minutes.map(|m| Some(i64::from(m)).filter(|m| *m > 0))
 }
 
 fn writable(list: &TaskList) -> Result<()> {
@@ -322,13 +333,14 @@ async fn create(cx: Arc<Cx>, args: CreateArgs) -> Result<Saved> {
                     })?,
             };
             writable(&list)?;
-            let (due_date, due_at) = due(args.due.as_deref(), &list, tz)?;
+            let (due_date, due_at) = due(args.due.as_deref(), tz)?;
             let input = TaskInput {
                 list_id: list.id,
                 title,
                 notes: args.notes.as_deref().map(clean),
                 due_date,
                 due_at,
+                minutes: length(args.minutes),
                 important: Some(args.important),
                 from_message: message,
                 ..TaskInput::default()
@@ -356,6 +368,8 @@ pub struct UpdateArgs {
     notes: Option<String>,
     /// 2026-12-28, or 2026-12-28T09:00; empty for no day.
     due: Option<String>,
+    /// How long it takes; 0 for not known.
+    minutes: Option<u32>,
     important: Option<bool>,
     /// Move it to this list, by id or name.
     list: Option<String>,
@@ -367,6 +381,7 @@ async fn update(cx: Arc<Cx>, args: UpdateArgs) -> Result<Saved> {
     let changes = args.title.is_some()
         || args.notes.is_some()
         || args.due.is_some()
+        || args.minutes.is_some()
         || args.important.is_some()
         || args.list.is_some();
     if !changes && done.is_none() {
@@ -390,13 +405,14 @@ async fn update(cx: Arc<Cx>, args: UpdateArgs) -> Result<Saved> {
             if title.as_deref() == Some("") {
                 return told("A task needs a title.");
             }
-            let (due_date, due_at) = due(args.due.as_deref(), &list, tz)?;
+            let (due_date, due_at) = due(args.due.as_deref(), tz)?;
             let input = TaskInput {
                 list_id: list.id,
                 title: title.unwrap_or(old),
                 notes: args.notes.as_deref().map(clean),
                 due_date,
                 due_at,
+                minutes: length(args.minutes),
                 important: args.important,
                 ..TaskInput::default()
             };

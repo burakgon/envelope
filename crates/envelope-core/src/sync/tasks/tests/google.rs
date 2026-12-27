@@ -40,7 +40,8 @@ fn google_tasks_waiting(fx: &Fixture, server: &MockServer, timeout: Duration) ->
     };
     let client =
         GoogleClient::with_config(Arc::new(StaticToken::new("token")), config).expect("client");
-    Google::new(&fx.engine, client)
+    let accounts = fx.engine.db.read(mail::list_accounts).expect("accounts");
+    Google::new(&fx.engine, accounts.last().map_or(0, |a| a.id), client)
 }
 
 /// A task of list L1 as Google sends it, with `extra` fields.

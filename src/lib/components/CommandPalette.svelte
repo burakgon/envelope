@@ -341,7 +341,8 @@
     const now = Date.now();
     api.calendar
       .occurrences(now - 30 * 86_400_000, now + 180 * 86_400_000)
-      .then((list) => (upcoming = list))
+      // The time of a task is found as the task.
+      .then((list) => (upcoming = list.filter((o) => o.taskId == null)))
       .catch(() => {});
   });
 

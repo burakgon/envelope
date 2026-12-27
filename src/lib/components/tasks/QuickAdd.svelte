@@ -25,7 +25,7 @@
   const parsed = $derived(
     parseQuickAdd(text, {
       locale: intlLocale(),
-      times: !!list?.dueTimes,
+      times: true,
       importance: !!list?.importance,
       ignore,
       weekStart: ui.settings.weekStart,
@@ -45,7 +45,7 @@
   const important = $derived(!!list?.importance && !ignore.important && (parsed.important || tasks.view === 'important'));
   const smart = $derived(typeof tasks.view !== 'object');
   const readOnly = $derived(!list || list.readOnly);
-  const example = $derived(list?.dueTimes ? `${relativeDay(1)} ${timeOf(new Date(2000, 0, 1, 15))}` : relativeDay(1));
+  const example = `${relativeDay(1)} ${timeOf(new Date(2000, 0, 1, 15))}`;
   const showChips = $derived((focused || !!text || !!picker) && !readOnly);
 
   $effect(() => {

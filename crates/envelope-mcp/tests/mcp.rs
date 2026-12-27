@@ -2464,6 +2464,69 @@ async fn people_and_tasks_are_kept() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_task_has_a_time_and_a_length() {
+    let w = new_world();
+    w.grant("a", ALL, None);
+    w.grant("events", "calendar.read", None);
+    let wanted =
+        json!({ "title": "Draft the newsletter", "due": "2027-03-22T09:00", "minutes": 45 });
+    let a = call(&w, "a", "create_task", wanted).await;
+    let task = a.ok()["task"].clone();
+    assert_eq!(task["due"], "2027-03-22T09:00:00+01:00");
+    assert_eq!(task["minutes"], 45);
+    let change = async |change: serde_json::Value| {
+        let mut args = json!({ "id": task["id"] });
+        for (key, value) in change.as_object().unwrap() {
+            args[key] = value.clone();
+        }
+        let a = call(&w, "a", "update_task", args).await;
+        let task = a.ok()["task"].clone();
+        (task["due"].clone(), task["minutes"].clone())
+    };
+    let nine = json!("2027-03-23T09:30:00+01:00");
+    let moved = change(json!({ "due": "2027-03-23T09:30" })).await;
+    assert_eq!(moved, (nine.clone(), json!(45)));
+    assert_eq!(change(json!({ "title": "News" })).await, moved);
+    let longer = change(json!({ "minutes": 60 })).await;
+    assert_eq!(longer, (nine.clone(), json!(60)));
+
+    // Google shows it in the calendar: the event says whose time it is.
+    let start = json!({ "title": "News", "start": "2027-03-23T09:30", "end": "2027-03-23T10:30" });
+    let a = call(&w, "a", "create_event", start).await;
+    let event = a.ok()["event"]["id"].clone();
+    w.engine
+        .db
+        .write(|tx| {
+            tx.execute("UPDATE events SET task = 'x' WHERE summary = 'News'", [])?;
+            tx.execute("UPDATE tasks SET web_id = 'x' WHERE title = 'News'", [])?;
+            let account = "SELECT account_id FROM calendars c JOIN events e ON e.calendar_id = c.id
+                           WHERE e.task = 'x'";
+            Ok(tx.execute(
+                &format!(
+                    "UPDATE task_lists SET account_id = ({account})
+                     WHERE id = (SELECT list_id FROM tasks WHERE web_id = 'x')"
+                ),
+                [],
+            )?)
+        })
+        .unwrap();
+    let of = async |agent: &str| {
+        let day = json!({ "from": "2027-03-23", "to": "2027-03-23" });
+        let a = call(&w, agent, "list_events", day).await;
+        a.ok()["events"][0]["task"].clone()
+    };
+    assert_eq!(of("a").await, task["id"]);
+    let refusal = call(&w, "a", "delete_event", json!({ "id": event })).await;
+    assert!(refusal.refusal().contains("time of a task"));
+
+    // Without a time there is no length.
+    let day = change(json!({ "due": "2027-03-24" })).await;
+    assert_eq!(day, (json!("2027-03-24"), serde_json::Value::Null));
+    let none = change(json!({ "due": "" })).await;
+    assert_eq!(none, (serde_json::Value::Null, serde_json::Value::Null));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_busy_agent_waits() {
     let w = Arc::new(new_world());
     w.grant("a", ALL, None);

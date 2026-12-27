@@ -90,6 +90,21 @@ pub struct GoogleEvent {
 }
 
 impl GoogleEvent {
+    /// The task whose time this event is, by the id in links to it
+    /// ([`GoogleTask::web_id`](crate::GoogleTask::web_id)).
+    ///
+    /// Google shows a task that has a start and an end as an event of the
+    /// primary calendar too: focus time with a description that links to the
+    /// task. Moving the event moves the task; its title and notes only change
+    /// with the task, and the event goes away when the task's day is written
+    /// or the task is deleted. Programs can't create one.
+    pub fn task(&self) -> Option<&str> {
+        if self.event_type != EventType::FocusTime {
+            return None;
+        }
+        crate::tasks::linked_task(self.event.description.as_deref()?)
+    }
+
     /// Wraps a canonical event for insertion with Google's defaults: no id
     /// (Google assigns one), a `default` event, guests may invite others and
     /// see each other, and the calendar's default reminders apply when the
@@ -600,6 +615,26 @@ mod tests {
         assert_eq!(json, "\"somethingNew\"");
         let back: EventType = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(back, other);
+    }
+
+    #[test]
+    fn only_focus_time_is_the_time_of_a_task() {
+        let event = |event_type: EventType, description: Option<&str>| {
+            let day = NaiveDate::from_ymd_opt(2026, 12, 28).expect("date");
+            let day = EventTime::Date { date: day };
+            let mut event = Event::new("a", day.clone(), day);
+            event.description = description.map(str::to_owned);
+            GoogleEvent {
+                event_type,
+                ..GoogleEvent::new(event)
+            }
+        };
+        let link = Some("https://tasks.google.com/task/Ab-_1x");
+        assert_eq!(event(EventType::FocusTime, link).task(), Some("Ab-_1x"));
+        // Focus time people plan themselves, and an event whose notes happen to link to a task.
+        assert_eq!(event(EventType::FocusTime, None).task(), None);
+        assert_eq!(event(EventType::FocusTime, Some("Deep work")).task(), None);
+        assert_eq!(event(EventType::Default, link).task(), None);
     }
 
     #[test]

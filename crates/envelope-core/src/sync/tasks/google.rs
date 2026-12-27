@@ -1,18 +1,37 @@
 //! Google Tasks: the account's task lists, pulled in full the first time
 //! and then by what changed since the last pull (`updatedMin`, deletions
-//! included), and written back field by field. Google keeps due days only,
+//! included), and written back field by field. The API has due days only,
 //! no importance, and subtasks one level deep (`parent`); the order among
 //! siblings is Google's `position`, changed by moving a task after the one
 //! it follows here (`previous`).
+//!
+//! # Times
+//!
+//! Google tells programs the time of a task in one case: a task that has a
+//! start and an end is an event of the primary calendar as well, its block
+//! ([`crate::db::blocks`]). [`follow_blocks`] gives such tasks its time, and
+//! a new time given here goes to the block. Google then has the day of the
+//! task follow, a few seconds later. What else is known of blocks, all of it
+//! tried by people with real accounts:
+//!
+//! - Writing the task's day takes the block away and makes it a task for the
+//!   whole day, so that is written only to clear the time.
+//! - A write to the task right after its block moved can put the block back
+//!   to the day the task still had. The task is therefore written first.
+//! - A repeating task has none, and programs can't create one: any other
+//!   time given here stays in Envelope.
 
 use std::collections::HashSet;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use envelope_google::{
-    GoogleClient, GoogleTask, NewTask, TaskCursor, TaskPatch, TaskPosition, TaskStatus,
+    EventPatch, GoogleClient, GoogleTask, NewTask, TaskCursor, TaskPatch, TaskPosition, TaskStatus,
+    WriteOptions,
 };
+use envelope_ical::EventTime;
 
 use super::{Done, Failure, Pulled, TaskService};
+use crate::db::blocks::{self, Block, BlockEvent};
 use crate::db::mail::AccountRow;
 use crate::db::now_ms;
 use crate::db::tasks::{
@@ -20,7 +39,8 @@ use crate::db::tasks::{
 };
 use crate::engine::Engine;
 use crate::error::{Error, Result};
-use crate::sync::calendar::google_client;
+use crate::model::EngineEvent;
+use crate::sync::calendar::{google_client, store_google_event};
 use crate::tasks::TaskListKind;
 
 /// Why an account's tasks are left alone.
@@ -32,18 +52,85 @@ const UNAVAILABLE: &str = "Google Tasks isn't available for this account: the ac
 pub(crate) struct Google {
     engine: Engine,
     client: GoogleClient,
+    account_id: i64,
+}
+
+/// A task's block in the calendar, and the time the task is to have there.
+struct Move {
+    event: BlockEvent,
+    to: Block,
+    /// It is somewhere else now.
+    moves: bool,
 }
 
 impl Google {
     /// The service for a Google account, signing in with its OAuth grant.
     pub(crate) fn connect(engine: &Engine, account: &AccountRow) -> Result<Google> {
-        Ok(Google::new(engine, google_client(engine, account.id)?))
+        let client = google_client(engine, account.id)?;
+        Ok(Google::new(engine, account.id, client))
     }
 
-    pub(crate) fn new(engine: &Engine, client: GoogleClient) -> Google {
+    pub(crate) fn new(engine: &Engine, account_id: i64, client: GoogleClient) -> Google {
         Google {
             engine: engine.clone(),
             client,
+            account_id,
+        }
+    }
+
+    /// Where the block of a task goes, if it has one and a time here.
+    fn block_of(&self, row: &TaskRow) -> Result<Option<Move>> {
+        let (Some(block), Some(at), Some(web_id)) = (row.block, row.due_at, &row.web_id) else {
+            return Ok(None);
+        };
+        let event = self
+            .engine
+            .db
+            .read(|c| blocks::event_of(c, self.account_id, web_id))?;
+        let to = Block {
+            at,
+            minutes: row.minutes.unwrap_or(block.minutes),
+        };
+        Ok(event.map(|event| Move {
+            event,
+            to,
+            moves: to != block,
+        }))
+    }
+
+    /// Moves the block of a task. Returns whether Google took it.
+    async fn move_block(&self, row: &TaskRow, block: &Move) -> std::result::Result<bool, Failure> {
+        let zone = self.engine.time_zone();
+        let time = |ms: i64| EventTime::Zoned {
+            local: instant(ms).with_timezone(&zone).naive_local(),
+            tzid: zone.name().to_owned(),
+        };
+        let patch = EventPatch::new()
+            .start(time(block.to.at))
+            .end(time(block.to.at + block.to.minutes * 60_000));
+        let (calendar, event) = (&block.event.calendar, &block.event.event);
+        let moved = self
+            .client
+            .patch_event(calendar, event, &patch, &WriteOptions::default())
+            .await;
+        match moved {
+            Ok(moved) if moved.event.status != envelope_ical::EventStatus::Cancelled => {
+                let (engine, calendar_id) = (&self.engine, block.event.calendar_id);
+                engine.db.write(|tx| {
+                    store_google_event(engine, tx, calendar_id, &moved)?;
+                    blocks::set_block(tx, row.id, Some(&block.to))
+                })?;
+                Ok(true)
+            }
+            Ok(_) => Ok(false),
+            Err(e) if e.is_not_found() || e.is_gone() => Ok(false),
+            Err(e) => match failure(e) {
+                Failure::Forbidden(m) | Failure::Rejected(m) => {
+                    tracing::info!(task = row.id, "the time of a task stays here: {m}");
+                    Ok(false)
+                }
+                other => Err(other),
+            },
         }
     }
 
@@ -98,7 +185,7 @@ impl Google {
         let task = NewTask {
             title: row.title.clone(),
             notes: Some(row.notes.clone()).filter(|n| !n.is_empty()),
-            due: parse_day(row.due_date.as_deref()),
+            due: parse_day(row.service_day()),
             completed: row.completed_at.map(instant),
         };
         let position = self.position(list, row)?;
@@ -213,7 +300,14 @@ impl TaskService for Google {
             .as_deref()
             .and_then(|d| serde_json::from_str::<GoogleTask>(d).ok());
         let before = base.as_ref().map(remote_task);
-        let patch = patch_for(row, before.as_ref());
+        let block = self.block_of(row)?;
+        let day = match (&block, row.block) {
+            (Some(_), _) => Day::Follows,
+            // The day alone is what is left of its time.
+            (None, Some(_)) if row.due_at.is_none() => Day::Written,
+            _ => Day::Changed,
+        };
+        let patch = patch_for(row, before.as_ref(), day);
         let position = self.position(list, row)?;
         let moved = before
             .as_ref()
@@ -243,14 +337,28 @@ impl TaskService for Google {
                 Err(e) => return Err(failure(e)),
             }
         }
-        let saved = match saved {
-            Some(task) => task,
-            None => self
-                .client
-                .get_task(&list.remote_id, &id)
-                .await
-                .map_err(failure)?,
+        let day = parse_day(row.due_date.as_deref());
+        let (mut saved, behind) = match saved {
+            // Still on another day than the block: the write may put that back.
+            Some(task) => {
+                let behind = task.due != day;
+                (task, behind)
+            }
+            None => {
+                let task = self.client.get_task(&list.remote_id, &id).await;
+                (task.map_err(failure)?, false)
+            }
         };
+        if let Some(block) = &block
+            && (block.moves || behind)
+            && !self.move_block(row, block).await?
+            && saved.due != day
+        {
+            // The time stays here, and the task gets its day.
+            let day = TaskPatch::new().due(day);
+            let written = self.client.patch_task(&list.remote_id, &id, &day).await;
+            saved = written.map_err(failure)?;
+        }
         Ok(if moved {
             placed_task(saved)
         } else {
@@ -358,6 +466,8 @@ fn remote_task(task: &GoogleTask) -> RemoteTask {
             .to_owned(),
         due_date: task.due.map(|d| d.format("%Y-%m-%d").to_string()),
         due_at: None,
+        only_days: true,
+        web_id: task.web_id().map(str::to_owned),
         completed_at: (task.status == TaskStatus::Completed).then(|| {
             task.completed
                 .or(task.updated)
@@ -389,90 +499,41 @@ fn placed_task(task: GoogleTask) -> Done {
     Done::Saved(Box::new(saved))
 }
 
-/// Notes how many tasks have a block of time in Google's calendar, for each
-/// account: numbers, and nothing of what they are about.
-pub(super) async fn note_blocks(engine: &Engine) {
-    use std::collections::HashMap;
-    type Task = (i64, String, Option<String>, bool, Option<String>);
-    type Block = (i64, String, i64, i64, bool);
-    let read = engine.db.read_async(|c| {
-        let mut st = c.prepare(
-            "SELECT l.account_id, coalesce(t.remote_id, ''), t.due_date, t.completed_at IS NOT NULL,
-                    json_extract(t.data, '$.webViewLink')
-             FROM tasks t JOIN task_lists l ON l.id = t.list_id
-             WHERE l.kind = 'google' AND l.account_id IS NOT NULL",
-        )?;
-        let tasks = st.query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })?;
-        let tasks = tasks.collect::<rusqlite::Result<Vec<Task>>>()?;
-        let mut st = c.prepare(
-            "SELECT c.account_id, e.data, e.start_ts, e.end_ts, e.is_recurring
-             FROM events e JOIN calendars c ON c.id = e.calendar_id
-             WHERE c.kind = 'google' AND c.account_id IS NOT NULL
-               AND e.data LIKE '%tasks.google.com/%'",
-        )?;
-        let blocks = st.query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })?;
-        Ok((tasks, blocks.collect::<rusqlite::Result<Vec<Block>>>()?))
-    });
-    let Ok((tasks, blocks)) = read.await else {
-        return;
-    };
-    let web_id = |link: &str| -> Option<String> {
-        let (_, rest) = link.split_once("tasks.google.com/task/")?;
-        let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'));
-        Some(rest[..end.unwrap_or(rest.len())].to_string()).filter(|id| !id.is_empty())
-    };
-    let mut accounts: Vec<i64> = tasks.iter().map(|t| t.0).collect();
-    accounts.extend(blocks.iter().map(|b| b.0));
-    accounts.sort_unstable();
-    accounts.dedup();
-    let zone = engine.time_zone();
-    for account in accounts {
-        let ours: Vec<&Task> = tasks.iter().filter(|t| t.0 == account).collect();
-        let theirs: Vec<&Block> = blocks.iter().filter(|b| b.0 == account).collect();
-        let named = |t: &Task| t.4.as_deref().and_then(web_id);
-        let by_link: HashMap<String, &Task> =
-            ours.iter().filter_map(|t| Some((named(t)?, *t))).collect();
-        let ids: HashSet<&str> = ours.iter().map(|t| t.1.as_str()).collect();
-        let (mut linked, mut by_id, mut same_day, mut open, mut longest) = (0, 0, 0, 0, 0);
-        for (_, data, start, end, _) in &theirs {
-            let Some(id) = web_id(data) else { continue };
-            use base64::Engine as _;
-            let coded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&id);
-            by_id += i64::from(ids.contains(coded.as_str()));
-            longest = longest.max((end - start) / 60_000);
-            if let Some(task) = by_link.get(&id) {
-                linked += 1;
-                open += i64::from(!task.3);
-                let day = crate::tasks::day_in(*start, zone);
-                same_day += i64::from(task.2.as_deref() == Some(day.as_str()));
-            }
-        }
-        tracing::info!(
-            account,
-            tasks = ours.len(),
-            open = ours.iter().filter(|t| !t.3).count(),
-            open_with_day = ours.iter().filter(|t| !t.3 && t.2.is_some()).count(),
-            with_link = by_link.len(),
-            blocks = theirs.len(),
-            blocks_named = theirs.iter().filter(|b| web_id(&b.1).is_some()).count(),
-            blocks_repeating = theirs.iter().filter(|b| b.4).count(),
-            blocks_linked = linked,
-            blocks_by_id = by_id,
-            blocks_open = open,
-            blocks_same_day = same_day,
-            blocks_longest = longest,
-            "google tasks in the calendar"
-        );
+/// Gives the tasks of an account the times that Google's calendar has for
+/// them. Returns the lists with tasks that changed.
+pub(crate) async fn follow_blocks(engine: &Engine, account_id: i64) -> Result<Vec<i64>> {
+    // Most looks find nothing, and write nothing.
+    let look = move |c: &rusqlite::Connection| blocks::anything_new(c, account_id);
+    if !engine.db.read_async(look).await? {
+        return Ok(Vec::new());
     }
+    let zone = engine.time_zone();
+    let followed = engine
+        .db
+        .write_async(move |tx| blocks::follow(tx, account_id, zone))
+        .await?;
+    if !followed.calendars.is_empty() {
+        engine.emit(EngineEvent::CalendarChanged {
+            calendar_ids: followed.calendars,
+        });
+    }
+    Ok(followed.lists)
+}
+
+/// Whether the day of a task is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Day {
+    /// When it is another one than before.
+    Changed,
+    /// In any case: that clears the time the task has there.
+    Written,
+    /// Never: it follows the task's block in the calendar.
+    Follows,
 }
 
 /// The fields of `row` that differ from `base`, the copy the changes made
 /// here started from (`None`: all of them).
-fn patch_for(row: &TaskRow, base: Option<&RemoteTask>) -> TaskPatch {
+fn patch_for(row: &TaskRow, base: Option<&RemoteTask>, day: Day) -> TaskPatch {
     let changed = |same: &dyn Fn(&RemoteTask) -> bool| base.is_none_or(|b| !same(b));
     let mut patch = TaskPatch::new();
     if changed(&|b| b.title == row.title) {
@@ -481,8 +542,13 @@ fn patch_for(row: &TaskRow, base: Option<&RemoteTask>) -> TaskPatch {
     if changed(&|b| b.notes == row.notes) {
         patch = patch.notes(Some(&row.notes));
     }
-    if changed(&|b| b.due_date == row.due_date) {
-        patch = patch.due(parse_day(row.due_date.as_deref()));
+    let write_day = match day {
+        Day::Changed => changed(&|b| b.due_date.as_deref() == row.service_day()),
+        Day::Written => true,
+        Day::Follows => false,
+    };
+    if write_day {
+        patch = patch.due(parse_day(row.service_day()));
     }
     if changed(&|b| b.completed_at.is_some() == row.completed_at.is_some()) {
         patch = patch.completed(row.completed_at.map(instant));

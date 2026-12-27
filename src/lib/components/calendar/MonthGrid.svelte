@@ -2,10 +2,11 @@
   import type { Occurrence, Task } from '../../api';
   import { cal, DAY, addDays, sameDay, span, startOfWeek } from '../../stores/calendar.svelte';
   import { weekOfRow } from '../../utils/weeks';
+  import { tasks } from '../../stores/tasks.svelte';
   import { ui } from '../../stores/ui.svelte';
   import { t } from '../../i18n';
   import { dateFormat, timeOf } from '../../utils/format';
-  import { dayDate, dueDay } from '../../utils/due';
+  import { dayDate, dayKey, dueDay } from '../../utils/due';
   import TaskChip from './TaskChip.svelte';
 
   let { onopen }: { onopen: (o: Occurrence, rect: DOMRect) => void } = $props();
@@ -41,23 +42,30 @@
   });
 
   type Item = { o: Occurrence; task?: undefined } | { task: Task; o?: undefined };
-  /** A day's all-day events, then its tasks, then the rest. */
+  /** A day's all-day events, then its tasks, then what has a time of day: events and tasks alike, in time order. */
   function itemsOf(day: number): Item[] {
     const list = byDay.get(day) ?? [];
-    return [
-      ...list.filter((o) => o.allDay).map((o) => ({ o })),
-      ...(tasksByDay.get(day) ?? []).map((task) => ({ task })),
-      ...list.filter((o) => !o.allDay).map((o) => ({ o })),
-    ];
+    const due = tasksByDay.get(day) ?? [];
+    const timed: Item[] = [...list.filter((o) => !o.allDay).map((o) => ({ o })), ...due.filter((x) => x.dueAt != null).map((task) => ({ task }))];
+    const at = (it: Item) => (it.o ? it.o.start : (it.task.dueAt ?? 0));
+    // Stable: at the same minute, events stay ahead of tasks.
+    timed.sort((a, b) => at(a) - at(b));
+    return [...list.filter((o) => o.allDay).map((o) => ({ o })), ...due.filter((x) => x.dueAt == null).map((task) => ({ task })), ...timed];
   }
 
-  let dragging = $state<Occurrence | null>(null);
+  let dragging = $state<Item | null>(null);
   let over = $state<number | null>(null);
 
   function drop(day: Date) {
-    const o = dragging;
+    const { o, task } = dragging ?? {};
     dragging = null;
     over = null;
+    if (task) {
+      const from = dueDay(task);
+      const days = from ? Math.round((day.getTime() - dayDate(from).getTime()) / DAY) : 0;
+      if (days !== 0) cal.moveTask(task, task.dueAt != null ? { dueAt: addDays(task.dueAt, days).getTime() } : { dueDate: dayKey(day), dueAt: null });
+      return;
+    }
     if (!o) return;
     const s = span(o);
     const fromDay = new Date(s.start).setHours(0, 0, 0, 0);
@@ -94,7 +102,8 @@
         <div class="events">
           {#each list.slice(0, 4) as it (it.o ? it.o.key : `task-${it.task.id}`)}
             {#if it.task}
-              <TaskChip task={it.task} variant="month" />
+              {@const task = it.task}
+              <TaskChip {task} variant="month" ondrag={tasks.listById.get(task.listId)?.readOnly ? undefined : () => (dragging = { task })} />
             {:else}
               {@const o = it.o}
               <button
@@ -103,7 +112,7 @@
                 class:declined={o.myStatus === 'declined'}
                 style:--c={o.color}
                 draggable={!o.readOnly && !ui.touch}
-                ondragstart={() => (dragging = o)}
+                ondragstart={() => (dragging = { o })}
                 onclick={(e) => onopen(o, (e.currentTarget as HTMLElement).getBoundingClientRect())}
               >
                 {#if !o.allDay}<span class="dot"></span><span class="t">{timeOf(o.start)}</span>{/if}

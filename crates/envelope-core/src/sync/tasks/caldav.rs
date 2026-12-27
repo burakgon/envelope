@@ -439,6 +439,8 @@ fn remote_from_todo(
         notes: todo.description.clone().unwrap_or_default(),
         due_date,
         due_at,
+        only_days: false,
+        web_id: None,
         completed_at: todo.is_done().then(|| {
             todo.completed
                 .or(todo.last_modified)
