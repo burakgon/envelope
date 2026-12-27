@@ -154,7 +154,7 @@ const sessionOf = (s) => ({
   device: s.device,
   connect: { google: true, microsoft: false },
   recoverable: !!s.user.recovery || s.user.identities.length > 0,
-  version: '0.7.1',
+  version: '0.7.2',
 });
 
 function signedIn(user, req, remember = true) {
@@ -420,7 +420,7 @@ const own = {
     const stream = randomUUID();
     return streamed(async (write) => {
       const s = { write: (text) => write(text).catch(() => {}), stream };
-      s.write(`id: ${epoch}.${complete ? last[2] : seq}\nevent: hello\ndata: ${JSON.stringify({ epoch, seq, version: '0.7.1', stream, resumed: complete })}\n\n`);
+      s.write(`id: ${epoch}.${complete ? last[2] : seq}\nevent: hello\ndata: ${JSON.stringify({ epoch, seq, version: '0.7.2', stream, resumed: complete })}\n\n`);
       if (last && !complete) s.write('event: reset\ndata: {}\n\n');
       if (complete) for (const e of missed) s.write(e.text);
       streams.add(s);

@@ -106,6 +106,9 @@ bun run build:web && cargo build -p envelope-server && bun scripts/cloud-e2e.mjs
 # the desktop app itself with the same server: signing in, mail, files, starting offline, signing out
 bun run tauri build --no-bundle && dbus-run-session -- bun scripts/desktop-e2e.mjs
 
+# the same as people have it, drawn by the graphics card, and how smoothly it scrolls then (on a screen of KWin that nobody sees)
+SIZE=3840x2160 SCALE=1.5 SCREEN=session scripts/hidden-kwin.sh /tmp/hidden bun scripts/desktop-e2e.mjs
+
 # the AppImage: its place in the menu, and that it replaces itself with a newer version
 bun tauri signer generate --ci -p test -w /tmp/test.key
 ENVELOPE_UPDATE_KEY=$(base64 -d /tmp/test.key.pub | tail -1) bun run tauri build
@@ -116,7 +119,7 @@ gh release download v1.2.3 --dir /tmp/draft && gh release download v1.2.2 --dir 
 RELEASE=/tmp/draft EARLIER=/tmp/before dbus-run-session -- bun scripts/update-e2e.mjs
 ```
 
-The last two need what the two development servers need, and the one of the desktop app WebKit's `WebKitWebDriver`, `Xvfb`, `xdotool`, `xwininfo`, `xwd`, ImageMagick and `dbus-monitor` besides. Everything it starts has directories, a screen and a session bus of its own, so it leaves your Envelope alone. The browser tests use Playwright's Chromium (`bunx playwright install chromium`, and `webkit` for `test:hostile`).
+The last two need what the two development servers need, and the one of the desktop app WebKit's `WebKitWebDriver`, `Xvfb`, `xdotool`, `xwininfo`, `xwd`, ImageMagick and `dbus-monitor` besides. With `SCREEN=session` it is KWin, `kscreen-doctor` and Spectacle instead of those of X11. That one is worth it for whatever has to do with windows and drawing: without a graphics card everything is drawn in another way, and nobody notices what is wrong with this one. Everything it starts has directories, a screen and a session bus of its own, so it leaves your Envelope alone. The browser tests use Playwright's Chromium (`bunx playwright install chromium`, and `webkit` for `test:hostile`).
 
 Please make sure that `bun run check:all` passes before opening a pull request, and for a change of the desktop app its own tests. New protocol code should come with tests — the crates use recorded server responses and `wiremock` so they run offline.
 

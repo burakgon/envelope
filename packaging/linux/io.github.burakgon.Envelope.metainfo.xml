@@ -97,6 +97,14 @@
     <color type="primary" scheme_preference="dark">#16304d</color>
   </branding>
   <releases>
+    <release version="0.7.2" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Smooth scrolling on computers with NVIDIA’s own driver: the graphics card draws there now, and no longer the processor</li>
+          <li>The window has the icon of Envelope in Plasma’s window switcher and overview</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.1" date="2026-12-26">
       <description>
         <ul>

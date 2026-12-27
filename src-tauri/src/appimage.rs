@@ -28,6 +28,8 @@ macro_rules! icon {
         )
     };
 }
+/// The icon that is sharp at any size, among [`ICONS`].
+const SCALABLE: &str = "icons/hicolor/scalable/apps/io.github.burakgon.Envelope.svg";
 const ICONS: [(&str, &[u8]); 5] = [
     icon!("32x32", "png"),
     icon!("48x48", "png"),
@@ -118,8 +120,12 @@ fn join(file: &Path, data: &Path) -> io::Result<bool> {
     for (name, icon) in ICONS {
         new |= keep(&data.join(name), icon)?;
     }
+    // By its path: a desktop that runs already does not know of icons that
+    // came after it started, and would show none until the next login.
+    let icon = data.join(SCALABLE);
+    let icon = icon.to_str().unwrap_or(ID);
     let entry = data.join("applications").join(format!("{ID}.desktop"));
-    new |= keep(&entry, entry_for(path).as_bytes())?;
+    new |= keep(&entry, entry_for(path, icon).as_bytes())?;
     Ok(new)
 }
 
@@ -138,14 +144,17 @@ fn keep(at: &Path, content: &[u8]) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Our entry of the menu, for the file at `path`.
-fn entry_for(path: &str) -> String {
+/// Our entry of the menu, for the file at `path` and with the icon at `icon`.
+fn entry_for(path: &str, icon: &str) -> String {
     let command = word(path);
-    let mut entry = String::with_capacity(ENTRY.len() + 3 * path.len());
+    let mut entry = String::with_capacity(ENTRY.len() + 3 * path.len() + icon.len());
     for line in ENTRY.lines() {
-        match line.strip_prefix("Exec=envelope") {
-            Some(rest) => entry += &format!("Exec={command}{rest}"),
-            None => entry += line,
+        if let Some(rest) = line.strip_prefix("Exec=envelope") {
+            entry += &format!("Exec={command}{rest}");
+        } else if line.starts_with("Icon=") {
+            entry += &format!("Icon={}", icon.replace('\\', "\\\\"));
+        } else {
+            entry += line;
         }
         entry.push('\n');
         // Not shown once the file is gone.
@@ -219,16 +228,14 @@ mod tests {
             "TryExec=/opt/my apps/Envelope.AppImage",
             r#"Exec="/opt/my apps/Envelope.AppImage" %u"#,
             r#"Exec="/opt/my apps/Envelope.AppImage" --compose"#,
-            "Icon=io.github.burakgon.Envelope",
+            "StartupWMClass=io.github.burakgon.Envelope",
         ] {
             assert!(text.lines().any(|l| l == line), "{line} is not in {text}");
         }
+        let icon = text.lines().find_map(|l| l.strip_prefix("Icon="));
+        assert!(Path::new(icon.unwrap()).is_file(), "{text}");
         assert!(text.contains("x-scheme-handler/mailto;"), "{text}");
         assert!(!text.contains("Exec=envelope"), "{text}");
-        assert!(
-            data.join("icons/hicolor/scalable/apps/io.github.burakgon.Envelope.svg")
-                .is_file()
-        );
 
         // As it is, nothing is written: the desktop would read its menu anew.
         assert!(!join(Path::new("/opt/my apps/Envelope.AppImage"), &data).unwrap());

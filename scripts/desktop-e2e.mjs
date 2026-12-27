@@ -10,6 +10,10 @@
 // with a mailbox to try mail with ({ user, pass, imap: { host, port }, smtp: { host, port } }), and
 // is deleted too.
 //
+// SCREEN=session has the app on the Wayland screen that this is started on, drawn by the graphics
+// card, as people have it: then it is measured how smoothly it scrolls, too. That screen is KWin's
+// (scripts/hidden-kwin.sh makes one that nobody sees).
+//
 // It needs WebKitWebDriver, Xvfb, xwd and ImageMagick, dbus-monitor, and what scripts/cloud-e2e.mjs does. Everything it
 // starts has directories, a display and a bus of its own. APP and ENVELOPE_SERVER_BIN name other
 // programs than the ones just built, OUT a directory for pictures of the app, REST the seconds for
@@ -38,6 +42,7 @@ if (process.env.ENVELOPE_MAILBOX_FILE) {
   elsewhere = JSON.parse(readFileSync(process.env.ENVELOPE_MAILBOX_FILE, 'utf8'));
   rmSync(process.env.ENVELOPE_MAILBOX_FILE);
 }
+const onSession = process.env.SCREEN === 'session';
 const ports = { IMAP_PORT: PORT + 10, IMAPS_PORT: PORT + 11, SMTP_PORT: PORT + 12, DAV_PORT: PORT + 13, SIEVE_PORT: PORT + 14 };
 const root = mkdtempSync(join(tmpdir(), 'envelope-desktop-e2e-'));
 const out = process.env.OUT ?? join(root, 'out');
@@ -89,11 +94,27 @@ const ready = () => until(async () => (await fetch(`${base}/readyz`).catch(() =>
 mkdirSync(join(root, 'mail'));
 if (!remote) start('scripts/devserver/run.sh', [], { ...Object.fromEntries(Object.entries(ports).map(([k, v]) => [k, String(v)])), ENVELOPE_DEVSERVER_DIR: join(root, 'mail') });
 let cloud = remote ? null : startCloud();
-start('Xvfb', [':93', '-screen', '0', '1500x950x24', '-nolisten', 'tcp']);
+if (!onSession) start('Xvfb', [':93', '-screen', '0', '1500x950x24', '-nolisten', 'tcp']);
 /** What the app shows as notifications, as it is said on the bus. */
 const bus = start('dbus-monitor', ["interface='org.freedesktop.Notifications',member='Notify'"]);
 // Somebody has to take them: where Plasma is installed, the bus would wait for it to start otherwise.
 start('dbus-test-tool', ['echo', '--name=org.freedesktop.Notifications']);
+
+/** Has KWin do something with its windows. */
+async function kwin(script) {
+  const file = join(root, `kwin-${performance.now()}.js`);
+  writeFileSync(file, script);
+  const { stdout } = await run('qdbus6', ['org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting.loadScript', file, file]);
+  await run('qdbus6', ['org.kde.KWin', `/Scripting/Script${stdout.trim()}`, 'org.kde.kwin.Script.run']);
+}
+/** The windows of the app, each with its title in it. */
+async function windowsOf(title) {
+  if (onSession) return (await run('gdbus', ['call', '--session', '--dest', 'org.kde.KWin', '--object-path', '/WindowsRunner', '--method', 'org.kde.krunner1.Match', title])).stdout.split('), (');
+  // By the name with which the desktop finds the entry of the menu, and the icon.
+  const entry = readFileSync(join(repo, 'packaging/linux/io.github.burakgon.Envelope.desktop'), 'utf8');
+  const name = `("${/^StartupWMClass=(.+)$/m.exec(entry)[1]}" `;
+  return (await run('xwininfo', ['-root', '-tree'], { DISPLAY: ':93' })).stdout.split('\n').filter((line) => line.includes(name));
+}
 
 // ----- the app ---------------------------------------------------------------------
 
@@ -120,7 +141,8 @@ class Computer {
       ENVELOPE_DATA_DIR: at('data'), ENVELOPE_CACHE_DIR: at('cache/envelope'), ENVELOPE_SECRETS: 'file',
       // The live one is what the app has by itself.
       ...(remote ? {} : { ENVELOPE_SERVER: base }),
-      DISPLAY: ':93', GDK_BACKEND: 'x11', LIBGL_ALWAYS_SOFTWARE: '1', NO_AT_BRIDGE: '1', GSETTINGS_BACKEND: 'memory', LANG: 'en_US.UTF-8', TZ: 'Europe/Istanbul',
+      ...(onSession ? { WAYLAND_DISPLAY: join(process.env.XDG_RUNTIME_DIR, process.env.WAYLAND_DISPLAY), GDK_BACKEND: 'wayland' } : { DISPLAY: ':93', GDK_BACKEND: 'x11', LIBGL_ALWAYS_SOFTWARE: '1' }),
+      NO_AT_BRIDGE: '1', GSETTINGS_BACKEND: 'memory', LANG: 'en_US.UTF-8', TZ: 'Europe/Istanbul',
       ENVELOPE_LOG: process.env.ENVELOPE_LOG ?? 'info,envelope=debug,envelope_client=debug',
       // The view lets itself be driven only so.
       TAURI_AUTOMATION: 'true', TAURI_WEBVIEW_AUTOMATION: 'true',
@@ -210,6 +232,7 @@ class Computer {
 
   /** What is on the screen. The driver is not asked for it: that of the WebKit in our AppImage never answers. */
   async shot(name) {
+    if (onSession) return void (await run('hidden-picture', [join(out, `${name}.png`)]));
     await run('sh', ['-c', `xwd -root -display :93 -silent | magick xwd:- '${join(out, name)}.png'`]);
   }
 
@@ -217,6 +240,10 @@ class Computer {
 
   /** The person turns to something else: the window of the app stays, without the focus. */
   async lookAway() {
+    if (onSession) {
+      await kwin('workspace.activeWindow = null;');
+      return void (await until(() => this.js(() => !document.hasFocus()), 'the window keeps the focus', 5));
+    }
     const { stdout } = await run('xwininfo', ['-root', '-int'], { DISPLAY: ':93' });
     // And the pointer goes, to above the window: with the focus on no window, the one below it has it.
     const { stderr } = await run('xdotool', ['mousemove', '700', '3', 'windowfocus', /Window id: (\d+)/.exec(stdout)[1]], { DISPLAY: ':93' });
@@ -654,9 +681,46 @@ async function withAnAccount() {
     await app.js((subject) => [...document.querySelectorAll('.list .row')].find((r) => r.innerText.includes(subject)).click(), subject);
     await app.sees('.reader iframe');
     await app.js((name) => [...document.querySelectorAll('.reader button')].find((b) => (b.getAttribute('aria-label') || b.title).startsWith(name)).click(), texts['view.openInWindow']);
-    const windows = async () => (await run('xwininfo', ['-root', '-tree'], { DISPLAY: ':93' })).stdout.split('\n').filter((line) => line.includes('("envelope" "Envelope")'));
-    await until(async () => (await windows()).some((line) => line.includes(subject)), async () => `no such window:\n${(await windows()).join('\n')}`, 10);
+    const there = async () => (await windowsOf(subject)).some((line) => line.includes(subject));
+    await until(there, async () => `no such window:\n${(await windowsOf(subject)).join('\n')}`, 10);
+    await sleep(500);
+    await app.shot('5c-own-window');
   });
+
+  if (onSession)
+    await step('it scrolls smoothly', async () => {
+      // As tall as somebody has them who has a lot of mail.
+      const measured = await app.js(async () => {
+        const frame = () => new Promise(requestAnimationFrame);
+        const scroll = async (el) => {
+          const start = performance.now();
+          let frames = 0;
+          for (let at = 0; performance.now() - start < 1500; frames++) {
+            at = (at + 31) % Math.max(1, el.scrollHeight - el.clientHeight);
+            el.scrollTop = at;
+            await frame();
+          }
+          return Math.round((frames / (performance.now() - start)) * 1000);
+        };
+        const row = document.querySelector('.list .row');
+        let list = row;
+        while (list && !/auto|scroll/.test(getComputedStyle(list).overflowY)) list = list.parentElement;
+        const more = document.createElement('div');
+        for (let i = 0; i < 150; i++) more.append(row.cloneNode(true));
+        list.append(more);
+        const inList = await scroll(list);
+        more.remove();
+        const message = document.querySelector('.reader .scroll');
+        const long = document.createElement('div');
+        long.innerHTML = Array.from({ length: 40 }, (_, i) => `<div style="height:110px;margin:12px;border-radius:8px;background:linear-gradient(90deg,hsl(${i * 31} 70% 75%),hsl(${i * 61} 70% 55%))"></div><p style="margin:12px">${'The numbers look better than last year. '.repeat(18)}</p>`).join('');
+        message.append(long);
+        const inMessage = await scroll(message);
+        long.remove();
+        return { inList, inMessage, size: `${innerWidth}x${innerHeight} at ${devicePixelRatio}` };
+      });
+      console.log(`     frames a second: ${measured.inList} in the list, ${measured.inMessage} in a message (${measured.size})`);
+      truth(measured.inList >= 50 && measured.inMessage >= 50, 'it stutters');
+    });
 
   await step('a change made here is there', async () => {
     const { items } = await alex.call('threads', { query: inbox });

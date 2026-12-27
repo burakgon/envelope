@@ -119,7 +119,10 @@ pub fn open(app: &AppHandle, kind: Kind, id: Option<i64>, title: &str) -> tauri:
         .disable_drag_drop_handler()
         .build()?;
     #[cfg(target_os = "linux")]
-    crate::enable_spell_checking(&window);
+    {
+        crate::drawing::window_made(&window);
+        crate::enable_spell_checking(&window);
+    }
     Ok(())
 }
 

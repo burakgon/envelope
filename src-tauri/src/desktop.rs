@@ -92,7 +92,7 @@ fn launch_on_gtk_thread(app: &AppHandle, uri: String) -> Option<Result<(), Strin
         use gtk::gio::prelude::*;
         let context = gtk::gdk::Display::default().and_then(|d| d.app_launch_context());
         if let Some(context) = &context {
-            for (name, value) in own_environment(std::env::vars()) {
+            for (name, value) in for_others() {
                 match value {
                     Some(value) => context.setenv(name, value),
                     None => context.unsetenv(name),
@@ -130,12 +130,21 @@ fn xdg_open(uri: &str) -> std::io::Result<()> {
 /// Has a program start as if Envelope had not started it.
 pub fn outside(command: &mut std::process::Command) {
     command.current_dir(crate::appimage::started_in());
-    for (name, value) in own_environment(std::env::vars()) {
+    for (name, value) in for_others() {
         match value {
             Some(value) => command.env(name, value),
             None => command.env_remove(name),
         };
     }
+}
+
+/// What to change in our environment for a program that Envelope starts.
+fn for_others() -> Vec<(String, Option<String>)> {
+    #[allow(unused_mut)]
+    let mut changes = own_environment(std::env::vars());
+    #[cfg(target_os = "linux")]
+    changes.extend(crate::drawing::for_others());
+    changes
 }
 
 /// What the apps Envelope starts should not inherit from it. An AppImage
