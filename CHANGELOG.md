@@ -4,11 +4,21 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-27
+
+Tasks stand at their time in the calendar, those of Google too, as far as Google tells it.
+
 ### Added
+- A task with a time stands at its hour in the calendar, among the events, and takes as long as you give it. Drag a task onto an hour to plan it, to another day to put it off, or back above the hours to take its time away. Pull at its lower end to give it longer. In the month, too, tasks go to another day by dragging and keep their time.
+- A task that has a start and an end in Google Calendar is at that time in Envelope: once, and no longer as an event and as a task for the whole day. Move it in Envelope, and it moves in Google Calendar.
+- Google does not tell other apps the time of a task that has no end; it says the day only. The calendar explains that once, and so does the task, with a link that opens it in Google Tasks.
+- Every task can have a time and an end now, also those of Google, Microsoft To Do and Exchange, which take only the day from other apps. The time then stays in Envelope, on all your devices, and goes along when the day changes. The next one of a repeating task at Google gets the same time.
+- Agents give tasks a time and a length in every list (`minutes`), and see which event is the time of a task (`task`).
 - Agents see whether the size of an attachment is exact (`bytes_exact`). For most files it is now, without opening them first.
 - Agents see how often Envelope looks at each account by itself (`expected_interval_seconds`), and an account counts as healthy only as long as it keeps to that. Yahoo is visited less often than the others: it locks out who comes too often.
 
 ### Fixed
+- A task that has an end is late once that has passed, and not as soon as it begins.
 - Messages with a file of 3 MB or more go out from shared mailboxes, too. Microsoft takes no file this large in one, so such a message goes through your own account, from the shared address all the same. Its copy is in Sent of your account, and the composer says so.
 - A shared mailbox of which you may open only the inbox is no longer added, to stay without new mail afterwards. Envelope says what an administrator has to allow.
 
@@ -346,7 +356,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/burakgon/envelope/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/burakgon/envelope/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/burakgon/envelope/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/burakgon/envelope/compare/v0.7.0...v0.7.1
