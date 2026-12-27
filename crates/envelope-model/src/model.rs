@@ -512,6 +512,9 @@ pub struct AttachmentInfo {
     pub filename: String,
     pub mime_type: String,
     pub size: i64,
+    /// `size` is the file's own, not worked out from how much of it is sent.
+    #[serde(default)]
+    pub exact: bool,
     pub content_id: Option<String>,
     pub inline: bool,
 }

@@ -58,6 +58,7 @@ pub struct Read {
     #[serde(rename = "type")]
     kind: String,
     bytes: i64,
+    bytes_exact: bool,
     /// How many a PDF has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pages: Option<usize>,
@@ -271,18 +272,17 @@ const TOO_LARGE: &str = "The file is too large to read here.";
 async fn read(cx: Arc<Cx>, args: ReadArgs) -> Result<Read> {
     let id = Kind::Attachment.parse(&args.id)?;
     let start = start(args.cursor.as_deref(), args.page)?;
-    let (name, kind, bytes) = cx
+    let mdb::AttachmentRow {
+        filename: name,
+        mime_type: kind,
+        size: bytes,
+        measured,
+        ..
+    } = cx
         .run(move |access| {
             access.attachment(id)?;
-            Ok(access.engine().db.read(|c| {
-                let row = mdb::get_attachment(c, id)?;
-                let (kind, bytes) = c.query_row(
-                    "SELECT mime_type, size FROM attachments WHERE id = ?",
-                    [id],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
-                )?;
-                Ok((row.filename, kind, bytes))
-            })?)
+            let attachment = |c: &_| mdb::get_attachment(c, id);
+            Ok(access.engine().db.read(attachment)?)
         })
         .await?;
     cx.note(&name);
@@ -291,6 +291,7 @@ async fn read(cx: Arc<Cx>, args: ReadArgs) -> Result<Read> {
         name: line(&name, 150),
         kind: line(&kind, 100),
         bytes,
+        bytes_exact: measured,
         download: cx.address(To::Attachment(id), &name),
         ..Read::default()
     };
@@ -311,6 +312,7 @@ async fn read(cx: Arc<Cx>, args: ReadArgs) -> Result<Read> {
     let size = tokio::fs::metadata(&path).await.map_err(internal)?.len();
     // Now it is known to the byte.
     out.bytes = i64::try_from(size).unwrap_or(bytes);
+    out.bytes_exact = true;
     if size > most {
         out.hint = Some(hint(TOO_LARGE));
         return Ok(out);

@@ -680,6 +680,7 @@ impl Engine {
                     filename: a.filename.clone(),
                     mime_type: a.mime_type.clone(),
                     size: a.size,
+                    exact: a.measured,
                     content_id: a.content_id.clone(),
                     inline: a.inline,
                 })

@@ -588,8 +588,9 @@ pub struct Attached {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: String,
-    // To a byte or two, and exact once the file was read or fetched.
     pub bytes: i64,
+    /// false: worked out, to a byte or two. Exact once it was read.
+    pub bytes_exact: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -853,6 +854,7 @@ fn message(
                 name: line(&a.filename, 150),
                 kind: line(&a.mime_type, 100),
                 bytes: a.size,
+                bytes_exact: a.exact,
             })
             .collect(),
         ..Message::default()

@@ -295,6 +295,9 @@ async fn tools_are_described_for_every_client() {
     // Every conversation pays for the list.
     let size = a.body["result"]["tools"].to_string().len();
     println!("{} tools in {size} bytes", tools.len());
+    if let Ok(path) = std::env::var("TOOLS_JSON") {
+        std::fs::write(path, a.body["result"]["tools"].to_string()).unwrap();
+    }
     assert!(size < 60_000, "{size}");
 }
 
@@ -2731,7 +2734,34 @@ async fn documents_are_read_page_by_page() {
         ("scan.png", "image/png"),
     ];
     let invoice = pdf(&["Invoice 42", "Total: 99.50", "Thank you"]);
-    let (_, ids) = with_files(&w, 1, &files, &invoice);
+    let (message, ids) = with_files(&w, 1, &files, &invoice);
+    // As their server told of them, before they were here.
+    w.engine
+        .db
+        .write(|tx| Ok(tx.execute("UPDATE attachments SET size = 7, measured = 0", [])?))
+        .unwrap();
+    let thread = "SELECT thread_id FROM messages WHERE id = ?";
+    let thread = w
+        .engine
+        .db
+        .read(|c| Ok(c.query_row(thread, [message], |r| r.get(0))?));
+    let thread: i64 = thread.unwrap();
+    let sizes = async || {
+        let args = json!({ "id": format!("conv_{thread}") });
+        let a = call(&w, "a", "read_conversation", args).await;
+        let files = a.ok()["messages"][0]["attachments"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let size = |f: &Value| {
+            (
+                f["bytes"].as_i64().unwrap(),
+                f["bytes_exact"].as_bool().unwrap(),
+            )
+        };
+        files.iter().map(size).collect::<Vec<_>>()
+    };
+    assert_eq!(sizes().await, [(7, false), (7, false)]);
     let read = async |id: i64, more: Value| {
         let mut args = more;
         args["id"] = json!(format!("att_{id}"));
@@ -2746,6 +2776,11 @@ async fn documents_are_read_page_by_page() {
     );
     assert!(a.ok()["next_cursor"].is_null() && a.ok()["hint"].is_null());
     assert!(a.ok()["warnings"].is_null() && a.ok()["sheets"].is_null());
+    let size = invoice.len() as i64;
+    assert_eq!(
+        (&a.ok()["bytes"], &a.ok()["bytes_exact"]),
+        (&json!(size), &json!(true))
+    );
     let a = read(ids[0], json!({ "page": 3 })).await;
     assert_eq!(a.ok()["text"], "[Page 3]\nThank you");
     let a = read(ids[0], json!({ "cursor": "p1.0", "page": 3 })).await;
@@ -2762,6 +2797,8 @@ async fn documents_are_read_page_by_page() {
     // before: here it does not even answer.
     let a = read(ids[1], json!({})).await;
     assert!(a.ok()["text"].is_null());
+    assert_eq!(a.ok()["bytes_exact"], false);
+    assert_eq!(sizes().await, [(size, true), (7, false)]);
     let hint = a.ok()["hint"].as_str().unwrap();
     assert!(
         hint.contains("can't be read as text") && hint.contains("`download`"),

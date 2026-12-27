@@ -171,6 +171,28 @@ where
     }
 }
 
+impl Tool {
+    /// Leaves `field` out of what the answers are said to have: it is of a type
+    /// shared with other tools (at `path` in the schema), and never there here.
+    pub fn never_has(mut self, path: &str, field: &str) -> Tool {
+        for tool in [&mut self.listed, &mut self.not_yet] {
+            let Some(schema) = &mut tool.output_schema else {
+                continue;
+            };
+            let mut value = Value::Object((**schema).clone());
+            let gone = value
+                .pointer_mut(&format!("{path}/properties"))
+                .and_then(Value::as_object_mut)
+                .and_then(|fields| fields.remove(field));
+            debug_assert!(gone.is_some(), "{path} has no {field}");
+            if let Value::Object(object) = value {
+                *schema = Arc::new(object);
+            }
+        }
+        self
+    }
+}
+
 /// An answer to a question a tool asked the person before.
 #[derive(Default)]
 pub struct Answer {

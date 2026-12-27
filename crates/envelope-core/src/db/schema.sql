@@ -158,7 +158,8 @@ CREATE TABLE IF NOT EXISTS attachments (
     size        INTEGER NOT NULL DEFAULT 0,
     content_id  TEXT,
     inline      INTEGER NOT NULL DEFAULT 0,
-    encoding    TEXT
+    encoding    TEXT,
+    measured    INTEGER NOT NULL DEFAULT 0  -- 1: size is the file's own; 0: worked out from what is sent
 );
 CREATE INDEX IF NOT EXISTS attachments_message ON attachments(message_id);
 

@@ -33,9 +33,9 @@ const SCHEMA: &str = concat!(
     include_str!("hosted.sql"),
     include_str!("ids.sql")
 );
-/// The next one is 20: servers of December 2026 gave their mailboxes 19, with the tables `moved` and
-/// `moved_marks`, which nothing uses any more.
-const SCHEMA_VERSION: i64 = 18;
+/// There is no 19 here: servers of December 2026 gave it to their mailboxes, with the tables `moved`
+/// and `moved_marks`, which nothing uses any more.
+const SCHEMA_VERSION: i64 = 20;
 /// The oldest version that can still work with a database of this one: on a server the release
 /// before takes over again when a new one does not come up (infra/README.md).
 ///
@@ -113,6 +113,8 @@ const NEW_COLUMNS: &[(i64, &str, &str, &str)] = &[
     (13, "message_folders", "sender", "TEXT"),
     // How important the sender marked a message.
     (14, "messages", "importance", "INTEGER NOT NULL DEFAULT 0"),
+    // Which sizes are the files' own.
+    (20, "attachments", "measured", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// The key of an encrypted database: 32 bytes, used as they are.
@@ -651,6 +653,10 @@ fn migrate(conn: &Connection) -> Result<()> {
         }
         if version < 15 {
             recolor(conn)?;
+        }
+        // Parts without an encoding come from messages that were here as a whole.
+        if version < 20 {
+            conn.execute_batch("UPDATE attachments SET measured = 1 WHERE encoding IS NULL;")?;
         }
     }
     let tx = conn.unchecked_transaction()?;
@@ -1244,6 +1250,112 @@ mod tests {
         assert_eq!(row.len(), 1);
         // On the server already (a UID), so not listed as only on this computer.
         assert!(!row[0].local_only);
+        drop(db);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+
+    #[test]
+    fn knows_which_sizes_are_exact_in_version_19_databases() {
+        let path = std::env::temp_dir().join(format!("envelope-v19-{}.db", uuid::Uuid::new_v4()));
+        let file = |part: &str, size: i64, encoding: Option<&str>| mail::AttachmentMeta {
+            part_id: part.into(),
+            filename: format!("{part}.pdf"),
+            mime_type: "application/pdf".into(),
+            size,
+            encoding: encoding.map(str::to_string),
+            ..Default::default()
+        };
+        // 160 characters were sent of each. The first is as it was guessed then, the second was
+        // put right after somebody opened it.
+        let sent = [
+            file("2", 120, Some("base64")),
+            file("3", 115, Some("base64")),
+        ];
+        let part = |id: &str| serde_json::json!({ "part_id": id, "mime_type": "application/pdf", "encoding": "base64", "size": 160 });
+        let structure = serde_json::json!({ "mime_type": "multipart/mixed", "children": [part("2"), part("3")] });
+        let read = |structure: &serde_json::Value| {
+            serde_json::from_value::<envelope_imap::BodyPart>(structure.clone())
+        };
+        let messages = {
+            let db = Db::open(&path).unwrap();
+            db.write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO accounts (id, kind, provider, email, name, color, config, created_at)
+                       VALUES (1, 'imap', 'generic', 'me@example.com', 'Me', '#000', '{}', 0);",
+                )?;
+                let folder = mail::FolderUpsert {
+                    remote_id: "INBOX".into(),
+                    name: "INBOX".into(),
+                    path: "INBOX".into(),
+                    parent_remote_id: None,
+                    role: None,
+                    kind: "folder".into(),
+                    delimiter: None,
+                    selectable: true,
+                    sort_order: 0,
+                    color: None,
+                };
+                let folder = mail::upsert_folder(tx, 1, &folder, None)?;
+                let mut messages = Vec::new();
+                // The other message was here as a whole when its files were noted.
+                for (uid, files) in [(1, &sent[..]), (2, &[file("0", 42, None)])] {
+                    let meta = mail::MessageMeta {
+                        message_id: Some(format!("{uid}@example.com")),
+                        ..Default::default()
+                    };
+                    let id = mail::upsert_message(tx, 1, folder, Some(uid), &meta)?.message_id;
+                    mail::replace_attachments(tx, id, files)?;
+                    messages.push(id);
+                }
+                tx.execute(
+                    "UPDATE messages SET structure = ? WHERE id = ?",
+                    rusqlite::params![
+                        serde_json::to_string(&read(&structure).unwrap()).unwrap(),
+                        messages[0]
+                    ],
+                )?;
+                tx.execute_batch(
+                    "ALTER TABLE attachments DROP COLUMN measured; PRAGMA user_version = 19;",
+                )?;
+                Ok(messages)
+            })
+            .unwrap()
+        };
+        let db = Db::open(&path).unwrap();
+        let files = |id: i64| {
+            let files = db.read(|c| mail::attachments_of(c, id)).unwrap();
+            let told = files.iter().map(|f| (f.size, f.exact));
+            (
+                told.collect::<Vec<_>>(),
+                files.iter().map(|f| f.id).collect::<Vec<_>>(),
+            )
+        };
+        let (told, ids) = files(messages[0]);
+        assert_eq!(told, [(117, false), (115, true)]);
+        assert_eq!(files(messages[1]).0, [(42, true)]);
+        let row = db.read(|c| mail::get_attachment(c, ids[1])).unwrap();
+        assert_eq!((row.size, row.measured), (115, true));
+
+        // Read once more, now as a whole: they stay the same files.
+        let whole = sent.map(|f| mail::AttachmentMeta {
+            size: 115,
+            measured: true,
+            ..f
+        });
+        db.write(|tx| mail::replace_attachments(tx, messages[0], &whole))
+            .unwrap();
+        assert_eq!(files(messages[0]), (vec![(115, true); 2], ids.clone()));
+        // Told from the outside again, nothing that was measured is forgotten.
+        let guessed = whole.map(|f| mail::AttachmentMeta {
+            size: 117,
+            measured: false,
+            ..f
+        });
+        db.write(|tx| mail::replace_attachments(tx, messages[0], &guessed))
+            .unwrap();
+        assert_eq!(files(messages[0]), (vec![(115, true); 2], ids));
         drop(db);
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));

@@ -4,6 +4,10 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+- Agents see whether the size of an attachment is exact (`bytes_exact`). For most files it is now, without opening them first.
+- Agents see how often Envelope looks at each account by itself (`expected_interval_seconds`), and an account counts as healthy only as long as it keeps to that. Yahoo is visited less often than the others: it locks out who comes too often.
+
 ### Fixed
 - Messages with a file of 3 MB or more go out from shared mailboxes, too. Microsoft takes no file this large in one, so such a message goes through your own account, from the shared address all the same. Its copy is in Sent of your account, and the composer says so.
 - A shared mailbox of which you may open only the inbox is no longer added, to stay without new mail afterwards. Envelope says what an administrator has to allow.
