@@ -487,6 +487,7 @@ export function createMockApi(): Api {
       const account: T.Account = { ...structuredClone(opener), id, email: mailbox.email, name, label: null, color: '#3e9a6a', hasCalendar: false, hasContacts: false };
       account.config = { ...account.config, sharedThrough: through };
       data.accounts.push(account);
+      identities.push({ ...identities[0], id: Math.max(...identities.map((i) => i.id)) + 1, accountId: id, name, email: mailbox.email, signature: '', isDefault: true });
       emit({ type: 'accountsChanged' });
       return structuredClone(account);
     },

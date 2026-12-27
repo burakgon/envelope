@@ -24,7 +24,7 @@ use chrono::{SecondsFormat, Utc};
 use envelope_graph::{
     BatchRequest, DeltaCursor, FlagStatus, GraphClient, GraphError, GraphRequest,
     InferenceClassification, MailFolder, Message, MessageDeltaOptions, MessageListOptions,
-    MessageUpdate, NewAttachment, OutlookCategory, Recipient,
+    MessageUpdate, NewAttachment, OutlookCategory, Recipient, SMALL_ATTACHMENT,
 };
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -113,6 +113,15 @@ impl GraphMail {
 
     pub(crate) fn client(&self) -> &GraphClient {
         &self.client
+    }
+
+    /// The mailbox of whoever signed in, beside a shared one.
+    fn of_own_mailbox(&self) -> GraphMail {
+        GraphMail {
+            client: self.client.of_own_mailbox(),
+            tokens: self.tokens.clone(),
+            throttled_until: self.throttled_until.clone(),
+        }
     }
 
     /// Converts a Graph failure, remembering how long the server asked us to
@@ -2061,14 +2070,26 @@ fn sending_err(graph: &GraphMail, e: GraphError) -> Error {
 /// Too big for one request: uploads the message without its files as a draft
 /// (keeping its headers, so replies stay threaded), attaches the files — large
 /// ones through an upload session — and sends the draft.
+///
+/// Exchange takes no large file in a shared mailbox. Such a message goes out of
+/// the mailbox of whoever signed in, and is filed in the Sent Items there. It
+/// is from the shared one all the same.
 async fn send_large(graph: &GraphMail, mime: &[u8]) -> Result<()> {
-    let (skeleton, files) = split_files(mime)?;
+    let (skeleton, sender, files) = split_files(mime)?;
+    let elsewhere =
+        graph.client.opens_another() && files.iter().any(|f| f.data.len() >= SMALL_ATTACHMENT);
+    let own = elsewhere.then(|| graph.of_own_mailbox());
+    let graph = own.as_ref().unwrap_or(graph);
     let draft = graph
         .client
         .create_draft_mime(&skeleton, None)
         .await
         .map_err(|e| graph.err(e))?;
     let attached = async {
+        if elsewhere {
+            let from = MessageUpdate::new().from(sender);
+            graph.client.update_message(&draft.id, &from).await?;
+        }
         for f in &files {
             let attachment = NewAttachment {
                 name: &f.filename,
@@ -2105,8 +2126,8 @@ struct SplitFile {
     inline: bool,
 }
 
-/// The message re-rendered without its files, and the files.
-fn split_files(raw: &[u8]) -> Result<(Vec<u8>, Vec<SplitFile>)> {
+/// The message re-rendered without its files, who it is from, and the files.
+fn split_files(raw: &[u8]) -> Result<(Vec<u8>, Recipient, Vec<SplitFile>)> {
     let unreadable = || Error::Invalid("The message to send could not be read".into());
     let (meta, body) = mime::parse_full(raw).ok_or_else(unreadable)?;
     let mut files = Vec::new();
@@ -2126,8 +2147,10 @@ fn split_files(raw: &[u8]) -> Result<(Vec<u8>, Vec<SplitFile>)> {
             inline: a.inline && a.content_id.is_some(),
         });
     }
+    let from = meta.from.clone().ok_or_else(unreadable)?;
+    let sender = Recipient::new(from.email.clone(), from.name.clone());
     let out = crate::compose::Outgoing {
-        from: meta.from.clone().ok_or_else(unreadable)?,
+        from,
         reply_to: meta.reply_to.first().cloned(),
         to: meta.to.clone(),
         cc: meta.cc.clone(),
@@ -2147,7 +2170,8 @@ fn split_files(raw: &[u8]) -> Result<(Vec<u8>, Vec<SplitFile>)> {
     let rendered = crate::compose::render(&out)?.mime;
     // Bcc recipients only travel in the header block we added for Graph.
     let bcc: Vec<String> = meta.bcc.iter().map(|a| a.email.clone()).collect();
-    Ok((with_bcc_header(&rendered, &bcc).into_owned(), files))
+    let mime = with_bcc_header(&rendered, &bcc).into_owned();
+    Ok((mime, sender, files))
 }
 
 #[cfg(test)]

@@ -73,6 +73,12 @@
     if (account?.kind !== 'microsoft' || account.keepsAliases || identity!.email.toLowerCase() === account.email.toLowerCase()) return null;
     return t(account.keepsAliases === false ? 'composer.aliasReplaced' : 'composer.aliasUnsure', { email: account.email });
   });
+  /** A file this large does not go out of a shared mailbox at Microsoft, but of the one that opens it: the copy is there. */
+  const filedNote = $derived.by(() => {
+    const opener = mail.accountById.get(mail.accountById.get(identity?.accountId ?? 0)?.config.sharedThrough ?? 0);
+    if (!opener || !c.data.attachments.some((a) => a.size >= 3 * 1024 * 1024)) return null;
+    return t('composer.filedElsewhere', { email: opener.email, sent: t('mailbox.sent') });
+  });
   const title = $derived(
     c.data.mode === 'forward' ? t('composer.titleForward') : c.data.mode === 'reply' || c.data.mode === 'replyAll' ? t('composer.titleReply') : c.data.subject || t('composer.titleNewMessage'),
   );
@@ -384,6 +390,7 @@
             </span>
           {/each}
         </div>
+        {#if filedNote}<p class="filed-note" role="status">{filedNote}</p>{/if}
       {/if}
     </div>
 
@@ -581,6 +588,12 @@
     margin: 0;
     padding: 6px 0;
     border-bottom: 1px solid var(--border);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    color: var(--text-3);
+  }
+  .filed-note {
+    margin: 6px 0 0;
     font-size: var(--text-sm);
     line-height: 1.4;
     color: var(--text-3);

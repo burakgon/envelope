@@ -630,6 +630,7 @@
   "composer.from": "差出人",
   "composer.aliasUnsure": "組織でエイリアスからの送信が有効になっていない場合、Microsoft は {email} から送信します。",
   "composer.aliasReplaced": "組織でエイリアスからの送信が有効になっていないため、Microsoft は {email} から送信します。",
+  "composer.filedElsewhere": "Microsoft の共有メールボックスでは、この大きさのファイルを扱えません。このメッセージのコピーは {email} の「{sent}」に入ります。",
   "composer.to": "宛先",
   "composer.cc": "Cc",
   "composer.bcc": "Bcc",

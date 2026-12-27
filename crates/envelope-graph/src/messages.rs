@@ -16,8 +16,10 @@ use crate::folders::FolderRole;
 use crate::serde_util::{graph_enum, lenient_bool, null_default};
 use crate::types::{DateTimeTimeZone, Importance, Recipient};
 
-/// Attachments below this size are posted inline; larger ones use an upload session.
-const SMALL_ATTACHMENT: usize = 3 * 1024 * 1024;
+/// Attachments below this size are posted inline; larger ones use an upload
+/// session. Microsoft gives one only for a message in the mailbox of whoever
+/// signed in: in a shared one it answers `403` to somebody who may do all else.
+pub const SMALL_ATTACHMENT: usize = 3 * 1024 * 1024;
 /// Upload session chunk: a multiple of 320 KiB, below the 4 MiB maximum.
 const UPLOAD_CHUNK: usize = 10 * 320 * 1024;
 
@@ -238,6 +240,10 @@ pub struct MessageUpdate {
     /// Move between the Focused and Other tabs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inference_classification: Option<InferenceClassification>,
+    /// Who a draft is from: whoever signed in, or somebody who lets them send
+    /// as them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<Recipient>,
 }
 
 impl MessageUpdate {
@@ -277,6 +283,12 @@ impl MessageUpdate {
     /// Sets the Focused Inbox classification.
     pub fn inference_classification(mut self, classification: InferenceClassification) -> Self {
         self.inference_classification = Some(classification);
+        self
+    }
+
+    /// Sets who a draft is from.
+    pub fn from(mut self, sender: Recipient) -> Self {
+        self.from = Some(sender);
         self
     }
 

@@ -630,6 +630,7 @@
   "composer.from": "Von",
   "composer.aliasUnsure": "Microsoft sendet dies von {email}, falls Ihre Organisation das Senden von Aliasen nicht eingeschaltet hat.",
   "composer.aliasReplaced": "Microsoft sendet dies von {email}: Ihre Organisation hat das Senden von Aliasen nicht eingeschaltet.",
+  "composer.filedElsewhere": "Microsoft nimmt in einem freigegebenen Postfach keine so große Datei an. Die Kopie dieser Nachricht liegt dann unter „{sent}“ von {email}.",
   "composer.to": "An",
   "composer.cc": "Cc",
   "composer.bcc": "Bcc",

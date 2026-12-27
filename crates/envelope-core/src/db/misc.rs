@@ -673,7 +673,8 @@ pub struct Unclear {
     pub account_id: i64,
     pub state: String,
     pub meta: OutboxMeta,
-    /// It is in the account's Sent folder (on Gmail in All Mail).
+    /// It is in the account's Sent folder (on Gmail in All Mail), or in that
+    /// of the account that opens this one.
     pub arrived: bool,
 }
 
@@ -700,8 +701,9 @@ pub fn outbox_unclear(c: &Connection) -> Result<Vec<Unclear>> {
              SELECT 1 FROM messages m
              JOIN message_folders mf ON mf.message_id = m.id
              JOIN folders f ON f.id = mf.folder_id
-             WHERE m.account_id = ?1 AND m.message_id = ?2 AND m.flags & ?3 = 0
-               AND f.role IN ('sent', 'all'))",
+             WHERE m.message_id = ?2 AND m.flags & ?3 = 0 AND f.role IN ('sent', 'all')
+               AND m.account_id IN
+                   (?1, (SELECT config ->> 'sharedThrough' FROM accounts WHERE id = ?1)))",
     )?;
     for row in &mut rows {
         let id = row.meta.message_id.trim().trim_matches(['<', '>']);

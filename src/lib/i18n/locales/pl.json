@@ -630,6 +630,7 @@
   "composer.from": "Od",
   "composer.aliasUnsure": "Microsoft wyśle tę wiadomość z adresu {email}, jeśli Twoja organizacja nie włączyła wysyłania z aliasów.",
   "composer.aliasReplaced": "Microsoft wyśle tę wiadomość z adresu {email}: Twoja organizacja nie włączyła wysyłania z aliasów.",
+  "composer.filedElsewhere": "Microsoft nie przyjmuje tak dużych plików w udostępnionej skrzynce. Kopia tej wiadomości będzie w folderze „{sent}” konta {email}.",
   "composer.to": "Do",
   "composer.cc": "DW",
   "composer.bcc": "UDW",
