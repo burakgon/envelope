@@ -4,6 +4,12 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.7.2] — 2026-12-27
+
+### Fixed
+- The app for Linux scrolls smoothly on computers with NVIDIA’s own driver. Everything was drawn by the processor there: nine frames a second for a newsletter, in a window as large as a 4K screen. Now the graphics card draws, and the same newsletter keeps up with the screen. This takes Wayland and version 555 of the driver or newer; elsewhere nothing changes. Should it fail on a computer, the next start draws as before.
+- The window has Envelope’s icon in the window switcher and the overview of Plasma, and no longer the one of Wayland. The icon also shows from the first start on, and not only after you log in again.
+
 ## [0.7.1] — 2026-12-26
 
 ### Added
