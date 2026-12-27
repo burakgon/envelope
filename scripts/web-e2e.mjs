@@ -60,7 +60,7 @@ function watch(p) {
 
 /** A browser of its own, with a key store that answers every question with yes. */
 async function person(options = {}) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'allow', ...options });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US', serviceWorkers: 'allow', ...options });
   context.setDefaultTimeout(12_000);
   const page = watch(await context.newPage());
   const keys = await context.newCDPSession(page);

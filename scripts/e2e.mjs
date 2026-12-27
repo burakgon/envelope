@@ -36,8 +36,8 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
 const problems = [];
-/** A window of the demo, its problems reported; `clock` sets the time it starts at, the others the computer's zone and language. */
-async function open(clock, { timezoneId, locale } = {}) {
+/** A window of the demo, its problems reported; `clock` sets the time it starts at, `timezoneId` its zone and `locale` its language: English, which the suite reads, whatever the computer's is. */
+async function open(clock, { timezoneId, locale = 'en-US' } = {}) {
   const p = await browser.newPage({ viewport: { width: 1440, height: 900 }, timezoneId, locale });
   p.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
   p.on('console', (m) => m.type() === 'error' && problems.push(`console error: ${m.text()}`));

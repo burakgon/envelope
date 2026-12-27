@@ -170,7 +170,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || 
 async function device(credentials = []) {
   // `/privacy` has the server's origin and none of the app, which would do things of its own. Its policy
   // lets it ask for nothing, though.
-  const context = await browser.newContext({ bypassCSP: true });
+  const context = await browser.newContext({ bypassCSP: true, locale: 'en-US' });
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
@@ -434,7 +434,7 @@ try {
         continue;
       }
       await step(`the app opens a message and writes one, in ${name}`, async () => {
-        const context = await engine.newContext({ storageState: await first.context.storageState() });
+        const context = await engine.newContext({ storageState: await first.context.storageState(), locale: 'en-US' });
         const page = await context.newPage();
         const said = [];
         // WebKit does not know this part of the viewport, and says no when the app asks whether it may listen in a
