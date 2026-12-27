@@ -145,8 +145,24 @@ const registered = new Promise((resolve) => {
 });
 await cdp.send('ServiceWorker.enable');
 const registration = await registered;
-const push = (data) =>
+const sent = (data) =>
   cdp.send('ServiceWorker.deliverPushMessage', { origin: base, registrationId: registration, data: typeof data === 'string' ? data : JSON.stringify(data) });
+/** How many the worker has shown. Of one that is on its way to the screen, the browser knows nothing any more once somebody asks for all of them. */
+const shows = () =>
+  worker().evaluate(() => {
+    if (self.shows === undefined) {
+      self.shows = 0;
+      const show = self.registration.showNotification.bind(self.registration);
+      self.registration.showNotification = (...note) => show(...note).finally(() => self.shows++);
+    }
+    return self.shows;
+  });
+/** They reach the worker at the same moment, and are on the screen afterwards. */
+const push = async (...all) => {
+  const before = await shows();
+  await Promise.all(all.map(sent));
+  await until(async () => (await shows()) >= before + all.length);
+};
 const at = Date.now();
 const mail = (id, more = {}) => ({ type: 'newMail', accountId: 1, count: 1, threads: [{ id, from: 'Maya Chen', subject: 'New flow', snippet: 'Have a look' }], silent: false, at, ...more });
 const find = (tag) => until(async () => (await shown()).find((n) => n.tag === tag));
@@ -162,6 +178,9 @@ await push({ ...mail(1), count: 2, threads: [4, 5].map((id) => ({ id, from: 'A',
 const many = await until(async () => (await shown()).find((n) => n.tag === 'mail-1' && n.data.count === 5));
 check('several are counted together, in the language of the app', many?.title === '5 yeni ileti' || many?.title.startsWith('5 '), JSON.stringify(many));
 check('with the newest four', many?.body === '• Subject 4\n• Subject 5\n• Subject 1\n• Subject 2', many?.body);
+await push(...[1, 2].map((n) => ({ ...mail(2), accountId: 2, count: n + 1, threads: [{ id: 20 + n, from: 'A', subject: `Subject ${n}`, snippet: null }] })));
+const both = (await shown()).find((n) => n.tag === 'mail-2');
+check('two at the same moment are counted together as well', both?.data.count === 5 && both.data.subjects.length === 2, JSON.stringify(both));
 await push({ type: 'reminder', eventId: 3, title: 'Product sync', start: Date.now() + 10 * 60_000 + 5000, location: 'Room 4', silent: false, at });
 const soon = await until(async () => (await shown()).find((n) => n.tag?.startsWith('event-3-')));
 check('a reminder says when and where', soon?.title === 'Product sync' && /10.* · Room 4$/.test(soon.body), soon?.body);
