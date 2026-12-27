@@ -85,7 +85,7 @@ number, or a string of up to 64 characters). Lines may begin with spaces (they k
 ```
 id: 6f1c9a20b7d3e455.41
 event: hello
-data: {"epoch":"6f1c9a20b7d3e455","seq":41,"version":"0.7.2","stream":"5d0c…","resumed":true}
+data: {"epoch":"6f1c9a20b7d3e455","seq":41,"version":"0.8.0","stream":"5d0c…","resumed":true}
 
 id: 6f1c9a20b7d3e455.42
 event: engine

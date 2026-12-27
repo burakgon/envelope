@@ -1,10 +1,11 @@
 // The main window is let go of while it stays hidden (src-tauri/src/main_window.rs): asked, it goes
-// when nothing would be lost, and the next main window shows again where it was.
+// when nothing would be lost, and the next main window shows again where it was. So does the one of a
+// newer version that takes this one's place.
 
 import { api } from '../api';
 import type { ListFilter, Mailbox, TaskView } from '../api';
 import { cal, type CalView } from './calendar.svelte';
-import { compose } from './compose.svelte';
+import { compose, type Writing } from './compose.svelte';
 import { people } from './contacts.svelte';
 import { dialogs } from './dialogs.svelte';
 import { mail } from './mail.svelte';
@@ -20,15 +21,18 @@ interface Shown {
   calendar: { view: CalView; focus: number };
   tasks: { view: TaskView; selected: number | null; open: number | null };
   contacts: { book: number | null; group: number | null; query: string };
+  writing: Writing[];
 }
 
-function shown(): Shown {
+/** Where the main window is. A window that goes has nothing being written, unless it was saved for the next one. */
+export function shown(writing: Writing[] = []): Shown {
   return $state.snapshot({
     view: ui.view,
     mail: { mailbox: mail.mailbox, search: mail.search, filter: mail.filter, category: mail.category, open: mail.detail ? mail.selectedId : null },
     calendar: { view: cal.view, focus: cal.focus },
     tasks: { view: tasks.view, selected: tasks.selectedId, open: tasks.openId },
     contacts: { book: people.bookId, group: people.groupId, query: people.query },
+    writing,
   }) as Shown;
 }
 
@@ -120,7 +124,8 @@ export function answer(ask: number) {
 /**
  * Shows again where the main window let go of was, before what it shows loads (`restored`, as
  * the backend kept it); then, once the folders and the list are there, the returned function
- * opens the conversation that was open, or the inbox if the folder was removed meanwhile.
+ * opens the conversation that was open, or the inbox if the folder was removed meanwhile, and what
+ * was being written.
  */
 export function showAgain(restored: unknown): (() => void) | null {
   const s = restored as Shown | null;
@@ -141,7 +146,10 @@ export function showAgain(restored: unknown): (() => void) | null {
   const open = s.mail.open;
   return () => {
     const mailbox = mail.mailbox;
+    let there: Promise<void> | undefined;
     if (mailbox.kind === 'folder' && !mail.folders.some((f) => f.id === mailbox.id)) mail.setMailbox({ kind: 'unified', role: 'inbox' }, false);
-    else if (open != null) mail.reopen(open);
+    else if (open != null) there = mail.reopen(open);
+    // A reply goes under its conversation.
+    if (s.writing?.length) void Promise.resolve(there).then(() => compose.openAgain(s.writing));
   };
 }

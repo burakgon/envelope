@@ -679,6 +679,10 @@ export interface Release {
   installs: boolean;
   /** It is there, and runs from the next start on. */
   installed: boolean;
+  /** It is on its way. */
+  fetching: boolean;
+  /** It was here, and did not run on this computer: the one before is back. */
+  refused: boolean;
 }
 
 export interface AppInfo {

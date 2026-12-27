@@ -16,20 +16,24 @@
 
 {#if updates.notice}
   {@const release = updates.notice}
-  <div class="banner">
-    <button class="open" disabled={!!updates.fetching} onclick={() => updates.act(release)}>
-      {#if updates.fetching}<span class="spin"><Spinner size={14} /></span>{:else if release.installed}<RotateCw size={14} />{:else}<Download size={14} />{/if}
+  <div class="banner" class:coming={updates.coming} style:--part={updates.part}>
+    <button class="open" disabled={updates.coming} onclick={() => updates.act(release)}>
+      {#if updates.coming}<span class="spin"><Spinner size={14} /></span>{:else if release.installed}<RotateCw size={14} />{:else}<Download size={14} />{/if}
       <span class="text">
         <b>{t(release.installed ? 'updates.ready' : 'updates.available', { version: release.version })}</b>
-        <span>{t(updates.fetching ? 'updates.fetching' : release.installed ? 'updates.restart' : release.installs ? 'updates.install' : 'updates.whatsNew')}</span>
+        <span>{release.installs ? updates.label(release) : t('updates.whatsNew')}</span>
       </span>
     </button>
-    <button class="icon-btn sm" aria-label={t('updates.dismiss')} title={t('updates.dismiss')} onclick={() => dismiss(release.version)}><X size={13} /></button>
+    {#if !updates.coming}
+      <button class="icon-btn sm" aria-label={t('updates.dismiss')} title={t('updates.dismiss')} onclick={() => dismiss(release.version)}><X size={13} /></button>
+    {/if}
   </div>
 {/if}
 
 <style>
   .banner {
+    position: relative;
+    overflow: hidden;
     display: flex;
     align-items: center;
     gap: 4px;
@@ -38,6 +42,17 @@
     border-radius: var(--r-lg);
     background: var(--bg-sunken);
     box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+  /* How much of it is here. */
+  .coming::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: var(--accent);
+    transform: scaleX(var(--part));
+    transform-origin: left;
+    transition: transform 0.3s;
   }
   .open {
     flex: 1;
@@ -70,8 +85,6 @@
   }
   .text span {
     display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
 </style>

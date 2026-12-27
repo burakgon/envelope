@@ -4,15 +4,17 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
-### Fixed
-- Invitations, changes and cancellations that Envelope sends by mail for a CalDAV calendar are in your language, with the date as it is written there. Before, they were in English for everybody. By [@juanjoballesteros](https://github.com/juanjoballesteros), thank you! ([#9](https://github.com/burakgon/envelope/pull/9))
-- Notifications of the web app and on phones: when two reports of new mail arrive at the same moment, all of the mail is counted, and no longer only that of one of them. Now and then a click on one of two such notifications did nothing.
+## [0.8.0] — 2026-12-27
 
-## [0.7.2] — 2026-12-27
+### Added
+- The app for Linux updates itself, without a click. It looks for a newer version every hour, downloads it while you work and changes over when you won’t notice: while Envelope is in the tray, or when it is in front and you have been away for half an hour or have locked the screen. To have the new version at once, one click is enough, and you see how far the download is. Afterwards the same conversation is open, and so is the message you were writing. Envelope then says once that it was updated, with a link to what’s new. As before, Settings → About turns all of this off.
+- When a new version doesn’t run on your computer, the one before comes back by itself.
 
 ### Fixed
 - The app for Linux scrolls smoothly on computers with NVIDIA’s own driver. Everything was drawn by the processor there: nine frames a second for a newsletter, in a window as large as a 4K screen. Now the graphics card draws, and the same newsletter keeps up with the screen. This takes Wayland and version 555 of the driver or newer; elsewhere nothing changes. Should it fail on a computer, the next start draws as before.
 - The window has Envelope’s icon in the window switcher and the overview of Plasma, and no longer the one of Wayland. The icon also shows from the first start on, and not only after you log in again.
+- Invitations, changes and cancellations that Envelope sends by mail for a CalDAV calendar are in your language, with the date as it is written there. Before, they were in English for everybody. By [@juanjoballesteros](https://github.com/juanjoballesteros), thank you! ([#9](https://github.com/burakgon/envelope/pull/9))
+- Notifications of the web app and on phones: when two reports of new mail arrive at the same moment, all of the mail is counted, and no longer only that of one of them. Now and then a click on one of two such notifications did nothing.
 
 ## [0.7.1] — 2026-12-26
 
@@ -313,7 +315,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/burakgon/envelope/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/burakgon/envelope/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/burakgon/envelope/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/burakgon/envelope/compare/v0.6.0...v0.6.1

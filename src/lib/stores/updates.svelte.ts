@@ -1,80 +1,122 @@
-// Newer versions of Envelope: looked for a little after start and then once a day, unless turned off
-// in Settings → About. Only GitHub is asked for the latest release; nothing about the user goes out.
-// Where Envelope can put it in its own place it does so meanwhile, and a restart is all that is left.
+// Newer versions of Envelope. The backend looks for them, fetches them and starts them when nobody
+// would notice (src-tauri/src/updates.rs), unless that is turned off in Settings → About. Here the
+// person hears of one, and has it now with a click.
 
 import { api } from '../api';
 import type { Release } from '../api';
 import { t } from '../i18n';
+import { zoomPercent as percent } from '../utils/zoom';
 import { compose } from './compose.svelte';
+import { people } from './contacts.svelte';
+import { quiet, shown } from './release.svelte';
 import { errorMessage, toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 
-const DAY = 86_400_000;
+const RELEASES = 'https://github.com/burakgon/envelope/releases/tag/v';
+
+/** Resolves once somebody can see the window, which may be hidden while it loads. */
+const seen = () =>
+  new Promise<void>((resolve) => {
+    const look = () => {
+      if (document.hidden) return;
+      document.removeEventListener('visibilitychange', look);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', look);
+    look();
+  });
 
 class Updates {
   available = $state<Release | null>(null);
   checking = $state(false);
-  /** It is being fetched: because the person said so, or by itself. */
-  fetching = $state<'asked' | 'quietly' | null>(null);
+  /** The person wants it now: it is fetched, unless it is here, and started. */
+  coming = $state(false);
+  /** How much of it is here, from 0 to 1. */
+  part = $state(0);
   private started = false;
 
   /** The notice for the sidebar: a newer version that was not put away, once there is something to do about it. */
-  notice = $derived(
-    this.available && this.fetching !== 'quietly' && ui.settings.dismissedUpdate !== this.available.version ? this.available : null,
-  );
+  notice = $derived.by(() => {
+    const release = this.available;
+    if (!release || (release.fetching && !this.coming) || release.refused) return null;
+    return ui.settings.dismissedUpdate === release.version ? null : release;
+  });
 
   start() {
-    if (this.started) return;
+    if (this.started || api.platform === 'web') return;
     this.started = true;
-    // What was found before this main window was made, at once (the backend keeps it).
-    if (ui.settings.checkUpdates) api.newerRelease('known').then((r) => (this.available ??= r), () => {});
-    setTimeout(() => this.check(), 20_000);
-    setInterval(() => this.check(), DAY);
+    api.updates.onFound((release) => (this.available = release));
+    api.updates.onProgress((done) => (this.part = done / 100));
+    // Nobody is at the computer. What would be lost can only be known here.
+    api.updates.onRestartAsked(() => {
+      if (quiet()) void api.updates.restart(shown());
+    });
+    // Found before this main window was made.
+    api.updates.find('known').then((release) => (this.available ??= release), () => {});
+    void this.welcome().catch(() => {});
   }
 
-  /** Looks (unless it looked lately); asked for by the user (`manual`), it looks now and says what it found. */
-  async check(manual = false) {
-    if ((!manual && !ui.settings.checkUpdates) || this.checking) return;
+  /** Says once that this is a newer Envelope than the last one here. */
+  private async welcome() {
+    const { version } = await api.info();
+    const last = ui.settings.lastVersion;
+    if (last === version) return;
+    await seen();
+    ui.set('lastVersion', version);
+    if (!last || version.localeCompare(last, 'en', { numeric: true }) < 0) return;
+    const action = { label: t('updates.whatsNew'), run: () => void api.openUrl(RELEASES + version) };
+    toasts.show(t('updates.updated', { version }), { kind: 'success', duration: 12_000, action });
+  }
+
+  /** Looks now, as the person asks, and says what was found. */
+  async check() {
+    if (this.checking) return;
     this.checking = true;
+    let found: Release | null = null;
     try {
-      this.available = await api.newerRelease(manual ? 'now' : 'kept');
-      if (manual) toasts.show(this.available ? t('updates.available', { version: this.available.version }) : t('updates.upToDate'), { kind: 'success' });
+      found = await api.updates.find('now');
+      toasts.show(found ? t('updates.available', { version: found.version }) : t('updates.upToDate'), { kind: 'success' });
     } catch (e) {
-      if (manual) toasts.error(t('updates.failed', { error: errorMessage(e) }));
+      toasts.error(t('updates.failed', { error: errorMessage(e) }));
+      return;
     } finally {
       this.checking = false;
     }
-    if (ui.settings.checkUpdates) await this.install(false);
+    this.available = found;
+    if (!found?.installs || found.installed || found.refused || !ui.settings.checkUpdates) return;
+    this.available = { ...found, fetching: true };
+    // What fails here waits for the next look, or for the person.
+    this.available = await api.updates.install(false).catch(() => found);
   }
 
-  /** Puts it in the place of this Envelope. What went wrong is said to who asked for it. */
-  async install(asked = true) {
-    if (!this.available?.installs || this.available.installed) return;
-    if (this.fetching) {
-      if (asked) this.fetching = 'asked';
-      return;
-    }
-    this.fetching = asked ? 'asked' : 'quietly';
+  /** What there is to do about it: everything, up to the new version on screen. */
+  async act(release: Release) {
+    if (!release.installs) return api.openUrl(release.url);
+    if (this.coming) return;
+    this.coming = true;
+    this.part = 0;
     try {
-      this.available = await api.installRelease(asked);
+      if (!release.installed) this.available = await api.updates.install(true);
+      // A contact that is being changed would be lost, and is asked about.
+      if (!(await people.closeEditor())) return;
+      // What is being written is saved, and open again afterwards. What cannot be saved has said so.
+      const writing = await compose.saveAll();
+      if (!writing) return;
+      await api.updates.restart(shown(writing));
+      // By then this one has ended.
+      await new Promise((r) => setTimeout(r, 10_000));
     } catch (e) {
-      if (this.fetching === 'asked') toasts.error(t('updates.installFailed', { error: errorMessage(e) }));
+      toasts.error(t('updates.installFailed', { error: errorMessage(e) }));
     } finally {
-      this.fetching = null;
+      this.coming = false;
     }
   }
 
-  /** Starts Envelope anew, with what is being written saved. */
-  async restart() {
-    await compose.closeAll();
-    await api.restart();
-  }
-
-  /** What there is to do about it. */
-  act(release: Release) {
-    if (release.installed) return this.restart();
-    if (release.installs) return this.install();
-    return api.openUrl(release.url);
+  /** What the button for it says: what comes next, or how far it is. */
+  label(release: Release): string {
+    if (this.coming) return release.installed ? t('updates.starting') : t('updates.fetching', { percent: percent(this.part) });
+    if (release.installed) return t('updates.restart');
+    return t(release.installs ? 'updates.install' : 'updates.download');
   }
 }
 

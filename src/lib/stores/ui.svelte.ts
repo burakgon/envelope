@@ -105,10 +105,12 @@ export interface Settings {
   rules: MailRule[];
   /** New-mail notifications play the desktop's new-mail sound. */
   notificationSound: boolean;
-  /** Envelope asks GitHub once a day whether a newer version is out. */
+  /** Envelope looks for newer versions on GitHub, and keeps itself up to date where it can. */
   checkUpdates: boolean;
   /** The newer version whose notice was put away. */
   dismissedUpdate: string;
+  /** The version that ran here last, for the next one to say that it is another. */
+  lastVersion: string;
   /** The calendar shows the birthdays from the address books. */
   calendarBirthdays: boolean;
   /** The calendar shows week numbers (ISO 8601). */
@@ -170,6 +172,7 @@ export const defaultSettings: Settings = {
   unsubscribed: {},
   checkUpdates: true,
   dismissedUpdate: '',
+  lastVersion: '',
   calendarBirthdays: true,
   calendarWeekNumbers: false,
   savedSearches: [],

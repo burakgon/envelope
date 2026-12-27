@@ -77,9 +77,11 @@ Passwords, OAuth tokens, AI API keys, OpenPGP secret keys and S/MIME private key
 It is released as one file, an AppImage, that nobody installs. What a package would do, it does itself:
 
 - **The menu** (`appimage.rs`): at each start it makes sure that its entry and icons are in the person's own data folder and point to where the file is now. Unless a package or another program has put Envelope there already.
-- **Newer versions** (`updates.rs`): it reads `latest.json` of the latest release on GitHub, downloads the new file beside itself, checks it and renames it into its own place. The one that runs goes on until the next start, which the interface offers. A release is signed with [minisign](https://jedisct1.github.io/minisign/), and the version is part of what is signed, so neither a stranger's program nor an older Envelope is taken. In a folder it may not write to, Envelope only says that there is a newer version.
+- **Newer versions** (`updates.rs`): soon after the start and then every hour it reads `latest.json` of the latest release on GitHub, downloads the new file beside itself, checks it, has it say its version and renames it into its own place. A release is signed with [minisign](https://jedisct1.github.io/minisign/), and the version is part of what is signed, so neither a stranger's program nor an older Envelope is taken. In a folder it may not write to, Envelope only says that there is a newer version, and over a connection that is paid by what goes over it, it waits for a click.
+- **Changing over**: the new version starts by itself where nobody would notice: with Envelope in the tray, or in front of a person who has left (no key and no pointer for half an hour, or the screen is locked, `updates/away.rs`). With another window in front it waits, because on Wayland a window that comes takes the focus, and what the person types would go to it. A click changes over at once. What the window showed and what was being written goes to the next Envelope in `again.json`.
+- **A version that does not run** (`updates/trial.rs`): the file of the one before stays beside the new one until that has been there for ten seconds with its interface. The process that starts it waits for this. If the new one ends before, it is started once more, and then the one before is back in its place. It does not take that version by itself again, only the next one, or this one when the person asks for it.
 
-`.github/workflows/release.yml` builds, signs and drafts a release, and `scripts/update-e2e.mjs` has an AppImage replace itself.
+`.github/workflows/release.yml` builds, signs and drafts a release, and `scripts/update-e2e.mjs` has an AppImage go through all of this.
 
 ## On a server
 

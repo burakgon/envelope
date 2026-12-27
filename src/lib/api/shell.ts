@@ -50,9 +50,14 @@ export function shellApi(command: Call): Shell {
     isDemo: false,
     platform: 'desktop',
     ready: () => invoke('app_ready'),
-    newerRelease: (look = 'kept') => invoke('newer_release', { look }),
-    installRelease: (asked) => invoke('release_install', { asked }),
-    restart: () => invoke('restart'),
+    updates: {
+      find: (look) => invoke('newer_release', { look }),
+      onFound: (cb) => subscribe<T.Release | null>('newer-release', cb),
+      install: (asked) => invoke('release_install', { asked }),
+      onProgress: (cb) => subscribe<number>('update-progress', cb),
+      restart: (view) => invoke('restart', { view }),
+      onRestartAsked: (cb) => subscribe<null>('restart-asked', () => cb()),
+    },
     busy: () => calls,
     main: {
       restored: () => invoke('main_restored'),

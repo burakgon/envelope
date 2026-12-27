@@ -19,18 +19,24 @@ export interface Api {
   /** The window's interface has loaded: it shows. The main window gets what was asked of it meanwhile. */
   ready(): Promise<Pending[]>;
   info(): Promise<T.AppInfo>;
-  /**
-   * The latest release when it is newer than this one, from GitHub: asked `now`, or what was found
-   * within the last half day (`kept`, the default), or only what was found, without asking (`known`).
-   */
-  newerRelease(look?: 'now' | 'kept' | 'known'): Promise<T.Release | null>;
-  /**
-   * Fetches that release and puts it in the place of this one. Unless the person `asked` for it, nothing
-   * is fetched over a connection that is paid by what goes over it.
-   */
-  installRelease(asked: boolean): Promise<T.Release>;
-  /** Quits Envelope and starts it again. */
-  restart(): Promise<void>;
+  /** Newer versions of Envelope, which it finds and fetches by itself (src-tauri/src/updates.rs). */
+  updates: {
+    /** The latest release when it is newer than this one: asked for `now`, or what is `known` without asking. */
+    find(look: 'now' | 'known'): Promise<T.Release | null>;
+    /** It is told whenever Envelope has looked, and has fetched what it found. */
+    onFound(cb: (release: T.Release | null) => void): () => void;
+    /**
+     * Fetches that release and puts it in the place of this one. Unless the person `asked` for it, nothing
+     * is fetched over a connection that is paid by what goes over it.
+     */
+    install(asked: boolean): Promise<T.Release>;
+    /** How much of it is here, in percent. */
+    onProgress(cb: (percent: number) => void): () => void;
+    /** Quits Envelope and starts it again, for the next one to show what this one does (`view`). */
+    restart(view: unknown): Promise<void>;
+    /** Nobody is at the computer: the version that waits could start now, if nothing is lost by it. */
+    onRestartAsked(cb: () => void): () => void;
+  };
   /** Calls to the backend not answered yet. */
   busy(): number;
   /**

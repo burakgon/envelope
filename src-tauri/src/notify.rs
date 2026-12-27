@@ -1,10 +1,21 @@
 //! Desktop notifications (freedesktop.org) with click-to-open.
 
+use std::time::{Duration, Instant};
+
 use envelope_model::ThreadSummary;
+use parking_lot::Mutex;
 use serde_json::json;
 use tauri::{AppHandle, Manager};
 
 use crate::{main_window, state, strings};
+
+/// When the last one was shown.
+static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Whether none was shown for this long.
+pub fn silent_for(time: Duration) -> bool {
+    LAST.lock().is_none_or(|last| last.elapsed() >= time)
+}
 
 fn enabled(app: &AppHandle, key: &str) -> bool {
     state::setting(app, key)
@@ -53,6 +64,7 @@ fn show_with(
     on_action: impl FnOnce(&AppHandle, &str) + Send + 'static,
 ) {
     let app = app.clone();
+    *LAST.lock() = Some(Instant::now());
     std::thread::spawn(move || {
         // Many desktops take the text for markup, with links and pictures.
         let markup = notify_rust::get_capabilities()

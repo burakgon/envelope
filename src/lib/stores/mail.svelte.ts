@@ -717,12 +717,12 @@ class Mail {
    * Opens again the conversation that the main window let go of had open (its row `id`), as it was:
    * not marked read (new mail in it stays unread), and not at all when it is gone.
    */
-  reopen(id: number) {
+  async reopen(id: number) {
     if (id < 0) return;
     this.selections++;
     this.selectedId = id;
     this.anchorId = id;
-    this.openThread(id, true);
+    await this.openThread(id, true);
   }
 
   async openThread(id: number, reopened = false) {

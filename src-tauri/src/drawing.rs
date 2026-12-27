@@ -53,7 +53,7 @@ static BEFORE: OnceLock<[(&str, Option<String>); 2]> = OnceLock::new();
 pub fn choose(paths: &Paths) {
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     // Other drivers are WebKit's to judge. Only a person says "0"; a "1" is
-    // also what an Envelope before 0.7.2 leaves to the one that it starts after
+    // also what an Envelope before 0.8.0 leaves to the one that it starts after
     // an update.
     let there = ["/sys/module/nvidia/version", "/proc/driver/nvidia/version"];
     if !there

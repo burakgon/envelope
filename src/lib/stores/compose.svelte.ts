@@ -13,6 +13,12 @@ import { same } from '../utils/same';
 import { writer } from '../utils/writer';
 import { isContained, isEncrypted, pgp } from './pgp.svelte';
 
+/** A composer as the next Envelope opens it again. */
+export interface Writing {
+  draft: number;
+  minimized: boolean;
+}
+
 export interface ComposerState {
   key: number;
   draftId: number | null;
@@ -173,6 +179,26 @@ class Compose {
     this.open(step.data, { draftId, inline: here, threadId: here ? threadId : null, focus: 1, savedAt: Date.now() });
     mail.draftsChanged();
     if (step.kind === 'send') toasts.show(t('compose.sendingCancelled'));
+  }
+
+  /**
+   * Saves what is being written and leaves it open: Envelope is about to start anew, and the next one
+   * opens it again. Null when something could not be saved, which has been said.
+   */
+  async saveAll(): Promise<Writing[] | null> {
+    const open = [...this.list];
+    await Promise.all(open.filter((c) => this.since.has(c.key) || this.saves.has(c.key)).map((c) => this.store(c, false)));
+    if (open.some((c) => this.since.has(c.key))) return null;
+    return open.flatMap((c) => (c.draftId == null ? [] : [{ draft: c.draftId, minimized: c.minimized }]));
+  }
+
+  /** Opens again what the Envelope before this one had open. */
+  async openAgain(writing: Writing[]) {
+    for (const { draft, minimized } of writing) {
+      await this.openDraft(draft);
+      const c = this.list.find((x) => x.draftId === draft);
+      if (c && minimized) c.minimized = true;
+    }
   }
 
   /** Composers of a window of its own: every one is put away (saved) as the window closes. */

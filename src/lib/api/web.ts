@@ -233,9 +233,14 @@ export async function createWebApi(): Promise<Api> {
       const { connect } = await json<T.CloudSession>('/api/session').catch(() => session);
       return { version: session.version, googleConfigured: connect.google, microsoftConfigured: connect.microsoft, trayAvailable: false };
     },
-    newerRelease: async () => null,
-    installRelease: () => Promise.reject(new Error('the browser has the newest one')),
-    restart: async () => location.reload(),
+    updates: {
+      find: async () => null,
+      onFound: () => () => {},
+      install: () => Promise.reject(new Error('the browser has the newest one')),
+      onProgress: () => () => {},
+      restart: async () => location.reload(),
+      onRestartAsked: () => () => {},
+    },
     busy: calls.busy,
     main: { restored: async () => null, onRelease: () => () => {}, release: async () => false },
     autostart: { get: async () => false, set: async () => {} },

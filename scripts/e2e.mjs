@@ -722,9 +722,12 @@ await step('an inline reply pops out into a window of its own, keeping what was 
 await w.close();
 
 /** A fresh window of the demo, with `session` put in its sessionStorage first. */
-async function fresh(session = {}) {
+async function fresh(session = {}, kept = {}) {
   const p = await open();
-  await p.addInitScript((entries) => entries.forEach(([k, v]) => sessionStorage.setItem(k, v)), Object.entries(session));
+  await p.addInitScript(([session, kept]) => {
+    session.forEach(([k, v]) => sessionStorage.setItem(k, v));
+    kept.forEach(([k, v]) => localStorage.setItem(k, v));
+  }, [Object.entries(session), Object.entries(kept)]);
   await p.goto(url);
   await p.locator('.row').first().waitFor({ state: 'visible', timeout: 5000 });
   return p;
@@ -1078,10 +1081,10 @@ await step('a newer version that Envelope cannot install is announced in the sid
     await p.keyboard.press('Control+,');
     await p.locator('.window .tab', { hasText: 'About' }).click();
     await p.locator('.window button', { hasText: 'Check now' }).click();
-    await toast(p, 'Envelope 0.9.0 is available');
-    await p.locator('.window .newer', { hasText: 'Envelope 0.9.0 is available' }).locator('button', { hasText: 'Download' }).waitFor({ timeout: 5000 });
+    await toast(p, 'Envelope 9.0.0 is available');
+    await p.locator('.window .newer', { hasText: 'Envelope 9.0.0 is available' }).locator('button', { hasText: 'Download' }).waitFor({ timeout: 5000 });
     await p.keyboard.press('Escape');
-    const banner = p.locator('.sidebar .banner', { hasText: 'Envelope 0.9.0 is available' });
+    const banner = p.locator('.sidebar .banner', { hasText: 'Envelope 9.0.0 is available' });
     await banner.getByText('See what’s new').waitFor({ timeout: 5000 });
     await banner.locator('button[aria-label="Dismiss"]').click();
     await banner.waitFor({ state: 'detached', timeout: 5000 });
@@ -1090,34 +1093,102 @@ await step('a newer version that Envelope cannot install is announced in the sid
   }
 });
 
-await step('a newer version is fetched, and a restart from the sidebar brings it', async () => {
-  // By itself. Over a phone's connection, or turned off, when the person says so.
-  for (const kind of ['any', 'metered']) {
-    const p = await fresh({ 'envelope.demo.release': kind });
-    try {
-      await p.keyboard.press('Control+,');
-      await p.locator('.window .tab', { hasText: 'About' }).click();
-      await p.locator('.window .row', { hasText: 'Keep Envelope up to date' }).waitFor({ timeout: 5000 });
-      await p.locator('.window button', { hasText: 'Check now' }).click();
-      const about = p.locator('.window .newer');
-      if (kind === 'metered') await about.locator('button', { hasText: 'Update' }).click();
-      await about.getByText('Envelope 0.9.0 is ready').waitFor({ timeout: 5000 });
-      await p.keyboard.press('Escape');
-      await p.locator('.sidebar .banner', { hasText: 'Envelope 0.9.0 is ready' }).locator('button', { hasText: 'Restart Envelope' }).click();
-      await p.waitForFunction(() => sessionStorage.getItem('envelope.demo.release') === 'restarted', null, { timeout: 5000 });
-    } finally {
-      await p.close();
-    }
+await step('a newer version comes by itself, and one click brings it', async () => {
+  const p = await fresh({ 'envelope.demo.release': 'any' });
+  try {
+    const banner = p.locator('.sidebar .banner', { hasText: 'Envelope 9.0.0 is ready' });
+    await banner.waitFor({ timeout: 5000 });
+    // A contact that is being changed is not thrown away for it.
+    await p.locator('.modes button[aria-label="Contacts"]').click();
+    await p.locator('.contacts .row', { hasText: 'Maya Chen' }).click();
+    await p.locator('.detail button', { hasText: 'Edit' }).first().click();
+    const first = p.locator('.contacts .editor input[placeholder="First name"]');
+    await first.fill('Mia');
+    await banner.locator('button', { hasText: 'Restart to update' }).click();
+    await p.locator('[role="alertdialog"], [role="dialog"]').locator('button', { hasText: 'Keep editing' }).click();
+    if ((await first.inputValue()) !== 'Mia') throw new Error('the change was lost');
+    await banner.locator('button:enabled', { hasText: 'Restart to update' }).waitFor({ timeout: 5000 });
+    if ((await p.evaluate(() => sessionStorage.getItem('envelope.demo.release'))) !== 'installed') throw new Error('it did not wait');
+    await p.keyboard.press('Control+,');
+    await p.locator('.window .tab', { hasText: 'About' }).click();
+    await p.locator('.window .row', { hasText: 'Keep Envelope up to date' }).waitFor({ timeout: 5000 });
+    await p.locator('.window .newer', { hasText: 'Envelope 9.0.0 is ready' }).locator('button', { hasText: 'Restart to update' }).click();
+    await p.locator('[role="alertdialog"], [role="dialog"]').locator('button.danger', { hasText: 'Discard' }).click();
+    await p.waitForFunction(() => sessionStorage.getItem('envelope.demo.release') === 'restarted', null, { timeout: 5000 });
+  } finally {
+    await p.close();
   }
-  const p = await fresh({ 'envelope.demo.release': 'fails' });
+});
+
+await step('one that has to be asked for is fetched and started with one click, with what is being written', async () => {
+  // Over a phone's connection, or where the person has turned it off.
+  const p = await fresh({ 'envelope.demo.release': 'metered' });
+  let left;
+  try {
+    const row = p.locator('.row', { hasText: 'Q4 roadmap — final review' });
+    await row.click();
+    await p.locator('.reader .subject-block h2', { hasText: 'Q4 roadmap' }).waitFor({ timeout: 5000 });
+    await p.locator('.sidebar .compose').click();
+    await p.locator('.dock .composer .subject input').fill('Written before the update');
+    const banner = p.locator('.sidebar .banner', { hasText: 'Envelope 9.0.0 is available' });
+    await banner.locator('button', { hasText: 'Update' }).click();
+    await banner.getByText('Downloading… 42%').waitFor({ timeout: 5000 });
+    await p.waitForFunction(() => sessionStorage.getItem('envelope.demo.release') === 'restarted', null, { timeout: 5000 });
+    left = JSON.parse(await p.evaluate(() => sessionStorage.getItem('envelope.demo.restore')));
+    if (left.writing.length !== 1 || left.mail.open == null) throw new Error(`left ${JSON.stringify(left)}`);
+    // The next Envelope, which has the drafts.
+    await p.reload();
+    await p.locator('.reader .subject-block h2', { hasText: 'Q4 roadmap' }).waitFor({ timeout: 5000 });
+    await p.waitForFunction(() => document.querySelector('.dock .composer .subject input')?.value === 'Written before the update', null, { timeout: 5000 });
+  } finally {
+    await p.close();
+  }
+});
+
+await step('an update that fails says why, and one that did not run here is not pressed on anybody', async () => {
+  let p = await fresh({ 'envelope.demo.release': 'fails' });
+  try {
+    await p.locator('.sidebar .banner button', { hasText: 'Update' }).click();
+    await toast(p, 'Couldn’t update Envelope: the connection broke off');
+    await p.locator('.sidebar .banner button:enabled', { hasText: 'Update' }).waitFor({ timeout: 5000 });
+    if ((await p.evaluate(() => sessionStorage.getItem('envelope.demo.release'))) !== 'fails') throw new Error('something was installed');
+  } finally {
+    await p.close();
+  }
+  p = await fresh({ 'envelope.demo.release': 'refused' });
   try {
     await p.keyboard.press('Control+,');
     await p.locator('.window .tab', { hasText: 'About' }).click();
-    await p.locator('.window button', { hasText: 'Check now' }).click();
-    // What fails by itself says nothing, and waits for the next time or for the person.
-    await p.locator('.window .newer button', { hasText: 'Update' }).click();
-    await toast(p, 'Couldn’t update Envelope: the connection broke off');
-    if ((await p.evaluate(() => sessionStorage.getItem('envelope.demo.release'))) !== 'fails') throw new Error('something was installed');
+    await p.locator('.window .newer', { hasText: 'Envelope 9.0.0 did not run on this computer' }).waitFor({ timeout: 5000 });
+    if (await p.locator('.sidebar .banner').count()) throw new Error('the sidebar still offers it');
+  } finally {
+    await p.close();
+  }
+});
+
+await step('an update waits for what is being written while nobody is here, and says afterwards that it came', async () => {
+  let p = await fresh({ 'envelope.demo.release': 'any' });
+  const asked = () =>
+    p.evaluate(async () => {
+      window.dispatchEvent(new Event('envelope:restart-asked'));
+      await new Promise((r) => setTimeout(r, 300));
+      return sessionStorage.getItem('envelope.demo.release');
+    });
+  try {
+    await p.locator('.sidebar .banner', { hasText: 'is ready' }).waitFor({ timeout: 5000 });
+    await p.locator('.sidebar .compose').click();
+    await p.locator('.dock .composer .subject input').waitFor({ timeout: 5000 });
+    if ((await asked()) !== 'installed') throw new Error('it did not wait');
+    await p.keyboard.press('Escape');
+    await p.locator('.composer').waitFor({ state: 'detached', timeout: 5000 });
+    await p.waitForFunction(() => !document.querySelector('.toast'), null, { timeout: 10_000 });
+    if ((await asked()) !== 'restarted') throw new Error('it waits for nothing');
+  } finally {
+    await p.close();
+  }
+  p = await fresh({}, { 'envelope.demo.settings': JSON.stringify({ lastVersion: '0.6.1' }) });
+  try {
+    await toast(p, 'Envelope was updated to');
   } finally {
     await p.close();
   }

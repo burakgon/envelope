@@ -19,7 +19,7 @@
 // programs than the ones just built, OUT a directory for pictures of the app, REST the seconds for
 // which the app is watched at rest.
 import { execFile, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -150,6 +150,17 @@ class Computer {
   }
 
   file = (...path) => join(this.dir, ...path);
+
+  /** The app as it runs here, also one that nobody drives. */
+  processes = () =>
+    readdirSync('/proc').filter((pid) => /^\d+$/.test(pid)).flatMap((pid) => {
+      try {
+        const mine = readlinkSync(`/proc/${pid}/exe`).endsWith('/envelope') && readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`ENVELOPE_DATA_DIR=${this.file('data')}`);
+        return mine ? [Number(pid)] : [];
+      } catch {
+        return [];
+      }
+    });
 
   async open() {
     const port = PORT + 40 + drivers++;
@@ -785,6 +796,36 @@ async function withAnAccount() {
       await sleep(3_000);
       await atRest('the same mailbox in an account', Number(process.env.REST));
     }
+  });
+
+  await step('it starts anew where it was, with what was being written', async () => {
+    const [subject, title] = ['New onboarding flow', 'Written before the update'];
+    await app.js((subject) => [...document.querySelectorAll('.list .row')].find((r) => r.innerText.includes(subject)).click(), subject);
+    await app.sees('.reader iframe');
+    await app.press(texts['sidebar.newMessage']);
+    await app.type('.composer .subject input', title);
+    // As if a newer version had come: a click is all that is left.
+    const release = { version: '9.0.0', url: base, installs: true, installed: true, fetching: false, refused: false };
+    await app.invoke('plugin:event|emit', { event: 'newer-release', payload: release });
+    const [old] = app.processes();
+    await app.js((name) => [...document.querySelectorAll('.sidebar .banner button')].find((b) => b.innerText.includes(name)).click(), texts['updates.restart']);
+    // The one that comes takes it from there at once.
+    const left = await until(() => existsSync(app.file('data/again.json')) && readFileSync(app.file('data/again.json'), 'utf8'), () => `it does not end\n${app.log().slice(-1500)}`, 15);
+    await until(() => app.processes().some((pid) => pid !== old) && !existsSync(app.file('data/again.json')), () => `it did not start again\n${app.log().slice(-1500)}`, 15);
+    await sleep(3000);
+    await app.shot('7b-started-anew');
+    const pids = app.processes();
+    truth(pids.length === 1 && pids[0] !== old, `these run: ${pids}, and before ${old}`);
+    process.kill(pids[0], 'SIGKILL');
+    await app.close();
+    // Nobody can look into that one. This one takes the same from there.
+    writeFileSync(app.file('data/again.json'), left);
+    await app.open();
+    await app.sees('.reader iframe');
+    truth((await app.js(() => document.querySelector('.reader .subject-block h2').innerText)).includes(subject), 'another conversation is open');
+    await until(() => app.js((title) => document.querySelector('.composer .subject input')?.value === title, title), () => `what was written is not open: ${left}`, 10);
+    await app.press(texts['composer.discardDraft'], 5);
+    await until(async () => !(await app.js(() => !!document.querySelector('.composer'))), 'the message stays open', 10);
   });
 
   if (process.env.KEEP) {

@@ -23,6 +23,13 @@ fn latest(version: &str) -> Latest {
     }
 }
 
+/// All of it but asking the new version what it is: what is signed here is no
+/// program.
+async fn replace(file: &Path, url: &str, latest: &Latest, key: &str) -> Result<(), String> {
+    let part = fetch(file, url, latest, key, |_| {}).await?;
+    part.take_place(file.to_owned()).await
+}
+
 /// Answers every request with this.
 fn serve(status: &'static str, body: &'static [u8]) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -93,6 +100,68 @@ async fn takes_the_place_of_the_old_one() {
 }
 
 #[tokio::test]
+async fn says_how_far_it_is() {
+    let folder = Folder::new("progress");
+    let url = serve("200 OK", NEW);
+    let said = Mutex::new(Vec::new());
+    let tell = |percent| said.lock().push(percent);
+    let part = fetch(&folder.file(), &url, &latest("0.9.0"), TEST_KEY, tell).await;
+    assert_eq!(said.into_inner(), [0, 100]);
+    // Not wanted after all.
+    drop(part);
+    assert_eq!(folder.names(), ["Envelope.AppImage"]);
+}
+
+#[tokio::test]
+async fn asks_the_new_one_what_it_is() {
+    let folder = Folder::new("asked");
+    for (program, what) in [
+        ("echo something else; echo Envelope 0.9.0", Ok(())),
+        ("echo Envelope 0.8.0", Err("does not say what it is")),
+        ("echo no such library >&2; exit 127", Err("no such library")),
+    ] {
+        let part = Part(folder.0.join("next"));
+        std::fs::write(
+            &part.0,
+            format!("#!/bin/sh\n[ $1 = --version ] && {program}\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&part.0, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let said = part.says_its_version("0.9.0").await;
+        match what {
+            Ok(()) => assert_eq!(said, Ok(())),
+            Err(why) => assert!(said.as_ref().is_err_and(|e| e.contains(why)), "{said:?}"),
+        }
+    }
+    // Not a program at all.
+    let part = Part(folder.0.join("next"));
+    std::fs::write(&part.0, "text").unwrap();
+    assert!(part.says_its_version("0.9.0").await.is_err());
+}
+
+#[test]
+fn one_that_ends_badly_is_started_again() {
+    let folder = Folder::new("badly");
+    let trials = Trials::of(&folder.0);
+    let start = |program: &str| {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", program]).spawn().unwrap()
+    };
+    // With nothing at stake, nobody waits for its end.
+    assert!(!ended_badly(start("exit 1"), &trials));
+    trials.begin(&folder.file(), "9.0.0");
+    assert!(ended_badly(start("exit 1"), &trials));
+    assert!(ended_badly(start("kill -SEGV $$"), &trials));
+    // Quit by the person.
+    assert!(!ended_badly(start("exit 0"), &trials));
+    // One that runs is left alone.
+    trials.works("9.0.0");
+    let since = Instant::now();
+    assert!(!ended_badly(start("sleep 2; exit 1"), &trials));
+    assert!(since.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test]
 async fn nothing_else_takes_it() {
     let folder = Folder::new("refuse");
     let as_good = serve("200 OK", NEW);
@@ -145,15 +214,15 @@ async fn knows_the_latest_release() {
 fn says_what_is_there() {
     let next = format!(
         "{}.0.0",
-        CURRENT.split('.').next().unwrap().parse::<u64>().unwrap() + 1
+        current().split('.').next().unwrap().parse::<u64>().unwrap() + 1
     );
     assert_eq!(told(None), None);
-    assert_eq!(told(Some(latest(CURRENT))), None);
+    assert_eq!(told(Some(latest(current()))), None);
     let release = told(Some(latest(&next))).unwrap();
     assert_eq!(release.version, next);
     assert!(release.url.ends_with(&format!("/releases/tag/v{next}")));
     // Not where the tests run.
-    assert!(!release.installs && !release.installed);
+    assert!(!release.installs && !release.installed && !release.fetching && !release.refused);
 }
 
 #[test]

@@ -70,6 +70,7 @@ pub fn app_ready(app: AppHandle, window: tauri::WebviewWindow) -> Vec<crate::mai
         let _ = window.set_focus();
         return Vec::new();
     }
+    updates::loaded();
     crate::main_window::ready(&app)
 }
 
@@ -120,14 +121,14 @@ pub async fn newer_release(look: Look) -> R<Option<Release>> {
 
 /// Puts it in the place of this one, from the next start on.
 #[tauri::command]
-pub async fn release_install(asked: bool) -> R<Release> {
-    updates::install(asked).await.map_err(failed)
+pub async fn release_install(app: AppHandle, asked: bool) -> R<Release> {
+    updates::install(&app, asked).await.map_err(failed)
 }
 
-/// Quits Envelope and starts it again.
+/// Quits Envelope and starts it again, to show what the main window does (`view`).
 #[tauri::command]
-pub fn restart(app: AppHandle) {
-    updates::restart(&app);
+pub fn restart(app: AppHandle, view: Option<serde_json::Value>) {
+    updates::restart(&app, view);
 }
 
 /// Accounts set up in other mail programs on this computer, not added yet.

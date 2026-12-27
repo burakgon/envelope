@@ -161,7 +161,7 @@ pub fn closed(window: &tauri::Window) {
 }
 
 /// The windows of their own that are open.
-fn others(app: &AppHandle) -> Vec<tauri::WebviewWindow> {
+pub fn others(app: &AppHandle) -> Vec<tauri::WebviewWindow> {
     app.webview_windows()
         .into_values()
         .filter(|w| Kind::of(w.label()).is_some())
