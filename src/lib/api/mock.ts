@@ -126,8 +126,10 @@ export function createMockApi(): Api {
 
   /** Conversations taken out of Follow up, and when they come back (null: done). */
   const followUpAway = new Map<number, number | null>();
+  // Others are called the same, and are not waiting.
+  const waiting = threads.find((t) => /contract renewal/i.test(t.subject))?.id;
   const inFollowUp = (t: T.ThreadSummary) => {
-    if (!/contract renewal/i.test(t.subject)) return false;
+    if (t.id !== waiting) return false;
     const away = followUpAway.get(t.id);
     return away === undefined || (away != null && away <= Date.now());
   };
@@ -226,7 +228,7 @@ export function createMockApi(): Api {
     } else if (mb.kind === 'snoozed') {
       items = items.filter((t) => t.snoozedUntil);
     } else if (mb.kind === 'followUp') {
-      items = items.filter(inFollowUp).slice(0, 1);
+      items = items.filter(inFollowUp);
     } else {
       items = items.filter((t) => !trashed(t));
     }

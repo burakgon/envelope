@@ -162,6 +162,9 @@ pub fn anything_new(c: &Connection, account_id: i64) -> Result<bool> {
 /// What [`follow`] changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Followed {
+    /// How many tasks have the time of a block now, and how many lost theirs.
+    pub timed: usize,
+    pub cleared: usize,
     /// Lists with tasks that are due at another time now.
     pub lists: Vec<i64>,
     /// Calendars with events that turned out to be the time of a task.
@@ -204,6 +207,10 @@ pub fn follow(tx: &Transaction<'_>, account_id: i64, zone: Tz) -> Result<Followe
                due_date = ?1, due_at = ?2, day_there = ?3, minutes = ?4 WHERE id = ?5",
             params![due.day, due.at, due.there, minutes, id],
         )?;
+        match found {
+            Some(_) => changed.timed += 1,
+            None => changed.cleared += 1,
+        }
         changed.lists.push(row.list_id);
         if seen.is_none()
             && let Some(web_id) = &row.web_id

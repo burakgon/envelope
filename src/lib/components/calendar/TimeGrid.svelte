@@ -157,10 +157,10 @@
 
   type Drag =
     | { kind: 'create'; day: number; a: number; b: number }
-    | { kind: 'move'; it: Timed; dayOffset: number; minutes: number; startX: number; startY: number; moved: boolean; day: number; toLane: boolean; rect: DOMRect }
-    | { kind: 'resize'; it: Timed; minutes: number; startY: number }
+    | { kind: 'move'; it: Timed; from: number; day: number; fromY: number; minutes: number; moved: boolean; toLane: boolean; rect: DOMRect }
+    | { kind: 'resize'; it: Timed; fromY: number; minutes: number }
     /** A task of the lane, on its way to another day or, with `at` (minutes after midnight), to an hour. */
-    | { kind: 'place'; task: Task; from: number; day: number; at: number | null; startX: number; startY: number; moved: boolean };
+    | { kind: 'place'; task: Task; from: number; day: number; at: number | null; moved: boolean };
   let drag = $state<Drag | null>(null);
   /** The day whose lane the task being moved would go to. */
   const laneTarget = $derived(
@@ -171,10 +171,11 @@
   /** Above the hours, where the tasks of a whole day are. */
   const overLane = (clientY: number) => !!scroller && clientY < scroller.getBoundingClientRect().top;
 
+  /** How far down in the day the pointer is, in pixels, however far that is scrolled. */
+  const inHours = (clientY: number) => clientY - cols!.getBoundingClientRect().top;
+
   function minutesAt(clientY: number): number {
-    const r = cols!.getBoundingClientRect();
-    const m = (clientY - r.top) / pxPerMin;
-    return Math.max(0, Math.min(24 * 60, Math.round(m / SNAP) * SNAP));
+    return Math.max(0, Math.min(24 * 60, Math.round(inHours(clientY) / pxPerMin / SNAP) * SNAP));
   }
 
   function dayAt(clientX: number): number {
@@ -205,58 +206,96 @@
     cal.newEvent(from, from + 60 * 60_000);
   }
 
+  type At = Pick<PointerEvent, 'clientX' | 'clientY'>;
+  /** Where the mouse was pressed, and where it is once it went far enough to move something rather than to open it. */
+  let pressed: At | null = null;
+  let held: At | null = null;
+  function take(e: PointerEvent, what: Drag) {
+    pressed = { clientX: e.clientX, clientY: e.clientY };
+    held = null;
+    drag = what;
+    cols?.setPointerCapture(e.pointerId);
+  }
+
   function onGridDown(e: PointerEvent, day: number) {
     touched = e.pointerType !== 'mouse';
     if (touched || e.button !== 0 || (e.target as HTMLElement).closest('.ev')) return;
     const m = minutesAt(e.clientY);
-    drag = { kind: 'create', day, a: m, b: m + 30 };
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    take(e, { kind: 'create', day, a: m, b: m + 30 });
   }
 
   function onItemDown(e: PointerEvent, it: Timed, resize = false) {
     touched = e.pointerType !== 'mouse';
     if (touched || e.button !== 0 || (resize && it.locked)) return;
     e.stopPropagation();
-    const target = (e.currentTarget as HTMLElement).closest('.ev') as HTMLElement;
-    if (resize) drag = { kind: 'resize', it, minutes: 0, startY: e.clientY };
-    else
-      drag = {
-        kind: 'move', it, dayOffset: 0, minutes: 0, startX: e.clientX, startY: e.clientY, moved: false, day: dayAt(e.clientX), toLane: false,
-        rect: target.getBoundingClientRect(),
-      };
-    cols?.setPointerCapture(e.pointerId);
+    const fromY = inHours(e.clientY);
+    const day = dayAt(e.clientX);
+    const rect = (e.currentTarget as HTMLElement).closest('.ev')!.getBoundingClientRect();
+    take(e, resize ? { kind: 'resize', it, fromY, minutes: 0 } : { kind: 'move', it, from: day, day, fromY, minutes: 0, moved: false, toLane: false, rect });
   }
 
   function onLaneTaskDown(e: PointerEvent, task: Task, day: number) {
     touched = false;
-    drag = { kind: 'place', task, from: day, day, at: null, startX: e.clientX, startY: e.clientY, moved: false };
-    cols?.setPointerCapture(e.pointerId);
+    take(e, { kind: 'place', task, from: day, day, at: null, moved: false });
   }
 
-  /** Whether the pointer went far enough to move something rather than to open it. */
-  const went = (e: PointerEvent, d: { startX: number; startY: number; moved: boolean }) => d.moved || Math.hypot(e.clientX - d.startX, e.clientY - d.startY) >= 5;
+  const dragging = $derived(drag !== null);
+  // Held close to the edge of what is shown, it makes the day scroll on. What only passes there does not, and it
+  // takes longer where it was taken or came in from the tasks above: whoever aims there wants what is shown.
+  $effect(() => {
+    if (!dragging) return;
+    const EDGE = 36;
+    let side = 0;
+    let since = 0;
+    let last = 0;
+    let inside = false;
+    let frame = requestAnimationFrame(function scroll(time) {
+      frame = requestAnimationFrame(scroll);
+      const passed = Math.min(50, time - last);
+      last = time;
+      if (!held || !drag || !scroller || ('moved' in drag && !drag.moved)) return; // not what is locked
+      const y = held.clientY;
+      const { top, bottom } = scroller.getBoundingClientRect();
+      const forLane = drag.kind === 'place' || (drag.kind === 'move' && !!drag.it.task);
+      const past = Math.max(0, y - (bottom - EDGE)) || (forLane && y < top ? 0 : Math.min(0, y - (top + EDGE)));
+      if (Math.sign(past) !== side) {
+        side = Math.sign(past);
+        since = time;
+      }
+      if (!past) return void (inside ||= y >= top);
+      if (time - since < (inside ? 250 : 800)) return;
+      const before = scroller.scrollTop;
+      scroller.scrollTop += side * Math.max(1, (Math.min(420, Math.abs(past) * 14) * passed) / 1000);
+      if (scroller.scrollTop !== before) follow(held);
+    });
+    return () => cancelAnimationFrame(frame);
+  });
 
   function onMove(e: PointerEvent) {
+    if (!drag || !pressed) return;
+    if (!held && Math.hypot(e.clientX - pressed.clientX, e.clientY - pressed.clientY) < 5) return;
+    held = { clientX: e.clientX, clientY: e.clientY };
+    follow(held);
+  }
+
+  function follow(e: At) {
     if (!drag) return;
     if (drag.kind === 'create') {
       const m = minutesAt(e.clientY);
       drag.b = m === drag.a ? drag.a + SNAP : m;
     } else if (drag.kind === 'move') {
-      if (drag.it.locked || !went(e, drag)) return;
+      if (drag.it.locked) return;
       drag.moved = true;
-      drag.minutes = Math.round((e.clientY - drag.startY) / pxPerMin / SNAP) * SNAP;
-      const start = drag.it.start;
-      const startDay = dayStarts.findIndex((d) => d <= start && start < d + DAY);
+      drag.minutes = Math.round((inHours(e.clientY) - drag.fromY) / pxPerMin / SNAP) * SNAP;
       drag.day = dayAt(e.clientX);
-      drag.dayOffset = drag.day - Math.max(0, startDay);
       drag.toLane = !!drag.it.task && overLane(e.clientY);
     } else if (drag.kind === 'place') {
-      if (isLocked(drag.task) || !went(e, drag)) return;
+      if (isLocked(drag.task)) return;
       drag.moved = true;
       drag.day = dayAt(e.clientX);
       drag.at = overLane(e.clientY) ? null : Math.min(24 * 60 - SNAP, minutesAt(e.clientY));
     } else {
-      drag.minutes = Math.round((e.clientY - drag.startY) / pxPerMin / SNAP) * SNAP;
+      drag.minutes = Math.round((inHours(e.clientY) - drag.fromY) / pxPerMin / SNAP) * SNAP;
     }
   }
 
@@ -291,7 +330,7 @@
 
   /** The time that what is being moved would get, and the one of what is being stretched. */
   function moved(d: Extract<Drag, { kind: 'move' }>): { start: number; end: number } {
-    const start = addDays(d.it.start + d.minutes * 60_000, d.dayOffset).getTime();
+    const start = addDays(d.it.start + d.minutes * 60_000, d.day - d.from).getTime();
     return { start, end: start + (d.it.end - d.it.start) };
   }
   function resized(d: Extract<Drag, { kind: 'resize' }>): { start: number; end: number } {
@@ -305,7 +344,7 @@
     const as = (at: { start: number; end: number }) =>
       o ? { o: { ...o, ...at } } : { task: { ...task, dueAt: at.start, minutes: task.minutes == null && at.end === dueEnd({ ...task, dueAt: at.start }) ? null : Math.round((at.end - at.start) / 60_000) } };
     if (d && d.kind === 'move' && d.moved && d.it.key === p.it.key) {
-      return { top: p.top + d.minutes * pxPerMin, height: p.height, day: dayIndex + d.dayOffset, ...as(moved(d)) };
+      return { top: p.top + d.minutes * pxPerMin, height: p.height, day: dayIndex + d.day - d.from, ...as(moved(d)) };
     }
     if (d && d.kind === 'resize' && d.it.key === p.it.key) {
       return { top: p.top, height: Math.max(SNAP * pxPerMin, p.height + d.minutes * pxPerMin), day: dayIndex, ...as(resized(d)) };

@@ -2,7 +2,8 @@
 // and walks through the main screens in Chromium, failing on any page error.
 // Usage: bun run build:demo && bun run e2e   (CHROMIUM=/path/to/chromium to use a system browser,
 // DIST=/another/folder with the build, JOBS=1 for one browser after the other instead of several at
-// once, ONLY="part of a name" for the steps called that, which works for those with a window of their own)
+// once, ONLY="part of a name" for the steps called that, which works for those with a window of their own,
+// SLOW=8 for pages that take eight times as long for everything, which finds steps that hang on the timing)
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
@@ -48,6 +49,7 @@ async function open(clock, { timezoneId, locale = 'en-US' } = {}) {
   });
   await p.addInitScript(() => sessionStorage.setItem('envelope.demo.banner', 'hidden'));
   if (clock) await p.clock.install({ time: clock });
+  if (process.env.SLOW) await (await p.context().newCDPSession(p)).send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.SLOW) });
   return p;
 }
 const page = await open();
@@ -550,6 +552,46 @@ await step('a task is dragged to an hour, made longer, moved to another day and 
     await drag(now, 0, from.y - now.y);
     await lane.waitFor({ timeout: 5000 });
     if (await grid.count()) throw new Error('it is among the hours as well');
+  } finally {
+    await p.close();
+  }
+});
+
+await step('the day scrolls on while something is held at its edge, and what goes over midnight moves by whole days', async () => {
+  const p = await mondaysCalendar();
+  try {
+    const lane = p.locator('.lane-task', { hasText: taskTitle });
+    const grid = p.locator('.ev', { hasText: taskTitle });
+    const scroll = () => p.locator('.grid-wrap .scroll').evaluate((el) => Math.round(el.scrollTop));
+    const box = await p.locator('.grid-wrap .scroll').boundingBox();
+    const from = await lane.boundingBox();
+    const x = from.x + from.width / 2;
+    const before = await scroll();
+    await p.mouse.move(x, from.y + from.height / 2);
+    await p.mouse.down();
+    // On its way in from above it passes an edge, which moves nothing.
+    await p.clock.pauseAt(new Date(2026, 11, 28, 9, 14));
+    await p.mouse.move(x, box.y + 12, { steps: 4 });
+    await p.clock.runFor(600);
+    if ((await scroll()) !== before) throw new Error(`the day went from ${before} to ${await scroll()} px as it passed`);
+    await p.clock.resume();
+    await p.mouse.move(x, box.y + box.height - 60, { steps: 6 });
+    await p.mouse.move(x, box.y + box.height - 6, { steps: 3 });
+    await eventually(p, async () => (await scroll()) > before + 100, async () => `it stands at ${await scroll()}, as before (${before})`);
+    // To the end of the day: the last quarter of an hour that something can begin at.
+    await eventually(p, async () => (await grid.innerText()).includes('11:45 PM'), async () => `it says ${await grid.innerText()}`);
+    await p.mouse.up();
+    await eventually(p, async () => (await grid.count()) === 2, async () => `it is on ${await grid.count()} days`);
+    // Taken on its second day and put on the one after that, it begins a day later.
+    await p.locator('.grid-wrap .scroll').evaluate((el) => (el.scrollTop = 0));
+    const day = (await p.locator('.cols').boundingBox()).width / 7;
+    const second = await grid.last().boundingBox();
+    const at = { x: second.x + second.width / 2, y: second.y + 6 };
+    await p.mouse.move(at.x, at.y);
+    await p.mouse.down();
+    await p.mouse.move(at.x + day, at.y, { steps: 6 });
+    await p.mouse.up();
+    await eventually(p, async () => Math.abs((await grid.last().boundingBox()).x - second.x - day) < 3, async () => `it is ${Math.round((await grid.last().boundingBox()).x - second.x)} px further, not ${Math.round(day)}`);
   } finally {
     await p.close();
   }

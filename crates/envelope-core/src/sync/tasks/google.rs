@@ -512,6 +512,13 @@ pub(crate) async fn follow_blocks(engine: &Engine, account_id: i64) -> Result<Ve
         .db
         .write_async(move |tx| blocks::follow(tx, account_id, zone))
         .await?;
+    // Numbers, and nothing of what they are about.
+    tracing::info!(
+        account = account_id,
+        timed = followed.timed,
+        cleared = followed.cleared,
+        "times of tasks in Google's calendar"
+    );
     if !followed.calendars.is_empty() {
         engine.emit(EngineEvent::CalendarChanged {
             calendar_ids: followed.calendars,
