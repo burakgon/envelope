@@ -149,8 +149,8 @@ const remember = async (what: Remembered, value: string) => (await caches.open(N
 sw.addEventListener('message', (e) => {
   const m = e.data as { type?: string; language?: unknown; person?: unknown; installed?: unknown } | null;
   if (m?.type === 'take-over') e.waitUntil(sw.skipWaiting());
-  if (m?.type === 'sign-out') e.waitUntil(forget());
-  if (m?.type === 'person' && m.person) e.waitUntil(is(String(m.person)));
+  if (m?.type === 'sign-out') e.waitUntil(inTurn(forget));
+  if (m?.type === 'person' && m.person) e.waitUntil(inTurn(() => is(String(m.person))));
   if (m?.type === 'language' && typeof m.language === 'string') e.waitUntil(speak(m.language));
   // There is an icon, which shows a number (src/lib/utils/pwa.svelte.ts).
   if (m?.installed) e.waitUntil(remember('installed', 'yes'));
@@ -221,7 +221,18 @@ const BUTTONS: Record<Button, { word: string; command: string; args: (id: number
   complete: { word: 'native.task.complete', command: 'task_complete', args: (id) => ({ id, completed: true }) },
 };
 
-sw.addEventListener('push', (e) => e.waitUntil(show(e.data)));
+/**
+ * What has to do with notifications happens one after another. Two at the same moment would not count each other in, and
+ * one on its way to the screen while others are asked for is lost to the browser: it shows, but a click on it does nothing.
+ */
+let last: Promise<unknown> = Promise.resolve();
+function inTurn(work: () => Promise<void>): Promise<void> {
+  const done = last.then(work);
+  last = done.catch(() => {});
+  return done;
+}
+
+sw.addEventListener('push', (e) => e.waitUntil(inTurn(() => show(e.data))));
 sw.addEventListener('notificationclick', (e) => {
   e.notification.close();
   e.waitUntil(clicked(e.action, e.notification.data as Shown | null));

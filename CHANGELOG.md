@@ -4,6 +4,9 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+- Notifications of the web app and on phones: when two reports of new mail arrive at the same moment, all of the mail is counted, and no longer only that of one of them. Now and then a click on one of two such notifications did nothing.
+
 ## [0.7.2] — 2026-12-27
 
 ### Fixed
