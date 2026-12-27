@@ -8,28 +8,34 @@ use envelope_cloud::Scope;
 use envelope_core::calendar::InviteInfo;
 use envelope_core::db::mail as mdb;
 use envelope_core::model::{
-    FlagChange, FolderRole, ListFilter, Mailbox, MessageView, MoveTarget, SortOrder, ThreadSummary,
+    Address, FlagChange, FolderRole, ListFilter, Mailbox, MessageView, MoveTarget, SortOrder,
+    ThreadSummary,
 };
-use rusqlite::params_from_iter;
+use rusqlite::{Connection, params_from_iter};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncReadExt;
 
 use crate::access::Access;
 use crate::fail::{Fail, Result, told};
 use crate::ids::Kind;
 use crate::limits::Undo;
+use crate::links::To;
 use crate::query::{self, Condition};
-use crate::server::{Cx, Does, Needs, Tool, tool};
-use crate::show::{self, Clock, Conversation, OTHERS_MAIL, OTHERS_WORDS};
+use crate::server::{self, Cx, Does, Needs, Tool, tool};
+use crate::show::{self, Clock, Conversation, OTHERS_MAIL, OTHERS_WORDS, Single};
 use crate::text::{self, Style, line, quoted};
-use crate::when;
+use crate::{overview, when};
 
-/// Conversations in one page of a search.
+/// Conversations or messages in one page of a search.
 const PAGE: u32 = 20;
 const MOST: u32 = 50;
 /// Characters of message text in one page of a conversation: some 6,000 to
 /// 10,000 tokens, well within what every client takes.
 const CHARS: usize = 24_000;
+/// Characters of the headers of a message, and bytes read to find them.
+const HEADERS: usize = 16_000;
+const READ_FOR_HEADERS: u64 = 256 << 10;
 /// How long one page may work on its messages before it ends early.
 const LONG: Duration = Duration::from_secs(5);
 /// Message bodies fetched at once from the account's server.
@@ -38,19 +44,19 @@ const FETCHED: usize = 12;
 const AT_ONCE: usize = 50;
 const HALF_A_DAY: i64 = 43_200_000;
 
-const SEARCH: &str = "Finds conversations. `query` takes words (all must match), \
+const SEARCH: &str = "Finds conversations, or single messages with `group_by: message`. `query` takes words (all must match), \
 \"exact phrases\", -excluded words, a OR b, (groups), and: from: to: cc: subject: filename: (a name or part of an address; \
 `me` is the person), has:attachment, has:invite, is:unread, is:read, is:starred, is:replied, is:vip, label:\"Name\", \
-before:2026-12-01 after:2026-11-01 (days in the person's time zone), newer_than:7d older_than:2w (h, d, w, m, y), \
-larger:5M smaller:100K. Leave `query` empty to list a mailbox. By default everything is searched except Trash and Junk; \
-set `mailbox` for one of them. One matching message is enough: `match` is the newest that does, with who wrote it and when, \
-and the newest match comes first. `from`, `date` and `snippet` are those of the conversation's newest message, which somebody \
-else may have written since: tidy up by that `date`. Returns ids for `read_conversation`, and `next_cursor` when there is more.";
+before:2026-12-01 after:2026-11-01, newer_than:7d older_than:2w (h, d, w, m, y), larger:5M smaller:100K. An empty one lists \
+the mailbox. Trash and Junk are only searched as `mailbox`. In a conversation, `match` is the newest message that matches, and the \
+newest match comes first; `from`, `date` and `snippet` are those of its newest message, which somebody else may have written \
+since: tidy up by that `date`. `total_conversations` and `total_matching_messages` count all pages: “how many” takes one call.";
 
 const READ: &str = "Reads a conversation (conv_…) or one message (msg_…) as text, newest message first. \
 Quoted earlier messages are folded into one line (they are messages of the same conversation; `quoted: true` shows them), \
 text hidden in the usual ways is left out, links show their real target, and attachments are listed with ids for \
-`read_attachment`. Long conversations come in pages: pass `next_cursor` as `cursor`. Does not mark anything as read.";
+`read_attachment`. Long conversations come in pages: pass `next_cursor` as `cursor`. `original: true` on one message adds its headers \
+as they came and an address to download it from (.eml). Does not mark anything as read.";
 
 const UPDATE: &str = "Does one thing to up to 50 conversations: mark them read or unread, star, archive, move, label, \
 snooze, mute, or put them in Trash or Junk. Trash can be undone and nothing is ever deleted for good. \
@@ -97,6 +103,14 @@ pub enum Category {
     Notifications,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum GroupBy {
+    #[default]
+    Conversation,
+    Message,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchArgs {
@@ -107,12 +121,15 @@ pub struct SearchArgs {
     mailbox: Option<String>,
     /// One account only: its address or id.
     account: Option<String>,
-    /// Only conversations with unread mail.
+    /// conversation (default), or message: each one that matches on its own.
+    #[serde(default)]
+    group_by: GroupBy,
+    /// Only conversations with unread mail; by message, only the unread ones.
     #[serde(default)]
     unread: bool,
     /// Only mail from people, newsletters or notifications.
     category: Option<Category>,
-    /// Conversations per page: 20 unless given, 50 at most.
+    /// How many per page: 20 unless given, 50 at most.
     limit: Option<u32>,
     /// `next_cursor` of the page before, with the same other arguments.
     cursor: Option<String>,
@@ -123,10 +140,22 @@ pub struct Found {
     note: &'static str,
     #[serde(flatten)]
     clock: Clock,
-    conversations: Vec<Conversation>,
+    /// On all pages together.
+    total_conversations: i64,
+    /// Messages that match, on all pages: of a search, or by message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_matching_messages: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conversations: Option<Vec<Conversation>>,
+    /// Instead of conversations, with `group_by: message`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    messages: Option<Vec<Single>>,
     /// Why there can be none.
     #[serde(skip_serializing_if = "Option::is_none")]
     hint: Option<&'static str>,
+    /// Accounts of which some mail may be missing here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    problems: Vec<String>,
     /// How many more there are after these.
     more: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -154,29 +183,77 @@ pub fn mailbox(access: &Access, name: &str, account: Option<i64>) -> Result<Mail
     }
 }
 
-/// Where a page starts: after a conversation of that date and id, or at a
-/// place in a list that is ordered otherwise.
-enum Start {
-    After(i64, i64),
-    At(i64),
+/// Where a page ends, and the next one goes on: the date and id of its last
+/// row, and when that comes back where a list goes by it. New mail above does
+/// not shift the pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct After {
+    back: Option<i64>,
+    date: i64,
+    id: i64,
 }
 
-fn start(cursor: Option<&str>) -> Result<Option<Start>> {
-    let Some(cursor) = cursor.map(str::trim).filter(|c| !c.is_empty()) else {
-        return Ok(None);
-    };
-    let read = || {
-        if let Some(at) = cursor.strip_prefix('p') {
-            return Some(Start::At(
-                at.parse().ok().filter(|n| (0..1_000_000).contains(n))?,
-            ));
+impl After {
+    fn read(cursor: Option<&str>, snoozed: bool) -> Result<Option<After>> {
+        let Some(cursor) = cursor.map(str::trim).filter(|c| !c.is_empty()) else {
+            return Ok(None);
+        };
+        let read = || {
+            let (back, rest) = if snoozed {
+                let (back, rest) = cursor.strip_prefix('s')?.split_once('.')?;
+                (Some(back.parse().ok()?), rest)
+            } else {
+                (None, cursor.strip_prefix('c')?)
+            };
+            let (date, id) = rest.split_once('.')?;
+            Some(After {
+                back,
+                date: date.parse().ok()?,
+                id: id.parse().ok()?,
+            })
+        };
+        read().map(Some).ok_or_else(|| {
+            Fail::Told("That cursor is not one of `next_cursor`, or of another list.".into())
+        })
+    }
+
+    fn cursor(&self) -> String {
+        let After { back, date, id } = self;
+        match back {
+            Some(back) => format!("s{back}.{date}.{id}"),
+            None => format!("c{date}.{id}"),
         }
-        let (date, id) = cursor.strip_prefix('c')?.split_once('.')?;
-        Some(Start::After(date.parse().ok()?, id.parse().ok()?))
-    };
-    read()
-        .map(Some)
-        .ok_or_else(|| Fail::Told("That cursor is not one of `next_cursor`.".into()))
+    }
+}
+
+/// The columns a list goes by: the newest first, or what comes back first.
+struct Order {
+    back: Option<&'static str>,
+    date: &'static str,
+    id: &'static str,
+}
+
+impl Order {
+    fn sql(&self) -> String {
+        let Order { back, date, id } = self;
+        let back = back.map(|b| format!("{b}, ")).unwrap_or_default();
+        format!("{back}{date} DESC, {id} DESC")
+    }
+
+    /// The condition of what comes after the end of a page.
+    fn after(&self, end: Option<After>) -> String {
+        let Order { back, date, id } = self;
+        match (end, back) {
+            (None, _) => "1".into(),
+            (Some(end), Some(back)) => format!(
+                "({back}, -{date}, -{id}) > ({}, {}, {})",
+                end.back.unwrap_or_default(),
+                -i128::from(end.date),
+                -i128::from(end.id)
+            ),
+            (Some(end), None) => format!("({date}, {id}) < ({}, {})", end.date, end.id),
+        }
+    }
 }
 
 /// Which conversations a list is about.
@@ -196,89 +273,201 @@ pub struct Match {
     pub older: i64,
 }
 
-/// A page of conversations, with what was found in them: those on it, how
-/// many more there are, and the cursor for them.
-pub type Page = (Vec<(ThreadSummary, Option<Match>)>, i64, Option<String>);
+/// A page of a list.
+pub struct Page<T> {
+    pub items: Vec<T>,
+    /// How many there are after these.
+    pub more: i64,
+    pub next: Option<String>,
+    /// Conversations on all pages.
+    pub conversations: i64,
+    /// Messages that a search found, or that a list of messages has.
+    pub messages: Option<i64>,
+}
 
-/// A page of a list of conversations, of the accounts the grant covers: the
-/// newest first, or the one with the newest message that a search found.
-pub fn page(access: &Access, wanted: Wanted, cursor: Option<&str>, limit: i64) -> Result<Page> {
+struct Row {
+    id: i64,
+    date: i64,
+    back: Option<i64>,
+    /// The message a search found in a conversation, and how many others.
+    message: Option<i64>,
+    older: i64,
+}
+
+/// A page of a list of the accounts the grant covers: conversations, or with
+/// `single` the messages one by one. `make` makes something of each row, and
+/// nothing of what is gone since.
+fn listed<T>(
+    access: &Access,
+    wanted: Wanted,
+    single: bool,
+    cursor: Option<&str>,
+    limit: i64,
+    make: impl Fn(&Connection, &Row) -> envelope_core::Result<Option<T>>,
+) -> Result<Page<T>> {
     let Wanted {
         list,
         filter,
         search,
         account,
     } = wanted;
-    let start = start(cursor)?;
-    let by_date = !matches!(list, Mailbox::Snoozed);
-    let only = access.only("t.account_id");
+    let snoozed = matches!(list, Mailbox::Snoozed);
+    let end = After::read(cursor, snoozed)?;
+    let mut only = access.only("t.account_id");
+    if let Some(account) = account {
+        only.push_str(&format!(" AND t.account_id = {account}"));
+    }
     let page = access.engine().db.read(|c| {
-        let searched = search.is_some();
-        let (sql, date, found) = if let Some(search) = search {
-            let sql = mdb::found_sql(c, &list, &filter, search)?;
-            (sql, "found.date", "found.message, found.older")
-        } else {
-            let sql = mdb::list_sql(c, &list, &filter, None, SortOrder::Newest, false)?;
-            (sql, "t.last_date", "NULL, 0")
-        };
-        let (mut from, mut values) = (sql.from_where, sql.values);
-        from.push_str(&only);
-        if let Some(account) = account {
-            from.push_str(&format!(" AND t.account_id = {account}"));
-        }
-        let mut offset = 0;
-        match start {
-            // New mail above does not shift this page.
-            Some(Start::After(at, id)) if by_date => from.push_str(&format!(
-                " AND ({date} < {at} OR ({date} = {at} AND t.id < {id}))"
-            )),
-            Some(Start::At(at)) if !by_date => offset = at,
-            _ => {}
-        }
-        let order = if by_date {
-            format!("{date} DESC, t.id DESC")
-        } else {
-            sql.order
-        };
-        // A search has come by them all, whereas a list ends with the page:
-        // there they are counted on their own.
-        let total = if searched {
-            "count(*) OVER ()".to_string()
-        } else {
-            values.extend_from_within(..);
-            format!("(SELECT count(*) FROM {from})")
-        };
-        let mut rows = c.prepare(&format!(
-            "SELECT t.id, {date}, {found}, {total} FROM {from}
-             ORDER BY {order} LIMIT {limit} OFFSET {offset}"
-        ))?;
-        let rows = rows.query_map(params_from_iter(values), |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })?;
-        let rows: Vec<(i64, i64, Option<i64>, i64, i64)> = rows.collect::<rusqlite::Result<_>>()?;
-        let shown = offset + rows.len() as i64;
-        let more = rows.last().map_or(0, |r| (r.4 - shown).max(0));
-        let next = rows.last().filter(|_| more > 0).map(|(id, date, ..)| {
-            if by_date {
-                format!("c{date}.{id}")
+        let (rows, conversations, messages, left) = if single || search.is_some() {
+            let (sql, columns, group) = if single {
+                (
+                    mdb::list_sql(c, &list, &filter, search, SortOrder::Newest, true)?,
+                    "m.id AS id, max(m.date) AS date, NULL AS message, 0 AS older, m.thread_id AS thread",
+                    // A copy in another folder is no other message. SQLite
+                    // takes the id from the row with the latest date.
+                    " GROUP BY m.thread_id, coalesce(m.message_id, m.id)",
+                )
             } else {
-                format!("p{shown}")
+                (
+                    mdb::found_sql(c, &list, &filter, search.unwrap_or_default())?,
+                    "t.id AS id, found.date AS date, found.message AS message, found.older AS older, t.id AS thread",
+                    "",
+                )
+            };
+            let order = Order {
+                back: snoozed.then_some("back"),
+                date: "date",
+                id: "id",
+            };
+            let (after, order) = (order.after(end), order.sql());
+            let mut found = c.prepare(&format!(
+                "WITH hits AS MATERIALIZED (
+                     SELECT {columns}, t.snoozed_until AS back FROM {}{only}{group}
+                 )
+                 SELECT every.conversations, every.messages, every.left, id, date, back, message, older
+                 FROM (SELECT count(DISTINCT thread) AS conversations, total(older + 1) AS messages,
+                              count(*) FILTER (WHERE {after}) AS left FROM hits) every
+                 LEFT JOIN (SELECT * FROM hits WHERE {after} ORDER BY {order} LIMIT {limit}) ON 1
+                 ORDER BY {order}",
+                sql.from_where
+            ))?;
+            let mut found = found.query(params_from_iter(sql.values))?;
+            let (mut rows, mut counted) = (Vec::new(), (0, 0.0, 0));
+            while let Some(r) = found.next()? {
+                counted = (r.get(0)?, r.get(1)?, r.get(2)?);
+                // Without any, the counts alone.
+                if let Some(id) = r.get(3)? {
+                    rows.push(Row {
+                        id,
+                        date: r.get(4)?,
+                        back: r.get(5)?,
+                        message: r.get(6)?,
+                        older: r.get(7)?,
+                    });
+                }
             }
+            #[allow(clippy::cast_possible_truncation)]
+            (rows, counted.0, Some(counted.1 as i64), counted.2)
+        } else {
+            // Without a search a list can end with the page, whereas to count
+            // it takes all of it.
+            let sql = mdb::list_sql(c, &list, &filter, None, SortOrder::Newest, false)?;
+            let order = Order {
+                back: snoozed.then_some("t.snoozed_until"),
+                date: "t.last_date",
+                id: "t.id",
+            };
+            let (from, after) = (format!("{}{only}", sql.from_where), order.after(end));
+            let mut rows = c.prepare(&format!(
+                "SELECT t.id, t.last_date, t.snoozed_until FROM {from} AND {after} ORDER BY {} LIMIT {limit}",
+                order.sql()
+            ))?;
+            let rows = rows.query_map(params_from_iter(&sql.values), |r| {
+                Ok(Row {
+                    id: r.get(0)?,
+                    date: r.get(1)?,
+                    back: r.get(2)?,
+                    message: None,
+                    older: 0,
+                })
+            })?;
+            let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+            let count = |after: &str| -> envelope_core::Result<i64> {
+                let count = format!("SELECT count(*) FROM {from} AND {after}");
+                Ok(c.query_row(&count, params_from_iter(&sql.values), |r| r.get(0))?)
+            };
+            let all = count("1")?;
+            let left = if end.is_some() { count(&after)? } else { all };
+            (rows, all, None, left)
+        };
+        let more = left - rows.len() as i64;
+        let next = rows.last().filter(|_| more > 0).map(|last| {
+            After {
+                back: last.back.filter(|_| snoozed),
+                date: last.date,
+                id: last.id,
+            }
+            .cursor()
         });
         let mut items = Vec::with_capacity(rows.len());
-        for (id, _, message, older, _) in rows {
-            let Some(thread) = still_there(mdb::thread_summary(c, id))? else {
-                continue;
-            };
-            let message = match message {
-                Some(id) => still_there(mdb::message_summary(c, id))?,
-                None => None,
-            };
-            items.push((thread, message.map(|message| Match { message, older })));
+        for row in &rows {
+            items.extend(make(c, row)?);
         }
-        Ok((items, more, next))
+        Ok(Page {
+            items,
+            more,
+            next,
+            conversations,
+            messages,
+        })
     })?;
     Ok(page)
+}
+
+/// A page of conversations, with what a search found in them: the one with the
+/// newest message first, or with the newest message that was found.
+pub fn page(
+    access: &Access,
+    wanted: Wanted,
+    cursor: Option<&str>,
+    limit: i64,
+) -> Result<Page<(ThreadSummary, Option<Match>)>> {
+    listed(access, wanted, false, cursor, limit, |c, row| {
+        let Some(thread) = still_there(mdb::thread_summary(c, row.id))? else {
+            return Ok(None);
+        };
+        let message = match row.message {
+            Some(id) => still_there(mdb::message_summary(c, id))?,
+            None => None,
+        };
+        let older = row.older;
+        Ok(Some((
+            thread,
+            message.map(|message| Match { message, older }),
+        )))
+    })
+}
+
+/// A page of messages one by one, with the people each went to.
+fn singles(
+    access: &Access,
+    wanted: Wanted,
+    cursor: Option<&str>,
+    limit: i64,
+) -> Result<Page<(ThreadSummary, Vec<Address>)>> {
+    listed(access, wanted, true, cursor, limit, |c, row| {
+        let Some(message) = still_there(mdb::message_summary(c, row.id))? else {
+            return Ok(None);
+        };
+        let to: String =
+            c.query_row("SELECT to_json FROM messages WHERE id = ?", [row.id], |r| {
+                r.get(0)
+            })?;
+        Ok(Some((
+            message,
+            serde_json::from_str(&to).unwrap_or_default(),
+        )))
+    })
 }
 
 /// Nothing for what is gone: it was deleted a moment ago.
@@ -328,15 +517,33 @@ async fn search(cx: Arc<Cx>, args: SearchArgs) -> Result<Found> {
             filter,
             account,
         };
-        let (items, more, next_cursor) = page(access, wanted, args.cursor.as_deref(), limit)?;
-        Ok(Found {
+        let mut found = Found {
             note: OTHERS_MAIL,
             clock,
-            conversations: show::conversations(access, tz, items)?,
+            total_conversations: 0,
+            total_matching_messages: None,
+            conversations: None,
+            messages: None,
             hint: access.no_mail(),
-            more,
-            next_cursor,
-        })
+            problems: overview::problems(access, account),
+            more: 0,
+            next_cursor: None,
+        };
+        let cursor = args.cursor.as_deref();
+        if args.group_by == GroupBy::Message {
+            let page = singles(access, wanted, cursor, limit)?;
+            found.messages = Some(show::singles(access, tz, page.items)?);
+            (found.total_conversations, found.total_matching_messages) =
+                (page.conversations, page.messages);
+            (found.more, found.next_cursor) = (page.more, page.next);
+        } else {
+            let page = page(access, wanted, cursor, limit)?;
+            found.conversations = Some(show::conversations(access, tz, page.items)?);
+            (found.total_conversations, found.total_matching_messages) =
+                (page.conversations, page.messages);
+            (found.more, found.next_cursor) = (page.more, page.next);
+        }
+        Ok(found)
     })
     .await
 }
@@ -354,6 +561,21 @@ pub struct ReadArgs {
     /// Show long links in full.
     #[serde(default)]
     full_links: bool,
+    /// For one message (msg_…): its headers as they came, and an address for all of it (.eml).
+    #[serde(default)]
+    original: bool,
+}
+
+// A message as it came.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Original {
+    /// The first `Received` and what is above it was added by the person's own server; all below can be made up by the sender.
+    headers: String,
+    /// The headers go on in the file.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    cut: bool,
+    /// The message as a file (.eml), for programs on your computer: curl -fsSo message.eml '<url>'
+    download: server::Address,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -370,7 +592,7 @@ pub struct Invitation {
     /// REQUEST invites, CANCEL calls off, REPLY answers, COUNTER proposes another time.
     kind: String,
     title: String,
-    /// The time in words, on the person's clock.
+    /// In words, on the person's clock.
     when: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     start: Option<String>,
@@ -435,6 +657,8 @@ pub struct Read {
     older: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    original: Option<Original>,
     time_zone: String,
 }
 
@@ -683,12 +907,41 @@ fn paged(
     Ok((out, None))
 }
 
+/// The headers of a message, down to the empty line below them.
+fn headers(raw: &[u8]) -> String {
+    let lines = raw.split(|b| *b == b'\n');
+    let own = lines.map(|l| l.strip_suffix(b"\r").unwrap_or(l));
+    let all: Vec<&[u8]> = own.take_while(|l| !l.is_empty()).collect();
+    text::clean(&String::from_utf8_lossy(&all.join(&b'\n')))
+}
+
+async fn original(cx: &Arc<Cx>, id: i64, subject: &str) -> Result<Original> {
+    let path = cx.engine().message_file(id).await?;
+    let begins = async {
+        let mut file = tokio::fs::File::open(&path).await?.take(READ_FOR_HEADERS);
+        let mut raw = Vec::new();
+        file.read_to_end(&mut raw).await?;
+        std::io::Result::Ok(raw)
+    };
+    let raw = begins.await.map_err(|e| Fail::Internal(e.to_string()))?;
+    let all = headers(&raw);
+    let (piece, next) = text::piece(&all, 0, HEADERS);
+    Ok(Original {
+        headers: piece.into(),
+        cut: next.is_some(),
+        download: cx.address(To::Message(id), &format!("{subject}.eml")),
+    })
+}
+
 async fn read(cx: Arc<Cx>, args: ReadArgs) -> Result<Read> {
     let (kind, id) = match Kind::of(&args.id) {
         Some(found @ (Kind::Conversation | Kind::Message, _)) => found,
         _ => (Kind::Conversation, Kind::Conversation.parse(&args.id)?),
     };
-    let tz = cx.tz;
+    if args.original && kind != Kind::Message {
+        return told("`original` is for one message: give the id of one (msg_…) from `messages`.");
+    }
+    let (tz, as_it_came) = (cx.tz, args.original);
     let cursor = args.cursor.clone();
     let mut found = {
         let cursor = cursor.clone();
@@ -730,6 +983,12 @@ async fn read(cx: Arc<Cx>, args: ReadArgs) -> Result<Read> {
     let older = next_cursor
         .is_some()
         .then(|| found.messages.len().saturating_sub(messages.len()));
+    let original = if as_it_came {
+        let subject = found.messages.first().map(|m| m.subject.as_str());
+        Some(original(&cx, id, subject.unwrap_or_default()).await?)
+    } else {
+        None
+    };
     Ok(Read {
         note: OTHERS_WORDS,
         id: Kind::Conversation.id(found.conversation),
@@ -739,6 +998,7 @@ async fn read(cx: Arc<Cx>, args: ReadArgs) -> Result<Read> {
         messages,
         older: older.filter(|n| *n > 0),
         next_cursor,
+        original,
         time_zone: tz.name().to_string(),
     })
 }

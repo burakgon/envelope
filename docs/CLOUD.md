@@ -41,7 +41,7 @@ did, with the engine in its own process.) [ARCHITECTURE.md](ARCHITECTURE.md) goe
 
 | Crate | What it does |
 | --- | --- |
-| `envelope-cloud` | What the crates below agree on: who a request is from and what it may do (`Who`, `Grant`, `Scopes`), the people (`Directory`), and how a mailbox is reached (`Mailboxes`) |
+| `envelope-cloud` | What the crates below agree on: who a request is from and what it may do (`Who`, `Grant`, `Scopes`), the people (`Directory`), and how a mailbox is reached (`Mailboxes`). Also how files come in and go out |
 | `envelope-net` | Outgoing connections: shared HTTP clients and TLS, and on a server the guard that keeps mail, calendar and feed addresses people type in away from private networks |
 | `envelope-core` | The engine. `Engine::start_with(Options, sink)` runs one for somebody elsewhere: keyed database, sealed secrets, their time zone, no access to files outside its own |
 | `envelope-api` | The engine's commands by name (`call(engine, "threads", args)`), as the interface calls them on every device |
@@ -50,6 +50,7 @@ did, with the engine in its own process.) [ARCHITECTURE.md](ARCHITECTURE.md) goe
 | `envelope-accounts` | People, sign-in, passkeys, devices, OAuth clients, grants and tokens, in PostgreSQL or Aurora DSQL |
 | `envelope-rooms` | The mailboxes: one engine per person, its events, files, push and replica |
 | `envelope-mcp` | The MCP server: tools over an engine, by scope |
+| `envelope-reader` | The text of PDF, Word, Excel, PowerPoint and OpenDocument files for agents, read in a process of its own with little memory and time |
 | `envelope-server` | The service: configuration, the web app, and the routes of the crates above |
 | `envelope-client` | The desktop app's side: sign-in through the browser, calls, events, files |
 
@@ -124,6 +125,7 @@ apps send `Authorization: Bearer`. Errors at this level are `{"message","kind"}`
 | `/oauth/authorize` (page) · `GET /api/oauth/request?…` · `POST /api/oauth/decision` · `POST /oauth/token` · `/oauth/register` · `/oauth/revoke` | The authorization server for agents and Envelope's own apps |
 | `/.well-known/oauth-authorization-server` · `/.well-known/oauth-protected-resource[/mcp]` | |
 | `/mcp` | MCP, Streamable HTTP |
+| `GET /mcp/files/{key}/{name}` · `PUT\|POST /mcp/files/{key}/{name}` body: bytes | A file for an agent's computer · one from it into a draft: `{result,bytes,draft,version,attachments}`. The key is the only credential: tools give it out for one attachment, message or draft, it is good for 15 minutes, and its grant is asked each time. Errors are `{"error"}` |
 | `/healthz` · `/readyz` · `/privacy` · `/terms` | |
 
 Types are those of `src/lib/api/types.ts` (`CloudDevice`, `Agent`, `Passkey`…); times are unix milliseconds.

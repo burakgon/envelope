@@ -7,24 +7,20 @@
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use envelope_core::Engine;
 use envelope_core::files::OpenedFile;
 use envelope_core::model::DraftInput;
+pub use envelope_core::uploads::FILES;
+use envelope_core::uploads::taken;
 use serde::Serialize;
 
 use crate::zip::Zip;
 use crate::{Answer, CallError, FileInfo, Reply, file_name, hosted};
 
-/// What the files of one mailbox may take on a server together: those sent to
-/// it, and those it made. The engine deletes them after a day.
-pub const FILES: u64 = 500 * 1024 * 1024;
-/// A small file counts for this much, and so does a folder: a disk holds only
-/// so many of them, and [`files_taken`] goes through them all.
-const SMALLEST: u64 = 64 * 1024;
 /// So much more written, and whoever writes counts again: others write too.
 const STEP: u64 = 8 * 1024 * 1024;
 /// How often a file is looked at that the engine writes.
@@ -52,37 +48,6 @@ fn could_not_save(e: impl std::fmt::Display) -> CallError {
 /// What a hosted engine's files take of [`FILES`].
 pub fn files_taken(engine: &Engine) -> io::Result<u64> {
     taken(&engine.files_dir())
-}
-
-/// What is in `dir`; links are not followed.
-fn taken(dir: &Path) -> io::Result<u64> {
-    let mut sum = 0;
-    let Some(entries) = unless_gone(std::fs::read_dir(dir))? else {
-        return Ok(sum);
-    };
-    for entry in entries {
-        let Some(entry) = unless_gone(entry)? else {
-            break;
-        };
-        let Some(meta) = unless_gone(entry.metadata())? else {
-            continue;
-        };
-        let size = if meta.is_dir() {
-            taken(&entry.path())?
-        } else {
-            meta.len()
-        };
-        sum += size.max(SMALLEST);
-    }
-    Ok(sum)
-}
-
-/// None for what is not there, or was deleted a moment ago.
-fn unless_gone<T>(found: io::Result<T>) -> io::Result<Option<T>> {
-    match found {
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        found => found.map(Some),
-    }
 }
 
 fn no_room() -> CallError {
@@ -474,6 +439,8 @@ async fn zip_all(engine: &Engine, ids: Vec<i64>, dir: String) -> Result<Reply, C
 
 #[cfg(test)]
 mod tests {
+    use envelope_core::uploads::SMALLEST;
+
     use super::*;
 
     /// A folder that goes with the test.

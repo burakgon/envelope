@@ -54,7 +54,7 @@ pub fn subject(text: &str) -> String {
     }
 }
 
-/// The newest message in a conversation that matches a search.
+// The newest message in a conversation that matches a search.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Matching {
     /// For `read_conversation`, which reads this one alone.
@@ -73,7 +73,7 @@ pub struct Matching {
     pub older: i64,
 }
 
-/// A conversation in a list.
+// A conversation in a list.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Conversation {
     pub id: String,
@@ -184,6 +184,71 @@ pub fn conversations(
             }
         })
         .collect())
+}
+
+// A message in a list that has them one by one.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Single {
+    /// For `read_conversation`, which reads this one alone.
+    pub id: String,
+    /// The conversation it is in.
+    pub conversation: String,
+    pub subject: String,
+    pub from: String,
+    /// Whom the person sent it to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<String>,
+    pub date: String,
+    /// unread, starred, attachment, invitation, important, draft
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<&'static str>,
+    /// people, newsletters or notifications
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mailboxes: Vec<String>,
+    /// Whose mail it is, when there are several accounts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    pub snippet: String,
+}
+
+/// Messages with the people they went to.
+pub fn singles(
+    access: &Access,
+    tz: chrono_tz::Tz,
+    items: Vec<(ThreadSummary, Vec<Address>)>,
+) -> Result<Vec<Single>> {
+    let folders = access.folder_names()?;
+    let (mine, _) = access.my_addresses()?;
+    let several = access.accounts.len() > 1;
+    let single = |(m, to): (ThreadSummary, Vec<Address>)| {
+        let from = m.last_sender.as_ref();
+        let own = from.is_some_and(|f| mine.contains(&f.email.to_lowercase()));
+        let account = access.account(m.account_id).ok().filter(|_| several);
+        let of = m.folder_ids.iter().filter_map(|f| folders.get(f).cloned());
+        Single {
+            id: Kind::Message.id(m.id),
+            conversation: Kind::Conversation.id(m.thread_id.unwrap_or_default()),
+            subject: subject(&m.subject),
+            from: from.map(person).unwrap_or_default(),
+            to: if own { people(&to, 5) } else { Vec::new() },
+            date: when::rfc3339(m.last_date, tz),
+            marks: marked(&[
+                (m.unread_count > 0, "unread"),
+                (m.flagged, "starred"),
+                (m.has_attachments, "attachment"),
+                (m.is_invite, "invitation"),
+                (m.important, "important"),
+                (m.draft_count > 0, "draft"),
+            ]),
+            category: m.category,
+            mailboxes: of.collect(),
+            account: account.map(|a| line(&a.email, 200)),
+            snippet: line(&m.snippet, 160),
+        }
+    };
+    Ok(items.into_iter().map(single).collect())
 }
 
 /// One of `all` by its id or name. Between two of the same name nobody

@@ -3,6 +3,7 @@
 //! ([`Directory`]), and how a mailbox is reached ([`Mailboxes`]).
 
 mod error;
+pub mod files;
 mod scope;
 
 use std::any::Any;
@@ -91,6 +92,12 @@ pub trait Directory: Send + Sync + 'static {
     /// has none that is good.
     async fn who(&self, headers: &HeaderMap) -> Result<Option<Who>>;
 
+    /// What a person lets an agent do at this moment, by the id of its grant;
+    /// `None` when that was taken away.
+    async fn grant(&self, _user: Uuid, _id: Uuid) -> Result<Option<Arc<Grant>>> {
+        Ok(None)
+    }
+
     /// The key of a person's mailbox, unwrapped. Not kept in this trait's
     /// implementation longer than the call.
     async fn mailbox_key(&self, user: Uuid) -> Result<[u8; 32]>;
@@ -160,4 +167,9 @@ pub trait Mailboxes: Send + Sync + 'static {
 
     /// Deletes a mailbox here and in the store, for good.
     async fn erase(&self, user: Uuid) -> Result<()>;
+
+    /// Whether the disk has room for files that people send.
+    fn has_room(&self) -> bool {
+        true
+    }
 }

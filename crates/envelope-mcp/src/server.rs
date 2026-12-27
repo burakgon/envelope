@@ -9,6 +9,7 @@ use chrono_tz::Tz;
 use envelope_cloud::{Grant, Mailbox, Mailboxes, Scope, Scopes};
 use envelope_core::Engine;
 use envelope_core::agent_log::AgentEntry;
+use envelope_reader::Reader;
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
     Implementation, InputResponses, JsonObject, ListToolsResult, MetaObject,
@@ -26,6 +27,8 @@ use crate::access::Access;
 use crate::fail::{Fail, Result, told};
 use crate::gate::Caller;
 use crate::limits::{Held, Limits, SENT};
+use crate::links::{Links, To};
+use crate::{Config, when};
 
 /// Clients cut long ones, some at 2,000 characters, and may show the first
 /// 512 only: those have to stand for themselves.
@@ -42,7 +45,8 @@ Ids such as conv_12, msg_34 or evt_56 come from the results; do not make them up
 in the person's time zone, which every calendar result names with the current time; times you give \
 without an offset are on that person's clock. Long results are cut into pages: pass `cursor` back to \
 continue. Changes to conversations return an `undo` id for `undo_change`. Nothing here deletes mail \
-for good.\n\n\
+for good. `read_attachment` reads PDF, Word, Excel and PowerPoint, and gives an address for the file \
+itself; `upload_link` in `create_draft` takes files from your computer.\n\n\
 A tool whose description starts with “Not allowed yet” needs a permission this connection does not \
 have. Call it all the same when what the person wants needs it: they are asked for the permission. If \
 nothing opens for them, they can connect Envelope to you again and tick it on the page that opens. \
@@ -174,6 +178,26 @@ pub struct Answer {
     pub answers: Option<InputResponses>,
 }
 
+// Where a file is outside of this protocol.
+#[derive(Debug, Default, Serialize, JsonSchema)]
+pub struct Address {
+    pub url: String,
+    pub until: String,
+}
+
+/// Work on the database of a mailbox as a grant sees it, off the threads that
+/// serve requests.
+pub async fn look<T: Send + 'static>(
+    mailbox: &Arc<Mailbox>,
+    grant: &Arc<Grant>,
+    work: impl FnOnce(&Access) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let (mailbox, grant) = (mailbox.clone(), grant.clone());
+    tokio::task::spawn_blocking(move || work(&Access::new(mailbox, grant)?))
+        .await
+        .map_err(|e| Fail::Internal(e.to_string()))?
+}
+
 /// One call: whose mailbox, under which grant, and when.
 pub struct Cx {
     mailbox: Arc<Mailbox>,
@@ -186,6 +210,8 @@ pub struct Cx {
     pub asks: bool,
     pub answer: Answer,
     pub states: Arc<RequestStateCodec>,
+    pub reader: Reader,
+    links: Arc<Links>,
     note: Mutex<String>,
     sent: AtomicBool,
 }
@@ -214,10 +240,17 @@ impl Cx {
         &self,
         work: impl FnOnce(&Access) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let (mailbox, grant) = (self.mailbox.clone(), self.grant.clone());
-        tokio::task::spawn_blocking(move || work(&Access::new(mailbox, grant)?))
-            .await
-            .map_err(|e| Fail::Internal(e.to_string()))?
+        look(&self.mailbox, &self.grant, work).await
+    }
+
+    /// An address for the agent's own programs, which have no token.
+    pub fn address(&self, to: To, name: &str) -> Address {
+        let (user, grant) = (self.caller.user, self.grant.id);
+        let (url, until) = self.links.give(user, grant, to, name, self.now);
+        Address {
+            url,
+            until: when::rfc3339(until, self.tz),
+        }
     }
 
     /// What the person reads about this call in the log: names and numbers,
@@ -281,7 +314,9 @@ impl Cx {
 pub struct Inner {
     tools: Vec<Tool>,
     mailboxes: Arc<dyn Mailboxes>,
-    limits: Limits,
+    limits: Arc<Limits>,
+    links: Arc<Links>,
+    reader: Reader,
     states: Arc<RequestStateCodec>,
     config: ServerConfig,
 }
@@ -290,13 +325,18 @@ pub struct Inner {
 pub struct Server(Arc<Inner>);
 
 impl Server {
-    pub fn new(version: &str, mailboxes: Arc<dyn Mailboxes>) -> Server {
+    pub fn new(
+        ours: &Config,
+        mailboxes: Arc<dyn Mailboxes>,
+        limits: Arc<Limits>,
+        links: Arc<Links>,
+    ) -> Server {
         // Questions are answered within minutes, by the same server: a key
         // that is gone after a restart only means asking again.
         let key = [uuid::Uuid::new_v4(), uuid::Uuid::new_v4()].map(uuid::Uuid::into_bytes);
         let config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(
-                Implementation::new("envelope", version.to_string())
+                Implementation::new("envelope", ours.version.clone())
                     .with_title("Envelope")
                     .with_description("The person's mail, calendar, contacts and tasks"),
             )
@@ -304,7 +344,9 @@ impl Server {
         Server(Arc::new(Inner {
             tools: crate::tools(),
             mailboxes,
-            limits: Limits::default(),
+            limits,
+            links,
+            reader: ours.reader.clone(),
             states: Arc::new(
                 RequestStateCodec::try_new(key.concat()).expect("the key has 32 bytes"),
             ),
@@ -360,6 +402,8 @@ impl Server {
                 answers: request.input_responses,
             },
             states: self.0.states.clone(),
+            reader: self.0.reader.clone(),
+            links: self.0.links.clone(),
             note: Mutex::default(),
             sent: AtomicBool::new(false),
         });

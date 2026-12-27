@@ -1732,6 +1732,22 @@ impl Engine {
         Ok(raw)
     }
 
+    /// A message as it came, in a file (`.eml`) of the cache.
+    pub async fn message_file(&self, message_id: i64) -> Result<PathBuf> {
+        let account_id: i64 = self.db.read(|c| {
+            let account = "SELECT account_id FROM messages WHERE id = ?";
+            Ok(c.query_row(account, [message_id], |r| r.get(0))?)
+        })?;
+        let path = crate::sync::graph::source_path(self, account_id, message_id);
+        if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+            self.cache_used(&path);
+            return Ok(path);
+        }
+        let raw = self.message_source_bytes(message_id).await?;
+        crate::sync::graph::save_source(self, &path, &raw).await;
+        Ok(path)
+    }
+
     /// The raw source of a message, as bytes.
     pub(crate) async fn message_source_bytes(&self, message_id: i64) -> Result<Vec<u8>> {
         let account_id: i64 = self.db.read(|c| {

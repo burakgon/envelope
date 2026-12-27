@@ -100,6 +100,16 @@ pub struct Paths {
     pub cache: PathBuf,
 }
 
+/// When an account had all that its server has, the last time it was known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InStep {
+    /// The end of the last look at the server, in milliseconds. Not kept over
+    /// a restart.
+    pub at: i64,
+    /// The server says at once when something is new, and has not since then.
+    pub told: bool,
+}
+
 pub(crate) struct Worker {
     pub wake: Arc<Notify>,
     pub stop: CancellationToken,
@@ -123,6 +133,7 @@ pub struct Inner {
     sync_states: Mutex<HashMap<i64, SyncState>>,
     /// Sync attempts in a row that failed, per account.
     sync_failures: Mutex<HashMap<i64, u32>>,
+    in_step: Mutex<HashMap<i64, InStep>>,
     /// Connections used for user-initiated fetches (bodies, attachments).
     pub(crate) interactive: Mutex<HashMap<i64, ImapSlot>>,
     pub(crate) breaks: crate::sync::Breaks,
@@ -320,6 +331,7 @@ impl Engine {
                 workers: Mutex::new(HashMap::new()),
                 sync_states: Mutex::new(HashMap::new()),
                 sync_failures: Mutex::new(HashMap::new()),
+                in_step: Mutex::new(HashMap::new()),
                 interactive: Mutex::new(HashMap::new()),
                 breaks: Default::default(),
                 seen: Default::default(),
@@ -759,6 +771,9 @@ impl Engine {
             }
             SyncState::Connecting | SyncState::AuthError { .. } => {}
         }
+        if state == SyncState::Idle {
+            self.is_in_step(account_id, false);
+        }
         let changed = {
             let mut states = self.sync_states.lock();
             let prev = states.insert(account_id, state.clone());
@@ -780,6 +795,25 @@ impl Engine {
         if matches!(due, Ok(n) if n > 0) {
             self.outbox_wake.notify_one();
         }
+    }
+
+    /// The account has all that its server has. `told`: the server says so when
+    /// that changes, until [`Engine::is_told_no_more`].
+    pub(crate) fn is_in_step(&self, account_id: i64, told: bool) {
+        let at = crate::db::now_ms();
+        self.in_step.lock().insert(account_id, InStep { at, told });
+    }
+
+    pub(crate) fn is_told_no_more(&self, account_id: i64) {
+        if let Some(step) = self.in_step.lock().get_mut(&account_id) {
+            step.told = false;
+        }
+    }
+
+    /// When the account was last in step with its server; nothing where it was
+    /// not since the engine started.
+    pub fn in_step(&self, account_id: i64) -> Option<InStep> {
+        self.in_step.lock().get(&account_id).copied()
     }
 
     pub fn sync_state(&self, account_id: i64) -> SyncState {
@@ -835,6 +869,7 @@ impl Engine {
             w.stop.cancel();
         }
         self.interactive.lock().remove(&account_id);
+        self.in_step.lock().remove(&account_id);
         // Whatever starts again does so with another password or server.
         self.end_break(account_id);
     }

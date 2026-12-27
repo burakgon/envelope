@@ -675,7 +675,12 @@ impl Session {
                 }
             };
             self.waits = true;
-            let (end, _) = self.client.idle(max, interrupt).await?;
+            // It said just now what there is.
+            self.engine.is_in_step(self.id(), true);
+            let ended = self.client.idle(max, interrupt).await;
+            self.engine.is_told_no_more(self.id());
+            let (end, _) = ended?;
+            self.engine.is_in_step(self.id(), false);
             self.waits = false;
             match end {
                 IdleEnd::Changed => {
@@ -1746,7 +1751,9 @@ impl Session {
                     Err(e) => {
                         let broken = self.client.is_broken();
                         tracing::warn!("operation failed ({} attempts): {e}", op.attempts + 1);
-                        if op.attempts >= 4 {
+                        // A draft with large files, say: it only stays here.
+                        let too_big = matches!(&e, Error::Imap(e) if e.code() == Some("TOOBIG"));
+                        if op.attempts >= 4 || too_big {
                             self.engine.db.write(|tx| misc::complete_op(tx, op.id))?;
                             // Re-read server state to undo our optimistic change.
                             self.last_full = None;

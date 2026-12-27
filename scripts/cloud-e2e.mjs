@@ -616,6 +616,54 @@ try {
     same((await mcp(made.token, 'tools/list')).status, 200, 'status');
   }, REST);
 
+  if (!remote) {
+    await step('an agent reads a PDF, fetches it, and sends one from its computer', async () => {
+      const made = (await first.ask('POST', '/api/agents/tokens', { name: 'Files', scopes: ['mail.read', 'mail.draft'], accounts: null, expiresInDays: 1 })).json;
+      const tool = async (name, args) => {
+        const { status, json } = await mcp(made.token, 'tools/call', { name, arguments: args });
+        truth(json?.result && !json.result.isError, `${name}: ${status} ${JSON.stringify(json).slice(0, 400)}`);
+        return json.result.structuredContent;
+      };
+      const text = 'Total: 42 euro';
+      const pdf = await browser.newPage().then(async (page) => {
+        await page.setContent(`<h1>Invoice</h1><p>${text}</p>`);
+        const pdf = await page.pdf();
+        await page.close();
+        return pdf;
+      });
+      const subject = `An invoice ${Date.now()}`;
+      // A program of the agent's sends it, which has nothing but the address.
+      const written = await tool('create_draft', { to: ['alex@envelope.test'], subject, body: 'Here it is.', files: [{ name: 'note.txt', text: 'By hand' }], upload_link: true });
+      const at = `${written.upload.url}${encodeURIComponent('fatura ağustos.pdf')}`;
+      const sent = await fetch(at, { method: 'PUT', body: pdf });
+      const { attachments, error } = await sent.json();
+      same([sent.status, error, attachments], [200, undefined, ['note.txt', 'fatura ağustos.pdf']], 'the file for the draft');
+      // The person looks at the draft, and sends it.
+      const draft = (await first.call('drafts')).find((d) => d.data.subject === subject);
+      same(draft.data.attachments.map((a) => [a.filename, a.size]), [['note.txt', 7], ['fatura ağustos.pdf', pdf.length]], 'the draft');
+      await first.call('send', { draftId: draft.id, data: draft.data, delayMs: 0, sendAt: null });
+      const found = await until(async () => (await tool('search_mail', { query: `subject:"${subject}" to:alex`, mailbox: 'inbox', group_by: 'message' })).messages[0], 'the message did not come', 45);
+      const { messages } = await tool('read_conversation', { id: found.id });
+      const file = messages[0].attachments.find((a) => a.name.endsWith('.pdf'));
+      const read = await tool('read_attachment', { id: file.id });
+      truth(read.pages === 1 && read.text.includes(text), JSON.stringify(read).slice(0, 400));
+      const got = await fetch(read.download.url);
+      same([got.status, got.headers.get('cache-control'), got.headers.get('x-content-type-options')], [200, 'no-store', 'nosniff'], 'the file by its address');
+      truth(Buffer.from(await got.arrayBuffer()).equals(pdf), 'another file came back');
+      const { original } = await tool('read_conversation', { id: found.id, original: true });
+      const eml = await (await fetch(original.download.url)).text();
+      truth(original.headers.includes(subject) && eml.includes(`Subject: ${subject}`) && eml.includes('application/pdf'), 'the message as it came');
+      const { accounts } = await tool('list_accounts', {});
+      truth(accounts.every((a) => a.sync.status === 'healthy' && a.sync.last_success && a.sync.last_error == null), JSON.stringify(accounts.map((a) => a.sync)));
+      const log = (await first.ask('GET', '/api/agents/log?limit=20')).json.map((e) => e.summary);
+      truth(log.some((s) => s.includes('fatura ağustos.pdf ↓')) && log.some((s) => s.includes('fatura ağustos.pdf → ')), `the log: ${log}`);
+      // Its access ends, and with it all addresses.
+      const agents = (await first.ask('GET', '/api/agents')).json;
+      same((await first.ask('DELETE', `/api/agents/${agents.find((a) => a.name === 'Files').id}`)).status, 204, 'removing it');
+      same((await fetch(read.download.url)).status, 404, 'the address of a removed agent');
+    }, REST);
+  }
+
   // Sent by agents, one of which the person removes. What became of it is asked at the end: it takes a while.
   const [ofRemoved, ofCut, ofOther] = ['Of an agent that was removed', 'Of an agent cut off as the server died', 'Of an agent that stays'];
   let cut;

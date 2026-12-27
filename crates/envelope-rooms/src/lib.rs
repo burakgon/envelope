@@ -142,4 +142,8 @@ impl Mailboxes for Rooms {
     async fn erase(&self, user: Uuid) -> Result<()> {
         self.inner.erase(user).await
     }
+
+    fn has_room(&self) -> bool {
+        self.inner.has_room()
+    }
 }

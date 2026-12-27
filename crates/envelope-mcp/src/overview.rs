@@ -3,12 +3,14 @@
 use std::sync::Arc;
 
 use envelope_cloud::Scope;
+use envelope_core::InStep;
 use envelope_core::envelope_ical::{EventStatus, PartStat};
-use envelope_core::model::{FolderRole, ListFilter, Mailbox, SyncState};
+use envelope_core::model::{Account, FolderRole, ListFilter, Mailbox, SyncState};
 use envelope_core::tasks::{Task, TaskView};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::access::Access;
 use crate::calendar::{self, Listed};
 use crate::drafts::{self, Waiting};
 use crate::fail::Result;
@@ -39,7 +41,8 @@ pub fn tools() -> Vec<Tool> {
                 "list_accounts",
                 "List accounts and mailboxes",
                 "Lists the person's mail accounts and addresses with their mailboxes and labels, and their calendars, \
-                 task lists and address books, each with its id; and what this connection may do.",
+                 task lists and address books, each with its id; and what this connection may do. `sync` of an account tells \
+                 whether there is no new mail or whether it just didn't arrive in Envelope yet.",
             ),
             Needs::Any(&[
                 Scope::MailRead,
@@ -57,14 +60,20 @@ pub fn tools() -> Vec<Tool> {
 #[serde(deny_unknown_fields)]
 pub struct Nothing {}
 
+// In the schema, for rows that it has told about next to them: every
+// conversation of an agent pays for the list of tools.
+#[derive(JsonSchema)]
+struct Same {}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Mail {
     /// Conversations with unread mail in the inbox.
     unread: i64,
     /// Those from people, newest first.
     from_people: Vec<Conversation>,
-    /// Sent mail nobody answered in the time the person set.
+    /// Sent mail nobody answered in the time the person set, listed in the same way.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<Same>")]
     no_answer_yet: Vec<Conversation>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     waiting_to_go_out: Vec<Waiting>,
@@ -73,9 +82,12 @@ pub struct Mail {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Days {
     today: Vec<Listed>,
+    /// As those of today.
+    #[schemars(with = "Vec<Same>")]
     tomorrow: Vec<Listed>,
-    /// Invitations of the next two months without an answer.
+    /// Invitations of the next two months without an answer, listed in the same way.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<Same>")]
     to_answer: Vec<Listed>,
 }
 
@@ -94,7 +106,7 @@ pub struct Overview {
     /// Why there is no mail.
     #[serde(skip_serializing_if = "Option::is_none")]
     hint: Option<&'static str>,
-    /// Accounts that don't work right now: what is shown of them may be old.
+    /// Accounts of which some mail may be missing here.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     problems: Vec<String>,
 }
@@ -105,6 +117,82 @@ fn trouble(state: &SyncState) -> Option<&'static str> {
         SyncState::Offline { .. } => Some("its server can't be reached right now"),
         SyncState::Error { .. } => Some("something went wrong with its last sync"),
         _ => None,
+    }
+}
+
+/// How much of an account's mail of before is here, while it comes.
+fn imported(state: &SyncState) -> Option<String> {
+    match state {
+        SyncState::Syncing {
+            fetched,
+            total: Some(total),
+            ..
+        } => Some(format!(
+            "{} of {total} messages",
+            fetched.unwrap_or_default().min(*total)
+        )),
+        _ => None,
+    }
+}
+
+/// Of which accounts, or of this one, there may be more mail than is here.
+pub fn problems(access: &Access, only: Option<i64>) -> Vec<String> {
+    let accounts = access.accounts.iter();
+    let accounts = accounts.filter(|a| only.is_none_or(|id| id == a.id));
+    let problem = |a: &Account| {
+        let what = match imported(&a.sync) {
+            Some(part) => format!("its older mail is still coming in, {part} so far"),
+            None => trouble(&a.sync)?.into(),
+        };
+        Some(format!("{}: {what}.", line(&a.email, 200)))
+    };
+    accounts.filter_map(problem).collect()
+}
+
+/// An account that looks for mail right now is well if it had all of it so
+/// short a time ago: some servers are only visited every quarter of an hour.
+const LATELY: i64 = 20 * 60_000;
+
+// Whether what is here of an account is all there is.
+#[derive(Debug, PartialEq, Serialize, JsonSchema)]
+pub struct Sync {
+    /// healthy, importing (older mail is still coming in), connecting (ask again in a minute), offline, sign_in_needed or error
+    status: &'static str,
+    /// When Envelope last had all the mail that the account's server has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_success: Option<String>,
+    /// Seconds since then. 0 while the server tells Envelope of new mail in the inbox as it comes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lag_seconds: Option<i64>,
+    /// What went wrong, while it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_error: Option<String>,
+    /// How much is here, while older mail comes in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    imported: Option<String>,
+}
+
+impl Sync {
+    fn new(state: &SyncState, last: Option<InStep>, now: i64, tz: chrono_tz::Tz) -> Sync {
+        let since = last.map(|l| (now - l.at).max(0));
+        let imported = imported(state);
+        let (status, error) = match state {
+            SyncState::AuthError { message } => ("sign_in_needed", Some(message)),
+            SyncState::Offline { message, .. } => ("offline", Some(message)),
+            SyncState::Error { message, .. } => ("error", Some(message)),
+            _ if imported.is_some() => ("importing", None),
+            _ if since.is_some_and(|since| since < LATELY) => ("healthy", None),
+            _ => ("connecting", None),
+        };
+        Sync {
+            status,
+            last_success: last.map(|l| when::rfc3339(if l.told { now } else { l.at }, tz)),
+            lag_seconds: last
+                .zip(since)
+                .map(|(l, since)| if l.told { 0 } else { since / 1000 }),
+            last_error: error.map(|e| line(e, 300)).filter(|e| !e.is_empty()),
+            imported,
+        }
     }
 }
 
@@ -136,13 +224,13 @@ async fn overview(cx: Arc<Cx>, _: Nothing) -> Result<Overview> {
                 category: category.map(Into::into),
                 ..ListFilter::default()
             };
-            let (some, more, _) = list(inbox.clone(), unread(None), 1)?;
-            let (people, ..) = list(inbox, unread(Some("people")), 10)?;
-            let (silent, ..) = list(Mailbox::FollowUp, ListFilter::default(), 5)?;
+            let all = list(inbox.clone(), unread(None), 1)?;
+            let people = list(inbox, unread(Some("people")), 10)?;
+            let silent = list(Mailbox::FollowUp, ListFilter::default(), 5)?;
             Some(Mail {
-                unread: some.len() as i64 + more,
-                from_people: show::conversations(access, tz, people)?,
-                no_answer_yet: show::conversations(access, tz, silent)?,
+                unread: all.conversations,
+                from_people: show::conversations(access, tz, people.items)?,
+                no_answer_yet: show::conversations(access, tz, silent.items)?,
                 waiting_to_go_out: drafts::outbox(access, tz)?,
             })
         } else {
@@ -200,11 +288,7 @@ async fn overview(cx: Arc<Cx>, _: Nothing) -> Result<Overview> {
             calendar,
             tasks,
             hint: access.no_mail(),
-            problems: access
-                .accounts
-                .iter()
-                .filter_map(|a| trouble(&a.sync).map(|t| format!("{}: {t}.", line(&a.email, 200))))
-                .collect(),
+            problems: problems(access, None),
         })
     })
     .await
@@ -225,13 +309,15 @@ pub struct Place {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
-pub struct Account {
+pub struct Shown {
     id: String,
     address: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
-    /// Addresses the person can write from.
+    /// Addresses the person can write from, aliases too: for `from` of `create_draft`.
     writes_from: Vec<String>,
+    /// Whether its mail here is up to date.
+    sync: Sync,
     #[serde(skip_serializing_if = "Option::is_none")]
     problem: Option<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -255,7 +341,7 @@ pub struct Accounts {
     note: &'static str,
     #[serde(flatten)]
     clock: Clock,
-    accounts: Vec<Account>,
+    accounts: Vec<Shown>,
     /// Why there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     hint: Option<&'static str>,
@@ -275,7 +361,7 @@ pub struct Accounts {
 }
 
 async fn accounts(cx: Arc<Cx>, _: Nothing) -> Result<Accounts> {
-    let clock = Clock::of(&cx);
+    let (clock, now, tz) = (Clock::of(&cx), cx.now, cx.tz);
     cx.run(move |access| {
         let folders = if access.may(Scope::MailRead) {
             access.folders()?
@@ -286,7 +372,7 @@ async fn accounts(cx: Arc<Cx>, _: Nothing) -> Result<Accounts> {
         let accounts = access
             .accounts
             .iter()
-            .map(|a| Account {
+            .map(|a| Shown {
                 id: Kind::Account.id(a.id),
                 address: line(&a.email, 200),
                 name: Some(show::account_name(a)).filter(|n| *n != a.email),
@@ -295,6 +381,7 @@ async fn accounts(cx: Arc<Cx>, _: Nothing) -> Result<Accounts> {
                     .filter(|i| i.account_id == a.id)
                     .map(|i| line(&i.email, 200))
                     .collect(),
+                sync: Sync::new(&a.sync, access.engine().in_step(a.id), now, tz),
                 problem: trouble(&a.sync),
                 mailboxes: folders
                     .iter()
@@ -375,4 +462,51 @@ async fn accounts(cx: Arc<Cx>, _: Nothing) -> Result<Accounts> {
         })
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_account_says_how_far_behind_it_is() {
+        let now = 1_798_373_400_000;
+        let sync = |state: SyncState, last: Option<(i64, bool)>| {
+            let last = last.map(|(ago, told)| InStep {
+                at: now - ago,
+                told,
+            });
+            Sync::new(&state, last, now, chrono_tz::UTC)
+        };
+        let well = sync(SyncState::Idle, Some((42_500, false)));
+        assert_eq!((well.status, well.lag_seconds), ("healthy", Some(42)));
+        // Its server tells of new mail by itself: nothing is new since.
+        let told = sync(SyncState::Idle, Some((600_000, true)));
+        assert_eq!((told.status, told.lag_seconds), ("healthy", Some(0)));
+        assert_eq!(told.last_success, Some(when::rfc3339(now, chrono_tz::UTC)));
+
+        // A look that is on its way changes nothing, unless the last one is long over.
+        let looks = |last| sync(SyncState::Connecting, last).status;
+        assert_eq!(looks(Some((60_000, false))), "healthy");
+        assert_eq!(looks(Some((LATELY, false))), "connecting");
+        assert_eq!(looks(None), "connecting");
+
+        let comes = SyncState::Syncing {
+            folder: None,
+            progress: None,
+            fetched: Some(1200),
+            total: Some(75_000),
+        };
+        let comes = sync(comes, None);
+        assert_eq!((comes.status, comes.lag_seconds), ("importing", None));
+        assert_eq!(comes.imported.as_deref(), Some("1200 of 75000 messages"));
+
+        let refused = SyncState::AuthError {
+            message: "Wrong password".into(),
+        };
+        let refused = sync(refused, Some((3_600_000, false)));
+        assert_eq!(refused.status, "sign_in_needed");
+        assert_eq!(refused.last_error.as_deref(), Some("Wrong password"));
+        assert_eq!(refused.lag_seconds, Some(3600));
+    }
 }

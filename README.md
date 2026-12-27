@@ -159,7 +159,7 @@ claude mcp add --transport http envelope --scope user https://envelope.bgnresear
 claude mcp login envelope
 ```
 
-Your browser then opens a page of Envelope's where you tick what the agent may do: read mail, organize it, write drafts, send, and see or change your calendar, contacts and tasks. You can limit it to single mail accounts. No agent can delete mail for good.
+Your browser then opens a page of Envelope's where you tick what the agent may do: read mail and attachments (PDF, Word and Excel too), organize it, write drafts, send, and see or change your calendar, contacts and tasks. You can limit it to single mail accounts. No agent can delete mail for good.
 
 **Sending is a permission of its own, and off unless you tick it.** Mail is written by strangers, and what they write can mislead an agent. With drafts alone, you see what it wrote before anybody else does. If you do allow sending, each message waits a minute in the Outbox, where you can stop it.
 
@@ -299,6 +299,7 @@ And the server around the engines:
 | [`envelope-accounts`](crates/envelope-accounts) | People, passkeys, sign-in with Google and Microsoft, devices, and the OAuth server that agents sign in with |
 | [`envelope-rooms`](crates/envelope-rooms) | The mailboxes: one engine and one encrypted database per person, events, files, notifications |
 | [`envelope-mcp`](crates/envelope-mcp) | The tools for AI agents, each behind its permission |
+| [`envelope-reader`](crates/envelope-reader) | The text of attached PDF and office files for agents, read in a process of its own |
 | [`envelope-replica`](crates/envelope-replica) | Copies the SQLite databases to object storage as they change, and restores them |
 | [`envelope-net`](crates/envelope-net) | Outgoing connections, and the guard that keeps addresses people type in away from private networks |
 | [`envelope-cloud`](crates/envelope-cloud) | What these agree on: who asks, what they may do, how a mailbox is reached |

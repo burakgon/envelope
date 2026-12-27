@@ -40,7 +40,7 @@ pub mod uploads;
 pub mod vip;
 
 pub use db::{Checkpoint, DbKey, DbOptions};
-pub use engine::{AccountPatch, Durable, Engine, EventSink, Options, Paths};
+pub use engine::{AccountPatch, Durable, Engine, EventSink, InStep, Options, Paths};
 pub use error::{Error, Result};
 pub use mail_api::UndoToken;
 pub use secrets::SecretsKey;

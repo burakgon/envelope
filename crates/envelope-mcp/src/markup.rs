@@ -79,6 +79,51 @@ pub fn tail(html: &str) -> &str {
         .map_or("", |at| &html[at..])
 }
 
+/// A draft's HTML with another signature, or without one. What somebody wrote
+/// around it stays.
+pub fn signed(html: &str, signature: Option<&str>) -> String {
+    let new = signature
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| format!("<div class=\"envelope-signature\">{s}</div>"))
+        .unwrap_or_default();
+    let begins = |class: &str| html.find(&format!("<div class=\"{class}\""));
+    let quote = ["envelope-quote", "envelope-forward"]
+        .into_iter()
+        .filter_map(begins)
+        .min()
+        .unwrap_or(html.len());
+    let old = begins("envelope-signature").filter(|at| *at < quote);
+    let (from, to) = match old {
+        Some(at) => match end_of_div(&html[at..quote]) {
+            Some(length) => (at, at + length),
+            // Not one of ours: better two than half of one.
+            None => return html.into(),
+        },
+        None => (quote, quote),
+    };
+    format!("{}{new}{}", &html[..from], &html[to..])
+}
+
+/// Where the `<div>` that `html` begins with is closed again.
+fn end_of_div(html: &str) -> Option<usize> {
+    let lower = html.to_ascii_lowercase();
+    let (mut at, mut open) = (0, 0usize);
+    while let Some(next) = lower[at..].find('<') {
+        at += next;
+        let rest = &lower[at..];
+        if rest.starts_with("</div") {
+            open = open.checked_sub(1)?;
+            if open == 0 {
+                return rest.find('>').map(|end| at + end + 1);
+            }
+        } else if rest.starts_with("<div") {
+            open += 1;
+        }
+        at += 1;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +162,27 @@ mod tests {
         let html = "<p>old</p><div class=\"envelope-signature\">Alex</div><p></p><div class=\"envelope-quote\">x</div>";
         assert!(tail(html).starts_with("<div class=\"envelope-signature\">Alex"));
         assert_eq!(tail("<p>all mine</p>"), "");
+    }
+
+    #[test]
+    fn another_signature_takes_the_place_of_the_one_before() {
+        let sign = |html: &str| signed(html, Some("<div>Work</div>"));
+        let new = "<div class=\"envelope-signature\"><div>Work</div></div>";
+        assert_eq!(sign("<p>Hi</p>"), format!("<p>Hi</p>{new}"));
+        let old = "<div class=\"envelope-signature\"><DIV>Alex<br></DIV><div>x</div></div>";
+        let quote =
+            "<div class=\"envelope-quote\"><div class=\"envelope-signature\">theirs</div></div>";
+        // Also what was written below it, and a signature that is quoted.
+        assert_eq!(
+            sign(&format!("<p>Hi</p>{old}<p>P.S.</p>{quote}")),
+            format!("<p>Hi</p>{new}<p>P.S.</p>{quote}")
+        );
+        assert_eq!(
+            sign(&format!("<p>Hi</p>{quote}")),
+            format!("<p>Hi</p>{new}{quote}")
+        );
+        assert_eq!(signed(&format!("<p>Hi</p>{old}"), Some(" ")), "<p>Hi</p>");
+        let broken = "<div class=\"envelope-signature\"><div>Alex</div>";
+        assert_eq!(sign(broken), broken);
     }
 }

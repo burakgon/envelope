@@ -17,6 +17,7 @@ mod fail;
 mod gate;
 mod ids;
 mod limits;
+mod links;
 mod mail;
 mod markup;
 mod overview;
@@ -34,6 +35,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::middleware;
 use envelope_cloud::{Directory, Mailboxes};
+use envelope_reader::Reader;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use url::Url;
@@ -48,6 +50,8 @@ pub struct Config {
     /// `https://envelope.example.com`; the server is at `/mcp`.
     pub public_url: Url,
     pub version: String,
+    /// Reads the documents in mail: for a server, in processes of their own.
+    pub reader: Reader,
 }
 
 /// Every tool, in the order it is listed.
@@ -63,7 +67,8 @@ fn tools() -> Vec<server::Tool> {
 }
 
 /// The route `/mcp`. Requests without a good token are answered with 401 and
-/// where to get one (RFC 9728).
+/// where to get one (RFC 9728). Next to it, `/mcp/files` has the files that its
+/// tools give out addresses for.
 pub fn router(
     config: Config,
     directory: Arc<dyn Directory>,
@@ -85,7 +90,10 @@ pub fn router(
         .with_json_response(true)
         .with_allowed_hosts(hosts);
     transport.max_request_body_bytes = MAX_BODY;
-    let server = server::Server::new(&config.version, mailboxes);
+    let limits = Arc::new(limits::Limits::default());
+    let links = links::Links::new(directory.clone(), mailboxes.clone(), limits.clone(), url);
+    let links = Arc::new(links);
+    let server = server::Server::new(&config, mailboxes, limits, links.clone());
     let service = StreamableHttpService::new(
         move || Ok(server.clone()),
         LocalSessionManager::default().into(),
@@ -95,4 +103,5 @@ pub fn router(
     Router::new()
         .route_service("/mcp", service)
         .layer(middleware::from_fn_with_state(gate, gate::check))
+        .merge(links::router(links))
 }

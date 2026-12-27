@@ -14,7 +14,7 @@
 <h2>How it is protected</h2>
 <ul>
 <li>Every mailbox is a database of its own, encrypted with a key of its own. That key is itself kept encrypted, apart from the mailbox. The copies of the mailbox that are made for safety are encrypted with it too.</li>
-<li>Two things are not encrypted with that key, only as the disks are that they lie on: the list of accounts, devices and agents, and files on the server's disk. Those are attachments you opened lately, files you attach, import or export, and for an hour or two attachments of encrypted mail you opened.</li>
+<li>Two things are not encrypted with that key, only as the disks are that they lie on: the list of accounts, devices and agents, and files on the server's disk. Those are attachments that you or an agent of yours opened lately, messages that an agent fetched as a file, files you attach, import or export, and for an hour or two attachments of encrypted mail you opened.</li>
 <li>Connections are encrypted. A passkey works only for this site, so no other site can get it from you. A recovery code, and Google or Microsoft if you sign in with them, open your account as well: keep those safe.</li>
 <li><b>What this is not:</b> end-to-end encryption. To fetch mail, search it and notify you while your devices are off, the server has to be able to read it, and whoever runs the server could in principle do so too. Messages encrypted with OpenPGP or S/MIME are opened on the server when you read them, with your keys, which are kept there. A passphrase you enter stays in the server's memory until you choose “Forget now” or your mailbox is closed there.</li>
 </ul>

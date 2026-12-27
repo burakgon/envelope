@@ -4,6 +4,19 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+What agents can do with your mailbox, asked for by one of them. There are still 24 tools.
+
+### Added
+- AI agents read PDF, Word, Excel, PowerPoint and OpenDocument attachments, page by page. What you would not see in a document, such as white words on a white page, is left out and counted. Each document is read in a process of its own that can take only little memory and time.
+- They can fetch an attachment as the file it is, to work on it on their own computer, and put files from there into a draft. Both go by an address that is good for 15 minutes and for that one thing only. It ends with the agent’s access, and Activity lists each use.
+- They get a message as it came: its original headers, and all of it as `.eml`, to archive it or as evidence.
+- A search can list messages one by one instead of conversations, and says how many of both there are in all. “How many times has Ana written to me?” takes one call.
+- They see whether each account is in step with its server: when it last was, how far behind it is, and what went wrong. While an account is still being imported, a search says that it doesn’t have everything yet.
+- They can write from any of your addresses, aliases too, and change the sender of a draft. An alias you added in Gmail a moment ago is found.
+
+### Fixed
+- A draft with files too large for the Drafts folder at your provider is offered to it once, and no longer five times. It stays in Envelope.
+
 ## [0.8.0] — 2026-12-27
 
 ### Added
