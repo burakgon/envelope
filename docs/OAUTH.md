@@ -60,6 +60,8 @@ Personal accounts (Outlook.com, Hotmail) work at once. For work and school accou
 
 A shared mailbox, such as `info@company.com`, has no sign-in of its own. Envelope opens it with the account of somebody who may: in the [Microsoft 365 admin center](https://admin.microsoft.com/), under **Teams & groups → Shared mailboxes**, an administrator adds that person under **Read and manage** and **Send as**. It can take an hour until this works. Then **Settings → Accounts → Add a shared mailbox** in Envelope takes its address. Microsoft has no list of the mailboxes somebody may open, so the address has to be typed.
 
+Microsoft [takes no file of 3 MB or more](https://learn.microsoft.com/en-us/graph/known-issues) in a mailbox that is not the person's own. Such a message goes out through the account that opens the shared mailbox. It is from the shared address all the same, but its copy is in **Sent** of that account. For another one in the shared mailbox, an administrator turns that on in the admin center: the mailbox, then **Sent items → Edit**.
+
 ### Aliases
 
 Envelope finds the aliases of a mailbox at Microsoft 365 by itself. When a message is sent from one, Microsoft puts the main address in its place, unless an administrator has turned on **Turn on sending from aliases** in the [Exchange admin center](https://admin.exchange.microsoft.com/), under **Settings → Mail flow**.

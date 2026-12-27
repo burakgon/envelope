@@ -11,7 +11,7 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::*;
 use crate::engine::{AccountPatch, EventSink, Paths};
-use crate::model::SyncState;
+use crate::model::{Address, SyncState};
 use crate::oauth::{Provider, TokenSet};
 
 const INFO: &str = "/v1.0/users/info@contoso.com";
@@ -187,6 +187,15 @@ impl World {
             .await;
     }
 
+    /// What Microsoft was asked after the first `before` requests.
+    async fn asked_since(&self, before: usize) -> Vec<(String, Vec<u8>)> {
+        let all = self.server.received_requests().await.unwrap_or_default();
+        all.into_iter()
+            .skip(before)
+            .map(|r| (format!("{} {}", r.method, r.url.path()), r.body))
+            .collect()
+    }
+
     /// What there is of its mail.
     fn subjects(&self, id: i64) -> Vec<String> {
         let of = "SELECT subject FROM messages WHERE account_id = ?";
@@ -297,6 +306,151 @@ async fn a_shared_mailbox_is_an_account_with_mail_alone() {
     // It goes with the account that opens it.
     w.engine.remove_account(w.megan).await.expect("removed");
     assert!(w.engine.accounts().unwrap().is_empty());
+}
+
+/// Exchange gives nobody an upload session in a mailbox that is not theirs.
+#[tokio::test]
+async fn a_large_file_goes_out_of_the_mailbox_of_whoever_signed_in() {
+    let w = World::new().await;
+    w.grant(OPENS).await;
+    w.is_open().await;
+    let account = w.engine.add_shared_mailbox(w.megan, &info()).await;
+    let id = account.expect("added").expect("an account").id;
+    w.is_synced(id).await;
+
+    let own = "/v1.0/me/messages";
+    let upload = json!({ "uploadUrl": format!("{}/upload", w.server.uri()) });
+    for (at, draft) in [(own, "own"), (&*format!("{INFO}/messages"), "shared")] {
+        w.answers("POST", at, 201, json!({ "id": draft })).await;
+        for (what, status) in [("attachments", 201), ("send", 202)] {
+            let at = format!("{at}/{draft}/{what}");
+            w.answers("POST", &at, status, json!({})).await;
+        }
+    }
+    w.answers("PATCH", &format!("{own}/own"), 200, json!({}))
+        .await;
+    let session = format!("{own}/own/attachments/createUploadSession");
+    w.answers("POST", &session, 201, upload).await;
+    w.answers("PUT", "/upload", 201, json!({})).await;
+
+    let send = async |subject: &str, sizes: &[usize]| {
+        let before = w.asked_since(0).await.len();
+        let file = |size: &usize| crate::compose::FilePart {
+            filename: format!("{size}.bin"),
+            mime_type: "application/octet-stream".into(),
+            data: vec![7; *size],
+            content_id: None,
+        };
+        let message = crate::compose::Outgoing {
+            from: Address::new(Some("Contoso".into()), "info@contoso.com"),
+            to: vec![Address::new(None, "dana@shop.example")],
+            subject: subject.into(),
+            html: "<p>Here it is.</p>".into(),
+            attachments: sizes.iter().map(file).collect(),
+            ..Default::default()
+        };
+        let message = crate::compose::render(&message).expect("a message");
+        crate::sync::graph::send(&w.engine, id, &message.mime, &message.recipients)
+            .await
+            .expect("sent");
+        w.asked_since(before).await
+    };
+
+    let asked = send("One large file", &[3_200_000, 1_000]).await;
+    let paths: Vec<_> = asked.iter().map(|(what, _)| what.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "POST /v1.0/me/messages",
+            "PATCH /v1.0/me/messages/own",
+            "POST /v1.0/me/messages/own/attachments/createUploadSession",
+            "PUT /upload",
+            "POST /v1.0/me/messages/own/attachments",
+            "POST /v1.0/me/messages/own/send",
+        ]
+    );
+    // It is from the shared mailbox, whoever it goes through.
+    let change: Value = serde_json::from_slice(&asked[1].1).expect("a change");
+    let sender = json!({ "name": "Contoso", "address": "info@contoso.com" });
+    assert_eq!(change, json!({ "from": { "emailAddress": sender } }));
+
+    // Any number of smaller ones stay where they belong.
+    let asked = send("Two files", &[2_000_000, 2_000_000]).await;
+    assert_eq!(asked.len(), 4);
+    for (what, _) in &asked {
+        let begins = format!("POST {INFO}/messages");
+        assert!(what.starts_with(&begins), "{what}");
+    }
+}
+
+/// The copy of such a message is in the Sent folder of the other account.
+#[tokio::test]
+async fn a_message_with_a_lost_answer_is_found_where_it_was_filed() {
+    let w = World::new().await;
+    w.grant(OPENS).await;
+    w.is_open().await;
+    let account = w.engine.add_shared_mailbox(w.megan, &info()).await;
+    let id = account.expect("added").expect("an account").id;
+    w.is_synced(id).await;
+    // Nothing goes on but what is done here.
+    w.engine.shutdown();
+    let arrived = || {
+        let unclear = w.engine.db.read(crate::db::misc::outbox_unclear);
+        let unclear = unclear.expect("outbox");
+        unclear.iter().map(|u| u.arrived).collect::<Vec<_>>()
+    };
+    let filed_with = |account: i64| {
+        let run = |tx: &rusqlite::Transaction<'_>| {
+            tx.execute("INSERT INTO folders (account_id, remote_id, name, path, role) VALUES (?, 'own-sent', 'Sent', 'Sent', 'sent')", [account])?;
+            let folder = tx.last_insert_rowid();
+            tx.execute("INSERT INTO messages (account_id, thread_id, message_id, date) VALUES (?, 0, 'large@contoso.com', 0)", [account])?;
+            let filed = [folder, tx.last_insert_rowid()];
+            tx.execute(
+                "INSERT INTO message_folders (folder_id, message_id, uid) VALUES (?, ?, 1)",
+                filed,
+            )?;
+            Ok(())
+        };
+        w.engine.db.write(run).expect("a sent message");
+    };
+    let another = w.engine.db.write(|tx| {
+        let meta = json!({ "messageId": "<large@contoso.com>" }).to_string();
+        tx.execute("INSERT INTO outbox (account_id, mime, meta, send_at, state, created_at) VALUES (?, x'', ?, 0, 'unsure', 0)", rusqlite::params![id, meta])?;
+        let (kind, config) = (AccountKind::Microsoft, AccountConfig::default());
+        mail::insert_account(tx, kind, "outlook", "alex@fabrikam.com", "Alex", "#000", &config)
+    });
+    assert_eq!(arrived(), [false]);
+    filed_with(another.expect("an account"));
+    assert_eq!(arrived(), [false]);
+    filed_with(w.megan);
+    assert_eq!(arrived(), [true]);
+}
+
+/// Somebody shared their inbox from Outlook, and no more than that.
+#[tokio::test]
+async fn a_folder_alone_is_not_a_mailbox() {
+    let w = World::new().await;
+    w.grant(OPENS).await;
+    let inbox = format!("{INFO}/mailFolders/inbox");
+    w.answers("GET", &inbox, 200, json!({ "id": "f-inbox" }))
+        .await;
+    let next = format!("{}{inbox}/messages/delta?$deltatoken=d1", w.server.uri());
+    let denied = json!({ "error": { "code": "ErrorAccessDenied", "message": "No." } });
+    Mock::given(method("GET"))
+        .and(path(format!("{inbox}/messages/delta")))
+        .respond_with(move |request: &Request| {
+            let goes_on = request.url.query().unwrap_or_default().contains("token");
+            let (status, body) = match goes_on {
+                true => (403, denied.clone()),
+                false => (200, json!({ "value": [], "@odata.deltaLink": next })),
+            };
+            ResponseTemplate::new(status).set_body_json(body)
+        })
+        .mount(&w.server)
+        .await;
+    let e = w.engine.add_shared_mailbox(w.megan, &info()).await;
+    assert!(matches!(e, Err(Error::NotShared(_))), "{e:?}");
+    assert_eq!(w.engine.accounts().unwrap().len(), 1);
 }
 
 #[tokio::test]

@@ -630,6 +630,7 @@
   "composer.from": "发件人",
   "composer.aliasUnsure": "除非你所在单位已开启使用别名发送，否则 Microsoft 会从 {email} 发出此邮件。",
   "composer.aliasReplaced": "你所在单位没有开启使用别名发送，因此 Microsoft 会从 {email} 发出此邮件。",
+  "composer.filedElsewhere": "Microsoft 不接受在共享邮箱中使用这么大的文件。此邮件的副本会保存在 {email} 的“{sent}”中。",
   "composer.to": "收件人",
   "composer.cc": "抄送",
   "composer.bcc": "密送",

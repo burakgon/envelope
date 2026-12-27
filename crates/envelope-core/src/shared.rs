@@ -6,7 +6,7 @@
 //! Microsoft does not tell which mailboxes somebody may open. So they are added
 //! by their address, and looked into before they are.
 
-use envelope_graph::GraphError;
+use envelope_graph::{GraphClient, GraphError, MessageDeltaOptions};
 use serde::{Deserialize, Serialize};
 
 use crate::db::mail::{self, AccountRow};
@@ -57,6 +57,24 @@ pub(crate) async fn is_allowed(engine: &Engine, account: &AccountRow) -> Result<
                 .into(),
         ));
     }
+    Ok(())
+}
+
+/// Does with a mailbox what keeping up with it takes. Its inbox opens for
+/// somebody who was given that folder alone, too. But Exchange keeps in the
+/// mailbox itself how far its messages have been read, and goes on from there
+/// only for whoever may open all of it.
+async fn look_into(mailbox: &GraphClient) -> std::result::Result<(), GraphError> {
+    mailbox.mail_folder("inbox").await?;
+    let one = MessageDeltaOptions {
+        select: vec!["id".into()],
+        page_size: Some(1),
+        ..MessageDeltaOptions::default()
+    };
+    let first = mailbox.message_delta("inbox", None, &one).await?;
+    mailbox
+        .message_delta("inbox", Some(&first.next), &one)
+        .await?;
     Ok(())
 }
 
@@ -126,9 +144,7 @@ impl Engine {
         if self.tokens.opens_shared(through).await != Some(true) {
             return Ok(None);
         }
-        // All that is done with a mailbox begins with its folders.
-        open_mailbox(self, through, Some(email.clone()))?
-            .mail_folder("inbox")
+        look_into(&open_mailbox(self, through, Some(email.clone()))?)
             .await
             .map_err(|e| closed(e, &email, &opener.email))?;
         if is_here(self)? {

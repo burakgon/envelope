@@ -4,6 +4,10 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+- Messages with a file of 3 MB or more go out from shared mailboxes, too. Microsoft takes no file this large in one, so such a message goes through your own account, from the shared address all the same. Its copy is in Sent of your account, and the composer says so.
+- A shared mailbox of which you may open only the inbox is no longer added, to stay without new mail afterwards. Envelope says what an administrator has to allow.
+
 ## [0.9.0] — 2026-12-27
 
 Shared mailboxes and aliases of Microsoft 365, what’s new for everybody to read, and more that AI agents can do with your mailbox. They still have 24 tools.

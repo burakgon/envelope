@@ -68,6 +68,7 @@ pub use folders::{FolderRole, MailFolder};
 pub use messages::{
     FlagStatus, FollowupFlag, InferenceClassification, InternetMessageHeader, MESSAGE_LIST_FIELDS,
     Message, MessageDeltaOptions, MessageListOptions, MessageUpdate, NewAttachment,
+    SMALL_ATTACHMENT,
 };
 pub use profile::{
     AutomaticRepliesSetting, AutomaticRepliesStatus, ExternalAudienceScope, LocaleInfo,

@@ -1570,6 +1570,28 @@ await step('a shared mailbox opens with the own account at Microsoft 365, once M
     await p.getByRole('heading', { name: 'You’re all set' }).waitFor({ timeout: 5000 });
     await p.getByRole('button', { name: 'Open Envelope' }).click();
     await p.locator('.sidebar .account', { hasText: 'info@lumen.example' }).waitFor({ timeout: 5000 });
+    // A message from there with a large file is filed elsewhere, and says so.
+    await p.getByRole('button', { name: 'New message' }).first().click();
+    const from = p.locator('.composer .from select');
+    const drop = (name, size) =>
+      p.locator('.composer').evaluate(
+        (at, [name, size]) => {
+          const files = new DataTransfer();
+          files.items.add(new File([new Uint8Array(size)], name, { type: 'application/pdf' }));
+          at.dispatchEvent(new DragEvent('drop', { dataTransfer: files, bubbles: true, cancelable: true }));
+        },
+        [name, size],
+      );
+    await from.selectOption({ label: await from.locator('option', { hasText: 'info@lumen.example' }).innerText() });
+    await drop('small.pdf', 200_000);
+    await p.locator('.composer .att', { hasText: 'small.pdf' }).waitFor({ timeout: 5000 });
+    const filed = p.locator('.composer .filed-note');
+    if (await filed.count()) throw new Error('a small file is said to be large');
+    await drop('large.pdf', 3_200_000);
+    await filed.getByText(/shared mailbox\. The copy of this message will be in “Sent” of \S+@/).waitFor({ timeout: 5000 });
+    await from.selectOption({ index: 0 });
+    await filed.waitFor({ state: 'detached', timeout: 5000 });
+    await p.locator('.composer').getByRole('button', { name: 'Discard draft' }).first().click();
     // Its settings say with which account it opens, and that one takes it along when it goes.
     await p.keyboard.press('Control+,');
     await p.locator('.window .tab', { hasText: 'Accounts' }).click();

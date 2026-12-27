@@ -590,6 +590,27 @@ impl GraphClient {
         (self.inner.tz_resolver)(tzid)
     }
 
+    /// Whether this opens another mailbox than the one of whoever signed in.
+    pub fn opens_another(&self) -> bool {
+        self.inner.mailbox.is_some()
+    }
+
+    /// The same client for the mailbox of whoever signed in.
+    pub fn of_own_mailbox(&self) -> GraphClient {
+        let this = &*self.inner;
+        GraphClient {
+            inner: Arc::new(ClientInner {
+                http: this.http.clone(),
+                base: this.base.clone(),
+                tokens: this.tokens.clone(),
+                retry: this.retry.clone(),
+                immutable_ids: this.immutable_ids,
+                tz_resolver: this.tz_resolver.clone(),
+                mailbox: None,
+            }),
+        }
+    }
+
     pub(crate) fn retry_policy(&self) -> &RetryPolicy {
         &self.inner.retry
     }

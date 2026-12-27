@@ -630,6 +630,7 @@
   "composer.from": "De",
   "composer.aliasUnsure": "Microsoft enverra ce message depuis {email}, sauf si votre organisation a activé l’envoi depuis des alias.",
   "composer.aliasReplaced": "Microsoft enverra ce message depuis {email} : votre organisation n’a pas activé l’envoi depuis des alias.",
+  "composer.filedElsewhere": "Microsoft n’accepte pas de fichier aussi volumineux dans une boîte aux lettres partagée. La copie de ce message sera dans « {sent} » de {email}.",
   "composer.to": "À",
   "composer.cc": "Cc",
   "composer.bcc": "Cci",

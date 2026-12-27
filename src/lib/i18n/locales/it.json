@@ -630,6 +630,7 @@
   "composer.from": "Da",
   "composer.aliasUnsure": "Microsoft invierà questo messaggio da {email}, a meno che la tua organizzazione non abbia attivato l’invio dagli alias.",
   "composer.aliasReplaced": "Microsoft invierà questo messaggio da {email}: la tua organizzazione non ha attivato l’invio dagli alias.",
+  "composer.filedElsewhere": "Microsoft non accetta file così grandi in una casella condivisa. La copia di questo messaggio sarà in “{sent}” di {email}.",
   "composer.to": "A",
   "composer.cc": "Cc",
   "composer.bcc": "Ccn",

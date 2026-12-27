@@ -748,6 +748,16 @@ async function withAnAccount() {
     await until(() => app.js(() => document.documentElement.dataset.density === 'compact' || document.documentElement.className.includes('compact')), 'the setting did not arrive', 8);
   });
 
+  await step('what this version brought is there to read', async () => {
+    await app.settings('settings.tab.about');
+    await app.press(texts['updates.news']);
+    await app.sees('.dialog article li', 10);
+    const { version } = await app.invoke('app_info');
+    same(await app.js(() => document.querySelector('.dialog article h3').innerText), `Envelope ${version}`, 'the newest version');
+    await app.shot('5d-news');
+    await app.js(() => document.querySelector('.dialog header button').click());
+  });
+
   await step('without the server everything is still there, and what is done waits', async () => {
     await stop(cloud);
     await until(async () => !(await app.invoke('account_state')).online, 'the app does not notice', 60);

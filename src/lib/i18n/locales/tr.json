@@ -630,6 +630,7 @@
   "composer.from": "Kimden",
   "composer.aliasUnsure": "Kuruluşunuz takma adlarla göndermeyi açmadıysa Microsoft bunu {email} adresinden gönderir.",
   "composer.aliasReplaced": "Microsoft bunu {email} adresinden gönderir: kuruluşunuz takma adlarla göndermeyi açmamış.",
+  "composer.filedElsewhere": "Microsoft paylaşılan posta kutusunda bu kadar büyük dosya kabul etmiyor. Bu iletinin kopyası {email} hesabının “{sent}” klasöründe olacak.",
   "composer.to": "Kime",
   "composer.cc": "Bilgi",
   "composer.bcc": "Gizli",
