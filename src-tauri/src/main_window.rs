@@ -387,7 +387,10 @@ fn make(app: &AppHandle) -> tauri::Result<()> {
     match made {
         Ok(_window) => {
             #[cfg(target_os = "linux")]
-            crate::enable_spell_checking(&_window);
+            {
+                crate::drawing::window_made(&_window);
+                crate::enable_spell_checking(&_window);
+            }
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(LOAD_WAIT).await;
@@ -432,6 +435,8 @@ fn present(app: &AppHandle, token: Option<&str>) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = token;
+    #[cfg(target_os = "linux")]
+    crate::drawing::window_shown();
     let _ = w.unminimize();
     let _ = w.show();
     let _ = w.set_focus();

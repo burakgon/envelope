@@ -8,6 +8,8 @@ mod badge;
 mod cloud;
 mod commands;
 mod desktop;
+#[cfg(target_os = "linux")]
+mod drawing;
 mod elsewhere;
 mod here;
 mod main_window;
@@ -107,12 +109,13 @@ pub fn run() {
         .init();
     tracing::info!("Envelope {}", env!("CARGO_PKG_VERSION"));
 
-    // WebKitGTK's DMA-BUF renderer is broken on the NVIDIA proprietary driver.
-    if std::path::Path::new("/proc/driver/nvidia/version").exists()
-        && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+    #[cfg(target_os = "linux")]
     {
-        // SAFETY: set before any other thread is started.
-        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+        // The desktop finds the menu entry of a window, and with it the icon,
+        // by this name.
+        gtk::glib::set_prgname(Some(appimage::ID));
+        gtk::glib::set_application_name("Envelope");
+        drawing::choose(&here::Paths::standard());
     }
 
     // A second launch hands its arguments to the running Envelope and ends
@@ -219,6 +222,8 @@ pub fn run() {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.close();
                 }
+                #[cfg(target_os = "linux")]
+                drawing::works();
                 updates::start_again();
             }
             _ => {}
