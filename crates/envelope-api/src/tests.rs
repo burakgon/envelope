@@ -947,6 +947,10 @@ async fn a_server_keeps_only_so_many_accounts_and_subscriptions() {
             json!({ "email": "a@mail.invalid", "name": "A", "password": "p", "ewsUrl": "https://mail.invalid/EWS/Exchange.asmx" }),
         ),
         (
+            "account_add_shared",
+            json!({ "id": 1, "mailbox": { "email": "info@mail.invalid" } }),
+        ),
+        (
             "calendar_subscribe",
             json!({ "url": "https://calendars.invalid/new" }),
         ),
@@ -970,7 +974,7 @@ async fn a_server_keeps_only_so_many_accounts_and_subscriptions() {
     assert_eq!(refused(&server).await, 0);
     assert_eq!(check_new_account(&server, None), Ok(()));
     add(30..=30, 50..=50);
-    assert_eq!(refused(&server).await, 3);
+    assert_eq!(refused(&server).await, 4);
     assert_eq!(refused(&computer).await, 0);
     assert_eq!(check_new_account(&computer, None), Ok(()));
     // Signing in again is always possible.

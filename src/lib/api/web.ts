@@ -148,8 +148,8 @@ export async function createWebApi(): Promise<Api> {
   /** Before this tab goes to a provider's page: what is being written is saved. */
   const saved = async () => (await import('../stores/compose.svelte')).compose.closeAll();
   beforeLeaving(saved);
-  const connect: Api['addOAuthAccount'] = (provider, hint, signal) =>
-    connectMailbox(provider, hint ?? null, { signal, leaving: saved, accounts: () => calls.ask<T.Account[]>('accounts') });
+  const connect: Api['addOAuthAccount'] = (provider, hint, signal, mailbox) =>
+    connectMailbox(provider, hint ?? null, { signal, mailbox, leaving: saved, accounts: () => calls.ask<T.Account[]>('accounts') });
 
   const openUrl: Api['openUrl'] = async (address) => {
     // Addresses come from strangers' mail: only what a link may be, and nothing of ours.

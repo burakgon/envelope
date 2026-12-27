@@ -63,18 +63,31 @@ pub(crate) fn graph_client(
     engine: &Engine,
     account_id: i64,
 ) -> Result<envelope_graph::GraphClient> {
+    let account = engine.account_row(account_id)?;
+    open_mailbox(engine, account.signs_in_with(), account.shared_address())
+}
+
+/// A client for a mailbox at Microsoft: the one of the account that signs in,
+/// or one at another `address` that is shared with it.
+pub(crate) fn open_mailbox(
+    engine: &Engine,
+    account_id: i64,
+    address: Option<String>,
+) -> Result<envelope_graph::GraphClient> {
     #[cfg(test)]
     if let Some(base) = engine.api_base.lock().clone() {
         return envelope_graph::GraphClient::builder(std::sync::Arc::new(
             envelope_graph::StaticToken::new("token"),
         ))
         .base_url(base)
+        .mailbox(address)
         .retry_policy(envelope_graph::RetryPolicy::none())
         .time_zone_resolver(envelope_ical::resolve_tzid)
         .build()
         .map_err(graph_err);
     }
     envelope_graph::GraphClient::builder(AccountTokens::new(engine, account_id))
+        .mailbox(address)
         .time_zone_resolver(envelope_ical::resolve_tzid)
         .build()
         .map_err(graph_err)
@@ -93,7 +106,8 @@ async fn dav_client(engine: &Engine, account: &AccountRow) -> Result<envelope_da
 pub(crate) async fn sync_account(engine: &Engine, account: &AccountRow) -> Result<()> {
     match account.kind {
         AccountKind::Gmail if account.has_everything() => google_sync(engine, account).await,
-        AccountKind::Microsoft => graph_sync(engine, account).await,
+        AccountKind::Microsoft if account.has_everything() => graph_sync(engine, account).await,
+        AccountKind::Microsoft => Ok(()),
         AccountKind::Exchange => super::ews::calendar::sync_account(engine, account).await,
         AccountKind::Imap | AccountKind::Gmail if account.config.caldav_url.is_some() => {
             caldav_sync(engine, account).await

@@ -15,7 +15,7 @@ fn engines_use_the_servers_clients_and_do_not_write_down_the_secret() {
     );
     let begin = |provider: Provider| {
         let redirect = "https://envelope.example.com/connect/callback";
-        oauth::begin(provider, provider.client(), redirect, None)
+        oauth::begin(provider, provider.client(), redirect, None, false)
     };
 
     let sign_in = begin(Provider::Microsoft).unwrap();

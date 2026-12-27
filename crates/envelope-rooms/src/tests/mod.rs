@@ -29,6 +29,7 @@ use envelope_core::Engine;
 use envelope_core::ai::{AiEvent, AiTask};
 use envelope_core::model::Account;
 use envelope_core::oauth::{ClientConfig, Provider, SignIn};
+use envelope_core::shared::SharedMailbox;
 use http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use object_store::ObjectStore;
@@ -311,12 +312,13 @@ impl Commands for Slow {
         provider: Provider,
         redirect: &str,
         hint: Option<&str>,
+        mailbox: Option<SharedMailbox>,
     ) -> envelope_core::Result<SignIn> {
         let client = ClientConfig {
             client_id: "made-up".into(),
             ..ClientConfig::default()
         };
-        envelope_core::oauth::begin(provider, client, redirect, hint)
+        envelope_core::oauth::begin(provider, client, redirect, hint, mailbox.is_some())
     }
 
     /// The code `good` is for an account, any other for none.

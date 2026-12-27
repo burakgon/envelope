@@ -152,9 +152,9 @@ const publicUser = ({ id, name, email, createdAt }) => ({ id, name, email, creat
 const sessionOf = (s) => ({
   user: publicUser(s.user),
   device: s.device,
-  connect: { google: true, microsoft: false },
+  connect: { google: true, microsoft: state.microsoft },
   recoverable: !!s.user.recovery || s.user.identities.length > 0,
-  version: '0.8.0',
+  version: '0.9.0',
 });
 
 function signedIn(user, req, remember = true) {
@@ -219,7 +219,7 @@ const error = (status, kind, message) => json({ kind, message }, status);
 const SIGNED_OUT = () => error(401, 'signedOut', 'Nobody is signed in.');
 
 /** What the tests change: how slow it is, and whether it answers at all. */
-const state = { delay: 0, down: false, mute: false, deaf: null, stuck: null, refuse: null, lose: null, repeats: 0, pushKey: null, pushes: {}, sent: [], problems: [], requests: [], commands: [] };
+const state = { microsoft: false, delay: 0, down: false, mute: false, deaf: null, stuck: null, refuse: null, lose: null, repeats: 0, pushKey: null, pushes: {}, sent: [], problems: [], requests: [], commands: [] };
 /** What no client should do; the tests look at it. */
 const problem = (what) => state.problems.push(what);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -420,7 +420,7 @@ const own = {
     const stream = randomUUID();
     return streamed(async (write) => {
       const s = { write: (text) => write(text).catch(() => {}), stream };
-      s.write(`id: ${epoch}.${complete ? last[2] : seq}\nevent: hello\ndata: ${JSON.stringify({ epoch, seq, version: '0.8.0', stream, resumed: complete })}\n\n`);
+      s.write(`id: ${epoch}.${complete ? last[2] : seq}\nevent: hello\ndata: ${JSON.stringify({ epoch, seq, version: '0.9.0', stream, resumed: complete })}\n\n`);
       if (last && !complete) s.write('event: reset\ndata: {}\n\n');
       if (complete) for (const e of missed) s.write(e.text);
       streams.add(s);
@@ -534,7 +534,10 @@ async function other(req, url, me) {
     const errand = errandOf(url);
     if (!errand) said.err = { kind: 'invalid', message: 'This took too long.' };
     else if (url.searchParams.has('error')) said.err = { kind: 'cancelled', message: 'Cancelled' };
-    else {
+    else if (errand.mailbox) {
+      const add = mock.addOAuthAccount(errand.provider, errand.hint, undefined, errand.mailbox);
+      Object.assign(said, await add.then((ok) => ({ ok }), (err) => ({ err })));
+    } else {
       errand.user.mail = true;
       said.ok = data.accounts[0];
       setTimeout(() => publish('engine', { type: 'accountsChanged' }), 0);
@@ -554,7 +557,7 @@ async function other(req, url, me) {
     </script>`);
   }
   if (path === '/stand-in/provider') return provider(url);
-  if (path === '/privacy' || path === '/terms') return page(`<h1>${path.slice(1)}</h1>`);
+  if (path === '/privacy' || path === '/terms' || path === '/changelog') return page(`<h1>${path.slice(1)}</h1>`);
   if (!path.startsWith('/api/')) return null;
   if (!me || (me.user.gone && path.startsWith('/api/call'))) return SIGNED_OUT();
   if (NEEDS_FRESH.test(`${req.method} ${path}`) && !isFresh(me)) return AGAIN();
@@ -565,7 +568,7 @@ async function other(req, url, me) {
     return loses(m[1]) ? LOST() : json(said);
   }
   if ((m = /^\/api\/connect\/(google|microsoft)$/.exec(path))) {
-    return json(atProvider('/connect/callback', { user: me.user }));
+    return json(atProvider('/connect/callback', { ...(await req.json()), provider: m[1], user: me.user }));
   }
   if ((m = /^\/api\/passkeys\/([\w-]+)$/.exec(path))) {
     const [credential, key] = [...passkeys].find(([, k]) => k.id === m[1] && k.user === me.user) ?? [];
@@ -631,7 +634,12 @@ async function test(req, url) {
     events = [];
     for (const s of streams) s.end();
   } else if (what === 'event') publish('engine', body);
-  else if (what === 'unclear') {
+  else if (what === 'microsoft') {
+    // From now on this server knows Microsoft, and the first account is one there.
+    state.microsoft = true;
+    Object.assign(data.accounts[0], { kind: 'microsoft', provider: 'outlook' });
+    data.accounts[0].config.auth = 'oAuthMicrosoft';
+  } else if (what === 'unclear') {
     // The mail server went away in the middle of a message.
     const item = (await mock.outbox()).at(-1);
     Object.assign(item, { state: 'unsure', error: null });

@@ -97,6 +97,11 @@ pub struct AccountConfig {
     /// Exchange Web Services settings (Exchange accounts only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exchange: Option<ExchangeConfig>,
+    /// Of a mailbox at Microsoft 365 that is shared with the person: the
+    /// account that opens it with its own sign-in. It says itself which one
+    /// it was added with, whatever an [`AccountPatch`] holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared_through: Option<i64>,
 }
 
 impl AccountConfig {

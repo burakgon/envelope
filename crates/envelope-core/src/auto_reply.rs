@@ -149,6 +149,11 @@ fn scope_error(provider: &str) -> Error {
     ))
 }
 
+/// Microsoft lets an app change the settings of whoever signs in only.
+fn of_a_shared_mailbox() -> Error {
+    Error::Invalid("The automatic reply of a shared mailbox is set in Outlook.".into())
+}
+
 fn is_consumer_gmail(email: &str) -> bool {
     let domain = email.rsplit('@').next().unwrap_or("").to_ascii_lowercase();
     domain == "gmail.com" || domain == "googlemail.com"
@@ -159,6 +164,7 @@ impl Engine {
     pub async fn auto_reply(&self, account_id: i64) -> Result<AutoReplyInfo> {
         let account = self.account_row(account_id)?;
         match account.kind {
+            AccountKind::Microsoft if account.is_shared() => Err(of_a_shared_mailbox()),
             AccountKind::Microsoft => {
                 use envelope_graph::{AutomaticRepliesStatus as S, ExternalAudienceScope as A};
                 let client = crate::sync::calendar::graph_client(self, account_id)?;
@@ -315,6 +321,7 @@ impl Engine {
             ));
         }
         match account.kind {
+            AccountKind::Microsoft if account.is_shared() => Err(of_a_shared_mailbox()),
             AccountKind::Microsoft => {
                 use envelope_graph::{
                     AutomaticRepliesStatus as S, DateTimeTimeZone, ExternalAudienceScope as A,

@@ -189,7 +189,7 @@ export const defaultSettings: Settings = {
 };
 
 export type View = 'mail' | 'calendar' | 'contacts' | 'tasks';
-export type Overlay = null | 'settings' | 'palette' | 'shortcuts' | 'onboarding' | 'addAccount' | 'ask' | 'subscriptions';
+export type Overlay = null | 'settings' | 'palette' | 'shortcuts' | 'onboarding' | 'addAccount' | 'ask' | 'subscriptions' | 'news';
 /** A window: the main one, or one of its own for a conversation or a message being written. */
 export type WindowKind = 'main' | 'thread' | 'compose';
 
@@ -214,6 +214,8 @@ class Ui {
   readonly windowId: number | null;
   view = $state<View>('mail');
   overlay = $state<Overlay>(null);
+  /** While `overlay` is `addAccount`: it is about a shared mailbox, which this account opens. */
+  sharedThrough = $state<number | null>(null);
   settingsTab = $state('general');
   /** On a phone: a section of the settings has the screen (else the list of them). */
   settingsInside = $state(false);
@@ -349,7 +351,14 @@ class Ui {
   open(overlay: Overlay, tab?: string) {
     if (tab) this.settingsTab = tab;
     this.settingsInside = !!tab;
+    this.sharedThrough = null;
     this.overlay = overlay;
+  }
+
+  /** Adds a mailbox that is shared with the person, and opens with the account `through`. */
+  addShared(through: number) {
+    this.open('addAccount');
+    this.sharedThrough = through;
   }
 
   close() {

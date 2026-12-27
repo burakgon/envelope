@@ -1,6 +1,6 @@
-//! Adding a Google or Microsoft account: `POST /api/connect/{provider}` starts
-//! the sign-in, and the provider sends the person back to
-//! `GET /connect/callback`.
+//! Adding a Google or Microsoft account, or a mailbox that is shared with one:
+//! `POST /api/connect/{provider}` starts the sign-in, and the provider sends
+//! the person back to `GET /connect/callback`.
 
 use std::sync::Arc;
 
@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 use envelope_api::CallError;
 use envelope_cloud::Error;
 use envelope_core::oauth::Provider;
+use envelope_core::shared::SharedMailbox;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,6 +29,8 @@ const CALLBACK: &str = "/connect/callback";
 pub(super) struct Begin {
     /// The address, when the person said which account it is to be.
     hint: Option<String>,
+    /// A mailbox at Microsoft 365 that is shared with that account, to add.
+    mailbox: Option<SharedMailbox>,
 }
 
 /// `POST /api/connect/{provider}`
@@ -51,14 +54,15 @@ pub(super) async fn begin(
         .map_err(Error::internal)?;
     let hint = ask.hint.as_deref().map(str::trim).filter(|h| !h.is_empty());
     let one_more = {
-        let (engine, hint) = (room.engine.clone(), hint.map(str::to_owned));
-        move || Ok(envelope_api::check_new_account(&engine, hint.as_deref()))
+        let known = hint.filter(|_| ask.mailbox.is_none()).map(str::to_owned);
+        let engine = room.engine.clone();
+        move || Ok(envelope_api::check_new_account(&engine, known.as_deref()))
     };
     let one_more = caller.person.limits.on_a_thread(one_more).await?;
     one_more.map_err(|e| Error::Invalid(e.message))?;
     let sign_in = inner
         .commands
-        .begin_sign_in(&room.engine, provider, back.as_str(), hint)
+        .begin_sign_in(&room.engine, provider, back.as_str(), hint, ask.mailbox)
         .map_err(|e| match e {
             // This server has no client of its own with the provider.
             envelope_core::Error::Auth(why) => Error::Invalid(why),

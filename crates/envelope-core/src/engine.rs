@@ -23,6 +23,7 @@ use crate::error::{Error, Result};
 use crate::model::*;
 use crate::oauth::TokenManager;
 use crate::secrets::{self, Secrets, SecretsKey};
+use crate::shared::SharedMailbox;
 use crate::sync::dav;
 
 /// Receives engine events (implemented by the UI shell).
@@ -1094,14 +1095,29 @@ impl Engine {
     }
 
     /// Starts a Google or Microsoft sign-in whose answer comes to
-    /// `redirect_uri`, a page of the server.
+    /// `redirect_uri`, a page of the server. With `mailbox` it is to open that
+    /// shared mailbox as well ([`Engine::add_shared_mailbox`]).
     pub fn begin_sign_in(
         &self,
         provider: crate::oauth::Provider,
         redirect_uri: &str,
         login_hint: Option<&str>,
+        mailbox: Option<SharedMailbox>,
     ) -> Result<crate::oauth::SignIn> {
-        crate::oauth::begin(provider, provider.client(), redirect_uri, login_hint)
+        let opens = |hint: &str| -> Result<bool> {
+            let all = self.db.read(mail::list_accounts)?;
+            let account = all.iter().find(|a| a.email.eq_ignore_ascii_case(hint));
+            Ok(match account {
+                Some(account) => !self.shared_with(account.id)?.is_empty(),
+                None => false,
+            })
+        };
+        // An account that opens some goes on doing so.
+        let shared = mailbox.is_some() || login_hint.map(opens).transpose()?.unwrap_or(false);
+        let client = provider.client();
+        let mut sign_in = crate::oauth::begin(provider, client, redirect_uri, login_hint, shared)?;
+        sign_in.mailbox = mailbox;
+        Ok(sign_in)
     }
 
     /// Ends a sign-in with the `code` its redirect brought, and adds the
@@ -1111,12 +1127,16 @@ impl Engine {
         sign_in: crate::oauth::SignIn,
         code: &str,
     ) -> Result<Account> {
+        let mailbox = sign_in.mailbox.clone();
         let auth = crate::oauth::finish(sign_in, code).await?;
-        self.add_authorized(auth).await
+        match mailbox {
+            None => self.add_authorized(auth).await,
+            Some(mailbox) => self.add_authorized_mailbox(auth, &mailbox).await,
+        }
     }
 
     /// Adds the account a sign-in was for.
-    async fn add_authorized(&self, auth: crate::oauth::Authorized) -> Result<Account> {
+    pub(crate) async fn add_authorized(&self, auth: crate::oauth::Authorized) -> Result<Account> {
         let provider = auth.tokens.provider;
         let email = auth.email.to_lowercase();
         // Re-authorizing an existing account just refreshes its tokens.
@@ -1142,9 +1162,13 @@ impl Engine {
             if to_google {
                 self.move_to_google(&existing).await?;
             }
+            if existing.is_shared() {
+                self.has_own_sign_in(&existing)?;
+            }
             if existing.enabled {
                 self.start_worker(existing.id);
             }
+            self.open_shared_again(existing.id)?;
             return self.account(existing.id);
         }
         let (kind, preset_id, auth_method) = match provider {
@@ -1254,6 +1278,7 @@ impl Engine {
         let current = self.account_row(id)?;
         if let Some(config) = &mut patch.config {
             dav::tidy(config);
+            config.shared_through = current.config.shared_through;
         }
         let config = patch.config.as_ref().unwrap_or(&current.config);
         let moved = !dav::same(config, &current.config);
@@ -1412,8 +1437,16 @@ impl Engine {
         }
     }
 
-    /// Removes an account and all of its local data.
+    /// Removes an account and all of its local data, and with it the shared
+    /// mailboxes that open with its sign-in.
     pub async fn remove_account(&self, id: i64) -> Result<()> {
+        for shared in self.shared_with(id)? {
+            self.remove_one(shared).await?;
+        }
+        self.remove_one(id).await
+    }
+
+    async fn remove_one(&self, id: i64) -> Result<()> {
         self.stop_worker(id);
         self.ews.forget(id);
         self.db.write_async(move |tx| {

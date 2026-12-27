@@ -366,6 +366,7 @@ impl Cloud {
         &self,
         provider: Provider,
         hint: Option<String>,
+        mailbox: Option<Value>,
         open: impl FnOnce(&str) -> Result<(), String> + Send,
     ) -> Result<Box<RawValue>> {
         #[derive(Deserialize)]
@@ -377,7 +378,7 @@ impl Cloud {
             Provider::Google => "google",
             Provider::Microsoft => "microsoft",
         };
-        let body = hint.map_or_else(|| json!({}), |hint| json!({ "hint": hint }));
+        let body = json!({ "hint": hint, "mailbox": mailbox });
         let asked = self
             .inner
             .client

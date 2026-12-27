@@ -630,6 +630,36 @@ await step('the mail server went away in the middle of a message: the person dec
   await page.locator('.composer').getByRole('button', { name: /discard/i }).first().click();
 });
 
+await step('Microsoft put the main address in the place of an alias: that is said, and stays', async () => {
+  await post('event', { type: 'senderReplaced', accountId: 1, wanted: 'hello@lumen.example', used: 'alex@lumen.example' });
+  const said = page.locator('.toast', { hasText: 'was sent from alex@lumen.example, not from hello@lumen.example' });
+  await said.waitFor();
+  await said.getByRole('button', { name: 'Dismiss' }).click();
+  await said.waitFor({ state: 'detached' });
+});
+
+await step('a newer version is said once in a browser, too, and what it brought is there to read', async () => {
+  const said = page.locator('.toast', { hasText: 'Envelope was updated to' });
+  await post('call', { command: 'settings_set', args: { key: 'lastVersion', value: '0.7.0' } });
+  await page.goto(url);
+  await said.getByRole('button', { name: 'See what’s new' }).click();
+  const news = page.getByRole('dialog', { name: 'What’s new' });
+  await news.locator('article h3', { hasText: /^Envelope \d+\.\d+\.\d+$/ }).first().waitFor();
+  await picture(page, 'whats-new');
+  await page.keyboard.press('Escape');
+  await news.waitFor({ state: 'detached' });
+  await page.reload();
+  await row(4).waitFor();
+  await page.waitForTimeout(700);
+  same(await said.count(), 0, 'said again');
+  // Another device may have a newer one: that is not taken back by this page.
+  await post('call', { command: 'settings_set', args: { key: 'lastVersion', value: '99.0.0' } });
+  await page.reload();
+  await row(4).waitFor();
+  await page.waitForTimeout(700);
+  same([await said.count(), (await post('call', { command: 'settings_get', args: {} })).ok.lastVersion], [0, '99.0.0'], 'with an older page');
+});
+
 await step('a draft is written, saved and there after loading the page again', async () => {
   await page.locator('body').press('c');
   await page.locator('.composer').waitFor();
@@ -944,6 +974,39 @@ await step('under a finger it is this tab, too; saying no there is no error', as
   await p.getByRole('link', { name: 'Allow' }).click();
   await p.getByRole('heading', { name: 'You’re all set' }).waitFor();
   await context.close();
+});
+
+await step('a shared mailbox: Microsoft is asked once, in a window or in this tab, and what is wrong with it is said', async () => {
+  await post('microsoft');
+  await page.goto(`${url}/?open=account`);
+  await page.locator('.window nav button', { hasText: 'Accounts' }).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Add account' }).click();
+  await page.locator('.prov', { hasText: 'Shared mailbox' }).click();
+  await page.getByLabel('Address of the shared mailbox').fill('closed@lumen.example');
+  await page.getByLabel('Name that recipients see').fill('Lumen Info');
+  await page.keyboard.press('Enter');
+  await page.locator('.note', { hasText: 'Microsoft asks you once' }).waitFor();
+  await picture(page, 'shared-mailbox');
+  // Saying no is no error, and it can be asked again.
+  const go = button('Continue at Microsoft');
+  const [popup] = await Promise.all([page.waitForEvent('popup'), go.click()]);
+  await Promise.all([popup.waitForEvent('close'), popup.getByRole('link', { name: 'Cancel' }).click()]);
+  await go.waitFor();
+  same(await page.locator('.card .error').count(), 0, 'errors about it');
+  await page.evaluate(() => (window.open = () => null));
+  await go.click();
+  await page.getByRole('link', { name: 'Allow' }).click();
+  // Back here with an answer: everything is as it was typed, and says what somebody else has to do.
+  await page.locator('.card .error', { hasText: 'may not open closed@lumen.example' }).waitFor();
+  same([await page.locator('#sh-email').inputValue(), await page.locator('#sh-name').inputValue()], ['closed@lumen.example', 'Lumen Info'], 'what the form has');
+  await page.locator('#sh-email').fill('info@lumen.example');
+  await button('Add account').last().click();
+  await page.getByRole('heading', { name: 'You’re all set' }).waitFor();
+  await button(/Open Envelope/).click();
+  await page.goto(`${url}/?open=account`);
+  await page.locator('.window nav button', { hasText: 'Accounts' }).first().click();
+  await page.locator('.acct', { hasText: 'info@lumen.example' }).getByText(/ · Shared mailbox · opens with /).waitFor();
+  await page.keyboard.press('Escape');
 });
 
 group = 6;

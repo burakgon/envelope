@@ -199,12 +199,12 @@ export async function createTauriApi(): Promise<Api> {
     });
 
   /** The person signs in with a provider on its page in the browser. */
-  const connect: Api['addOAuthAccount'] = async (provider, loginHint, signal) => {
+  const connect: Api['addOAuthAccount'] = async (provider, loginHint, signal, mailbox) => {
     if (signal?.aborted) throw cancelled();
     const stop = () => void leaveBrowser();
     signal?.addEventListener('abort', stop);
     try {
-      return await invoke<T.Account>('account_add_oauth', { provider, loginHint: loginHint ?? null });
+      return await invoke<T.Account>('account_add_oauth', { provider, loginHint: loginHint ?? null, mailbox: mailbox ?? null });
     } catch (e) {
       throw inWords(e);
     } finally {

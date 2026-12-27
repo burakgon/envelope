@@ -16,6 +16,8 @@ class AutoReplies {
    */
   async refresh(accounts: Account[]) {
     for (const a of accounts) {
+      // Outlook sets that of a shared mailbox, and no app can ask for it.
+      if (a.config.sharedThrough) continue;
       const viaApi = a.kind === 'microsoft' || a.kind === 'exchange' || (a.kind === 'gmail' && a.config.auth === 'oAuthGoogle');
       if (!a.enabled || !viaApi) continue;
       try {

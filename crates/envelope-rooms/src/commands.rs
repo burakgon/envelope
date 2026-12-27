@@ -7,6 +7,7 @@ use envelope_core::Engine;
 use envelope_core::ai::{AiEvent, AiTask};
 use envelope_core::model::Account;
 use envelope_core::oauth::{Provider, SignIn};
+use envelope_core::shared::SharedMailbox;
 
 #[async_trait]
 pub(crate) trait Commands: Send + Sync + 'static {
@@ -25,13 +26,15 @@ pub(crate) trait Commands: Send + Sync + 'static {
         on_event: Box<dyn Fn(AiEvent) + Send + Sync>,
     ) -> Result<String, CallError>;
 
-    /// The provider's page for a new account, which comes back to `redirect`.
+    /// The provider's page for a new account, or for a mailbox that is shared
+    /// with one, which comes back to `redirect`.
     fn begin_sign_in(
         &self,
         engine: &Engine,
         provider: Provider,
         redirect: &str,
         hint: Option<&str>,
+        mailbox: Option<SharedMailbox>,
     ) -> envelope_core::Result<SignIn>;
 
     async fn finish_sign_in(
@@ -73,8 +76,9 @@ impl Commands for Api {
         provider: Provider,
         redirect: &str,
         hint: Option<&str>,
+        mailbox: Option<SharedMailbox>,
     ) -> envelope_core::Result<SignIn> {
-        engine.begin_sign_in(provider, redirect, hint)
+        engine.begin_sign_in(provider, redirect, hint, mailbox)
     }
 
     async fn finish_sign_in(

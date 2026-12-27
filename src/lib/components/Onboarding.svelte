@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api } from '../api';
-  import type { AccountConfig, AppInfo, Discovery, FoundAccount, OAuthProvider, ReturnedMailbox, Security, ServerConfig } from '../api';
+  import type { Account, AccountConfig, AppInfo, Discovery, FoundAccount, OAuthProvider, ReturnedMailbox, Security, ServerConfig } from '../api';
+  import { opensShared, OUTLOOK } from '../stores/accountHealth.svelte';
   import { mail } from '../stores/mail.svelte';
   import { ui } from '../stores/ui.svelte';
   import { errorMessage } from '../stores/toasts.svelte';
@@ -23,16 +24,16 @@
   } = $props();
   const uid = $props.id();
 
-  type Step = 'welcome' | 'providers' | 'oauth' | 'password' | 'exchange' | 'done';
+  type Step = 'welcome' | 'providers' | 'oauth' | 'password' | 'exchange' | 'shared' | 'done';
   /** The page to sign in has said welcome a moment ago (src/desktop/SignIn.svelte). */
   const welcomed = __TARGET__ === 'desktop' && sessionStorage.getItem(WELCOMED) === '1';
-  let step = $state<Step>(untrack(() => (returned ? (returned.account ? 'done' : 'oauth') : first && !welcomed ? 'welcome' : 'providers')));
+  let step = $state<Step>(untrack(firstStep));
   let info = $state<AppInfo | null>(null);
-  let email = $state('');
+  let email = $state(untrack(() => returned?.shared?.mailbox.email ?? ''));
   let name = $state('');
   let password = $state('');
   let busy = $state(false);
-  let error = $state<string | null>(untrack(() => returned?.error ?? null));
+  let error = $state<string | null>(untrack(() => (returned?.error ? whyNot(returned.error, returned.shared?.mailbox.email, returned.shared?.through) : null)));
   let discovery = $state<Discovery | null>(null);
   let provider = $state('generic');
   let oauthProvider = $state<OAuthProvider>(untrack(() => returned?.provider ?? 'google'));
@@ -63,13 +64,36 @@
    */
   let serversFor = $state<string | null>(null);
 
+  /** Accounts at Microsoft 365 that can open a mailbox which is shared with their owner. */
+  const openers = $derived(mail.accounts.filter(opensShared));
+  let through = $state<number | null>(untrack(() => ui.sharedThrough ?? mail.accounts.find((a) => a.email === returned?.shared?.through)?.id ?? null));
+  const opener = $derived(openers.find((a) => a.id === through) ?? openers[0]);
+  /** What recipients see beside the address of the shared mailbox. */
+  let sharedName = $state(untrack(() => returned?.shared?.mailbox.name ?? ''));
+  /** Microsoft has to ask the person before the shared mailbox opens. */
+  let asks = $state(false);
+
+  function firstStep(): Step {
+    if (returned) return returned.account ? 'done' : returned.shared ? 'shared' : 'oauth';
+    if (ui.sharedThrough) return 'shared';
+    return first && !welcomed ? 'welcome' : 'providers';
+  }
+
+  /** Why an account could not be added. Of a shared mailbox, what somebody else has to do is said in their language. */
+  function whyNot(e: unknown, shared?: string, by?: string): string {
+    const kind = (e as { kind?: string } | null)?.kind;
+    if (shared && by && kind === 'notShared') return t('sharedMailbox.closed', { email: shared, opener: by });
+    if (shared && by && kind === 'notFound') return t('sharedMailbox.none', { email: shared, opener: by });
+    return errorMessage(e);
+  }
+
   const blankServer = (port: number): ServerConfig => ({ host: '', port, security: 'tls', username: '' });
   const domainOf = (address: string) => address.trim().split('@')[1]?.toLowerCase() ?? '';
 
   /** Addresses Google or Microsoft sign-in may be offered for without asking: their own mail domains. */
   const signInDomains: Record<OAuthProvider, RegExp> = {
     google: /^(gmail|googlemail)\.com$/,
-    microsoft: /^(outlook|hotmail|live|msn|passport)\.[a-z.]+$/,
+    microsoft: OUTLOOK,
   };
 
   /** Forgets everything that belonged to the provider chosen before: password, servers, hints and errors. */
@@ -90,6 +114,7 @@
     googleAppPassword = false;
     serversFor = null;
     importedFrom = null;
+    asks = false;
   }
 
   function back() {
@@ -119,6 +144,7 @@
   const providers = $derived([
     { id: 'gmail', name: 'Google', sub: 'Gmail & Workspace' },
     { id: 'outlook', name: 'Microsoft', sub: closed('outlook') ? t('cloud.connect.notOffered', { provider: 'Microsoft' }) : 'Outlook & Microsoft 365' },
+    ...(openers.length ? [{ id: 'shared', name: t('sharedMailbox.name'), sub: t('sharedMailbox.tile') }] : []),
     { id: 'exchange', name: 'Exchange', sub: t('onboarding.providerExchangeSub') },
     { id: 'icloud', name: 'iCloud', sub: 'iCloud Mail' },
     { id: 'yahoo', name: 'Yahoo', sub: 'Yahoo & AOL' },
@@ -145,8 +171,8 @@
       // The server has no sign-in for Google: the way that works, at once.
       if (id === 'gmail' && info?.googleConfigured === false) return useAppPassword();
       step = 'oauth';
-    } else if (id === 'exchange') {
-      step = 'exchange';
+    } else if (id === 'exchange' || id === 'shared') {
+      step = id;
     } else {
       step = 'password';
     }
@@ -224,6 +250,44 @@
     } catch (e) {
       // Given up by the person: no error.
       if ((e as { kind?: string })?.kind !== 'cancelled') error = errorMessage(e);
+    } finally {
+      busy = false;
+      waiting = null;
+    }
+  }
+
+  /** Adds a mailbox that opens with an account that is here; the first time, Microsoft asks the person about it. */
+  async function submitShared() {
+    const by = opener;
+    const mailbox = { email: email.trim(), name: sharedName.trim() };
+    if (!by || busy || !mailbox.email.includes('@')) return;
+    if (mail.accounts.some((a) => a.email.toLowerCase() === mailbox.email.toLowerCase())) {
+      error = t('sharedMailbox.there', { email: mailbox.email });
+      return;
+    }
+    busy = true;
+    error = null;
+    try {
+      let account: Account | null;
+      if (asks) {
+        waiting = new AbortController();
+        account = await api.addOAuthAccount('microsoft', by.email, waiting.signal, mailbox);
+      } else {
+        account = await api.addSharedMailbox(by.id, mailbox);
+      }
+      if (!account) {
+        asks = true;
+        return;
+      }
+      added = account.email;
+      await mail.loadAccounts();
+      step = 'done';
+    } catch (e) {
+      const kind = (e as { kind?: string })?.kind;
+      if (kind === 'cancelled') return;
+      // Microsoft has asked, and that counts: only the mailbox is not there for them.
+      if (kind === 'notShared' || kind === 'notFound') asks = false;
+      error = whyNot(e, mailbox.email, by.email);
     } finally {
       busy = false;
       waiting = null;
@@ -421,9 +485,43 @@
           <button class="btn" onclick={() => waiting?.abort()}>{t('common.cancel')}</button>
         {:else if oauthProvider === 'google'}
           <button class="btn ghost" onclick={useAppPassword}>{t('onboarding.useAppPassword')}</button>
+        {:else if openers.length}
+          <button class="btn ghost" onclick={() => pick('shared')}>{t('sharedMailbox.title')}</button>
         {/if}
       </div>
       {#if error}<p class="error" role="alert" use:seen>{error}</p>{/if}
+      {#if oauthProvider === 'microsoft' && !openers.length && oauthConfigured}<p class="sub after">{t('sharedMailbox.first')}</p>{/if}
+    {:else if step === 'shared'}
+      <button class="back" onclick={back}><ArrowLeft size={15} /> {t('common.back')}</button>
+      <h2 id="{uid}-title">{t('sharedMailbox.title')}</h2>
+      <p class="sub">{t('sharedMailbox.text')}</p>
+      <form class="form" onsubmit={(e) => { e.preventDefault(); submitShared(); }}>
+        <div>
+          <label class="label" for="sh-email">{t('sharedMailbox.email')}</label>
+          <input id="sh-email" class="input" type="email" bind:value={email} placeholder="info@company.com" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        </div>
+        <div>
+          <label class="label" for="sh-name">{t('sharedMailbox.senderName')}</label>
+          <input id="sh-name" class="input" bind:value={sharedName} autocomplete="off" />
+        </div>
+        {#if openers.length > 1}
+          <div>
+            <label class="label" for="sh-with">{t('sharedMailbox.with')}</label>
+            <select id="sh-with" class="input" value={opener?.id} onchange={(e) => { through = Number(e.currentTarget.value); asks = false; }}>
+              {#each openers as a (a.id)}<option value={a.id}>{a.email}</option>{/each}
+            </select>
+          </div>
+        {/if}
+        {#if asks}<div class="note" role="status"><Lock size={15} /><span>{t('sharedMailbox.asks')}</span></div>{/if}
+        {#if error}<p class="error" role="alert" use:seen>{error}</p>{/if}
+        <div class="actions">
+          <button class="btn primary lg" type="submit" disabled={busy || !opener || !email.includes('@')}>
+            {#if busy}<span class="spin"><Spinner size={16} /></span> {asks ? t('cloud.connect.waiting', { provider: 'Microsoft' }) : t('sharedMailbox.looking')}
+            {:else if asks}{t('sharedMailbox.continue')} <ExternalLink size={15} />{:else}{t('onboarding.addAccount')}{/if}
+          </button>
+          {#if busy && asks}<button class="btn" type="button" onclick={() => waiting?.abort()}>{t('common.cancel')}</button>{/if}
+        </div>
+      </form>
     {:else if step === 'password'}
       <button class="back" onclick={back}><ArrowLeft size={15} /> {t('common.back')}</button>
       <h2 id="{uid}-title">{provider === 'generic' ? t('onboarding.passwordTitleGeneric') : t('onboarding.passwordTitle', { provider: providerName })}</h2>
@@ -556,7 +654,7 @@
           <button class:on={ui.settings.theme === 'system'} onclick={() => ui.set('theme', 'system')}>{t('onboarding.themeAuto')}</button>
         </div>
         <div class="actions center">
-          <button class="btn ghost" onclick={() => { back(); email = ''; name = ''; }}>{t('onboarding.addAnotherAccount')}</button>
+          <button class="btn ghost" onclick={() => { back(); email = ''; name = ''; sharedName = ''; }}>{t('onboarding.addAnotherAccount')}</button>
           <button class="btn primary lg" onclick={() => ui.close()}>{t('onboarding.openEnvelope')} <ArrowRight size={16} /></button>
         </div>
       </div>
@@ -637,6 +735,11 @@
     margin: 0 0 18px;
     color: var(--text-2);
     line-height: 1.55;
+  }
+  .sub.after {
+    margin: 18px 0 0;
+    font-size: var(--text-sm);
+    color: var(--text-3);
   }
   .features {
     display: grid;

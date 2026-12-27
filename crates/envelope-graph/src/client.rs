@@ -1,5 +1,6 @@
 //! The core HTTP layer: authentication, retries, error decoding and paging.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::collections::hash_map::RandomState;
 use std::fmt;
@@ -321,28 +322,6 @@ impl GraphRequest {
         &self.prefer
     }
 
-    /// Relative URL (path and query) as used inside a JSON batch.
-    pub(crate) fn relative_url(&self) -> Result<String, GraphError> {
-        let segments = match &self.target {
-            Target::Path(segments) => segments,
-            Target::Link(_) => {
-                return Err(GraphError::InvalidInput(
-                    "absolute links cannot be sent inside a JSON batch".into(),
-                ));
-            }
-        };
-        let mut url = Url::parse("http://batch.invalid/")
-            .map_err(|e| GraphError::InvalidInput(format!("internal URL error: {e}")))?;
-        push_segments(&mut url, segments)?;
-        append_query(&mut url, &self.query);
-        let mut relative = url.path().to_owned();
-        if let Some(query) = url.query() {
-            relative.push('?');
-            relative.push_str(query);
-        }
-        Ok(relative)
-    }
-
     pub(crate) fn json_body(&self) -> Result<Option<serde_json::Value>, GraphError> {
         match &self.body {
             None => Ok(None),
@@ -429,6 +408,9 @@ struct ClientInner {
     retry: RetryPolicy,
     immutable_ids: bool,
     tz_resolver: TimeZoneResolver,
+    /// Whose mailbox `me` is: the one at this address, or that of whoever
+    /// signed in.
+    mailbox: Option<String>,
 }
 
 /// A Microsoft Graph v1.0 client for one signed-in user (`/me`).
@@ -459,6 +441,7 @@ pub struct GraphClientBuilder {
     immutable_ids: bool,
     user_agent: String,
     tz_resolver: TimeZoneResolver,
+    mailbox: Option<String>,
 }
 
 impl fmt::Debug for GraphClientBuilder {
@@ -528,6 +511,15 @@ impl GraphClientBuilder {
         self
     }
 
+    /// Opens another mailbox than the one of whoever signed in, by its
+    /// address: a shared one, or one of somebody who lets them. All that is
+    /// about `me` is then about that mailbox. The grant needs the `.Shared`
+    /// form of a permission for it (`Mail.ReadWrite.Shared`).
+    pub fn mailbox(mut self, address: Option<String>) -> Self {
+        self.mailbox = address;
+        self
+    }
+
     /// Builds the client.
     pub fn build(self) -> Result<GraphClient, GraphError> {
         let trimmed = self.base_url.trim().trim_end_matches('/');
@@ -556,6 +548,7 @@ impl GraphClientBuilder {
                 retry: self.retry,
                 immutable_ids: self.immutable_ids,
                 tz_resolver: self.tz_resolver,
+                mailbox: self.mailbox,
             }),
         })
     }
@@ -573,6 +566,7 @@ impl GraphClient {
             user_agent: concat!("Envelope/", env!("CARGO_PKG_VERSION"), " (envelope-graph)")
                 .to_owned(),
             tz_resolver: Arc::new(resolve_iana_time_zone),
+            mailbox: None,
         }
     }
 
@@ -818,11 +812,44 @@ impl GraphClient {
         Ok(items)
     }
 
+    /// The path of a request for the mailbox this client opens.
+    fn in_mailbox<'a>(&self, segments: &'a [String]) -> Cow<'a, [String]> {
+        match (&self.inner.mailbox, segments.split_first()) {
+            (Some(mailbox), Some((me, rest))) if me == "me" => {
+                let user = ["users".to_owned(), mailbox.clone()];
+                user.into_iter().chain(rest.iter().cloned()).collect()
+            }
+            _ => Cow::Borrowed(segments),
+        }
+    }
+
+    /// Relative URL (path and query) as used inside a JSON batch.
+    pub(crate) fn relative_url(&self, request: &GraphRequest) -> Result<String, GraphError> {
+        let segments = match &request.target {
+            Target::Path(segments) => self.in_mailbox(segments),
+            Target::Link(_) => {
+                return Err(GraphError::InvalidInput(
+                    "absolute links cannot be sent inside a JSON batch".into(),
+                ));
+            }
+        };
+        let mut url = Url::parse("http://batch.invalid/")
+            .map_err(|e| GraphError::InvalidInput(format!("internal URL error: {e}")))?;
+        push_segments(&mut url, &segments)?;
+        append_query(&mut url, &request.query);
+        let mut relative = url.path().to_owned();
+        if let Some(query) = url.query() {
+            relative.push('?');
+            relative.push_str(query);
+        }
+        Ok(relative)
+    }
+
     fn resolve_url(&self, request: &GraphRequest) -> Result<Url, GraphError> {
         let mut url = match &request.target {
             Target::Path(segments) => {
                 let mut url = self.inner.base.clone();
-                push_segments(&mut url, segments)?;
+                push_segments(&mut url, &self.in_mailbox(segments))?;
                 url
             }
             Target::Link(link) => {
@@ -1037,9 +1064,40 @@ mod tests {
     #[test]
     fn batch_relative_urls() {
         let req = GraphRequest::get(["me", "mailFolders", "inbox"]).query("$select", "id");
+        let own = client("https://graph.microsoft.com/v1.0");
         assert_eq!(
-            req.relative_url().ok().as_deref(),
+            own.relative_url(&req).ok().as_deref(),
             Some("/me/mailFolders/inbox?$select=id")
+        );
+    }
+
+    #[test]
+    fn another_mailbox_is_opened_by_its_address() {
+        let shared = GraphClient::builder(Arc::new(StaticToken::new("t")))
+            .mailbox(Some("info@contoso.com".into()))
+            .build()
+            .unwrap_or_else(|e| panic!("{e}"));
+        let request = GraphRequest::get(["me", "mailFolders", "me"]).query("$select", "id");
+        let url = shared
+            .resolve_url(&request)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            url.as_str(),
+            "https://graph.microsoft.com/v1.0/users/info@contoso.com/mailFolders/me?$select=id"
+        );
+        assert_eq!(
+            shared.relative_url(&request).ok().as_deref(),
+            Some("/users/info@contoso.com/mailFolders/me?$select=id")
+        );
+        // What Graph hands out, and what is about nobody, stays as it is.
+        let link = "https://graph.microsoft.com/v1.0/users/info@contoso.com/messages?$skip=1";
+        let next = GraphRequest::link(Method::GET, link);
+        let resolved = |request: &GraphRequest| shared.resolve_url(request).map(String::from).ok();
+        assert_eq!(resolved(&next).as_deref(), Some(link));
+        let batch = "https://graph.microsoft.com/v1.0/$batch";
+        assert_eq!(
+            resolved(&GraphRequest::post(["$batch"])).as_deref(),
+            Some(batch)
         );
     }
 

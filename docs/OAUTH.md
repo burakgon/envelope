@@ -50,10 +50,19 @@ Signing in to Envelope with Google asks only for name and address and works for 
 3. **API permissions → Add a permission → Microsoft Graph → Delegated permissions**, add:
    `offline_access`, `openid`, `email`, `profile`, `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `MailboxSettings.ReadWrite`, `Calendars.ReadWrite`, `Contacts.ReadWrite`, `People.Read`, `Tasks.ReadWrite`.
    For work or school tenants that require it, an administrator can **Grant admin consent** here.
+   Shared mailboxes need `Mail.ReadWrite.Shared` and `Mail.Send.Shared` as well. Envelope asks for the two when somebody adds the first one, whether they are in this list or not. Add them if an administrator is to consent for everybody.
 4. **Certificates & secrets → New client secret**. It lasts two years at most: write down when it ends, because nobody can sign in or stay connected with Microsoft after that.
 5. Give the **Application (client) id** from the overview page and the secret's value (not its id) to the server as `ENVELOPE_MICROSOFT_CLIENT_ID` and `ENVELOPE_MICROSOFT_CLIENT_SECRET`.
 
 Personal accounts (Outlook.com, Hotmail) work at once. For work and school accounts, Microsoft's [default policy](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-app-consent-policies) lets only an administrator approve an app that reads mail, and an app without a [verified publisher](https://learn.microsoft.com/en-us/entra/identity-platform/publisher-verification-overview) is refused in more organizations still.
+
+### Shared mailboxes
+
+A shared mailbox, such as `info@company.com`, has no sign-in of its own. Envelope opens it with the account of somebody who may: in the [Microsoft 365 admin center](https://admin.microsoft.com/), under **Teams & groups → Shared mailboxes**, an administrator adds that person under **Read and manage** and **Send as**. It can take an hour until this works. Then **Settings → Accounts → Add a shared mailbox** in Envelope takes its address. Microsoft has no list of the mailboxes somebody may open, so the address has to be typed.
+
+### Aliases
+
+Envelope finds the aliases of a mailbox at Microsoft 365 by itself. When a message is sent from one, Microsoft puts the main address in its place, unless an administrator has turned on **Turn on sending from aliases** in the [Exchange admin center](https://admin.exchange.microsoft.com/), under **Settings → Mail flow**.
 
 ## Troubleshooting
 

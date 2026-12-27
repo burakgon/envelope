@@ -246,7 +246,10 @@ impl Engine {
             }
             AccountKind::Microsoft => {
                 let graph = GraphMail::for_account(self, account_id)?;
-                if label {
+                if label && account.is_shared() {
+                    // As for Exchange below: its list is not ours to change.
+                    self.local_category(account_id, &folders, name, color)?
+                } else if label {
                     self.graph_create_category(&graph, account_id, &folders, name, color)
                         .await?
                 } else {
@@ -401,7 +404,9 @@ impl Engine {
             }
             AccountKind::Microsoft | AccountKind::Exchange if folder.kind == "label" => {
                 let name = category_name(&folder).unwrap_or(&folder.name).to_string();
-                if account.kind == AccountKind::Microsoft {
+                if account.is_shared() {
+                    // Only here.
+                } else if account.kind == AccountKind::Microsoft {
                     let graph = GraphMail::for_account(self, account.id)?;
                     graph_delete_category(&graph, &name).await?;
                 } else {
@@ -443,6 +448,7 @@ impl Engine {
         {
             let preset = nearest_preset(color.as_deref());
             match account.kind {
+                AccountKind::Microsoft if account.is_shared() => {}
                 AccountKind::Microsoft => {
                     let graph = GraphMail::for_account(self, account.id)?;
                     graph_recolor_category(&graph, name, preset).await?;

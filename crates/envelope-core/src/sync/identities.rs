@@ -209,7 +209,8 @@ pub(super) async fn follow(engine: Engine, account_id: i64, stop: CancellationTo
 pub(super) fn are_told(account: &AccountRow) -> bool {
     match account.kind {
         AccountKind::Gmail => account.config.auth == AuthMethod::OAuthGoogle,
-        AccountKind::Microsoft => true,
+        // Only of whoever signs in.
+        AccountKind::Microsoft => !account.is_shared(),
         AccountKind::Imap | AccountKind::Exchange => false,
     }
 }

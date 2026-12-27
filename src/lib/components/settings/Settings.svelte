@@ -16,7 +16,7 @@
   import AccountDialog from './AccountDialog.svelte';
   import { autoReplies } from '../../stores/autoReplies.svelte';
   import RulesSettings from './RulesSettings.svelte';
-  import { accountName, health } from '../../stores/accountHealth.svelte';
+  import { accountName, health, opensShared } from '../../stores/accountHealth.svelte';
   import { blockedSenders, unblock } from '../../stores/rules.svelte';
   import { vips } from '../../stores/vips.svelte';
   import { updates } from '../../stores/updates.svelte';
@@ -120,6 +120,8 @@
 
   /** Provider (and, for Exchange, the server) shown under an account. */
   function accountKindLabel(a: Account): string {
+    const opener = health.openerOf(a);
+    if (opener) return t('sharedMailbox.opensWith', { email: opener.email });
     if (a.kind === 'exchange') {
       const url = a.config.exchange?.ewsUrl ?? '';
       let host = '';
@@ -134,9 +136,10 @@
   }
 
   async function removeAccount(a: Account) {
+    const shared = mail.accounts.filter((x) => x.config.sharedThrough === a.id).map((x) => x.email);
     const sure = await dialogs.confirm({
       title: t('settings.accounts.removeTitle', { email: a.email }),
-      message: t('settings.accounts.removeConfirm'),
+      message: t('settings.accounts.removeConfirm') + (shared.length ? ` ${t('sharedMailbox.removedToo', { names: shared.join(', ') })}` : ''),
       confirmLabel: t('settings.accounts.remove'),
       danger: true,
     });
@@ -507,9 +510,12 @@
                   </span>
                 {/if}
                 {#if health.hidesArchive(a)}<span class="acct-sub">{t('coming.hidden', { name: accountName(a) })}</span>{/if}
+                {#if opensShared(a)}<span class="acct-sub"><button class="inline-link" onclick={() => ui.addShared(a.id)}>{t('sharedMailbox.title')}</button></span>{/if}
               </div>
               <Toggle label={t('settings.accounts.syncAccount', { email: a.email })} checked={a.enabled} onchange={(v) => saveAccount(a, { enabled: v })} />
-              <button class="icon-btn" class:active={autoReplies.on[a.id]} title={t('autoReply.title')} aria-label={t('autoReply.title')} onclick={() => (autoReplyFor = a)}><Away size={16} /></button>
+              {#if !a.config.sharedThrough}
+                <button class="icon-btn" class:active={autoReplies.on[a.id]} title={t('autoReply.title')} aria-label={t('autoReply.title')} onclick={() => (autoReplyFor = a)}><Away size={16} /></button>
+              {/if}
               <button class="icon-btn" title={t('accountSettings.title')} aria-label={t('accountSettings.title')} onclick={() => (settingsFor = a)}><Gear size={16} /></button>
               <button class="btn sm" class:primary={problem === 'signIn'} onclick={() => reauth(a)}><Lock size={13} />{t('settings.accounts.signInAgain')}</button>
               <button class="icon-btn" title={t('settings.accounts.remove')} onclick={() => removeAccount(a)}><Trash size={16} /></button>
@@ -666,6 +672,7 @@
             </p>
           {/if}
           <div class="btns center">
+            <button class="btn" onclick={() => ui.open('news')}><Sparkles size={14} />{t('updates.news')}</button>
             <button class="btn" onclick={() => api.openUrl('https://github.com/burakgon/envelope')}><ExternalLink size={14} />GitHub</button>
             <button class="btn" onclick={() => api.openUrl('https://github.com/burakgon/envelope/issues/new')}><Mail size={14} />{t('settings.about.reportProblem')}</button>
           </div>

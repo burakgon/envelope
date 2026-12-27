@@ -36,7 +36,9 @@ impl AccountRow {
     pub fn has_everything(&self) -> bool {
         match self.kind {
             AccountKind::Gmail => self.config.auth == AuthMethod::OAuthGoogle,
-            AccountKind::Microsoft | AccountKind::Exchange => true,
+            // Of a mailbox that is shared, only the mail.
+            AccountKind::Microsoft => self.config.shared_through.is_none(),
+            AccountKind::Exchange => true,
             AccountKind::Imap => false,
         }
     }

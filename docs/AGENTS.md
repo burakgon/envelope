@@ -184,7 +184,7 @@ An agent that you let in on Envelope's page is shown all of these. When it calls
 | Tool | What it does | Permission |
 | --- | --- | --- |
 | `overview` | What waits for you: unread mail from people, mail nobody answered, open invitations, today and tomorrow, tasks due | One of the three to see mail, calendar or tasks; shows what it may |
-| `list_accounts` | Your accounts, the addresses you write from, mailboxes, labels, calendars, task lists and address books; whether each account is in step with its server, since when, and what is wrong if not; what the agent may do | Any to read or see |
+| `list_accounts` | Your accounts and shared mailboxes, the addresses you write from, mailboxes, labels, calendars, task lists and address books; whether each account is in step with its server, since when, and what is wrong if not; what the agent may do | Any to read or see |
 | `search_mail` | Finds conversations, with the operators of Envelope's own search, and says which message in each matches, from whom and when. The newest match comes first. With `group_by: "message"` it lists the messages one by one. Says how many conversations and messages match in all | Read mail |
 | `read_conversation` | A conversation or one message as text; marks nothing as read. With `original` also the headers of a message, and an address for all of it as `.eml` | Read mail |
 | `read_attachment` | An attachment as text, PDF and office files too, and an address for [the file itself](#files) | Read mail |

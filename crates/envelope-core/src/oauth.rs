@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
 use crate::secrets::{Secrets, oauth_key};
+use crate::shared::SharedMailbox;
 
 /// An OAuth identity provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +103,7 @@ impl Provider {
         if tokens.provider != Provider::Microsoft {
             return requested.to_owned();
         }
+        let requested = format!("{requested} {SHARED_MAIL}");
         let mut granted: Vec<&str> = granted_scopes(tokens).collect();
         if granted.is_empty() {
             granted = MICROSOFT_FIRST_GRANT.split_whitespace().collect();
@@ -183,6 +185,11 @@ fn server_refused(provider: Provider, error: Error, server: Option<&ClientConfig
 /// every refresh, whether the provider reports them or not.
 const SIGN_IN_SCOPES: [&str; 4] = ["offline_access", "openid", "email", "profile"];
 
+/// What Envelope asks Microsoft for on top of [`Provider::scopes`] once
+/// somebody wants to open a mailbox that is shared with them. Not before: an
+/// organization may have an administrator agree to each of these.
+const SHARED_MAIL: &str = "Mail.ReadWrite.Shared Mail.Send.Shared";
+
 /// The Microsoft Graph permissions the first Envelope sign-ins asked for:
 /// what a grant that reported no scopes is assumed to hold.
 const MICROSOFT_FIRST_GRANT: &str = "User.Read Mail.ReadWrite Mail.Send Calendars.ReadWrite \
@@ -233,6 +240,12 @@ pub fn tasks_granted(tokens: &TokenSet) -> bool {
         "https://www.googleapis.com/auth/tasks",
         "Tasks.ReadWrite",
     )
+}
+
+/// Whether a grant covers mailboxes that are shared with the person.
+fn opens_shared(tokens: &TokenSet) -> bool {
+    let holds = |scope| has_scope(tokens, "", scope);
+    SHARED_MAIL.split_whitespace().all(holds)
 }
 
 /// Stored tokens for an account.
@@ -296,14 +309,19 @@ pub struct SignIn {
     client: ClientConfig,
     redirect_uri: String,
     verifier: String,
+    /// The shared mailbox it is for: to be added when Microsoft agreed.
+    #[serde(default)]
+    pub(crate) mailbox: Option<SharedMailbox>,
 }
 
-/// Starts a sign-in whose answer comes to `redirect_uri`.
+/// Starts a sign-in whose answer comes to `redirect_uri`. With `shared`, it
+/// asks Microsoft for mailboxes that are shared with the person as well.
 pub fn begin(
     provider: Provider,
     client: ClientConfig,
     redirect_uri: &str,
     login_hint: Option<&str>,
+    shared: bool,
 ) -> Result<SignIn> {
     if client.client_id.is_empty() {
         return Err(Error::Auth(format!(
@@ -314,6 +332,10 @@ pub fn begin(
     let verifier = random_token(48);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let state = random_token(16);
+    let mut scopes = provider.scopes().to_owned();
+    if shared && provider == Provider::Microsoft {
+        scopes = format!("{scopes} {SHARED_MAIL}");
+    }
     let mut url =
         url::Url::parse(&provider.auth_url(&client)).map_err(|e| Error::Other(e.to_string()))?;
     {
@@ -321,7 +343,7 @@ pub fn begin(
         q.append_pair("client_id", &client.client_id)
             .append_pair("redirect_uri", redirect_uri)
             .append_pair("response_type", "code")
-            .append_pair("scope", provider.scopes())
+            .append_pair("scope", &scopes)
             .append_pair("state", &state)
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256");
@@ -345,6 +367,7 @@ pub fn begin(
         client: kept(client, provider.server_client()),
         redirect_uri: redirect_uri.to_owned(),
         verifier,
+        mailbox: None,
     })
 }
 
@@ -501,6 +524,15 @@ impl TokenManager {
             .await
             .ok()
             .map(|tokens| tasks_granted(&tokens))
+    }
+
+    /// Whether the account's grant opens mailboxes that are shared with the
+    /// person (`None`: not an OAuth account, or no tokens are stored).
+    pub async fn opens_shared(&self, account_id: i64) -> Option<bool> {
+        self.load(account_id)
+            .await
+            .ok()
+            .map(|tokens| opens_shared(&tokens))
     }
 
     async fn load(&self, account_id: i64) -> Result<TokenSet> {
@@ -707,6 +739,17 @@ mod tests {
             "offline_access openid email profile User.Read Mail.Read Tasks.Read"
         );
         assert!(Provider::Microsoft.scopes().ends_with(" Tasks.ReadWrite"));
+        // Shared mailboxes only once they were agreed to.
+        let shared = "User.Read Mail.ReadWrite mail.readwrite.shared Mail.Send.Shared";
+        assert_eq!(
+            refresh(Some(shared)),
+            "offline_access openid email profile User.Read Mail.ReadWrite \
+             Mail.ReadWrite.Shared Mail.Send.Shared"
+        );
+        assert!(opens_shared(&tokens(Provider::Microsoft, Some(shared))));
+        let half = Some("Mail.ReadWrite Mail.ReadWrite.Shared Mail.Send");
+        assert!(!opens_shared(&tokens(Provider::Microsoft, half)));
+        assert!(!opens_shared(&tokens(Provider::Microsoft, None)));
         // Google refreshes name no scopes; the set is left as it is.
         assert_eq!(
             Provider::refresh_scopes(&tokens(Provider::Google, None)),

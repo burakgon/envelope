@@ -79,12 +79,20 @@ pub(crate) struct GraphMail {
 }
 
 impl GraphMail {
-    /// A client for an account, authenticating with its stored OAuth tokens.
+    /// A client for the mailbox of an account, authenticating with the stored
+    /// OAuth tokens: its own, or those of the account it is shared with.
     pub(crate) fn for_account(engine: &Engine, account_id: i64) -> Result<GraphMail> {
-        let tokens = AccountTokens::new(engine, account_id);
+        #[cfg(test)]
+        if engine.api_base.lock().is_some() {
+            let client = super::calendar::graph_client(engine, account_id)?;
+            return Ok(GraphMail::with_client(client));
+        }
+        let account = engine.account_row(account_id)?;
+        let tokens = AccountTokens::new(engine, account.signs_in_with());
         let source: Arc<dyn envelope_graph::TokenSource> = tokens.clone();
         let client = GraphClient::builder(source)
-            .http_client(shared_http())
+            .http_client(one_http())
+            .mailbox(account.shared_address())
             .build()
             .map_err(|e| Error::Other(e.to_string()))?;
         Ok(GraphMail {
@@ -126,7 +134,7 @@ impl GraphMail {
 }
 
 /// One HTTP connection pool for every Graph mail client.
-fn shared_http() -> reqwest::Client {
+fn one_http() -> reqwest::Client {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
     HTTP.get_or_init(|| {
         envelope_net::http()
@@ -163,6 +171,13 @@ fn graph_error(e: GraphError, token_failure: Option<TokenFailure>) -> Error {
             ]
             .iter()
             .any(|c| api.code.eq_ignore_ascii_case(c));
+            if api.code.eq_ignore_ascii_case("ErrorSendAsDenied") {
+                return Error::Invalid(
+                    "Your account at Microsoft 365 may not write from this address. An \
+                     administrator allows it in the settings of the mailbox, with “Send as”."
+                        .into(),
+                );
+            }
             if unsupported {
                 return Error::Other(
                     "This mailbox cannot be reached through Microsoft Graph \
@@ -454,8 +469,14 @@ async fn run_with(
         };
         engine.set_sync_state(account_id, SyncState::Connecting);
         let started = Instant::now();
-        let mut session = Session::new(engine.clone(), account, graph.clone(), stop.clone());
-        let result = crate::heavy::guarded(session.run(&wake)).await;
+        let result = match crate::shared::is_allowed(&engine, &account).await {
+            Ok(()) => {
+                let mut session =
+                    Session::new(engine.clone(), account, graph.clone(), stop.clone());
+                crate::heavy::guarded(session.run(&wake)).await
+            }
+            Err(e) => Err(e),
+        };
         if started.elapsed() > Duration::from_secs(120) {
             backoff = Duration::from_secs(2);
         }
@@ -674,10 +695,13 @@ impl Session {
                 if e.is_transient() || e.is_auth() {
                     return Err(e);
                 }
-                tracing::warn!(
-                    account_id = self.id(),
-                    "cannot read Outlook categories: {e}"
-                );
+                // Those of a shared mailbox are its own business.
+                if !self.account.is_shared() {
+                    tracing::warn!(
+                        account_id = self.id(),
+                        "cannot read Outlook categories: {e}"
+                    );
+                }
                 None
             }
         };

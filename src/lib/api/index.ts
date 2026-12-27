@@ -64,8 +64,13 @@ export interface Api {
   addPasswordAccount(input: T.NewAccount): Promise<T.Account>;
   /** Adds an on-premises Exchange account (finds the server when no URL is given). */
   addExchangeAccount(input: T.NewExchangeAccount): Promise<T.Account>;
-  /** `signal` ends the waiting for the provider's page (with an error of the kind `cancelled`). */
-  addOAuthAccount(provider: T.OAuthProvider, loginHint?: string | null, signal?: AbortSignal): Promise<T.Account>;
+  /**
+   * `signal` ends the waiting for the provider's page (with an error of the kind `cancelled`). With `mailbox`, Microsoft is
+   * asked about mailboxes that are shared with the person, and that one is added.
+   */
+  addOAuthAccount(provider: T.OAuthProvider, loginHint?: string | null, signal?: AbortSignal, mailbox?: T.SharedMailbox): Promise<T.Account>;
+  /** Adds a shared mailbox that opens with the account `through`. Null: Microsoft has to ask the person first, see above. */
+  addSharedMailbox(through: number, mailbox: T.SharedMailbox): Promise<T.Account | null>;
   updateAccount(id: number, patch: T.AccountPatch): Promise<T.Account>;
   /** Signs in with changed connection settings (and a new password, or the stored one) without saving them. */
   verifyAccount(id: number, config: T.AccountConfig, password: string | null, davPassword: string | null): Promise<void>;
@@ -398,8 +403,8 @@ export interface CloudApi {
   /** The ways to sign in that this server offers. */
   methods(): Promise<T.SignInMethods>;
   signOut(): Promise<void>;
-  /** Connects a Google or Microsoft mailbox, on a page of the provider's. `signal` ends the waiting for it. */
-  connect(provider: T.OAuthProvider, loginHint?: string | null, signal?: AbortSignal): Promise<T.Account>;
+  /** Connects a Google or Microsoft mailbox, on a page of the provider's (as `Api.addOAuthAccount`). */
+  connect: Api['addOAuthAccount'];
   /** How that went when this very tab was at the provider's page and the app starts again: told once, else null. */
   returned(): T.ReturnedMailbox | null;
   /** Whether the server answers right now; what shows meanwhile comes from this device. */

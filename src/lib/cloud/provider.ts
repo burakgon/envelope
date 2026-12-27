@@ -10,7 +10,7 @@
 // cannot reach it, pop-ups may be blocked) this very tab goes to the provider and comes back, and the
 // app that starts then finds out how it went (`returned`).
 
-import type { Account, OAuthProvider, ReturnedMailbox } from '../api/types';
+import type { Account, ApiError, OAuthProvider, ReturnedMailbox, SharedMailbox } from '../api/types';
 import { t } from '../i18n';
 import { json } from './http';
 import { isOwn } from './person';
@@ -155,7 +155,7 @@ interface ConnectMessage {
   type?: string;
   state: string;
   ok?: Account;
-  err?: { message: string; kind: string };
+  err?: ApiError | { message: string; kind: 'cancelled' };
 }
 
 /** The event stream heard how connecting a mailbox ended. */
@@ -166,18 +166,25 @@ export function connectEnded(message: unknown) {
 /** Whether a mailbox is one of the provider's, signed in to through its page. */
 const isOf = (provider: OAuthProvider, a: Account) => a.config.auth === (provider === 'google' ? 'oAuthGoogle' : 'oAuthMicrosoft');
 
+interface Connecting extends Errand {
+  accounts(): Promise<Account[]>;
+  /** The one to connect is shared with the person, and opens with the account that `hint` names. */
+  mailbox?: SharedMailbox;
+}
+
 /** Connects a mailbox: signs in with the provider and lets Envelope use its mail. */
-export async function connectMailbox(provider: OAuthProvider, hint: string | null, errand: Errand & { accounts(): Promise<Account[]> }): Promise<Account> {
+export async function connectMailbox(provider: OAuthProvider, hint: string | null, errand: Connecting): Promise<Account> {
+  const { mailbox } = errand;
   const win = openWindow('about:blank', CONNECT);
   let url: URL;
   let state: string;
   let before: Set<number>;
   let again: boolean;
   try {
-    const [asked, there] = await Promise.all([json<{ url: string; state: string }>(`/api/connect/${provider}`, { body: hint ? { hint } : {} }), errand.accounts()]);
+    const [asked, there] = await Promise.all([json<{ url: string; state: string }>(`/api/connect/${provider}`, { body: { hint: hint ?? undefined, mailbox } }), errand.accounts()]);
     state = asked.state;
     before = new Set(there.map((a) => a.id));
-    again = !!hint && there.some((a) => a.email.toLowerCase() === hint.toLowerCase());
+    again = !mailbox && !!hint && there.some((a) => a.email.toLowerCase() === hint.toLowerCase());
     url = new URL(asked.url);
     if (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') throw cancelled();
     if (errand.signal?.aborted) throw cancelled();
@@ -186,7 +193,8 @@ export async function connectMailbox(provider: OAuthProvider, hint: string | nul
     throw e;
   }
   if (!win) {
-    sessionStorage.setItem(AWAY, JSON.stringify({ state, provider, again } satisfies Away));
+    const shared = mailbox && { mailbox, through: hint ?? '' };
+    sessionStorage.setItem(AWAY, JSON.stringify({ state, provider, again, shared } satisfies Away));
     return goThere(url.href, errand);
   }
   win.location.href = url.href;
@@ -211,14 +219,12 @@ export async function connectMailbox(provider: OAuthProvider, hint: string | nul
         heard.delete(hear);
       };
     },
-    async () => (await errand.accounts()).find((a) => !before.has(a.id) && isOf(provider, a)) ?? null,
+    async () => (await errand.accounts()).find((a) => !before.has(a.id) && isOf(provider, a) && !mailbox === !a.config.sharedThrough) ?? null,
   );
 }
 
-interface Away {
+interface Away extends Pick<ReturnedMailbox, 'provider' | 'again' | 'shared'> {
   state: string;
-  provider: OAuthProvider;
-  again: boolean;
 }
 
 /** Tells how that went, once, as the app starts; null when the tab was not away. */
@@ -231,5 +237,6 @@ export function takeReturned(): ReturnedMailbox | null {
   const away = read<Away>(AWAY);
   const back = read<ConnectMessage>(BACK);
   if (!away || back?.state !== away.state) return null;
-  return { provider: away.provider, again: away.again, account: back.ok, error: back.err && back.err.kind !== 'cancelled' ? back.err.message : undefined };
+  const { provider, again, shared } = away;
+  return { provider, again, shared, account: back.ok, error: back.err && back.err.kind !== 'cancelled' ? back.err : undefined };
 }

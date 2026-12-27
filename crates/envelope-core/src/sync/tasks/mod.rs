@@ -162,7 +162,9 @@ pub(crate) async fn service(
             )),
             None => None,
         },
-        AccountKind::Microsoft if tasks_granted(engine, account).await => {
+        AccountKind::Microsoft
+            if account.has_everything() && tasks_granted(engine, account).await =>
+        {
             Some(Box::new(graph::Graph::connect(engine, account)?))
         }
         AccountKind::Microsoft => None,
