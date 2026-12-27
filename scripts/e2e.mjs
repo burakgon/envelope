@@ -64,7 +64,8 @@ async function step(name, run) {
     console.log(`ok   ${name}`);
   } catch (e) {
     failed++;
-    console.log(`FAIL ${name}\n     ${String(e.message ?? e).split('\n')[0]}`);
+    // With what it waited for.
+    console.log(`FAIL ${name}\n     ${String(e.message ?? e).split('\n').slice(0, 6).join('\n     ')}`);
   }
 }
 const visible = (selector) => page.locator(selector).first().waitFor({ state: 'visible', timeout: 5000 });
@@ -595,8 +596,10 @@ await step('a new message: writing goes above the signature, and From swaps the 
 await step('formatting: size, color, alignment, a picture, and clearing it', async () => {
   await w.locator('.dock .composer .icon-btn[title="Formatting"]').click();
   await editor().locator('p').first().click();
-  await w.keyboard.press('Home');
-  await w.keyboard.press('Shift+End');
+  // Not from the start to the end: right after a click, ProseMirror takes a caret at the very start for a mistake of
+  // the browser's, and puts it back. A test is fast enough for that.
+  await w.keyboard.press('End');
+  await w.keyboard.press('Shift+Home');
   const tool = (name) => w.locator(`.dock .composer .toolbar button[aria-label="${name}"]`);
   await tool('Text size').click();
   await w.locator('.popover .menu-item', { hasText: 'Large' }).click();

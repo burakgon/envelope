@@ -94,7 +94,13 @@ const ready = () => until(async () => (await fetch(`${base}/readyz`).catch(() =>
 mkdirSync(join(root, 'mail'));
 if (!remote) start('scripts/devserver/run.sh', [], { ...Object.fromEntries(Object.entries(ports).map(([k, v]) => [k, String(v)])), ENVELOPE_DEVSERVER_DIR: join(root, 'mail') });
 let cloud = remote ? null : startCloud();
-if (!onSession) start('Xvfb', [':93', '-screen', '0', '1500x950x24', '-nolisten', 'tcp']);
+/** A screen in memory: Xvfb takes the first free one, and says which. */
+let screen = null;
+if (!onSession) {
+  const said = join(root, 'screen');
+  start('sh', ['-c', `exec Xvfb -displayfd 3 -screen 0 1500x950x24 -nolisten tcp 3>'${said}'`]);
+  screen = `:${await until(() => existsSync(said) && readFileSync(said, 'utf8').trim(), 'no screen')}`;
+}
 /** What the app shows as notifications, as it is said on the bus. */
 const bus = start('dbus-monitor', ["interface='org.freedesktop.Notifications',member='Notify'"]);
 // Somebody has to take them: where Plasma is installed, the bus would wait for it to start otherwise.
@@ -113,7 +119,7 @@ async function windowsOf(title) {
   // By the name with which the desktop finds the entry of the menu, and the icon.
   const entry = readFileSync(join(repo, 'packaging/linux/io.github.burakgon.Envelope.desktop'), 'utf8');
   const name = `("${/^StartupWMClass=(.+)$/m.exec(entry)[1]}" `;
-  return (await run('xwininfo', ['-root', '-tree'], { DISPLAY: ':93' })).stdout.split('\n').filter((line) => line.includes(name));
+  return (await run('xwininfo', ['-root', '-tree'], { DISPLAY: screen })).stdout.split('\n').filter((line) => line.includes(name));
 }
 
 // ----- the app ---------------------------------------------------------------------
@@ -141,7 +147,7 @@ class Computer {
       ENVELOPE_DATA_DIR: at('data'), ENVELOPE_CACHE_DIR: at('cache/envelope'), ENVELOPE_SECRETS: 'file',
       // The live one is what the app has by itself.
       ...(remote ? {} : { ENVELOPE_SERVER: base }),
-      ...(onSession ? { WAYLAND_DISPLAY: join(process.env.XDG_RUNTIME_DIR, process.env.WAYLAND_DISPLAY), GDK_BACKEND: 'wayland' } : { DISPLAY: ':93', GDK_BACKEND: 'x11', LIBGL_ALWAYS_SOFTWARE: '1' }),
+      ...(onSession ? { WAYLAND_DISPLAY: join(process.env.XDG_RUNTIME_DIR, process.env.WAYLAND_DISPLAY), GDK_BACKEND: 'wayland' } : { DISPLAY: screen, GDK_BACKEND: 'x11', LIBGL_ALWAYS_SOFTWARE: '1' }),
       NO_AT_BRIDGE: '1', GSETTINGS_BACKEND: 'memory', LANG: 'en_US.UTF-8', TZ: 'Europe/Istanbul',
       ENVELOPE_LOG: process.env.ENVELOPE_LOG ?? 'info,envelope=debug,envelope_client=debug',
       // The view lets itself be driven only so.
@@ -244,7 +250,7 @@ class Computer {
   /** What is on the screen. The driver is not asked for it: that of the WebKit in our AppImage never answers. */
   async shot(name) {
     if (onSession) return void (await run('hidden-picture', [join(out, `${name}.png`)]));
-    await run('sh', ['-c', `xwd -root -display :93 -silent | magick xwd:- '${join(out, name)}.png'`]);
+    await run('sh', ['-c', `xwd -root -display ${screen} -silent | magick xwd:- '${join(out, name)}.png'`]);
   }
 
   log = () => this.driver.output;
@@ -255,12 +261,12 @@ class Computer {
       await kwin('workspace.activeWindow = null;');
       return void (await until(() => this.js(() => !document.hasFocus()), 'the window keeps the focus', 5));
     }
-    const { stdout } = await run('xwininfo', ['-root', '-int'], { DISPLAY: ':93' });
+    const { stdout } = await run('xwininfo', ['-root', '-int'], { DISPLAY: screen });
     // And the pointer goes, to above the window: with the focus on no window, the one below it has it.
-    const { stderr } = await run('xdotool', ['mousemove', '700', '3', 'windowfocus', /Window id: (\d+)/.exec(stdout)[1]], { DISPLAY: ':93' });
+    const { stderr } = await run('xdotool', ['mousemove', '700', '3', 'windowfocus', /Window id: (\d+)/.exec(stdout)[1]], { DISPLAY: screen });
     if (stderr) throw new Error(stderr);
     await until(() => this.js(() => !document.hasFocus()), 'the window keeps the focus', 5).catch(async (e) => {
-      const { stdout } = await run('xwininfo', ['-root', '-tree'], { DISPLAY: ':93' });
+      const { stdout } = await run('xwininfo', ['-root', '-tree'], { DISPLAY: screen });
       throw new Error(`${e.message}: ${stdout}`);
     });
   }
