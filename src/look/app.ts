@@ -30,6 +30,7 @@ import { mail as mailStore } from '../lib/stores/mail.svelte';
 import { tasks } from '../lib/stores/tasks.svelte';
 import { errorMessage, toasts } from '../lib/stores/toasts.svelte';
 import { ui } from '../lib/stores/ui.svelte';
+import { safe } from './phone/safe';
 
 export const EDGE = 8;
 /** Its own place in the page, so that nothing of it touches anything else there. */
@@ -112,10 +113,10 @@ export function strip(now = false) {
 }
 export function size() {
   at.W = innerWidth;
-  at.H = innerHeight;
+  at.H = innerHeight - (ui.phone ? 0 : Math.round(safe.keys.to));
   at.phone = ui.phone;
   const [high, round] = at.phone ? [0, -1] : roofed();
-  at.roof = high, room.top = 10 + high, liquid.round = round;
+  at.roof = high, room.top = 10 + high, room.low = 10 + innerHeight - at.H, liquid.round = round;
   app.style.setProperty('--roof', `${high}px`), app.style.setProperty('--round', `${Math.max(0, round)}px`);
   const rail = !at.phone && at.W < 1180;
   at.side = at.phone ? 0 : at.alone ? EDGE : rail ? 70 : at.W > 1900 ? 236 : 220;

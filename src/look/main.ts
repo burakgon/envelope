@@ -32,6 +32,7 @@ import { open as given } from './given';
 import './notice';
 import './glance';
 import './spot';
+import './finger';
 import './phone';
 import { alone } from './alone';
 import { dayOf, t, type Letter } from './world';

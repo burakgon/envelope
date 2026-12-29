@@ -3,7 +3,7 @@
 // exactly where they want it. To the left it goes into the archive.
 import * as app from '../app';
 import * as boxes from './boxes';
-import { h, own } from '../kit/dom';
+import { h, own, thumb } from '../kit/dom';
 import { I } from '../kit/icons';
 import { menu } from '../kit/card';
 import { run } from '../kit/clock';
@@ -106,7 +106,7 @@ class Pull {
   constructor() {
     list.el.prepend(this.tape, this.left);
     list.el.addEventListener('pointerdown', (e) => {
-      if (e.button || (e.target as Element).closest('.tools') || app.at.phone) return;
+      if (e.button || (e.target as Element).closest('.tools') || app.at.phone || thumb(e)) return;
       const r = list.find(e.clientY);
       if (!r?.letter || this.on) return;
       [this.row, this.x0, this.y0, this.id] = [r, e.clientX, e.clientY, e.pointerId];
@@ -138,7 +138,7 @@ class Pull {
     this.row = r;
     this.id = -7;
     this.begin('hand');
-    return { move: (f: { dx: number }) => this.on && this.pull(f.dx), end: () => this.on && this.end(), stop: () => this.on && this.cancel() };
+    return { move: (f: { dx: number; x: number; y: number }) => this.on && (app.at.phone ? this.pull(f.dx) : this.pull(f.dx, f.x, f.y)), end: () => this.on && this.end(), stop: () => this.on && this.cancel() };
   }
   private begin(by: 'hand' | 'pad') {
     this.by = by;

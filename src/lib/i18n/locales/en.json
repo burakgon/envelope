@@ -2590,5 +2590,9 @@
   "look.write.archived": "Sending to {name}, and archived",
 
   "look.wrote.all": "What they wrote last",
-  "look.wrote.one": "What {name} wrote last"
+  "look.wrote.one": "What {name} wrote last",
+
+  "look.cal.connect": "Connect its calendar",
+
+  "look.lens.calendar": "Calendar: sign in again"
 }

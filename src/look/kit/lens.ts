@@ -23,11 +23,12 @@ const state = (a: Account): string => {
   const s = a.real.sync;
   const is = health.problem(a.real);
   if (is) return t(({ signIn: 'sidebar.syncSignInNeeded', error: 'look.lens.stuck', full: 'look.lens.full', waits: 'look.lens.pauses', unreachable: 'look.lens.away' } as const)[is]);
+  if (health.lacks(a.real) === 'again') return t('look.lens.calendar');
   if (s.state === 'syncing' && s.total) return t('sidebar.syncPercent', { percent: Math.floor((100 * Math.min(s.fetched ?? 0, s.total)) / s.total) });
   return '';
 };
 /** One can do something about it. A server that wants a break only wants that. */
-export const ails = (a: Account) => !['waits', null].includes(health.problem(a.real));
+export const ails = (a: Account) => !['waits', null].includes(health.problem(a.real)) || (!health.problem(a.real) && health.lacks(a.real) === 'again');
 const all_ = () => (accounts.length > 1 ? t('settings.rules.allAccounts') : (accounts[0]?.name ?? t('sidebar.addAccount')));
 const says = (a: Account | null) => {
   const one = a ?? (accounts.length === 1 ? accounts[0] : null);
@@ -122,6 +123,7 @@ export class Lens {
       this.el,
       [
         ...all.map((a, i) => ({ label: a?.name ?? all_(), body: lines[i], does: () => ((this.quiet = true), this.onpick(a?.id ?? null), (this.quiet = false)) })),
+        ...accounts.filter((a) => !health.problem(a.real) && ails(a)).map((a) => ({ label: t('accountAlert.signInButton'), hint: a.name, icon: I.lock, does: () => health.fill(a.real) })),
         ...accounts.filter((a) => health.problem(a.real)).map((a) => (health.problem(a.real) === 'signIn' ? { label: t('settings.accounts.signInAgain'), hint: a.name, icon: I.lock, does: () => this.onsignin(a) } : { label: t('accountAlert.details'), hint: a.name, icon: I.info, does: () => void health.details(a.real) })),
         net.on ? { label: t('look.lens.check'), hint: this.looked(), icon: I.fetch, line: true, does: () => this.oncheck() } : { label: t('look.lens.noNet'), hint: t('outbox.tryAgain'), icon: I.offline, line: true, does: () => this.oncheck() },
         { label: t('sidebar.addAccount'), icon: I.plus, does: () => this.onadd() },

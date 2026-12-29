@@ -54,4 +54,6 @@ export function lay(into: HTMLElement, want: HTMLElement[]) {
   for (const c of [...into.children]) if (!want.includes(c as HTMLElement)) c.remove();
   want.forEach((el, i) => into.children[i] !== el && into.insertBefore(el, into.children[i] ?? null));
 }
+/** It was a finger or a pen, no mouse. */
+export const thumb = (e: Event) => ['touch', 'pen'].includes((e as PointerEvent).pointerType);
 export const $ = <T extends HTMLElement = HTMLElement>(q: string, at: ParentNode = document) => at.querySelector<T>(q)!;

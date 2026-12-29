@@ -75,6 +75,9 @@ export class Pen {
         ...(this.hand.also ?? []),
       ],
       editorProps: {
+        // The line one is in is seen as a whole.
+        scrollThreshold: 14,
+        scrollMargin: 18,
         attributes: { class: 'own-words', role: 'textbox', 'aria-multiline': 'true', 'aria-label': this.hand.hint(), spellcheck: 'true' },
         handleKeyDown: (_, e) => {
           if (e.key === 'Escape' && !e.isComposing && this.hand.leave) return e.stopPropagation(), this.hand.leave(), true;

@@ -1,7 +1,9 @@
 // Which calendars one sees, and what stands beside the hours. Pointing at a calendar lets its appointments stand out,
 // so that one knows what one is about to put away.
 import { api } from '../../lib/api';
+import { health } from '../../lib/stores/accountHealth.svelte';
 import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
+import { ui } from '../../lib/stores/ui.svelte';
 import * as app from '../app';
 import { zoneChoices, zoneCity, zoneName, type ZoneChoice } from '../../lib/utils/timezone';
 import { h, type Own } from '../kit/dom';
@@ -10,7 +12,7 @@ import { sign } from '../kit/lens';
 import { Card, menu, walk } from '../kit/card';
 import { toggle } from '../kit/sheet';
 import { keep, set } from '../set';
-import { account, accounts, t, type Id } from '../world';
+import { account, accounts, t, type Account, type Id } from '../world';
 import { BIRTHDAYS, calendars, tone, type Calendar, type Note } from './book';
 
 const { time } = app;
@@ -24,6 +26,8 @@ export function says() {
   const on = calendars.filter((c) => !time.book.hidden.has(c.id));
   const text = !app.at.phone ? t('calendar.sidebar.calendars') : app.lens ? account(app.lens).name : on.length === calendars.length ? t('look.cal.all') : on.length === 1 ? on[0].name : on.length ? t('look.cal.some', { count: on.length, all: calendars.length }) : t('look.cal.none');
   time.which.querySelector('span')!.textContent = text;
+  // One of them doesn't let us in any more: then not everything is there that should be.
+  time.which.classList.toggle('misses', accounts.some((a) => health.lacks(a.real) === 'again'));
 }
 /** The colours a calendar can have. Whatever else shows it gets the full one, in here they are as quiet as all the others. */
 const DYES = ['#6d6f78', '#4f7cff', '#2bb3a3', '#34a853', '#a3c23a', '#f4b400', '#f08a24', '#e8453c', '#e3508f', '#9b59d0'];
@@ -58,6 +62,23 @@ const row = (icon: Node, name: string, on: boolean, change: (on: boolean) => voi
   return h('div.item.onoff', { onclick: (e: Event) => !knob.contains(e.target as Node) && knob.click(), onpointerenter: () => time.among(mine ?? null), onpointerleave: () => time.among(null) }, icon, h('span', null, name), knob);
 };
 const look = (icon: Own) => h('i', { html: icon });
+/** Whose calendar can't be read wants a sign-in for it. Whoever only wants the mail of it puts that away. */
+const wants = (a: Account) => {
+  const lack = health.lacks(a.real);
+  return lack && (lack === 'again' || !ui.settings.mailOnlyAccounts.includes(a.real.id)) ? lack : null;
+};
+function connects(a: Account): HTMLElement {
+  const el = h('div.item.connects', { title: health.lackText(a.real) },
+    h('button.connect', { type: 'button', onclick: () => (card?.shut(), health.fill(a.real)) }, h('i', { html: wants(a) === 'again' ? I.lock : I.link }), h(`span${wants(a) === 'again' ? '.ails' : ''}`, null, t(wants(a) === 'again' ? 'settings.accounts.signInAgain' : 'look.cal.connect'))),
+    wants(a) === 'again' ? null : h('button.icon', { type: 'button', title: t('toasts.dismiss'), 'aria-label': t('toasts.dismiss'), html: I.close, onclick: () => {
+      ui.set('mailOnlyAccounts', [...ui.settings.mailOnlyAccounts.filter((id) => accounts.some((x) => x.real.id === id)), a.real.id]);
+      const head = el.previousElementSibling;
+      if (head?.classList.contains('item-head')) head.remove();
+      el.remove();
+      card?.fit();
+    } }));
+  return el;
+}
 /** The ones of an account stand together. If it has only one, that has the sign and the name of the account. */
 function lines(): HTMLElement[] {
   const line = (c: Calendar, icon: Node, name = c.name) => row(icon, name, !time.book.hidden.has(c.id), (on) => show(c.id, on), (e) => e.cal === c.id);
@@ -65,7 +86,8 @@ function lines(): HTMLElement[] {
   const out: HTMLElement[] = [];
   for (const a of accounts) {
     const some = calendars.filter((c) => c.to === a.id);
-    if (some.length === 1) out.push(line(some[0], sign(a.id, 18), a.name));
+    if (wants(a)) out.push(h('div.item-head', null, sign(a.id, 14), h('b', null, a.name)), ...some.map((c) => line(c, dot(c))), connects(a));
+    else if (some.length === 1) out.push(line(some[0], sign(a.id, 18), a.name));
     else if (some.length) out.push(h('div.item-head', null, sign(a.id, 14), h('b', null, a.name)), ...some.map((c) => line(c, dot(c))));
   }
   for (const c of calendars.filter((x) => !x.to || !accounts.some((a) => a.id === x.to))) out.push(line(c, c.id === BIRTHDAYS ? look(I.gift) : c.real?.kind === 'subscription' ? look(I.flag) : dot(c)));

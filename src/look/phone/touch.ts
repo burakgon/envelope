@@ -2,6 +2,7 @@
 // little in one direction it belongs to whoever wants that one, until it lets go. A mouse counts as a finger here.
 import { at } from '../app';
 import { after, run } from '../kit/clock';
+import { thumb } from '../kit/dom';
 import { Spring, clamp, type Feel } from '../kit/spring';
 
 export interface Finger {
@@ -27,6 +28,9 @@ export interface Zone {
 }
 /** The first one that wants it has it. */
 export const zones: Zone[] = [];
+/** The ones for a large screen (finger.ts). There a mouse is a mouse. */
+export const wide: Zone[] = [];
+const counts = (e: PointerEvent) => at.phone || thumb(e);
 /** One feels that something has clicked, where the phone can do that. */
 export const tick = (ms = 8) => void navigator.vibrate?.(ms);
 
@@ -103,8 +107,8 @@ const alt = (e: PointerEvent) => {
   quiet(1e6);
 };
 addEventListener('pointerdown', (e) => {
-  if (!at.phone || e.button) return;
-  if (e.altKey && e.pointerType === 'mouse' && !fingers.size) return alt(e);
+  if (!counts(e) || e.button) return void (fingers.size || (deaf = 0));
+  if (at.phone && e.altKey && e.pointerType === 'mouse' && !fingers.size) return alt(e);
   const el = e.target as Element;
   // What belongs to a finger is nobody's else.
   if (fingers.size === 0) (owner = -1), (deaf = 0);
@@ -112,10 +116,11 @@ addEventListener('pointerdown', (e) => {
   fingers.set(f.id, f);
   trail.set(f.id, [{ x: f.x, y: f.y, t: e.timeStamp }]);
   const fits = (z: Zone, g = f) => (typeof z.on === 'string' ? g.el.closest(z.on) : z.on(g.el, g));
+  const all = at.phone ? zones : wide;
   if (fingers.size === 2) {
     timer();
     const [a, b] = [...fingers.values()];
-    const z = zones.find((x) => x.pinch && fits(x, a) && fits(x, b));
+    const z = all.find((x) => x.pinch && fits(x, a) && fits(x, b));
     const p = z?.pinch!(a, b);
     if (!p) return;
     if (grip) (grip.stop ?? grip.end)(a), (grip = null);
@@ -125,7 +130,7 @@ addEventListener('pointerdown', (e) => {
     return;
   }
   if (fingers.size > 1) return;
-  mine = zones.filter((z) => fits(z));
+  mine = all.filter((z) => fits(z));
   for (const z of mine) if (z.down?.(f)) quiet(400);
   timer();
   timer = after(HOLD, () => {
@@ -180,7 +185,7 @@ const owe = (f: Finger) => {
 addEventListener('pointerup', (e) => {
   const f = fingers.get(e.pointerId);
   if (!f) return;
-  if (at.phone && e.pointerType === 'touch' && !grip && !two && owner === -1 && fingers.size === 1 && e.timeStamp - f.at < 600 && performance.now() > deaf) owe(f);
+  if (e.pointerType === 'touch' && (at.phone || mine.some((z) => z.pull)) && !grip && !two && owner === -1 && fingers.size === 1 && e.timeStamp - f.at < 600 && performance.now() > deaf) owe(f);
   if (twin) (twin = null), fingers.delete(-99);
   speed(f, e.timeStamp);
   over(f);
@@ -195,11 +200,33 @@ addEventListener('click', (e) => {
     owed = null;
     if (performance.now() < paid) return e.stopPropagation(), e.preventDefault();
   }
-  if (!at.phone || performance.now() > deaf) return;
+  if (performance.now() > deaf) return;
   if (!e.isTrusted && !e.detail) return;
   e.stopPropagation();
   e.preventDefault();
 }, true);
+// The browser has a menu of its own for a long touch. Ours is there already.
+addEventListener('contextmenu', (e) => {
+  if (!e.isTrusted || !counts(e as PointerEvent) || !thumb(e) || (e.target as Element).closest('input, textarea, [contenteditable], .selectable')) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+/** Whoever lies still asks for the menu of what is below. The finger goes on into it. Where there is none, nothing happens. */
+export function asks(f: Finger): Grip | null {
+  if (f.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: f.x, clientY: f.y }))) return null;
+  const y0 = f.y;
+  let on: HTMLElement | null = null;
+  return {
+    move: (p) => {
+      if (Math.abs(p.y - y0) < 14 && !on) return;
+      const it = document.elementFromPoint(p.x, p.y)?.closest<HTMLElement>('.card .item, .card [data-slide]') ?? null;
+      if (it === on) return;
+      on = it;
+      it?.dispatchEvent(new PointerEvent('pointermove'));
+    },
+    end: () => on?.click(),
+  };
+}
 /** How fast it is while it is still being held. */
 export const pace = (f: Finger) => (speed(f, trail.get(f.id)!.at(-1)!.t), f);
 

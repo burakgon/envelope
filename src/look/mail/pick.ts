@@ -3,7 +3,7 @@
 // all of them back.
 import { formatCount } from '../../lib/i18n';
 import * as app from '../app';
-import { h, own, type Own } from '../kit/dom';
+import { h, own, thumb, type Own } from '../kit/dom';
 import { hears } from '../kit/ears';
 import { I } from '../kit/icons';
 import { after, calm } from '../kit/clock';
@@ -138,7 +138,7 @@ function range(a: Row, b: Row) {
   rows.forEach((r, n) => turn(r, n >= i && n <= j ? on : before.has(r)));
 }
 list.el.addEventListener('pointerdown', (e) => {
-  if (app.at.phone) return;
+  if (app.at.phone || thumb(e)) return;
   const face = (e.target as Element).closest('.face');
   const r = list.find(e.clientY);
   if (e.button || !r?.letter || (!face && !(e.shiftKey || e.ctrlKey || e.metaKey))) return;

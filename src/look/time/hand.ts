@@ -1,7 +1,7 @@
 // What a hand does in the calendar: it moves things, makes them longer, and draws new ones. What is already there makes
 // room meanwhile, so that one sees how it will be.
 import * as app from '../app';
-import { h } from '../kit/dom';
+import { h, thumb } from '../kit/dom';
 import { faces } from '../kit/face';
 import { run } from '../kit/clock';
 import { clamp } from '../kit/spring';
@@ -54,20 +54,8 @@ class Hand {
   constructor() {
     const down = (e: PointerEvent) => {
       // A finger has to lie still for a moment first, see phone/day.ts.
-      if (app.at.phone) return;
-      if (e.button || (e.target as Element).closest('input, .crease')) return;
-      const el = (e.target as Element).closest<HTMLElement>('.ev');
-      // In the list one only presses on things.
-      const u = time.under(e.clientX, e.clientY) ?? (time.listed && el ? { day: 0, min: 0, y: 0 } : null);
-      if (!u) return;
-      this.el = el;
-      this.tick = (e.target as Element).closest<HTMLElement>('.tick');
-      [this.x, this.y, this.id, this.on] = [e.clientX, e.clientY, e.pointerId, false];
-      this.ev = this.was = el ? found(el) : null;
-      this.mode = !el ? 'draw' : (e.target as Element).closest('.grip') ? 'size' : 'move';
-      this.off = el && this.ev ? u.min - this.ev.from : u.min;
-      this.px = e.clientX;
-      this.py = e.clientY;
+      if (app.at.phone || thumb(e) || e.button || (e.target as Element).closest('input, .crease')) return;
+      this.begin(e.target as Element, e.clientX, e.clientY, e.pointerId);
     };
     time.field.addEventListener('pointerdown', down);
     time.long.addEventListener('pointerdown', down);
@@ -79,6 +67,23 @@ class Hand {
       if ((e.target as Element).closest('.ev, input')) return;
       this.at(e.clientX, e.clientY);
     });
+  }
+  private begin(target: Element, x: number, y: number, id: number) {
+    const el = target.closest<HTMLElement>('.ev');
+    // In the list one only presses on things.
+    const u = time.under(x, y) ?? (time.listed && el ? { day: 0, min: 0, y: 0 } : null);
+    if (!u) return;
+    this.el = el;
+    this.tick = target.closest<HTMLElement>('.tick');
+    [this.x, this.y, this.px, this.py, this.id, this.on] = [x, y, x, y, id, false];
+    this.ev = this.was = el ? found(el) : null;
+    this.mode = !el ? 'draw' : target.closest('.grip') ? 'size' : 'move';
+    this.off = el && this.ev ? u.min - this.ev.from : u.min;
+  }
+  /** Pressed and let go of at the same place. */
+  press(target: Element, x: number, y: number) {
+    this.begin(target, x, y, -7);
+    this.up();
   }
   /** A finger has taken hold of something, or of an hour with nothing in it. It has it at once. */
   take(x: number, y: number, target: Element) {

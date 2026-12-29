@@ -277,6 +277,7 @@ export class Time {
   private readonly there = h('small.there');
   private readonly wk = h('small.weekno');
   readonly line = h('div.now', null, h('b'));
+  private gives: HTMLElement | null = null;
   readonly field = h('div.field', null, this.hours, this.sheet, this.line);
   readonly el: HTMLElement;
   /** What stands above the days. */
@@ -373,7 +374,7 @@ export class Time {
     this.wake();
   }
   /** Two fingers: the calendar goes nearer or further away with them and stays at the one that is closer. */
-  private pinch(by: number) {
+  pinch(by: number) {
     clearTimeout(this.calm);
     if (!this.own || this.listed || this.n.to < 5 || (!this.month && this.z.x === 0 && by < 0)) {
       this.near += by;
@@ -1222,6 +1223,14 @@ export class Time {
       this.line.firstElementChild!.classList.toggle('hid', f > 0.4 && !!some && Math.abs(y1 - some.date(this.ly.x) - 24) < 36);
       const says = clock(NOW).replace(/[\s\u202f][ap]\.?m\.?$/i, '');
       if (this.line.firstElementChild!.textContent !== says) this.line.firstElementChild!.textContent = says;
+    }
+    // An hour it would stand on gives way to it.
+    const full = Math.round(NOW / 60);
+    const gives = on && f < 0.4 && Math.abs(Y(full * 60) - this.nowAt) < 16 ? this.rules[full] : null;
+    if (gives !== this.gives) {
+      this.gives?.classList.remove('gives');
+      gives?.classList.add('gives');
+      this.gives = gives;
     }
     // Whether there is something that has only just begun to move
     return made || this.band.x !== this.band.to;

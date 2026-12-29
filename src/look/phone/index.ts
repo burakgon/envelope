@@ -21,7 +21,8 @@ import * as stage from './stage';
 import { fits, look as measure, onkeys, safe } from './safe';
 import { page as leafed } from '../app';
 import './leaf';
-import { Glide, pace, quiet, rubber, tick, zones, type Grip } from './touch';
+import { Glide, asks, pace, quiet, rubber, tick, zones, type Grip } from './touch';
+import { pushed } from '../time/thumb';
 import { places } from './places';
 import { greets } from './around';
 import { choose, roll } from './roll';
@@ -336,61 +337,9 @@ zones.push({ on: '.note [data-takes]', pull: (f, way) => {
 // The day is pulled up out of its drop, and down again by its head.
 zones.push({ on: '.next-up, .grab, .day-sheet header, .day-sheet .days', pull: (f, way) => way === 'y' && day.pull() });
 
-const hours = new Glide({
-  get: () => (time.month ? time.top.x * time.rowH(1) : time.listed ? time.ly.x : time.sy.x),
-  set: (y, over) => {
-    if (time.month) return void (time.top.jump(y / time.rowH(1)), (time.sy.v = 0), app.wake());
-    if (time.listed) return time.roll(y + (over ? rubber(over, 260) : 0));
-    time.sy.jump(y + (over ? rubber(over, 260) : 0));
-    app.wake();
-  },
-  max: () => (time.month ? 1e6 : time.max),
-  to: () => (time.month ? time.top.to * time.rowH(1) : time.listed ? time.ly.to : time.sy.to),
-});
 zones.push({
   on: '.day-sheet .field, .day-sheet .long, .day-sheet .days',
-  // Whoever touches what moves stops it. A day above it is meant.
-  down: (f) => hours.hold() && !f.el.closest('.days'),
-  pull: (f, way) => {
-    if (time.month) {
-      if (way === 'x') return null;
-      const from = time.top.x;
-      const g: Grip = {
-        move: (p) => (time.top.jump(from - p.dy / time.rowH(1)), app.wake()),
-        end: (p) => (time.top.go(Math.round(time.top.x - (p.vy * 0.16) / time.rowH(1)), [16, 1]), app.wake()),
-      };
-      return g;
-    }
-    if (way === 'y') return f.dy > 0 && (time.listed ? time.ly : time.sy).x < 1 && !f.el.closest('.days') ? day.pull() : hours.grip();
-    if (time.listed && !f.el.closest('.days')) return null;
-    // Sideways one goes from day to day. A week goes as a whole.
-    const n = time.n.to;
-    const from = time.at.x;
-    const own = time.day;
-    const wide = time.dw + (n < 2 ? 24 : 0);
-    const week = f.el.closest('.days') && n < 2 ? 7 : 1;
-    return {
-      move: (p) => time.slide(from - (p.dx / wide) * week * time.per),
-      end: (p) => {
-        const go = -(p.dx + p.vx * 0.16) / wide;
-        const by = n > 4 ? 7 * (Math.abs(go) > 1.6 ? Math.sign(go) : 0) : n > 1 ? Math.round(go) : week * clamp(Math.round(go * (week > 1 ? 1.4 : 1.3)), -1, 1);
-        const to = Math.round(from) + by;
-        time.at.go(to, [22, 0.98]);
-        time.at.v = clamp((-p.vx / wide) * week * time.per, -18, 18);
-        const d = n < 2 ? to : n > 4 ? own + by : clamp(time.day, to, to + n - 1);
-        time.show(d);
-        time.at.go(to);
-      },
-    };
-  },
-  hold: (f) => {
-    if (!f.el.closest('.field, .long')) return null;
-    if (!time.listed) return hand.take(f.x, f.y, f.el);
-    // There is no hour to pull it to here. So it says what else one can do with it.
-    if (!f.el.closest('.ev')) return null;
-    f.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: f.x, clientY: f.y }));
-    return { move: slide(f.y), end: () => sliding?.click() };
-  },
+  ...pushed(() => day.pull()),
   pinch: () => {
     if (at.place !== 'calendar') return null;
     time.list(false);
@@ -466,24 +415,10 @@ zones.push({
     const r = f.el.closest('.list') ? list.find(f.y) : null;
     if (!r || f.el.closest('.finder, input')) return null;
     if (r.letter && f.el.closest('.face')) return pick.paint(r);
-    const asks = () => (list.take(r), f.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: f.x, clientY: f.y })));
-    if (r.letter && day.half && !open.to) return lift(r, f, asks);
-    asks();
-    return { move: slide(f.y), end: () => sliding?.click() };
+    const menu = () => (list.take(r), asks(f));
+    return r.letter && day.half && !open.to ? lift(r, f, menu) : menu();
   },
 });
-let sliding: HTMLElement | null = null;
-/** The finger that has asked for a menu goes on into it. */
-const slide = (y0: number) => {
-  sliding = null;
-  return (f: { x: number; y: number }) => {
-    if (Math.abs(f.y - y0) < 14 && !sliding) return;
-    const it = document.elementFromPoint(f.x, f.y)?.closest<HTMLElement>('.card .item, .card [data-slide]') ?? null;
-    if (it === sliding) return;
-    sliding = it;
-    it?.dispatchEvent(new PointerEvent('pointermove'));
-  };
-};
 addEventListener('pointerup', () => (glows(), at.phone && !open.to && after(160, () => open.to || open.x > 0.01 || at.place === 'calendar' || pick.picked().length || list.leave())));
 
 // What lies open
@@ -518,6 +453,8 @@ const reads = new Glide({
     return false;
   },
 });
+// Every message of a letter has a menu of its own.
+zones.push({ on: '.page .said[data-message] > header', hold: (f) => asks(f) });
 zones.push({
   on: (el) => open.to && !!el.closest('.page') && !el.closest('.bar button'),
   down: () => {
@@ -555,11 +492,5 @@ list.el.addEventListener('click', (e) => {
 for (const el of [time.field, time.long]) el.addEventListener('click', (e) => at.phone && !(e.target as Element).closest('input') && hand.tap(e.target as Element, e.clientX, e.clientY));
 // Whoever sends what they have written hasn't put the keyboard away before: it goes when the letter does.
 addEventListener('mousedown', (e) => at.phone && (e.target as Element).closest('.deck, .card') && !(e.target as Element).closest('input, textarea, [contenteditable]') && e.preventDefault(), true);
-// The phone has a menu of its own for a long touch. Ours is there already.
-addEventListener('contextmenu', (e) => {
-  if (!at.phone || !e.isTrusted || (e as PointerEvent).pointerType === 'mouse' || (e.target as Element).closest('input, [contenteditable], .selectable')) return;
-  e.preventDefault();
-  e.stopImmediatePropagation();
-}, true);
 void pace;
 void sieve;

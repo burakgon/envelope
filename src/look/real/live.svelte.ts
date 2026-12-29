@@ -23,6 +23,7 @@ import { I } from '../kit/icons';
 import { asks } from '../kit/question';
 import * as boxes from '../mail/boxes';
 import { flying } from '../mail/desk';
+import { says as calendars } from '../time/which';
 import { heard as heard_, signs } from '../me';
 import { arrange, told } from '../mail/desks';
 import { unlocks } from '../mail/lock';
@@ -142,7 +143,7 @@ export function connect() {
       });
       $effect(() => {
         // Whatever says how an account looks or what it is called.
-        JSON.stringify([mail.accounts.map((a) => [a.id, a.email, a.label, a.name, a.sync, a.enabled, a.config]), mail.identities, ui.settings.accountLooks]);
+        JSON.stringify([mail.accounts.map((a) => [a.id, a.email, a.label, a.name, a.sync, a.enabled, a.config, health.lacks(a)]), mail.identities, ui.settings.accountLooks]);
         untrack(() => {
           syncAccounts();
           app.side.lens.renew();
@@ -150,6 +151,8 @@ export function connect() {
           app.count();
           app.wake();
           heard_('accounts');
+          health.look();
+          calendars();
           there();
         });
       });
