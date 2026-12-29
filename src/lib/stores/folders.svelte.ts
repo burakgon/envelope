@@ -4,7 +4,7 @@
 // work offline.
 
 import { api } from '../api';
-import type { Account, Folder, MoveTarget } from '../api';
+import type { Account, Folder } from '../api';
 import { dialogs } from './dialogs.svelte';
 import { mail, roleLabel } from './mail.svelte';
 import { errorMessage, toasts } from './toasts.svelte';
@@ -104,6 +104,34 @@ async function create(account: Account, parent: Folder | null, name: string, lab
   }
 }
 
+/** A folder (a label in Gmail) called `name`, made without asking further. Says why, if that name can't be used there. */
+export async function makeFolder(account: Account, name: string, parent: Folder | null = null, label = false): Promise<Folder | null> {
+  const kind: Folder['kind'] = label || mail.byLabel(account) ? 'label' : 'folder';
+  const issue = problem(name, account.id, parent?.id ?? null, kind, delimiterOf(account.id, parent));
+  if (issue) {
+    toasts.error(issue);
+    return null;
+  }
+  return create(account, parent, name.trim(), label);
+}
+
+/** Another name for a folder, made without asking further. Says whether it has it now. */
+export async function callFolder(f: Folder, name: string): Promise<boolean> {
+  const issue = problem(name, f.accountId, f.parentId, f.kind, f.delimiter ?? null, f.id);
+  if (issue) {
+    toasts.error(issue);
+    return false;
+  }
+  try {
+    await api.folder.rename(f.id, name.trim());
+    await mail.loadFolders();
+    return true;
+  } catch (e) {
+    toasts.error(t('folders.renameFailed', { name: f.name, error: errorMessage(e) }));
+    return false;
+  }
+}
+
 /** "New folder" (or label) at the top of an account or inside `parent`. */
 export async function newFolder(account: Account, parent: Folder | null = null): Promise<Folder | null> {
   const gmail = mail.byLabel(account);
@@ -119,24 +147,6 @@ export async function newFolder(account: Account, parent: Folder | null = null):
   const folder = await create(account, parent, name, false);
   if (folder) toasts.show(t(gmail ? 'folders.labelCreated' : 'folders.folderCreated', { name }), { kind: 'success' });
   return folder;
-}
-
-export async function renameFolder(f: Folder) {
-  const label = f.kind === 'label';
-  const name = await askName({
-    title: t(label ? 'folders.renameLabel' : 'folders.renameFolder', { name: f.name }),
-    confirmLabel: t('folders.rename'),
-    value: f.name,
-    check: (n) => (n.trim() === f.name ? null : problem(n, f.accountId, f.parentId, f.kind, f.delimiter ?? null, f.id)),
-  });
-  if (name == null || name === f.name) return;
-  try {
-    await api.folder.rename(f.id, name);
-    await mail.loadFolders();
-    toasts.show(t('folders.renamed', { name }), { kind: 'success' });
-  } catch (e) {
-    toasts.error(t('folders.renameFailed', { name: f.name, error: errorMessage(e) }));
-  }
 }
 
 /** Puts a folder inside another (or at the top with null), with Undo. */
@@ -181,13 +191,9 @@ export async function deleteFolder(f: Folder) {
     danger: true,
   });
   if (!sure) return;
-  const mb = mail.mailbox;
-  const shown = mb.kind === 'folder' && subtree(f).some((x) => x.id === mb.id);
   try {
     await api.folder.remove(f.id);
-    if (shown) mail.setMailbox({ kind: 'unified', role: 'inbox' });
     await mail.loadFolders();
-    mail.refresh();
     toasts.show(t('folders.deleted', { name: f.name }));
   } catch (e) {
     toasts.error(t('folders.deleteFailed', { name: f.name, error: errorMessage(e) }));
@@ -204,9 +210,9 @@ export async function setFolderColor(f: Folder, color: string | null) {
 }
 
 /** Uploads the messages of mbox files (Thunderbird's local folders, archives) and saved messages into a folder. */
-export async function importInto(f: Folder) {
+export async function importInto(f: Folder, files?: string[]) {
   const folder = folderName(f);
-  const paths = await api.pickFiles(t('folders.importTitle', { folder }));
+  const paths = files ?? (await api.pickFiles(t('folders.importTitle', { folder })));
   if (!paths.length) return;
   const progress = toasts.show(t('folders.importing', { folder }), { kind: 'progress', duration: 0 });
   const off = api.onEvent((e) => {
@@ -280,42 +286,8 @@ export async function emptyFolder(f: Folder) {
   if (!(await mail.confirmDeleteForever(count))) return;
   try {
     const gone = await api.folder.empty(f.id);
-    if (mail.isMailbox({ kind: 'folder', id: f.id })) mail.select(null);
     await mail.loadFolders();
-    mail.refresh();
     toasts.show(t('mail.deletedCount', { count: gone }));
-  } catch (e) {
-    toasts.error(errorMessage(e));
-  }
-}
-
-/** Where moving into a folder takes conversations. */
-export function moveTargetOf(f: Folder): MoveTarget {
-  if (f.role === 'inbox') return { kind: 'inbox' };
-  if (f.role === 'trash') return { kind: 'trash' };
-  if (f.role === 'junk') return { kind: 'junk' };
-  if (f.role === 'archive' || f.role === 'all') return { kind: 'archive' };
-  return { kind: 'folder', id: f.id };
-}
-
-/** "Create ‘name’" in the Move menu: a new folder (a label in Gmail), then the move. */
-export async function createAndMove(account: Account, name: string, ids: number[]) {
-  const kind: Folder['kind'] = mail.byLabel(account) ? 'label' : 'folder';
-  const issue = problem(name, account.id, null, kind, delimiterOf(account.id, null));
-  if (issue) return toasts.error(issue);
-  const folder = await create(account, null, name.trim(), false);
-  if (folder) await mail.moveTo(moveTargetOf(folder), ids, folder.name);
-}
-
-/** "Create ‘name’" in the Label menu: a new label (an Outlook category), then on the conversations. */
-export async function createAndLabel(account: Account, name: string, ids: number[]) {
-  const issue = problem(name, account.id, null, 'label', account.kind === 'gmail' ? delimiterOf(account.id, null) : null);
-  if (issue) return toasts.error(issue);
-  const folder = await create(account, null, name.trim(), true);
-  if (!folder) return;
-  try {
-    await (mail.byMessage ? api.labelMessages(ids, folder.id, true) : api.setLabel(ids, folder.id, true));
-    toasts.show(t('mail.labelAdded', { name: folder.name }));
   } catch (e) {
     toasts.error(errorMessage(e));
   }

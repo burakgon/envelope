@@ -84,18 +84,22 @@ class Pgp {
     });
   }
 
+  /** Unlocks a key. The messages that waited for it open now. */
+  async enter(key: KeyInfo, passphrase: string) {
+    await api.crypto.unlock(key.fingerprint, passphrase);
+    for (const [id, o] of Object.entries(this.opened)) if (o.status === 'locked') this.open(Number(id), true);
+  }
+
   async submit(passphrase: string) {
     const a = this.ask;
     if (!a) return;
     try {
-      await api.crypto.unlock(a.key.fingerprint, passphrase);
+      await this.enter(a.key, passphrase);
     } catch (e) {
       this.ask = { ...a, error: errorMessage(e) };
       return;
     }
     this.ask = null;
-    // Messages that waited for this passphrase open now.
-    for (const [id, o] of Object.entries(this.opened)) if (o.status === 'locked') this.open(Number(id), true);
     a.resolve(true);
   }
 
@@ -109,15 +113,6 @@ class Pgp {
   forget() {
     this.opened = {};
     this.failed = {};
-  }
-
-  /** The real subject (protected headers) of the first opened message that has one. */
-  subjectOf(ids: number[]): string | null {
-    for (const id of ids) {
-      const s = this.opened[id]?.subject;
-      if (s) return s;
-    }
-    return null;
   }
 }
 

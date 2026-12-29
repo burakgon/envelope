@@ -3,7 +3,7 @@
 // The desktop app hears of these from the backend (`api.ready`, `api.onOpenThread`…).
 
 import { api, type Pending } from '../api';
-import { ui, type View } from '../stores/ui.svelte';
+import { ui, type Shown } from '../stores/ui.svelte';
 
 /** A place in the app: `/?open=thread&id=12`, `/?open=event&id=3&start=1766680000000`, `/?open=calendar`… */
 interface Open {
@@ -12,7 +12,7 @@ interface Open {
   start: number;
 }
 
-const VIEWS: readonly string[] = ['mail', 'calendar', 'contacts', 'tasks'] satisfies View[];
+const PLACES: readonly string[] = ['mail', 'calendar', 'contacts', 'tasks'] satisfies Shown[];
 
 function pendingOf({ open, id, start }: Open): Pending[] {
   const known = Number.isSafeInteger(id) && id > 0;
@@ -24,7 +24,7 @@ function pendingOf({ open, id, start }: Open): Pending[] {
   // From the desktop app: what only a browser can do with the account (passkeys, other ways to sign in).
   if (open === 'account' && api.cloud) ui.open('settings', 'cloud');
   if (open === 'agents' && api.cloud) ui.open('settings', 'agents');
-  if (VIEWS.includes(open)) ui.view = open as View;
+  if (PLACES.includes(open)) ui.open(open as Shown);
   return [];
 }
 

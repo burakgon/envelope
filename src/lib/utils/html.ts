@@ -327,6 +327,43 @@ export function prepareHtml(raw: string, opts: PrepareOptions): PreparedEmail {
   };
 }
 
+/** What a message says, cleaned, as elements that are in no page yet. */
+export interface Written {
+  body: HTMLElement;
+  /** It is laid out like a page of its own: then it is shown in one (`prepareHtml`). */
+  designed: boolean;
+  blockedRemote: number;
+  trackers: number;
+}
+
+/**
+ * For writing a message anew out of elements of the app (look/mail/plain.ts). What comes back is cleaned like any other
+ * message, but it isn't meant to be put into a page of the app: only its words are taken from it.
+ */
+export function written(raw: string, opts: PrepareOptions): Written {
+  const html = purify(raw);
+  const found = settle(html, opts);
+  const designed = isLaidOut(html);
+  for (const style of html.querySelectorAll('style')) style.remove();
+  const body = html.querySelector('body') ?? html;
+  if (opts.collapseQuotes) collapseQuotes(body);
+  return { body, designed, blockedRemote: found.blocked, trackers: found.trackers };
+}
+
+/** Whether a message has a layout, and not only marked words or the white of the page it was copied from. */
+function isLaidOut(root: HTMLElement): boolean {
+  if (root.querySelector('table table, [background]')) return true;
+  if (/background(-color|-image)?\s*:/i.test([...root.querySelectorAll('style')].map((s) => s.textContent ?? '').join(' '))) return true;
+  const plain = (colour: string) => !colour || /^(?:transparent|inherit|initial|unset|none|white|#fff(?:fff)?|rgba?\(\s*(?:2[45]\d[\s,]+){3}.*|.*,\s*0\s*\))$/i.test(colour.trim());
+  for (const el of root.querySelectorAll('[bgcolor]')) if (!plain(el.getAttribute('bgcolor') ?? '')) return true;
+  for (const el of [root, ...root.querySelectorAll<HTMLElement>('[style]')]) {
+    if (/^(?:span|font|b|strong|i|em|u|a|mark|code|s|small)$/.test(el.localName)) continue;
+    if (el.style.backgroundImage && el.style.backgroundImage !== 'none') return true;
+    if (!plain(el.style.backgroundColor)) return true;
+  }
+  return false;
+}
+
 /**
  * What the message's page may do, whatever has got into it: draw, with styles written into it, its
  * own pictures and, once allowed, those on the web. No scripts, forms, frames, fonts or sheets
@@ -568,5 +605,8 @@ function linkify(line: string): string {
 export function htmlToText(html: string): string {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   doc.querySelectorAll('style,script,head').forEach((n) => n.remove());
-  return (doc.body?.innerText || doc.body?.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+  // What isn't on the page has no lines of its own: they end where one would see them end.
+  doc.querySelectorAll('br').forEach((n) => n.replaceWith('\n'));
+  doc.querySelectorAll('p,div,li,tr,h1,h2,h3,h4,h5,h6,blockquote,pre,table').forEach((n) => n.append('\n'));
+  return (doc.body?.textContent || '').replace(/[ \t\u00a0]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }

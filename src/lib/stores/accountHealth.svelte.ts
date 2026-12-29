@@ -8,7 +8,6 @@ import type { Account } from '../api';
 import { mail } from './mail.svelte';
 import { dialogs } from './dialogs.svelte';
 import { errorMessage, MAILBOX_FULL, SERVER_WAITS, toasts } from './toasts.svelte';
-import { ui } from './ui.svelte';
 import { formatCount, t } from '../i18n';
 
 /** Failed attempts in a row before an unreachable server is worth a banner (about 15 s of retries). */
@@ -40,8 +39,6 @@ export function serverOf(a: Account): string {
 }
 
 class AccountHealth {
-  /** Problems the user put away: account id → which (shown again once it changes or comes back). */
-  dismissed = $state<Record<number, Problem>>({});
   /** Whether the computer has a network: when it has none, every account is offline, which says enough. */
   online = $state(typeof navigator === 'undefined' || navigator.onLine);
 
@@ -61,17 +58,6 @@ class AccountHealth {
     if (s.state === 'offline' && (s.failures ?? 0) >= UNREACHABLE_AFTER && this.online) return 'unreachable';
     return null;
   }
-
-  /** Accounts whose problem is shown above the message list. */
-  alerts = $derived(mail.accounts.filter((a) => {
-    const p = this.problem(a);
-    // All accounts share the room there is: that is said once.
-    if (p === 'full' && a !== mail.accounts.find((x) => this.problem(x) === 'full')) return false;
-    // One sign-in opens both.
-    const opener = this.openerOf(a);
-    if (p === 'signIn' && opener && this.problem(opener) === p) return false;
-    return p != null && this.dismissed[a.id] !== p;
-  }));
 
   /** The account that opens a mailbox which is shared with the person. */
   openerOf(a: Account): Account | undefined {
@@ -115,15 +101,6 @@ class AccountHealth {
     else this.calendarsOf = a;
   }
 
-  /** Refused sign-ins that were put away: said again in the next session. */
-  private later = $state<number[]>([]);
-
-  /** Accounts for whom the calendar, the contacts and the tasks say why they show nothing, or nothing new. */
-  lacking = $derived(mail.accounts.filter((a) => {
-    const lack = this.lacks(a);
-    return lack && !(lack === 'again' ? this.later : ui.settings.mailOnlyAccounts).includes(a.id);
-  }));
-
   /** Finds out what to offer, once it matters to someone. */
   look() {
     if (this.google != null || !mail.accounts.some(this.isMailOnly)) return;
@@ -132,12 +109,6 @@ class AccountHealth {
       (info) => (this.google = info.googleConfigured),
       () => (this.google = null),
     );
-  }
-
-  /** The person wants only the mail of this account. */
-  leaveMailOnly(a: Account) {
-    if (this.lacks(a) === 'again') this.later = [...this.later, a.id];
-    else ui.set('mailOnlyAccounts', [...ui.settings.mailOnlyAccounts.filter((id) => mail.accountById.has(id)), a.id]);
   }
 
   /** Google's own sign-in in place of the app password. The mail that is here stays. */
@@ -191,18 +162,6 @@ class AccountHealth {
         return t('accountAlert.waits', { name });
       default:
         return t('accountAlert.error', { name });
-    }
-  }
-
-  dismiss(a: Account) {
-    const p = this.problem(a);
-    if (p) this.dismissed[a.id] = p;
-  }
-
-  /** Forgets dismissed problems of accounts that recovered, so they show if they come back. */
-  forgetRecovered() {
-    for (const a of mail.accounts) {
-      if (this.dismissed[a.id] && this.problem(a) !== this.dismissed[a.id]) delete this.dismissed[a.id];
     }
   }
 

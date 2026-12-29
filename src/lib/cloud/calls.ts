@@ -17,7 +17,7 @@ import { isFailure, lines, reach, send, signedInAgain, unreachable, type Failure
 /** Commands that change nothing (`read` in crates/envelope-api/src/commands.rs): safe to ask again. */
 export const READS = new Set([
   'accounts', 'discover', 'account_verify', 'sync_now',
-  'folders', 'threads', 'thread', 'message', 'load_bodies', 'thread_refs', 'message_source', 'message_save', 'subscriptions',
+  'folders', 'threads', 'thread', 'message', 'load_bodies', 'thread_refs', 'passages', 'message_source', 'message_save', 'subscriptions',
   'folder_export', 'folder_export_cancel', 'rule_matches', 'sender_threads',
   'drafts', 'draft', 'compose_reply', 'outbox', 'suggest_contacts', 'suggest_groups', 'identities', 'vips',
   'file_info', 'attachment_save', 'attachments_save_all', 'file_open', 'file_part_save', 'settings_get', 'auto_reply_get',

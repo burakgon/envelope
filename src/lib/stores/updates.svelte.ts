@@ -7,9 +7,8 @@ import type { Release } from '../api';
 import { t } from '../i18n';
 import { zoomPercent as percent } from '../utils/zoom';
 import { compose } from './compose.svelte';
-import { people } from './contacts.svelte';
 import { mail } from './mail.svelte';
-import { quiet, shown } from './release.svelte';
+import { quiet, shown } from './release';
 import { errorMessage, toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 
@@ -104,8 +103,6 @@ class Updates {
     this.part = 0;
     try {
       if (!release.installed) this.available = await api.updates.install(true);
-      // A contact that is being changed would be lost, and is asked about.
-      if (!(await people.closeEditor())) return;
       // What is being written is saved, and open again afterwards. What cannot be saved has said so.
       const writing = await compose.saveAll();
       if (!writing) return;

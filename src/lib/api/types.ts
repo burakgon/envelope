@@ -164,8 +164,17 @@ export interface ThreadSummary {
   threadId?: number | null;
   /** A sender marked a message of it as important (high importance). */
   important?: boolean;
+  /** Whom the user's newest message in it went to, the first few of them. */
+  to?: Address[];
   /** Interface only: the row is a draft that is only on this computer. */
   localDraftId?: number;
+}
+
+/** Where the words of a search stand in what it found. */
+export interface Passage {
+  /** The conversation, or the message in a list of messages one by one. */
+  id: number;
+  text: string;
 }
 
 export interface ThreadPage {
@@ -417,6 +426,8 @@ export interface OutboxItem {
   /** `checking`, `unsure`: it may have been sent. Envelope looks for it in Sent, then leaves it to the person. */
   state: 'queued' | 'sending' | 'failed' | 'sent' | 'checking' | 'unsure';
   error: string | null;
+  /** The draft it was written as: it can be read while it waits. */
+  draftId?: number | null;
 }
 
 // ----- Contacts ----------------------------------------------------------------
@@ -861,6 +872,10 @@ export interface Occurrence {
   recurrenceId: EventTime | null;
   myStatus: PartStat | null;
   hasAttendees: boolean;
+  /** Somebody else has planned it and invited the user: only they can change when and where it is. */
+  invited?: boolean;
+  /** The others who are invited, the first few of them. */
+  guests?: { email: string; name: string | null; partstat: PartStat }[];
   conferenceUrl: string | null;
   readOnly: boolean;
   /** The task whose time this is: the calendar shows that task instead. */

@@ -1104,7 +1104,7 @@ export function createCache(o: CacheOptions): Cache {
 
 /** Questions that are not kept: asked anew each time. */
 const READ_ONLY = new Set([
-  'discover', 'account_verify', 'sync_now', 'thread_refs', 'message_source', 'message_save',
+  'discover', 'account_verify', 'sync_now', 'thread_refs', 'passages', 'message_source', 'message_save',
   'folder_export', 'folder_export_cancel', 'rule_matches', 'sender_threads', 'compose_reply', 'suggest_contacts', 'suggest_groups',
   'file_info', 'attachment_save', 'attachments_save_all', 'file_open', 'file_part_save', 'auto_reply_get', 'contacts_export',
   'contacts_duplicates', 'free_busy', 'ai_models', 'ai_test', 'app_info',

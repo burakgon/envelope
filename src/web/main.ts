@@ -1,9 +1,7 @@
 // The web app starts here: who is signed in comes first, and what is needed for that is little. The
 // app, the page to sign in and the page that asks about agents are loaded when one of them shows.
 
-import '@fontsource-variable/inter';
-import '../app.css';
-import '../phone.css';
+import '@fontsource-variable/inter/opsz.css';
 import './page.css';
 import '../lib/utils/install.svelte';
 import { mount, unmount } from 'svelte';
@@ -20,6 +18,8 @@ const params = new URLSearchParams(location.search);
 /** Whoever is signed in now, whatever this window thinks. */
 const whoNow = () => sessionOf(<T>(path: string) => json<T>(path, { anybody: true }));
 
+const app = () => import('../look/Look.svelte');
+
 /** Shows the page to sign in until somebody has. */
 async function signIn(again: CloudSession | null = null, unwritten: CloudSession | null = null): Promise<CloudSession> {
   const { default: SignIn } = await import('./SignIn.svelte');
@@ -32,7 +32,7 @@ async function signIn(again: CloudSession | null = null, unwritten: CloudSession
         provider: params.get('provider'),
         unwritten,
         // The app is on its way while the browser asks for the passkey.
-        onbegin: () => void (location.pathname === '/' && import('../App.svelte').catch(() => {})),
+        onbegin: () => void (location.pathname === '/' && app().catch(() => {})),
         onsigned: (session: CloudSession) => {
           void unmount(page);
           resolve(session);
@@ -64,7 +64,7 @@ function followZone() {
   const here = zone();
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState !== 'visible' || zone() === here) return;
-    const { quiet } = await import('../lib/stores/release.svelte');
+    const { quiet } = await import('../lib/stores/release');
     if (quiet()) location.reload();
   });
 }
@@ -80,14 +80,14 @@ async function openApp(person: Person) {
   });
   start(person);
   // At the same time: the app does nothing with the API before it is mounted.
-  const loading = import('../App.svelte');
+  const loading = app();
   const { apiPromise } = await import('../lib/api');
   const api = await apiPromise;
   // While the app's code is loaded, the server answers what it will ask first.
   void warm(api);
-  const [{ default: App }, { limitNativeMenu }] = await Promise.all([loading, import('../lib/utils/contextmenu')]);
+  const [{ default: Look }, { limitNativeMenu }] = await Promise.all([loading, import('../lib/utils/contextmenu')]);
   limitNativeMenu(window);
-  mount(App, { target, props: { onbooted: opened } });
+  mount(Look, { target, props: { onbooted: opened } });
   worker(session.user.id);
   void keepNotifications(session);
   followZone();
@@ -96,15 +96,15 @@ async function openApp(person: Person) {
 async function warm(api: Awaited<typeof import('../lib/api').apiPromise>) {
   if (new URLSearchParams(location.search).has('window')) return;
   const settings = Promise.all([api.settings(), api.accounts(), api.identities(), api.folders()]).then(([s]) => s);
-  const { splitInbox, conversationView, sortOrders } = (await settings.catch(() => ({}))) as { splitInbox?: boolean; conversationView?: boolean; sortOrders?: Record<string, ThreadQuery['sort']> };
+  const { splitInbox, conversationView } = (await settings.catch(() => ({}))) as { splitInbox?: boolean; conversationView?: boolean };
   const query: ThreadQuery = {
     mailbox: { kind: 'unified', role: 'inbox' },
     filter: splitInbox === false ? {} : { category: 'people' },
     search: null,
-    sort: sortOrders?.['unified:inbox'] ?? 'newest',
+    sort: 'newest',
     messages: conversationView === false,
     offset: 0,
-    limit: 150,
+    limit: 100,
   };
   await api.threads(query).catch(() => {});
 }

@@ -452,6 +452,8 @@ fn make(app: &AppHandle) -> tauri::Result<()> {
             .unwrap_or(false);
         WebviewWindowBuilder::from_config(app, &config)?
             .decorations(native)
+            // Where the frame is ours, the page draws its round corners.
+            .transparent(true)
             .visible(false)
             .build()
     })();

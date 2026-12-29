@@ -50,8 +50,8 @@ class Windows {
       const runner = this.runners.get(step.kind);
       Promise.resolve(runner?.(step)).catch((e) => toasts.error(errorMessage(e)));
     };
-    if (step.kind === 'open') toasts.show(message, { action: { label: t('common.open'), run }, duration });
-    else toasts.undoable(message, run, duration);
+    if (step.kind === 'open') toasts.show(message, { action: { label: t('common.open'), run }, duration, step });
+    else toasts.undoable(message, run, duration, step);
   }
 }
 

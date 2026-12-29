@@ -92,6 +92,8 @@ export interface Api {
   markRead(mailbox: T.Mailbox, filter: T.ListFilter, search: string | null, messages?: boolean): Promise<T.MarkedRead>;
   /** Every conversation of a list (mailbox, filter, inbox tab, search), beyond the pages loaded; with `messages`, every message of a list of them. */
   threadRefs(mailbox: T.Mailbox, filter: T.ListFilter, search: string | null, messages?: boolean): Promise<T.ThreadRef[]>;
+  /** Where the words of a search stand in the conversations it found; with `messages`, in the messages of a list of them. */
+  passages(search: string, ids: number[], messages?: boolean): Promise<T.Passage[]>;
   /** Done with, reminds again later, or brings back the follow-up reminders of conversations. */
   setFollowUp(threadIds: number[], change: T.FollowUpChange): Promise<void>;
   moveThreads(threadIds: number[], source: number | null, target: T.MoveTarget): Promise<T.UndoToken>;

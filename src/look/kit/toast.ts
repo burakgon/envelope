@@ -1,0 +1,48 @@
+// What was just done, and the way back. One at a time; the same thing done again only counts up.
+import { t } from '../../lib/i18n';
+import { h } from './dom';
+import { after } from './clock';
+
+export class Toast {
+  readonly el = h('div.toast', { role: 'status' });
+  private stop = () => {};
+  private kind = '';
+  private n = 0;
+  private words = h('span');
+  private back = h('button', { type: 'button' }, t('common.undo'), h('kbd', null, 'Z'));
+  /** The same, but for more than one has touched. */
+  private more = h('button.also', { type: 'button', hidden: true });
+  private does = () => {};
+  /** How long one can take it back. */
+  ms = 5200;
+  onundo = () => {};
+  constructor() {
+    this.el.append(this.words, this.more, this.back);
+    this.more.addEventListener('click', () => this.does());
+    this.back.addEventListener('click', () => this.onundo());
+  }
+  say(kind: string, words: (n: number) => string, undo = true, ms = this.ms, more?: [string, () => void]) {
+    this.stop();
+    const same = kind === this.kind && this.el.classList.contains('on');
+    this.n = same ? this.n + 1 : 1;
+    this.kind = kind;
+    this.words.textContent = words(this.n);
+    this.back.hidden = !undo;
+    this.more.hidden = !more;
+    if (more) (this.more.textContent = more[0]), (this.does = more[1]);
+    if (same) this.words.animate([{ transform: 'translateY(-5px)', opacity: 0.3 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.2,.9,.25,1)' });
+    this.el.classList.add('on');
+    this.stop = after(ms, () => this.shut());
+  }
+  /** One of them has been taken back. */
+  less(words: (n: number) => string) {
+    this.n = Math.max(1, this.n - 1);
+    this.words.textContent = words(this.n);
+    this.stop();
+    this.stop = after(this.ms, () => this.shut());
+  }
+  shut() {
+    this.stop();
+    this.el.classList.remove('on');
+  }
+}

@@ -2,7 +2,6 @@
 
 import { t } from '../i18n';
 import { dialogs } from './dialogs.svelte';
-import { mail } from './mail.svelte';
 import { toasts } from './toasts.svelte';
 import { ui, type SavedSearch } from './ui.svelte';
 
@@ -23,18 +22,6 @@ export function forgetSearch(query: string) {
   );
 }
 
-/** Keeps the search on screen in the sidebar, under a name asked for. */
-export async function saveSearch(query = mail.search) {
-  const q = query.trim();
-  // Each search once: the one saved already stays as it is.
-  if (!q || ui.settings.savedSearches.some((s) => s.query === q)) return;
-  const name = await dialogs.prompt({ title: t('search.saveTitle'), message: t('search.saveMessage'), value: q, confirmLabel: t('common.save') });
-  if (!name?.trim()) return;
-  const saved: SavedSearch = { id: crypto.randomUUID(), name: name.trim(), query: q };
-  ui.set('savedSearches', [...ui.settings.savedSearches, saved]);
-  toasts.show(t('search.saved', { name: saved.name }), { kind: 'success' });
-}
-
 export async function renameSearch(s: SavedSearch) {
   const name = await dialogs.prompt({ title: t('search.renameTitle'), value: s.name, confirmLabel: t('folders.rename') });
   if (!name?.trim() || name.trim() === s.name) return;
@@ -51,10 +38,4 @@ export function deleteSearch(s: SavedSearch) {
     before.filter((x) => x.id !== s.id),
   );
   toasts.undoable(t('search.deleted', { name: s.name }), () => ui.set('savedSearches', before));
-}
-
-/** Runs a saved or recent search. */
-export function runSearch(query: string) {
-  rememberSearch(query);
-  mail.setSearch(query);
 }

@@ -31,7 +31,7 @@ export async function confirmed<T>(work: () => Promise<T>): Promise<T> {
 }
 
 async function confirm(): Promise<void> {
-  const { default: Confirm } = await import('../components/cloud/Confirm.svelte');
+  const { default: Confirm } = await import('../../enter/Confirm.svelte');
   const answer = await new Promise<Confirmation | null>((resolve) => {
     const dialog = mount(Confirm, {
       target: document.body,

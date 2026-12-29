@@ -52,6 +52,7 @@ export function createEngineApi(call: Call, openUrl: Api['openUrl']): EngineApi 
     setFlags: (threadIds, messageIds, change) => call('set_flags', { threadIds, messageIds, change }),
     markRead: (mailbox, filter, search, messages) => call('mark_read', { mailbox, filter, search, messages: messages ?? false }),
     threadRefs: (mailbox, filter, search, messages) => call('thread_refs', { mailbox, filter, search, messages: messages ?? false }),
+    passages: (search, ids, messages) => call('passages', { search, ids, messages: messages ?? false }),
     setFollowUp: (threadIds, change) => call('set_follow_up', { threadIds, change }),
     moveThreads: (threadIds, source, target) => call('move_threads', { threadIds, source, target }),
     moveMessages: (messageIds, source, target) => call('move_messages', { messageIds, source, target }),

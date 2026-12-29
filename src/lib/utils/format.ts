@@ -113,37 +113,12 @@ export function displayName(a: Address | null | undefined): string {
   return a.email;
 }
 
-export function firstName(a: Address | null | undefined): string {
-  const n = displayName(a);
-  if (n.includes('@')) return n.split('@')[0];
-  return n.split(/\s+/)[0];
-}
-
 export function initials(a: Address | null | undefined): string {
   const n = displayName(a);
   if (n.includes('@')) return n[0]?.toUpperCase() ?? '?';
   const parts = n.split(/\s+/).filter((p) => /\p{L}/u.test(p[0] ?? ''));
   if (parts.length === 0) return n[0]?.toUpperCase() ?? '?';
   return ((parts[0][0] ?? '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
-}
-
-/** Stable, pleasant avatar hue for an address. */
-export function avatarHue(key: string): number {
-  let h = 0;
-  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
-  return h % 360;
-}
-
-/** "Maya, Daniel, me (4)" style participant summary. */
-export function participantSummary(people: Address[], meEmails: Set<string>, count: number): string {
-  const me = t('common.me');
-  const names = people.map((p) => (meEmails.has(p.email.toLowerCase()) ? me : firstName(p)));
-  let text: string;
-  if (names.length === 0) text = t('common.unknown');
-  else if (names.length === 1) text = people.length === 1 && names[0] !== me ? displayName(people[0]) : names[0];
-  else if (names.length <= 3) text = names.join(', ');
-  else text = `${names[0]} … ${names.slice(-2).join(', ')}`;
-  return count > 1 ? `${text}` : text;
 }
 
 export function fileIconKind(mime: string, filename: string): 'image' | 'pdf' | 'doc' | 'sheet' | 'slides' | 'archive' | 'audio' | 'video' | 'calendar' | 'code' | 'file' {
@@ -159,12 +134,6 @@ export function fileIconKind(mime: string, filename: string): 'image' | 'pdf' | 
   if (['zip', 'tar', 'gz', 'rar', '7z', 'xz', 'zst'].includes(ext)) return 'archive';
   if (['js', 'ts', 'rs', 'py', 'json', 'html', 'css', 'go', 'c', 'cpp', 'sh'].includes(ext)) return 'code';
   return 'file';
-}
-
-export const isMac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
-/** The label of the shortcut modifier key: ⌘ on macOS, "Ctrl" (or "Strg", …) elsewhere. */
-export function modKey(): string {
-  return isMac ? '⌘' : t('keys.ctrl');
 }
 
 /**

@@ -114,6 +114,8 @@ pub fn open(app: &AppHandle, kind: Kind, id: Option<i64>, title: &str) -> tauri:
         .inner_size(width, height)
         .min_inner_size(480.0, 360.0)
         .decorations(native)
+        // Where the frame is ours, the page draws its round corners.
+        .transparent(true)
         .visible(false)
         // Files dropped on a message being written are attached by the page.
         .disable_drag_drop_handler()

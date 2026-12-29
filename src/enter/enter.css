@@ -1,0 +1,73 @@
+/* The pages before the app: signing in, what Envelope is, what an agent asks for. They are the envelope that is still
+   shut (src/look/start.ts): dark, whatever the rest is, and once somebody is in, its flap goes up. */
+.enter {
+  --ink: 255 255 255; --t1: #ececec; --t2: #a6a6a6; --t3: #8a8a8a; --strong: #fff;
+  --rim: inset 0 .5px 0 rgb(255 255 255 / .26), inset 0 1px 1px rgb(255 255 255 / .05), inset 0 0 0 .5px rgb(255 255 255 / .05);
+  --lift: var(--rim), 0 1px 2px rgb(0 0 0 / .3), 0 4px 14px rgb(0 0 0 / .18);
+  --out: cubic-bezier(.2, .8, .2, 1);
+  color-scheme: dark;
+  min-height: 100dvh;
+  background: #0a0a0a;
+  color: var(--t1);
+  font: 440 14px/21px 'Inter Variable', system-ui, sans-serif;
+  font-optical-sizing: auto;
+  font-feature-settings: 'cv11', 'ss03';
+  letter-spacing: -.003em;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+:where(.enter) *, :where(.enter) *::before, :where(.enter) *::after { box-sizing: border-box; }
+:where(.enter) :where(h1, h2, h3, p, ul, li, fieldset, legend, form) { margin: 0; padding: 0; border: 0; list-style: none; min-width: 0; }
+:where(.enter) :where(button) { font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: default; }
+.enter svg { display: block; flex: none; }
+.enter :is(button, a, input):focus-visible { outline: 2px solid rgb(255 255 255 / .75); outline-offset: 2px; }
+.enter h1 { font-size: 28px; line-height: 36px; font-weight: 640; letter-spacing: -.022em; color: var(--strong); text-wrap: balance; overflow-wrap: anywhere; outline: none; }
+.enter .e-lead { margin-top: 4px; font-size: 15px; line-height: 22px; color: var(--t2); text-wrap: pretty; }
+.enter .e-hint { font-size: 13px; line-height: 19px; color: var(--t3); text-wrap: pretty; }
+
+/* One column in the middle: the picture, what it is, and what one does. */
+.enter .e-first { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; min-height: 100dvh; padding: 24px 20px 32px; text-align: center; }
+.enter .e-first.e-peeks { min-height: calc(100dvh - 84px); }
+.enter .e-scene { width: min(900px, 100vw, calc(44vh * 16 / 9)); aspect-ratio: 16 / 9; margin-bottom: 8px; }
+.enter .e-scene canvas { display: block; width: 100%; height: 100%; }
+.enter .e-step { display: grid; justify-items: center; width: min(400px, 100%); animation: enter-comes .42s var(--out) backwards; }
+@keyframes enter-comes { from { opacity: 0; transform: translateY(12px); } }
+.enter .e-does { display: grid; gap: 10px; width: min(340px, 100%); margin-top: 24px; }
+.enter .e-does > .e-hint { margin-top: 4px; }
+
+/* What one takes hold of. */
+.enter .e-go, .enter .e-key { display: inline-flex; align-items: center; justify-content: center; gap: 9px; height: 46px; padding: 0 22px; border-radius: 23px; font-size: 15px; font-weight: 580; letter-spacing: -.008em; transition: background-color .15s, scale .3s var(--out), opacity .15s; }
+.enter .e-go { color: #101010; background: #f2f2f2; } .enter .e-go:hover { background: #fff; }
+.enter .e-key { font-weight: 540; background: rgb(255 255 255 / .1); box-shadow: var(--lift); } .enter .e-key:hover { background: rgb(255 255 255 / .15); }
+.enter .e-key.e-small { height: 34px; padding: 0 16px; border-radius: 17px; font-size: 14px; }
+.enter :is(.e-go, .e-key):active { scale: .98; } .enter :is(.e-go, .e-key):disabled { opacity: .4; }
+.enter .e-word { color: var(--t2); border-radius: 6px; transition: color .15s; } .enter .e-word:hover { color: var(--strong); }
+.enter .e-words { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 26px; margin-top: 24px; }
+.enter .e-back { position: fixed; z-index: 3; left: 16px; top: 16px; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 18px; background: rgb(255 255 255 / .1); box-shadow: var(--lift); transition: background-color .15s; } .enter .e-back:hover { background: rgb(255 255 255 / .16); }
+
+/* The two companies say how their buttons have to look; the shape is ours. */
+.enter .e-provider { display: inline-flex; align-items: center; justify-content: center; gap: 11px; height: 44px; padding: 0 16px; border-radius: 22px; transition: scale .3s var(--out), opacity .15s; background: var(--fill) linear-gradient(var(--state, transparent) 0 0); box-shadow: inset 0 0 0 1px var(--stroke); }
+.enter .e-provider:hover { --state: rgb(255 255 255 / .08); } .enter .e-provider:active { --state: rgb(255 255 255 / .12); scale: .98; } .enter .e-provider:disabled { opacity: .45; }
+.enter .e-google { --fill: #131314; --stroke: #8e918f; color: #e3e3e3; font: 500 14px/20px 'Google Sans', 'Inter Variable', system-ui, sans-serif; }
+.enter .e-microsoft { --fill: #2f2f2f; --stroke: transparent; color: #fff; font: 600 15px/20px 'Segoe UI', 'Inter Variable', system-ui, sans-serif; }
+
+/* What one writes into, and what is on or off. */
+.enter .e-field { display: grid; gap: 7px; text-align: left; } .enter .e-field label { padding-left: 20px; font-size: 13px; line-height: 18px; font-weight: 540; color: var(--t2); } .enter .e-field .e-hint { padding: 0 20px; }
+.enter .e-field input { width: 100%; height: 46px; padding: 0 20px; border: 0; border-radius: 23px; font: inherit; font-size: 16px; color: var(--strong); background: rgb(255 255 255 / .09); box-shadow: inset 0 .5px 0 rgb(255 255 255 / .28), inset 0 0 0 .5px rgb(255 255 255 / .07); user-select: text; transition: background-color .15s; } .enter .e-field input:focus { outline: none; background: rgb(255 255 255 / .13); } .enter .e-field input::placeholder { color: rgb(255 255 255 / .3); } .enter .e-field input.e-code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 14.5px; letter-spacing: .01em; }
+.enter .e-onoff { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 16px; padding: 12px 14px 13px 20px; border-radius: 20px; text-align: left; background: rgb(255 255 255 / .045); }
+.enter .e-onoff b { font-weight: 560; } .enter .e-onoff small { grid-column: 1; font-size: 13px; line-height: 18px; color: var(--t3); }
+.enter .e-onoff input { grid-column: 2; grid-row: 1 / span 2; }
+.enter input:is([type="checkbox"], [type="radio"]) { appearance: none; flex: none; margin: 0; }
+.enter .e-onoff input { position: relative; width: 40px; height: 24px; border-radius: 12px; background: rgb(255 255 255 / .18); transition: background-color .25s; } .enter .e-onoff input::after { content: ''; position: absolute; left: 2px; top: 2px; width: 20px; height: 20px; border-radius: 10px; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .3); transition: translate .32s cubic-bezier(.2, 1.15, .35, 1), background-color .2s; }
+.enter .e-onoff input:checked { background: #f2f2f2; } .enter .e-onoff input:checked::after { translate: 16px 0; background: #101010; }
+
+/* What went wrong, and what one should know. */
+.enter .e-says { padding: 11px 20px 12px; border-radius: 20px; font-size: 13.5px; line-height: 19px; text-align: left; text-wrap: pretty; background: rgb(255 255 255 / .06); color: var(--t2); } .enter .e-says.e-bad { color: #ff9d90; background: rgb(255 120 100 / .11); } .enter .e-says.e-warn { color: #ecc46c; background: rgb(236 196 108 / .1); }
+.enter .e-busy { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; opacity: .8; animation: enter-turns .8s linear infinite; } @keyframes enter-turns { to { rotate: 360deg; } }
+.enter .e-waits { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 22px; color: var(--t2); }
+
+/* Somebody was in, and what they were writing lies behind this. */
+.enter.e-again { position: fixed; inset: 0; z-index: 3000; overflow: auto; }
+@media (prefers-reduced-motion: reduce) { .enter .e-step { animation-duration: .01s; } }
+@media (max-width: 599px) { .enter .e-first { padding: 12px 20px max(24px, env(safe-area-inset-bottom)); } .enter .e-scene { width: min(100vw, calc(38vh * 16 / 9)); } .enter h1 { font-size: 25px; line-height: 32px; } }
+@media (max-height: 620px) { .enter .e-scene { width: min(100vw, calc(30vh * 16 / 9)); } }

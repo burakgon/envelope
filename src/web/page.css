@@ -1,12 +1,14 @@
 /* The pages outside the app (signing in, an agent's question) are ordinary pages: longer than the
-   window, they scroll as a whole. The app itself never does, its parts do (app.css). */
-html:has(#app > main.page) {
+   window, they scroll as a whole. The app itself never does, its parts do. */
+html:has(#app > main.enter) {
   overflow: auto;
+  background: #0a0a0a;
 }
-html:has(#app > main.page) body {
+html:has(#app > main.enter) body {
   height: auto;
   min-height: 100%;
   overflow: visible;
+  background: #0a0a0a;
 }
 
 /* While a mailbox is opened (`main.ts`). */
@@ -16,7 +18,13 @@ html:has(#app > main.page) body {
   display: grid;
   place-items: center;
   margin: 0;
-  color: var(--text-3);
+  font: 440 14px/21px 'Inter Variable', system-ui, sans-serif;
+  color: #8a8a8a;
   pointer-events: none;
-  animation: fade-in var(--dur-slow) var(--ease);
+  animation: opening .4s ease-out;
+}
+@keyframes opening {
+  from {
+    opacity: 0;
+  }
 }

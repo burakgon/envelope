@@ -7,8 +7,6 @@ import { zoomPercent, zoomStep } from '../utils/zoom';
 
 export type Theme = 'system' | 'light' | 'dark';
 export type Density = 'comfortable' | 'compact';
-/** Where an open conversation goes: beside the list, below it, or in its place. */
-export type ReadingPane = 'right' | 'bottom' | 'off';
 
 /** A reusable message body (with an optional subject). */
 export interface Template {
@@ -49,30 +47,25 @@ export interface MailRule {
   stop: boolean;
 }
 
-/** A search kept in the sidebar. */
+/** A search kept. */
 export interface SavedSearch {
   id: string;
   name: string;
   query: string;
 }
 
-/** What a swipe over a conversation of the list does (on a touch screen). */
-export type SwipeAction = 'archive' | 'read' | 'trash' | 'star' | 'snooze' | 'move' | 'none';
-
 /** User preferences persisted through the backend settings store. */
 export interface Settings {
   /** Interface language; 'system' follows the desktop's preferred languages. */
   language: LanguageSetting;
   theme: Theme;
-  accentHue: number;
   density: Density;
   /** How large every window draws everything (1 = 100%). */
   zoom: number;
   splitInbox: boolean;
   /** Replies are listed with what they answer; off, the list shows messages one by one. */
   conversationView: boolean;
-  readingPane: ReadingPane;
-  /** The order of each list not newest first, by `listKey`. */
+  /** The order of each list that isn't the newest first (see look/mail/boxes.ts). */
   sortOrders: Record<string, SortOrder>;
   markReadDelayMs: number; // -1 = never automatically
   undoSendSeconds: number;
@@ -84,8 +77,6 @@ export interface Settings {
   /** Notify when a task due at a time of day comes due. */
   taskNotifications: boolean;
   nativeTitlebar: boolean;
-  showAvatars: boolean;
-  previewLines: number;
   sendAndArchive: boolean;
   darkEmails: boolean;
   weekStart: number; // 0 = Sunday, 1 = Monday, 6 = Saturday
@@ -95,13 +86,11 @@ export interface Settings {
   showDeclined: boolean;
   /** Open tasks with a due date appear in the calendar. */
   calendarTasks: boolean;
-  /** The calendar says why tasks of Google have no time, until that is dismissed. */
-  taskTimeTip: boolean;
   /** The day and week views show the hours of `secondTimeZone` too. */
   showSecondTimeZone: boolean;
   /** An IANA zone ("America/New_York"). */
   secondTimeZone: string;
-  /** Where quick add puts tasks outside a list (the last list chosen there). */
+  /** Where new tasks go outside a list (the last list chosen there). */
   defaultTaskListId: number | null;
   templates: Template[];
   rules: MailRule[];
@@ -119,7 +108,7 @@ export interface Settings {
   calendarWeekNumbers: boolean;
   /** Senders unsubscribed from in Subscriptions, by address, with when. */
   unsubscribed: Record<string, number>;
-  /** Searches kept in the sidebar. */
+  /** Searches kept. */
   savedSearches: SavedSearch[];
   /** Gmail accounts whose owner wants only their mail here: the hint at Google's sign-in is put away. */
   mailOnlyAccounts: number[];
@@ -127,25 +116,30 @@ export interface Settings {
   recentSearches: string[];
   /** Closing the window keeps Envelope running in the tray. */
   closeToTray: boolean;
-  sidebarWidth: number;
-  listWidth: number;
-  /** The list's height with the reading pane below it. */
-  listHeight: number;
   aiEnabled: boolean;
-  /** Swiping a conversation of the list to the left, and to the right. */
-  swipeLeft: SwipeAction;
-  swipeRight: SwipeAction;
+  /** What one has chosen for how each account looks, by its address. */
+  accountLooks: Record<string, AccountLook>;
+  /** One's own pictures for accounts, as small `data:` addresses, the last one first. */
+  accountPictures: string[];
+  /** The pattern of the account one looks through lies on the window. */
+  lining: boolean;
+  /** After a conversation left the list: the next one, or the list. */
+  afterMove: 'next' | 'list';
+}
+
+/** The icon of an account (see look/kit/signs.ts), and its pattern. */
+export interface AccountLook {
+  sign?: string;
+  lining?: number;
 }
 
 export const defaultSettings: Settings = {
   language: 'system',
   theme: 'system',
-  accentHue: 250,
   density: 'comfortable',
   zoom: 1,
   splitInbox: true,
   conversationView: true,
-  readingPane: 'right',
   sortOrders: {},
   markReadDelayMs: 600,
   undoSendSeconds: 5,
@@ -156,8 +150,6 @@ export const defaultSettings: Settings = {
   calendarNotifications: true,
   taskNotifications: true,
   nativeTitlebar: false,
-  showAvatars: true,
-  previewLines: 1,
   sendAndArchive: false,
   darkEmails: false,
   weekStart: 1,
@@ -166,7 +158,6 @@ export const defaultSettings: Settings = {
   defaultAlarm: 10,
   showDeclined: true,
   calendarTasks: true,
-  taskTimeTip: true,
   showSecondTimeZone: false,
   secondTimeZone: 'UTC',
   defaultTaskListId: null,
@@ -183,16 +174,15 @@ export const defaultSettings: Settings = {
   recentSearches: [],
   rules: [],
   closeToTray: false,
-  sidebarWidth: 236,
-  listWidth: 392,
-  listHeight: 420,
   aiEnabled: true,
-  swipeLeft: 'archive',
-  swipeRight: 'read',
+  accountLooks: {},
+  accountPictures: [],
+  lining: true,
+  afterMove: 'next',
 };
 
-export type View = 'mail' | 'calendar' | 'contacts' | 'tasks';
-export type Overlay = null | 'settings' | 'palette' | 'shortcuts' | 'onboarding' | 'addAccount' | 'ask' | 'subscriptions' | 'news';
+/** What another part of the app may want to have on screen. */
+export type Shown = 'mail' | 'calendar' | 'contacts' | 'tasks' | 'settings' | 'addAccount' | 'news';
 /** A window: the main one, or one of its own for a conversation or a message being written. */
 export type WindowKind = 'main' | 'thread' | 'compose';
 
@@ -215,37 +205,18 @@ class Ui {
   /** This window, and the conversation or draft it is for. */
   readonly window: WindowKind;
   readonly windowId: number | null;
-  view = $state<View>('mail');
-  overlay = $state<Overlay>(null);
-  /** While `overlay` is `addAccount`: it is about a shared mailbox, which this account opens. */
-  sharedThrough = $state<number | null>(null);
-  settingsTab = $state('general');
-  /** On a phone: a section of the settings has the screen (else the list of them). */
-  settingsInside = $state(false);
+  /** What was asked for with `open`; the window shows it, and takes it from here (look/Look.svelte). */
+  asked = $state<{ what: Shown; tab?: string } | null>(null);
   /** The part of the Encryption tab to show (from a message encrypted to a key or certificate not here). */
   encryptionPart = $state<'openpgp' | 'smime' | null>(null);
   /** A rule to open in the rules editor (from "Create rule…" on a message). */
   rulesDraft = $state<MailRule | null>(null);
-  sidebarCollapsed = $state(false);
-  /** In a narrow window (half a screen): the sidebar is a rail of icons, and opens over the rest on demand. */
-  private wide = new MediaQuery('min-width: 1200px', true);
-  /** Narrower still: the conversation list and the open conversation take turns instead of sharing the window. */
-  private roomy = new MediaQuery('min-width: 1000px', true);
   private narrow = new MediaQuery(PHONE, small());
-  private coarse = new MediaQuery('(pointer: coarse)', false);
-  /** The rail's full sidebar is open over the window. */
-  railOpen = $state(false);
-  /** On a phone: the search has the screen. */
-  searchOpen = $state(false);
   settings = $state<Settings>({ ...defaultSettings });
   systemDark = $state(typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches);
   maximized = $state(false);
-  focusSearch = $state(0);
-  askAi = $state('');
 
   isDark = $derived(this.settings.theme === 'dark' || (this.settings.theme === 'system' && this.systemDark));
-  /** Told of settings another window changed. */
-  private listeners = new Set<(key: keyof Settings) => void>();
   /** The toast saying how far the window is zoomed, while it shows. */
   private zoomToast = 0;
 
@@ -254,52 +225,11 @@ class Ui {
     const w = small() ? { kind: 'main' as const, id: null } : windowOf();
     this.window = w.kind;
     this.windowId = w.id;
-    if (__TARGET__ !== 'desktop' && typeof matchMedia !== 'undefined') {
-      // What phone.css goes by, also before there is a component on screen.
-      const root = document.documentElement;
-      const mark = () => {
-        if (small()) root.dataset.layout = 'phone';
-        else delete root.dataset.layout;
-        root.toggleAttribute('data-touch', small() || matchMedia('(pointer: coarse)').matches);
-      };
-      mark();
-      for (const query of [PHONE, '(pointer: coarse)']) matchMedia(query).addEventListener('change', mark);
-    }
   }
 
-  /** One screen at a time, with a bar of tabs below (components/phone, phone.css). */
+  /** One thing at a time, and three drops to hold on to (look/phone). */
   get phone(): boolean {
     return __TARGET__ !== 'desktop' && this.narrow.current;
-  }
-
-  /** Used with a finger: targets are large, and nothing waits for a pointer to hover. */
-  get touch(): boolean {
-    return this.phone || (__TARGET__ !== 'desktop' && this.coarse.current);
-  }
-
-  get rail(): boolean {
-    return !this.wide.current;
-  }
-
-  /** One pane at a time: the list, or the conversation opened from it (with no reading pane, or a narrow window). */
-  get single(): boolean {
-    return this.phone || !this.roomy.current || this.settings.readingPane === 'off';
-  }
-
-  /** The open conversation is below the list (of the main window). */
-  get paneBelow(): boolean {
-    return this.window === 'main' && !this.single && this.settings.readingPane === 'bottom';
-  }
-
-  /** Hidden by the person, so the views offer to show it again (the rail always shows); a phone never has it beside them. */
-  get sidebarHidden(): boolean {
-    return this.phone || (this.sidebarCollapsed && !this.rail);
-  }
-
-  /** Shows the sidebar again: beside the view, or over it on a phone. */
-  showSidebar() {
-    if (this.phone) this.railOpen = true;
-    else this.sidebarCollapsed = false;
   }
 
   async load() {
@@ -319,7 +249,6 @@ class Ui {
     this.settings[key] = value;
     api.setSetting(key, value).catch(() => {});
     if (key === 'theme') localStorage.setItem('envelope.theme', String(value));
-    if (key === 'accentHue') localStorage.setItem('envelope.accent', String(value));
     if (key === 'nativeTitlebar') api.setDecorations(Boolean(value));
     if (key === 'language') setLanguage(value as LanguageSetting);
   }
@@ -342,30 +271,11 @@ class Ui {
     if (!(key in defaultSettings) || JSON.stringify(this.settings[key as keyof Settings]) === JSON.stringify(value)) return;
     (this.settings as unknown as Record<string, unknown>)[key] = value;
     if (key === 'language') setLanguage(value as LanguageSetting);
-    for (const listener of this.listeners) listener(key as keyof Settings);
   }
 
-  /** Hears of settings changed in another window; returns how to stop. */
-  onChangedElsewhere(listener: (key: keyof Settings) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
-
-  open(overlay: Overlay, tab?: string) {
-    if (tab) this.settingsTab = tab;
-    this.settingsInside = !!tab;
-    this.sharedThrough = null;
-    this.overlay = overlay;
-  }
-
-  /** Adds a mailbox that is shared with the person, and opens with the account `through`. */
-  addShared(through: number) {
-    this.open('addAccount');
-    this.sharedThrough = through;
-  }
-
-  close() {
-    this.overlay = null;
+  /** `tab`: a page of the settings. */
+  open(what: Shown, tab?: string) {
+    this.asked = { what, tab };
   }
 }
 

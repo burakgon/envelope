@@ -5,7 +5,6 @@
 import { api } from '../api';
 import type { Address, RuleUndo } from '../api';
 import { ui, type MailRule } from './ui.svelte';
-import { mail } from './mail.svelte';
 import { dialogs } from './dialogs.svelte';
 import { errorMessage, toasts } from './toasts.svelte';
 import { displayName } from '../utils/format';
@@ -31,7 +30,6 @@ async function applyInChunks(rule: MailRule, ids: number[], progress: number): P
 
 async function undoAll(undos: RuleUndo[]) {
   for (const undo of [...undos].reverse()) await api.rules.undo(undo);
-  mail.refresh();
 }
 
 /** Runs a rule on the mail already here: the newest matching conversations, with progress, a count and Undo. */
@@ -46,7 +44,6 @@ export async function runRule(rule: MailRule) {
     }
     const undos = await applyInChunks(rule, found.threadIds, progress);
     toasts.dismiss(progress);
-    mail.refresh();
     const count = found.threadIds.length;
     const message = found.total > count ? t('rules.appliedNewest', { name: rule.name, count, total: found.total }) : t('rules.applied', { name: rule.name, count });
     toasts.undoable(message, () => undoAll(undos), 10_000);
@@ -81,13 +78,6 @@ const blockRule = (emails: string[], name = ''): MailRule => ({
   stop: true,
 });
 
-/** Who a conversation is from, for "Block sender": the newest sender who isn't the user. */
-export function senderOf(thread: { lastSender: Address | null; participants: Address[] }): Address | null {
-  const mine = (a: Address | null | undefined) => !a || mail.meEmails.has(a.email.toLowerCase());
-  if (!mine(thread.lastSender)) return thread.lastSender;
-  return [...thread.participants].reverse().find((p) => !mine(p)) ?? null;
-}
-
 /**
  * Blocks a sender after asking: their new mail goes to Spam (the "Blocked senders" rule, first among
  * the rules), and so do the conversations from them already here. Undo unblocks and moves them back.
@@ -119,7 +109,6 @@ export async function blockSender(sender: Address) {
   } finally {
     if (progress) toasts.dismiss(progress);
   }
-  mail.refresh();
   toasts.undoable(t('blocking.blocked', { email, count: found.threadIds.length }), async () => {
     unblock(email, true);
     await undoAll(undos);

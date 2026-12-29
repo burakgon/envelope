@@ -1,0 +1,72 @@
+// One of a few. What is chosen lies on a drop, and the drop gets long on its way to the next one.
+import { h } from './dom';
+import { run } from './clock';
+import { Spring, type Feel } from './spring';
+
+const LEAD: Feel = [44, 0.82];
+const TRAIL: Feel = [28, 0.95];
+export class Seg {
+  readonly el: HTMLElement;
+  private drop = h('i.drop');
+  private a = new Spring(0, LEAD);
+  private b = new Spring(0, LEAD);
+  private s = new Spring(0, [30, 0.7]);
+  private all: HTMLElement[];
+  at = -1;
+  constructor(names: (string | Node[])[], readonly onpick: (i: number, el: HTMLElement) => void, at = -1) {
+    this.all = names.map((n, i) => h('button', { type: 'button', onclick: () => this.pick(i) }, n));
+    this.el = h('div.seg', { role: 'group' }, this.drop, ...this.all);
+    this.at = at;
+    // So long as nothing is chosen there is no drop.
+    this.drop.style.opacity = '0';
+    // It measures itself as soon as it has a size, and again when that changes.
+    new ResizeObserver(() => this.at >= 0 && this.el.offsetWidth && this.go(this.at, true)).observe(this.el);
+  }
+  pick(i: number) {
+    if (i === this.at) return;
+    this.go(i);
+    this.onpick(i, this.all[i]);
+  }
+  go(i: number, now = false) {
+    const first = this.at < 0;
+    this.at = i;
+    this.all.forEach((b, n) => b.classList.toggle('on', n === i));
+    const el = this.all[i];
+    if (!el) return void (this.s.go(0), run(this.step));
+    const v = this.el.classList.contains('up');
+    const [x, r] = v ? [el.offsetTop, el.offsetTop + el.offsetHeight] : [el.offsetLeft, el.offsetLeft + el.offsetWidth];
+    if (first || now) this.a.jump(x), this.b.jump(r);
+    else {
+      const right = x > this.a.to;
+      this.a.go(x, right ? TRAIL : LEAD);
+      this.b.go(r, right ? LEAD : TRAIL);
+    }
+    now ? this.s.jump(1) : this.s.go(1);
+    this.draw();
+    run(this.step);
+  }
+  button = (i: number) => this.all[i];
+  /** Between two of them, for something that goes there without a step. */
+  between(k: number, i = 0) {
+    const [p, q] = [this.all[i], this.all[i + 1]];
+    this.a.jump(p.offsetLeft + (q.offsetLeft - p.offsetLeft) * k);
+    this.b.jump(p.offsetLeft + p.offsetWidth + (q.offsetLeft + q.offsetWidth - p.offsetLeft - p.offsetWidth) * k);
+    this.s.jump(1);
+    this.at = i + (k > 0.5 ? 1 : 0);
+    this.all.forEach((b, n) => b.classList.toggle('on', n === this.at));
+    this.draw();
+  }
+  private draw() {
+    const w = Math.max(4, this.b.x - this.a.x);
+    const v = this.el.classList.contains('up');
+    this.drop.style.transform = `translate3d(${v ? 0 : this.a.x.toFixed(2)}px,${v ? this.a.x.toFixed(2) : 0}px,0) scale(${this.s.x.toFixed(3)})`;
+    this.drop.style.width = v ? '' : `${w.toFixed(2)}px`;
+    this.drop.style.height = v ? `${w.toFixed(2)}px` : '';
+    this.drop.style.opacity = this.s.x < 0.05 ? '0' : '1';
+  }
+  private step = (dt: number) => {
+    for (const s of [this.a, this.b, this.s]) s.step(dt);
+    this.draw();
+    return ![this.a.still(0.05), this.b.still(0.05), this.s.still(0.002)].every(Boolean);
+  };
+}

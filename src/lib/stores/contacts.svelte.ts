@@ -58,7 +58,6 @@ class People {
   groups = $state<ContactGroup[]>([]);
   /** The group whose people the list shows instead of an address book's; null = none. */
   groupId = $state<number | null>(null);
-  group = $derived(this.groups.find((g) => g.id === this.groupId) ?? null);
   /** The group "Add people…" is choosing people for. */
   adding = $state<number | null>(null);
   query = $state('');
@@ -72,18 +71,8 @@ class People {
   private opened = '';
   private seq = 0;
   private started = false;
-  private timer: ReturnType<typeof setTimeout> | null = null;
 
   writable = $derived(this.books.filter((b) => !b.readOnly));
-
-  /** The people of the group shown that match the search. */
-  members = $derived.by(() => {
-    const g = this.group;
-    if (!g) return [];
-    const q = fold(this.query.trim());
-    if (!q) return g.members;
-    return g.members.filter((m) => [m.name, m.email ?? '', m.organization ?? ''].some((v) => fold(v).includes(q)));
-  });
 
   async init() {
     if (this.started) return;
@@ -136,22 +125,6 @@ class People {
     } finally {
       if (seq === this.seq) this.loading = false;
     }
-  }
-
-  search(q: string) {
-    this.query = q;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.load(), 80);
-  }
-
-  /** An address book's people, or those `query` finds there; just one found is opened. */
-  async reveal(bookId: number, query = '') {
-    this.groupId = null;
-    this.bookId = bookId;
-    this.query = query;
-    if (this.timer) clearTimeout(this.timer);
-    await this.load();
-    if (query && this.items.length === 1) await this.select(this.items[0].id);
   }
 
   setBook(id: number | null) {
@@ -260,16 +233,6 @@ class People {
     }
   }
 
-  async addToGroup(g: ContactGroup, contactIds: number[]) {
-    try {
-      const count = await api.contacts.addToGroup(g.id, contactIds);
-      await this.loadGroups();
-      toasts.show(t('groups.added', { count, name: g.name }), { kind: 'success' });
-    } catch (e) {
-      toasts.error(errorMessage(e));
-    }
-  }
-
   /** Takes someone out of a group, with Undo. */
   async removeFromGroup(g: ContactGroup, m: GroupMember) {
     const ids = m.contactId != null ? [m.contactId] : [];
@@ -320,95 +283,6 @@ class People {
     try {
       const c = await api.contacts.get(id);
       if (this.selectedId === id) this.detail = c;
-    } catch (e) {
-      toasts.error(errorMessage(e));
-    }
-  }
-
-  /** Moves the selection up or down the list (a group's people when a group is shown). */
-  step(dir: 1 | -1) {
-    const ids = this.group ? this.members.flatMap((m) => (m.contactId != null ? [m.contactId] : [])) : this.items.map((c) => c.id);
-    if (!ids.length) return;
-    const i = ids.indexOf(this.selectedId ?? -1);
-    this.select(ids[Math.max(0, Math.min(ids.length - 1, i < 0 ? 0 : i + dir))]);
-  }
-
-  async newContact(prefill: Partial<ContactInput> = {}) {
-    if (!(await this.closeEditor())) return;
-    const book = this.writable.find((b) => b.id === this.bookId) ?? this.writable[0];
-    if (!book) {
-      toasts.error(t('contacts.noWritableBook'));
-      return;
-    }
-    this.editing = {
-      id: null,
-      bookId: book.id,
-      name: '',
-      givenName: '',
-      familyName: '',
-      emails: [{ value: '', label: 'work' }],
-      phones: [],
-      addresses: [],
-      urls: [],
-      organization: '',
-      title: '',
-      birthday: null,
-      notes: '',
-      photo: null,
-      ...prefill,
-    };
-    this.opened = JSON.stringify(this.editing);
-  }
-
-  edit() {
-    if (!this.detail) return;
-    this.editing = $state.snapshot(this.detail) as ContactInput;
-    this.opened = JSON.stringify(this.editing);
-  }
-
-  async save() {
-    const c = this.editing;
-    if (!c) return;
-    const clean = (list: { value: string; label: string | null }[]) => list.filter((x) => x.value.trim());
-    const name = [c.givenName, c.familyName].filter((x) => x?.trim()).join(' ').trim() || c.name.trim() || c.organization?.trim() || c.emails[0]?.value.trim() || '';
-    if (!name) {
-      toasts.error(t('contacts.nameRequired'));
-      return;
-    }
-    const input: ContactInput = {
-      ...($state.snapshot(c) as ContactInput),
-      name,
-      emails: clean(c.emails),
-      phones: clean(c.phones),
-      addresses: clean(c.addresses),
-      urls: c.urls.filter((u) => u.trim()),
-    };
-    // Made while a group of its address book is shown: it joins the group.
-    const group = c.id == null && this.group && !this.group.readOnly && this.group.bookId === input.bookId ? this.group : null;
-    try {
-      const id = await api.contacts.save(input);
-      this.editing = null;
-      if (group) await api.contacts.addToGroup(group.id, [id]);
-      toasts.show(c.id == null ? t('contacts.added') : t('contacts.saved'), { kind: 'success' });
-      // Groups show their people's names and addresses too.
-      await Promise.all([this.load(), this.loadGroups()]);
-      await this.select(id);
-    } catch (e) {
-      toasts.error(errorMessage(e));
-    }
-  }
-
-  async remove() {
-    const c = this.detail;
-    if (!c) return;
-    const listed = () => (this.group ? this.members.flatMap((m) => (m.contactId != null ? [m.contactId] : [])) : this.items.map((x) => x.id));
-    const i = listed().indexOf(c.id);
-    try {
-      await api.contacts.remove(c.id);
-      toasts.show(t('contacts.deleted', { name: c.name }));
-      await Promise.all([this.load(), this.loadGroups()]);
-      const ids = listed();
-      this.select(ids[Math.min(i, ids.length - 1)] ?? null);
     } catch (e) {
       toasts.error(errorMessage(e));
     }
