@@ -41,9 +41,23 @@ fn shorten(o: &mut Occurrence) {
     for text in texts.into_iter().chain(&mut o.location) {
         text.truncate(text.floor_char_boundary(MAX_SHOWN));
     }
+    for guest in &mut o.guests {
+        for text in std::iter::once(&mut guest.email).chain(&mut guest.name) {
+            text.truncate(text.floor_char_boundary(MAX_SHOWN));
+        }
+    }
     // A part of an address leads nowhere.
     o.conference_url = o.conference_url.take().filter(|url| url.len() <= 2_000);
 }
+
+/// Whether the user has planned it: nobody else is named as its organizer.
+fn organized_by(event: &Event, me: &[String]) -> bool {
+    let organizer = event.organizer.as_ref();
+    organizer.is_none_or(|o| me.contains(&o.email.to_lowercase()))
+}
+
+/// How many of those invited come along with each event: as many as one sees on it.
+const MAX_GUESTS: usize = 6;
 
 /// The most reminders that go out at once.
 const MAX_REMINDERS: usize = 100;
@@ -180,11 +194,27 @@ pub struct Occurrence {
     pub recurrence_id: Option<EventTime>,
     pub my_status: Option<PartStat>,
     pub has_attendees: bool,
+    /// Somebody else has planned it and invited the user: only they can change
+    /// when and where it is.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub invited: bool,
+    /// The others who are invited, the first few of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub guests: Vec<Guest>,
     pub conference_url: Option<String>,
     pub read_only: bool,
     /// The task whose time in Google's calendar this is. It is shown as the
     /// task, which it goes along with.
     pub task_id: Option<i64>,
+}
+
+/// Somebody invited, as a calendar shows them on the event itself.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Guest {
+    pub email: String,
+    pub name: Option<String>,
+    pub partstat: PartStat,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -380,6 +410,18 @@ impl Engine {
             recurrence_id: rid,
             my_status,
             has_attendees: !event.attendees.is_empty(),
+            invited: !event.attendees.is_empty() && !organized_by(event, me),
+            guests: event
+                .attendees
+                .iter()
+                .filter(|a| !me.contains(&a.email.to_lowercase()))
+                .take(MAX_GUESTS)
+                .map(|a| Guest {
+                    email: a.email.clone(),
+                    name: a.name.clone(),
+                    partstat: a.partstat,
+                })
+                .collect(),
             conference_url: event.conference_url.clone(),
             read_only: cal.read_only,
             task_id: None,
@@ -597,10 +639,7 @@ impl Engine {
             .copied();
         occurrence.start_date = date_str(&event.start);
         occurrence.end_date = date_str(&event.end);
-        let organizer_is_me = event
-            .organizer
-            .as_ref()
-            .is_none_or(|o| me.contains(&o.email.to_lowercase()));
+        let organizer_is_me = organized_by(&event, &me);
         let my_email = cal
             .account_id
             .and_then(|a| self.db.read(|c| mail::get_account(c, a)).ok())
@@ -849,6 +888,10 @@ impl Engine {
             return self
                 .change_calendar(&cal, &row, recurrence_id, scope, input)
                 .await;
+        }
+        if input.add_conference && row.event.conference_url.is_none() {
+            // The call first: whoever is told of the change then has its address, too.
+            crate::sync::calendar::write_conference(self, &cal, &row).await?;
         }
         crate::sync::calendar::write_update(self, &cal, &row, recurrence_id, scope, &input).await?;
         self.emit(EngineEvent::CalendarChanged {

@@ -236,6 +236,72 @@ async fn google_tells_the_guests_of_one_occurrence() {
 }
 
 #[tokio::test]
+async fn an_event_that_is_there_gets_a_call() {
+    let guests = ["alex@example.com", "maya@example.com"];
+    let f = Fixture::new(&guests).await;
+    let planned = json!({
+        "id": "plans", "iCalUID": "plans@google.com", "status": "confirmed", "summary": "Plans",
+        "start": {"dateTime": "2026-11-12T09:00:00Z"}, "end": {"dateTime": "2026-11-12T09:30:00Z"},
+    });
+    for verb in ["PATCH", "PUT"] {
+        Mock::given(method(verb))
+            .and(path("/calendar/v3/calendars/work/events/plans"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&planned))
+            .mount(&f.server)
+            .await;
+    }
+    let ms = |minute| {
+        let time = Utc.with_ymd_and_hms(2026, 11, 12, 9, minute, 0);
+        time.unwrap().timestamp_millis()
+    };
+    let mut plans = Event::new("plans@google.com", at(12), at(12));
+    plans.summary = "Plans".into();
+    let id = json!({"id": "plans"});
+    let event = f
+        .engine
+        .store_event(
+            f.calendar,
+            &plans,
+            Some("plans"),
+            None,
+            None,
+            Some(&id),
+            false,
+        )
+        .unwrap();
+    let input = EventInput {
+        calendar_id: f.calendar,
+        summary: "Plans".into(),
+        description: None,
+        location: None,
+        all_day: false,
+        start: ms(0),
+        end: ms(30),
+        start_date: None,
+        end_date: None,
+        timezone: Some("UTC".into()),
+        rrule: None,
+        attendees: guests.iter().map(|g| Address::new(None, *g)).collect(),
+        alarms: Vec::new(),
+        color: None,
+        transparent: false,
+        add_conference: true,
+    };
+    f.engine
+        .update_event(event, None, EditScope::All, input)
+        .await
+        .unwrap();
+    // The call is made first, and the guests hear of it with everything else.
+    let told = |verb: &str, whom: &str| (verb.to_owned(), whom.to_owned());
+    assert_eq!(f.told().await, [told("PATCH", "none"), told("PUT", "all")]);
+    let requests = f.server.received_requests().await.unwrap();
+    let call = requests.iter().find(|r| r.method.as_str() == "PATCH");
+    let body: Value = serde_json::from_slice(&call.unwrap().body).unwrap();
+    let made = &body["conferenceData"]["createRequest"]["conferenceSolutionKey"]["type"];
+    assert_eq!(made, "hangoutsMeet");
+}
+
+#[tokio::test]
 async fn a_calendar_without_changes_is_not_written() {
     let f = Fixture::new(&[]).await;
     let round = async |token: &str, events: Vec<Value>, next: &str| {

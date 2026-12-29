@@ -443,6 +443,43 @@ impl Engine {
         })
     }
 
+    /// Where the words of a search stand in the conversations it found (with
+    /// `messages`, in the messages): a passage of the newest message whose text
+    /// says them. Those found by something else, a file's name or whom it went
+    /// to, have none.
+    pub fn passages(&self, search: &str, ids: &[i64], messages: bool) -> Result<Vec<Passage>> {
+        /// A page of the list, and as many messages as anybody looks through.
+        const MOST: usize = 100;
+        const EACH: i64 = 12;
+        self.db.read(|c| {
+            let mut st = c.prepare_cached(&format!(
+                "SELECT b.text FROM messages m JOIN bodies b ON b.message_id = m.id
+                 WHERE m.{} = ? AND b.text IS NOT NULL ORDER BY m.date DESC, m.id DESC LIMIT {EACH}",
+                if messages { "id" } else { "thread_id" }
+            ))?;
+            let mut out = Vec::new();
+            for &id in ids.iter().take(MOST) {
+                let mut found = None;
+                let mut rows = st.query([id])?;
+                while let Some(r) = rows.next()? {
+                    let text = crate::db::unpack(&r.get::<_, Vec<u8>>(0)?);
+                    // An answer often quotes what it is about: then it is in
+                    // an earlier message, too, and that one said it.
+                    match crate::search::passage(&text, search) {
+                        Some((text, true)) => {
+                            found = Some(text);
+                            break;
+                        }
+                        Some((text, false)) => found = found.or(Some(text)),
+                        None => {}
+                    }
+                }
+                out.extend(found.map(|text| Passage { id, text }));
+            }
+            Ok(out)
+        })
+    }
+
     /// Marks every unread conversation of a list as read: the mailbox with its
     /// filter, inbox tab and search, as the list shows it — with `messages`,
     /// the unread messages of a list that shows them one by one. Returns the

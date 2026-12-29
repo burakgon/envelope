@@ -51,6 +51,7 @@ pub const READS: &[&str] = &[
     "message_source",
     "occurrences",
     "outbox",
+    "passages",
     "proposal_info",
     "rule_matches",
     "sender_threads",

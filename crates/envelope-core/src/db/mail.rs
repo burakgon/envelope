@@ -1573,7 +1573,15 @@ pub fn refresh_threads(tx: &Transaction<'_>, thread_ids: &BTreeSet<i64>) -> Resu
             .find(|s| !s.trim().is_empty())
             .unwrap_or("")
             .to_string();
-        let last_date = rows.iter().map(|r| r.0).max().unwrap_or(0);
+        // A reply that is only being written doesn't move the conversation up: it
+        // stays where whoever writes it has found it. Only in Drafts it counts.
+        let newest = rows.iter().map(|r| r.0).max().unwrap_or(0);
+        let last_date = rows
+            .iter()
+            .filter(|r| r.1 & Flags::DRAFT == 0)
+            .map(|r| r.0)
+            .max()
+            .unwrap_or(newest);
         let unread = rows
             .iter()
             .filter(|r| r.1 & Flags::SEEN == 0 && r.1 & Flags::DRAFT == 0)
@@ -1652,10 +1660,12 @@ pub fn refresh_threads(tx: &Transaction<'_>, thread_ids: &BTreeSet<i64>) -> Resu
         tx.execute("DELETE FROM thread_folders WHERE thread_id = ?", [tid])?;
         tx.execute(
             "INSERT INTO thread_folders (folder_id, thread_id, last_date, unread, sender)
-             SELECT mf.folder_id, ?1, ?2, sum(CASE WHEN m.flags & 9 = 0 THEN 1 ELSE 0 END), ?3
+             SELECT mf.folder_id, ?1, CASE WHEN f.role = 'drafts' THEN ?4 ELSE ?2 END,
+               sum(CASE WHEN m.flags & 9 = 0 THEN 1 ELSE 0 END), ?3
              FROM message_folders mf JOIN messages m ON m.id = mf.message_id
+               JOIN folders f ON f.id = mf.folder_id
              WHERE m.thread_id = ?1 GROUP BY mf.folder_id",
-            params![tid, last_date, sender],
+            params![tid, last_date, sender, newest],
         )?;
         let mut st =
             tx.prepare_cached("SELECT folder_id FROM thread_folders WHERE thread_id = ?")?;
@@ -1687,7 +1697,7 @@ pub fn threads_out_of_step(c: &Connection, after: i64) -> Result<(Option<i64>, V
     let mut st = c.prepare_cached(
         "SELECT t.account_id, t.id FROM threads t WHERE t.id > ? AND t.id <= ? AND (
            (t.message_count, t.last_date, t.unread_count, t.draft_count, t.flagged) IS NOT
-             (SELECT count(*), max(m.date), sum(m.flags & 9 = 0), sum(m.flags & 8 <> 0), max(m.flags & 2 <> 0)
+             (SELECT count(*), coalesce(max(CASE WHEN m.flags & 8 = 0 THEN m.date END), max(m.date)), sum(m.flags & 9 = 0), sum(m.flags & 8 <> 0), max(m.flags & 2 <> 0)
               FROM messages m WHERE m.thread_id = t.id)
            OR (SELECT count(*) FROM thread_folders tf WHERE tf.thread_id = t.id) <>
              (SELECT count(DISTINCT mf.folder_id) FROM messages m CROSS JOIN message_folders mf ON mf.message_id = m.id
@@ -1895,13 +1905,26 @@ fn summary_from_row(r: &Row<'_>) -> rusqlite::Result<ThreadSummary> {
         snoozed_until: r.get("snoozed_until")?,
         thread_id: None,
         important: r.get::<_, i64>("important")? != 0,
+        to: sent_to(r)?,
     })
+}
+
+/// The first of those the user's newest message went to.
+fn sent_to(r: &Row<'_>) -> rusqlite::Result<Vec<Address>> {
+    const SHOWN: usize = 5;
+    let to: Option<String> = r.get("sent_to")?;
+    let to = to.as_deref().map(parse_addrs).unwrap_or_default();
+    Ok(to.into_iter().take(SHOWN).map(shown_address).collect())
 }
 
 const SUMMARY_COLUMNS: &str = "t.id, t.account_id, t.subject, t.snippet, t.last_date, t.message_count, t.unread_count,
     t.flagged, t.has_attachments, t.draft_count, t.participants, t.last_sender, t.category, t.is_invite, t.muted, t.snoozed_until,
     (SELECT group_concat(folder_id) FROM thread_folders x WHERE x.thread_id = t.id) AS folder_ids,
-    EXISTS (SELECT 1 FROM messages i WHERE i.thread_id = t.id AND i.importance > 0) AS important";
+    EXISTS (SELECT 1 FROM messages i WHERE i.thread_id = t.id AND i.importance > 0) AS important,
+    (SELECT m.to_json FROM messages m WHERE m.thread_id = t.id AND lower(m.from_email) IN
+       (SELECT lower(email) FROM identities i WHERE i.account_id = t.account_id
+        UNION SELECT lower(email) FROM accounts a WHERE a.id = t.account_id)
+     ORDER BY m.date DESC LIMIT 1) AS sent_to";
 
 pub fn thread_summary(c: &Connection, thread_id: i64) -> Result<ThreadSummary> {
     c.prepare_cached(&format!(
@@ -2268,6 +2291,7 @@ fn message_row_from_row(r: &Row<'_>) -> rusqlite::Result<ThreadSummary> {
         snoozed_until: r.get("snoozed_until")?,
         thread_id: Some(r.get("thread_id")?),
         important: r.get::<_, i64>("important")? != 0,
+        to: sent_to(r)?,
     })
 }
 
@@ -2275,7 +2299,11 @@ const MESSAGE_ROW_COLUMNS: &str =
     "m.id, m.thread_id, m.account_id, m.subject, m.snippet, m.date, m.flags, m.has_attachments,
     m.from_name, m.from_email, m.calendar_method, t.category, t.muted, t.snoozed_until,
     (SELECT group_concat(folder_id) FROM message_folders x WHERE x.message_id = m.id) AS folder_ids,
-    m.importance > 0 AS important";
+    m.importance > 0 AS important,
+    CASE WHEN lower(m.from_email) IN
+       (SELECT lower(email) FROM identities i WHERE i.account_id = m.account_id
+        UNION SELECT lower(email) FROM accounts a WHERE a.id = m.account_id)
+     THEN m.to_json END AS sent_to";
 
 /// Runs a list query and returns one page.
 pub fn query_threads(c: &Connection, sql: &ListSql, offset: i64, limit: i64) -> Result<ThreadPage> {

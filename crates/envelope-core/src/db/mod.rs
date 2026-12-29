@@ -1655,6 +1655,106 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_being_written_leaves_its_conversation_in_place() {
+        use crate::db::mail;
+        use crate::model::{AccountConfig, AccountKind, Address, Flags, FolderRole};
+
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let folder = |name: &str, role| mail::FolderUpsert {
+            remote_id: name.into(),
+            name: name.into(),
+            path: name.into(),
+            parent_remote_id: None,
+            role: Some(role),
+            kind: "folder".into(),
+            delimiter: None,
+            selectable: true,
+            sort_order: 0,
+            color: None,
+        };
+        let (account, inbox, drafts) = db
+            .write(|tx| {
+                let account = mail::insert_account(
+                    tx,
+                    AccountKind::Imap,
+                    "generic",
+                    "me@example.com",
+                    "Me",
+                    "#000",
+                    &AccountConfig::default(),
+                )?;
+                let folders = mail::sync_folders(
+                    tx,
+                    account,
+                    &[
+                        folder("INBOX", FolderRole::Inbox),
+                        folder("Drafts", FolderRole::Drafts),
+                    ],
+                )?;
+                Ok((account, folders["INBOX"], folders["Drafts"]))
+            })
+            .unwrap();
+        let put = |folder: i64, uid: u32, id: &str, date: i64, reply_to: Option<&str>, flags| {
+            db.write(|tx| {
+                let meta = mail::MessageMeta {
+                    message_id: Some(id.into()),
+                    in_reply_to: reply_to.map(Into::into),
+                    references: reply_to.map(|r| vec![r.to_string()]).unwrap_or_default(),
+                    subject: "Lunch plans".into(),
+                    from: Some(Address::new(None, "team@example.com")),
+                    date,
+                    flags,
+                    ..Default::default()
+                };
+                let stored = mail::upsert_message(tx, account, folder, Some(uid), &meta)?;
+                mail::refresh_threads(tx, &[stored.thread_id].into())?;
+                Ok(stored.thread_id)
+            })
+            .unwrap()
+        };
+        let dated = |thread: i64, folder: i64| -> i64 {
+            db.read(|c| {
+                Ok(c.query_row(
+                    "SELECT last_date FROM thread_folders WHERE thread_id = ? AND folder_id = ?",
+                    [thread, folder],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap()
+        };
+        let draft = Flags::SEEN | Flags::DRAFT;
+
+        let thread = put(inbox, 1, "a@x", 1_000, None, 0);
+        assert_eq!(put(drafts, 1, "b@x", 5_000, Some("a@x"), draft), thread);
+        let last = |thread| {
+            db.read(|c| mail::thread_summary(c, thread))
+                .unwrap()
+                .last_date
+        };
+        assert_eq!(last(thread), 1_000);
+        assert_eq!(dated(thread, inbox), 1_000);
+        // Among the drafts the one written last is on top.
+        assert_eq!(dated(thread, drafts), 5_000);
+        assert!(
+            db.read(|c| mail::threads_out_of_step(c, 0))
+                .unwrap()
+                .1
+                .is_empty()
+        );
+
+        // A draft that answers nothing has only its own date.
+        let alone = put(drafts, 2, "c@x", 7_000, None, draft);
+        assert_ne!(alone, thread);
+        assert_eq!(last(alone), 7_000);
+        assert!(
+            db.read(|c| mail::threads_out_of_step(c, 0))
+                .unwrap()
+                .1
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn follow_ups_wait_for_a_reply() {
         use crate::db::{mail, misc};
         use crate::model::{AccountConfig, AccountKind, Address, FolderRole};

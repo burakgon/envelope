@@ -166,6 +166,9 @@ commands! { engine;
     thread_refs(mailbox: Mailbox, filter: ListFilter, search: Option<String>, messages: Option<bool>) read {
         engine.thread_refs(&mailbox, &filter, search.as_deref(), messages.unwrap_or(false))?
     }
+    passages(search: String, ids: Vec<i64>, messages: Option<bool>) read {
+        engine.passages(&search, &ids, messages.unwrap_or(false))?
+    }
     mark_read(mailbox: Mailbox, filter: ListFilter, search: Option<String>, messages: Option<bool>) write {
         engine.mark_read(&mailbox, &filter, search.as_deref(), messages.unwrap_or(false))?
     }
