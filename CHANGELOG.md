@@ -4,8 +4,35 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-30
+
+Envelope has a new interface, from the first page to the last setting, and it is an app for the Mac now, too.
+
 ### Added
+- Your day lies beside your mail. A letter about Thursday shows you Thursday, with what else you have then. When you need more of the calendar, the day grows into three days, the week, the month or a list, and afterwards goes back beside the mail.
+- An invitation shows its hour in your day, and when you accept, it flows into it. With “Another time” you propose one, or answer with times when you are free.
+- While you write, Envelope looks for times: write “tomorrow at ten?”, and it says whether you are free then and offers to put it into your calendar. Dates in the letters you get can be pressed, too. It knows them in ten languages.
+- Take a letter to an hour of the calendar, and it comes back at that hour. Or pull it to the right: the further you pull, the later it comes back, and the day beside it shows when.
+- Everything moves from where it was to where it goes. A letter unfolds from its row and folds back into it, and one you send folds, becomes an envelope and flies off. You never have to wait for any of it, and if your system asks for less motion, there is less.
+- Every account has a name, an icon out of more than 300, or a letter or picture of your own, and a pattern by which you recognize what belongs to it.
+- On a phone, what you need most lies at the bottom, where the thumb is. The strip in the middle is your day, folded up: pull it up as far as you want to see of it. Pull a letter to the right to have it back later and to the left to archive it, pull an open one down to go back, hold one to carry it into an hour, and pinch the calendar from a day to a month.
+- A tablet has the whole interface of a computer, made for fingers.
+- One field finds letters, people, events, tasks and settings, and does what the mouse can: `/` or `Ctrl K`. It completes what you type, and the searches you star stay there.
+- A long letter can be squeezed, until only what somebody wants from you is left.
+- Without a connection, Envelope says so beside your accounts, and how many changes wait.
 - Envelope is an app for the Mac, too, from macOS 13.3 on, with Apple silicon or an Intel processor: open [Envelope-macOS.dmg](https://github.com/burakgon/envelope/releases/latest/download/Envelope-macOS.dmg) and drag it to the Applications folder. It does there what it does on Linux, with an icon in the menu bar, and keeps itself up to date.
+
+### Changed
+- Some things have another name or place. What you snoozed and what waits to be sent both lie under Later. Tasks are under To do, contacts under People, subscriptions in Settings → Newsletters, and agents in Settings → Assistant.
+- Newsletters and notifications lie in two bundles below what people write, instead of in tabs. Settings → Reading turns that off.
+- Colors belong to people now. Envelope itself is dark or light, and no longer has an accent color.
+- A letter opens beside the list, always. The reading pane below the list and the work week of the calendar are gone; weekends can be left out of every view instead.
+
+### Fixed
+- What you did on a device whose sign-in had ended is sent once you are signed in again.
+- A draft that the server refuses comes up again, with a word on why, and is no longer lost when you close it.
+- A place says that there is nothing in it only once that is certain, and not while the first mail of an account is on its way.
+- The clock in Envelope’s own words follows your language everywhere, with 24 hours or with AM and PM.
 
 ## [0.10.0] — 2026-12-27
 
