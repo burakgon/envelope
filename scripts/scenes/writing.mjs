@@ -87,6 +87,26 @@ export default [
     },
   },
   {
+    name: 'a draft keeps its row when the mail server has it anew, and opens there at once',
+    run: async (w) => {
+      await w.folder('Drafts');
+      await w.row('Talk outline for the meetup').click();
+      await w.sees('.writer .about', 'Talk outline');
+      await w.page.evaluate(() => {
+        for (const r of document.querySelectorAll('.list .row')) if (r.textContent.includes('Talk outline')) r.dataset.same = 'yes';
+      });
+      await w.click('.writer .words');
+      await w.key('Control+Home');
+      await w.type('One more thing. ');
+      await w.key('Escape');
+      await w.gone('.writer');
+      await w.sees('.row[data-same] .pre', 'One more thing.');
+      w.is(await w.count('.row.letter', 'Talk outline'), 1);
+      await w.row('Talk outline for the meetup').click();
+      await w.sees('.writer .words', 'One more thing.');
+    },
+  },
+  {
     name: 'what is no address stands there as it was typed, and nothing goes to it',
     run: async (w) => {
       // The app has these words for somebody itself.

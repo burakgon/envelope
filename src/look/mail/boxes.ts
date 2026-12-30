@@ -31,8 +31,9 @@ const face = (l: Letter) => `${l.who} ${l.also?.join()} ${l.subject} ${l.first} 
 const faces = new WeakMap<Letter, string>();
 /** Which of them look different since they were last asked. */
 export const looks = (l: Letter) => faces.get(l) ?? '';
+const idOf = (row: ThreadSummary) => `${row.threadId == null ? '' : 'm'}${row.id}`;
 export function letterOf(row: ThreadSummary, asked = Infinity): Letter {
-  const id = `${row.threadId == null ? '' : 'm'}${row.id}`;
+  const id = idOf(row);
   const l = known.get(id) ?? ({ id } as Letter);
   const to = String(row.accountId);
   const last = row.lastSender ?? row.participants.at(-1) ?? null;
@@ -652,6 +653,9 @@ class Pile {
     let upTo = -Infinity;
     if (this.sources.length > 1 && this.sort === 'newest') for (const s of this.sources) if (s.more && s.rows.length) upTo = Math.max(upTo, s.rows.at(-1)!.lastDate);
     const rows = this.sources.flatMap((s) => s.rows.filter((r) => r.lastDate >= upTo && (!s.ask.keep || s.ask.keep(r))));
+    const there = new Set(rows.map((r) => known.get(idOf(r))));
+    const was = this.letters.filter((l) => l.box === 'drafts' && !there.has(l) && !this.own.includes(l));
+    if (was.length) for (const r of rows) stays(r, was);
     this.letters = [...new Set([...this.own, ...rows.map((r) => letterOf(r, asked))])];
     if (this.sources.length > 1 || this.own.length) this.letters.sort(this.order);
     forget();
@@ -706,7 +710,7 @@ function pile(b: Box, part: string | null = null, id = lens, f = sifted(b)): Pil
     // Of several people each has a list of their own: a search asks for all of its words at once.
     const some = f?.who.length ? f.who : [''];
     const all = from.flatMap((a) => some.map((who) => new Source({ ...a, sort: sort === 'then' ? 'newest' : sort, filter: { ...f?.filter, ...(part ? { category: part } : {}) }, search: and(a.search, f?.search, who) })));
-    p = new Pile(all, sort, b === 'later' ? () => outbox(id) : b === 'drafts' ? () => begun(id) : undefined);
+    p = new Pile(all, sort, b === 'later' ? () => outbox(id) : b === 'drafts' ? () => begun(id, p!.letters) : undefined);
   }
   // The one that was used last is the last one.
   piles.set(key, p);
@@ -717,12 +721,27 @@ function pile(b: Box, part: string | null = null, id = lens, f = sifted(b)): Pil
 /** As long as one can take it back by a key it is only on its way out, and doesn't lie anywhere. */
 const leaves = (o: OutboxItem) => (o.state === 'queued' || o.state === 'sending') && Math.abs(o.sendAt - Date.now()) < 60_000 && !o.error;
 const outbox = (id: Id | null) => mail.outbox.filter((o) => o.state !== 'sent' && !leaves(o) && (!id || String(o.accountId) === id)).map(outgoing);
+/** A draft has another number in each place that keeps it: on this device, at the service, at the mail server. It is the
+    same one all along, and keeps its row: whoever presses it just then opens it. `was`: those that have gone. */
+function stays(row: ThreadSummary, was: Letter[]) {
+  const id = idOf(row);
+  const l = known.has(id) || row.draftCount < row.messageCount ? undefined : was.find((x) => x.row.accountId === row.accountId && x.row.subject === row.subject && !holds.some((h) => h.l === x));
+  if (!l) return;
+  was.splice(was.indexOf(l), 1);
+  // Its messages have another number, too.
+  l.messages = undefined;
+  asked.delete(l);
+  known.set(id, l);
+}
 /** What one has begun to write, and that no server knows yet. */
-async function begun(id: Id | null): Promise<Letter[]> {
+async function begun(id: Id | null, had: Letter[]): Promise<Letter[]> {
   const all = await api.drafts();
+  const was = had.filter((l) => l.row.localDraftId != null && !all.some((d) => d.id === l.row.localDraftId));
   return all.filter((d) => d.localOnly && (!id || String(d.data.accountId) === id)).map((d) => {
     const text = (new DOMParser().parseFromString(d.data.html.replace(/<div class="envelope-(?:quote|forward|signature)">[\s\S]*$/, ''), 'text/html').body.textContent ?? '').replace(/\s+/g, ' ').trim();
-    return letterOf({ id: -d.id, accountId: d.data.accountId, subject: d.data.subject, snippet: text.slice(0, 200), lastDate: d.updatedAt, messageCount: 1, unreadCount: 0, flagged: false, hasAttachments: d.data.attachments.length > 0, draftCount: 1, participants: [], lastSender: null, to: [...d.data.to, ...d.data.cc].slice(0, 5), folderIds: [], category: 'people', isInvite: false, muted: false, snoozedUntil: null, localDraftId: d.id });
+    const row: ThreadSummary = { id: -d.id, accountId: d.data.accountId, subject: d.data.subject, snippet: text.slice(0, 200), lastDate: d.updatedAt, messageCount: 1, unreadCount: 0, flagged: false, hasAttachments: d.data.attachments.length > 0, draftCount: 1, participants: [], lastSender: null, to: [...d.data.to, ...d.data.cc].slice(0, 5), folderIds: [], category: 'people', isInvite: false, muted: false, snoozedUntil: null, localDraftId: d.id };
+    stays(row, was);
+    return letterOf(row);
   });
 }
 /** Whether it belongs here after what one has done to it. */
