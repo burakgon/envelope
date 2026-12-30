@@ -13,6 +13,7 @@ Two new pictures, and two repairs.
 
 ### Fixed
 - A press opens the letter you pressed, even if a new one comes in above it at that moment.
+- The pictures in empty places are as large on an ordinary screen as on a sharp one, and smaller in a low window.
 - On Linux, another program on the same computer could cut Envelope off from the desktop or use up its memory ([RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740)). It no longer can.
 
 ## [0.11.0] — 2026-12-30

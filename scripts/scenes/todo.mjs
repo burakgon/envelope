@@ -188,6 +188,17 @@ export default [
       await w.key('Enter', 'Escape');
       await w.sees('.empty b', 'Nothing left to do');
       await w.sees('.empty .alive[aria-label="Last one out."]');
+      w.is(Math.round((await w.box('.empty .alive')).width), 560, 'the width of the picture');
+      // In a low window it makes room for the line above it.
+      await w.page.setViewportSize({ width: 780, height: 520 });
+      let [line, art] = [];
+      await w.until(async () => {
+        [line, art] = [await w.box('.list .add'), await w.box('.empty .alive')];
+        // Above the Moon there is a little of the dark.
+        return art.width < 500 && art.y + art.height * 0.07 >= line.y + line.height * 0.75;
+      }, () => `the picture reaches into the line where one adds something: ${JSON.stringify([line, art])}`);
+      await w.page.setViewportSize({ width: 1440, height: 900 });
+      await w.wait(300);
       // Without a graphics card it holds still, and then there is nothing to press either.
       if (await w.page.evaluate(() => !!document.querySelector('.empty .alive.still'))) return w.is(await w.count('.empty .lit'), 0, 'places to press on a still picture');
       const lit = async (much) => {
