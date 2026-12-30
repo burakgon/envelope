@@ -4,6 +4,9 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+- Envelope is an app for the Mac, too, from macOS 13.3 on, with Apple silicon or an Intel processor: open [Envelope-macOS.dmg](https://github.com/burakgon/envelope/releases/latest/download/Envelope-macOS.dmg) and drag it to the Applications folder. It does there what it does on Linux, with an icon in the menu bar, and keeps itself up to date.
+
 ## [0.10.0] — 2026-12-27
 
 Tasks stand at their time in the calendar, those of Google too, as far as Google tells it.
