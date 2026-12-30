@@ -224,8 +224,16 @@ function quote(el: HTMLElement): HTMLElement {
   box.append(b);
   return box;
 }
+/** A form answers with its fields when it is asked for something of its own, as what is in it. What a letter has of them
+    only holds words together. */
+function formless(body: HTMLElement) {
+  const inside = Object.getOwnPropertyDescriptor(Node.prototype, 'childNodes')!.get!;
+  // The one furthest inside first, or it would be moved with the one around it.
+  for (const f of [...body.querySelectorAll('form')].reverse()) Element.prototype.replaceWith.call(f, h('div', null, [...(inside.call(f) as NodeListOf<ChildNode>)]));
+}
 /** The whole letter, in paragraphs. */
 export function rebuild(body: HTMLElement): HTMLElement[] {
+  formless(body);
   const out = blocks(body.childNodes, fresh());
   out[0]?.classList.remove('line');
   return out;

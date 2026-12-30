@@ -27,6 +27,7 @@
     "test:worker": "bun scripts/worker-test.mjs",
     "test:quickadd": "bun scripts/quickadd-test.mjs",
     "test:mail": "bun scripts/mail-test.mjs",
+    "test:times": "bun scripts/times-test.mjs",
     "test:hostile": "bun scripts/hostile-mail.mjs",
     "test:rrule": "bun scripts/rrule-test.mjs"
   },

@@ -28,11 +28,25 @@ export default [
     name: 'one is ticked, and Undo brings it back',
     run: async (w) => {
       await w.place('todo');
-      const row = w.page.locator('.row.task', { hasText: 'Water the plants' });
+      const row = w.page.locator('.row.task', { hasText: 'Pick up the dry cleaning' });
       await row.locator('.tick').click();
-      await w.gone('.row.task .who', 'Water the plants');
+      await w.gone('.row.task .who', 'Pick up the dry cleaning');
       await w.undo();
+      await w.sees('.row.task .who', 'Pick up the dry cleaning');
+    },
+  },
+  {
+    name: 'what is there again and again goes on to its next day, and Undo brings it back to today',
+    run: async (w) => {
+      await w.place('todo');
+      const due = () => w.words('.way[data-way="todo"]');
+      const before = await due();
+      await w.page.locator('.row.task', { hasText: 'Water the plants' }).locator('.tick').click();
+      await w.toast('Done, again Saturday');
+      await w.until(async () => (await due()) !== before, 'it still counts for today');
       await w.sees('.row.task .who', 'Water the plants');
+      await w.undo();
+      await w.until(async () => (await due()) === before, 'it is not back');
     },
   },
   {

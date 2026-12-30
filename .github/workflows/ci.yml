@@ -43,6 +43,7 @@ jobs:
       - run: bun run test:quickadd
       # Plain-text mail, the attachment reminder's words and where links go.
       - run: bun run test:mail
+      - run: bun run test:times
       # Repeat rules in words, the custom repeat editor and times in other zones.
       - run: bun run test:rrule
       - run: bunx --bun playwright install --with-deps chromium

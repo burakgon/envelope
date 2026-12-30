@@ -21,7 +21,7 @@ const { parseQuickAdd } = await import(new URL('utils/quickadd.ts', src).href);
 const due = await import(new URL('utils/due.ts', src).href);
 
 const catalogs = new Map();
-/** A word list of the language's catalog, as QuickAdd.svelte reads it. */
+/** A word list of the language's catalog, as the interface reads it. */
 function words(locale, key) {
   const lang = locale.startsWith('pt') ? 'pt-BR' : locale.startsWith('zh') ? 'zh-CN' : locale.split('-')[0];
   if (!catalogs.has(lang)) catalogs.set(lang, JSON.parse(readFileSync(new URL(`i18n/locales/${lang}.json`, src), 'utf8')));
@@ -151,21 +151,16 @@ for (const [locale, text, title, when, opts = {}] of cases) {
 
 // Days of 25 and 23 hours.
 const at = (...a) => new Date(...a).getTime();
-check('the end of 25 October (25 hours)', due.dueMoment({ dueDate: '2026-10-25', dueAt: null }), at(2026, 9, 25, 23, 59, 59, 999));
-check('the end of 29 March (23 hours)', due.dueMoment({ dueDate: '2026-03-29', dueAt: null }), at(2026, 2, 29, 23, 59, 59, 999));
-check('due on 25 October, at 23:30 that day', due.dueState({ dueDate: '2026-10-25', dueAt: null, completedAt: null }, at(2026, 9, 25, 23, 30)), 'today');
-check('due on 29 March, at 00:30 the next day', due.dueState({ dueDate: '2026-03-29', dueAt: null, completedAt: null }, at(2026, 2, 30, 0, 30)), 'overdue');
+check('the day after 25 October (25 hours)', due.addDays('2026-10-25', 1), '2026-10-26');
+check('the day before 30 March (29 March has 23 hours)', due.addDays('2026-03-30', -1), '2026-03-29');
+check('23:30 on 25 October', due.atTime('2026-10-25', 1410), at(2026, 9, 25, 23, 30));
+check('8:00 on 29 March', due.atTime('2026-03-29', 480), at(2026, 2, 29, 8, 0));
+check('the day of a moment late on 25 October', due.dayKey(at(2026, 9, 25, 23, 30)), '2026-10-25');
 check('"23:30" at 23:00 on 25 October', show(parse('en', 'Call at 23:30', { now: at(2026, 9, 25, 23, 0) })), show({ title: 'Call', due: { date: '2026-10-25', minutes: 1410 } }));
 check('"23:30" at 23:45 on 29 March', show(parse('en', 'Call at 23:30', { now: at(2026, 2, 29, 23, 45) })), show({ title: 'Call', due: { date: '2026-03-30', minutes: 1410 } }));
-
-// A time set in another time zone: the day is where the time falls here.
-globalThis.locale = 'en';
-const lateEvening = { dueDate: '2026-11-06', dueAt: at(2026, 10, 5, 22, 0) };
-check('the day of a time set further east', due.dueDay(lateEvening), '2026-11-05');
-check('its label', due.dueLabel(lateEvening, 'day', NOW), 'Tomorrow');
 
 if (failed) {
   console.log(`\n${failed} check(s) failed`);
   process.exit(1);
 }
-console.log(`ok   ${cases.length} quick add cases, due days around clock changes`);
+console.log(`ok   ${cases.length} quick add cases, days around clock changes`);

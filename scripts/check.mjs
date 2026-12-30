@@ -35,6 +35,7 @@ const checks = {
   'app: translations': { run: 'bun run i18n:check' },
   'app: quick add': { run: 'bun run test:quickadd' },
   'app: texts of mail': { run: 'bun run test:mail' },
+  'app: times in mail': { run: 'bun run test:times' },
   'app: repeating events': { run: 'bun run test:rrule' },
   'app: hostile mail': { run: `bun run test:hostile quick chromium ${safari ? 'webkit' : ''}` },
 

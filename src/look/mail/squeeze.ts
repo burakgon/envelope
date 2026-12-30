@@ -7,6 +7,7 @@ import { Seg } from '../kit/seg';
 import { Spring, clamp, mix, smooth } from '../kit/spring';
 import { today } from '../world';
 import { times } from './tongue';
+import { pattern } from '../../lib/utils/pattern';
 
 /** Large, everything, in short, what is asked. */
 const LEVELS = [-1, 0, 1, 2];
@@ -18,16 +19,16 @@ interface Part { text: HTMLElement; bits: Bit[]; high: number[] }
 /** What people say when they want something, in the languages of the interface. A question mark says it in all of them. */
 const ASKS = [
   /[?？؟;]["”’»)\s]*$/,
-  /(?<!\p{L})(?:please|could you|can you|would you|let (?:me|us) know|what do you think|(?:tell|send|write to|call|remind) me|(?:like|love|need|want) (?:your|you to)|have to|need to|if nobody|unless)(?!\p{L})/iu,
-  /(?<!\p{L})(?:lütfen|rica ed\p{L}+|haber ver\p{L}*|\p{L}+(?:bilir|r|er|ar|ır|ir) m[ıiuü]s[ıiuü]n\p{L}*|gerek(?:iyor|li|ir)|lazım|bekliyor(?:um|uz))(?!\p{L})/iu,
-  /(?<!\p{L})(?:bitte|kannst du|können sie|könnt(?:e|en|est|et)|würde(?:st|n|t)|(?:sag|gib|schick|ruf|schreib)t? (?:mir|uns|mich)|brauchen?|müss(?:en|t)|s[’']il (?:te|vous) pla[iî]t|merci de|(?:peux|pourrais|veux)-tu|(?:pouvez|pourriez|voulez)-vous|(?:dis|dites|envoie|envoyez)-moi|il faut|avons besoin)(?!\p{L})/iu,
-  /(?<!\p{L})(?:por favor|puedes?|podrías?|podéis|necesit(?:o|amos)|hay que|(?:dime|avísame|mándame)|per favore|per piacere|potrest[ei]|puoi|potete|bisogna|fammi sapere|dimmi|poderias?|precis(?:o|amos)|(?:me|nos) (?:avise|diga|mande|envie)|proszę|(?:możesz|mógłbyś|mogłabyś)|potrzebuj\p{L}+|trzeba|daj znać)(?!\p{L})/iu,
+  pattern(String.raw`(?<!\p{L})(?:please|could you|can you|would you|let (?:me|us) know|what do you think|(?:tell|send|write to|call|remind) me|(?:like|love|need|want) (?:your|you to)|have to|need to|if nobody|unless)(?!\p{L})`, 'iu'),
+  pattern(String.raw`(?<!\p{L})(?:lütfen|rica ed\p{L}+|haber ver\p{L}*|\p{L}+(?:bilir|r|er|ar|ır|ir) m[ıiuü]s[ıiuü]n\p{L}*|gerek(?:iyor|li|ir)|lazım|bekliyor(?:um|uz))(?!\p{L})`, 'iu'),
+  pattern(String.raw`(?<!\p{L})(?:bitte|kannst du|können sie|könnt(?:e|en|est|et)|würde(?:st|n|t)|(?:sag|gib|schick|ruf|schreib)t? (?:mir|uns|mich)|brauchen?|müss(?:en|t)|s[’']il (?:te|vous) pla[iî]t|merci de|(?:peux|pourrais|veux)-tu|(?:pouvez|pourriez|voulez)-vous|(?:dis|dites|envoie|envoyez)-moi|il faut|avons besoin)(?!\p{L})`, 'iu'),
+  pattern(String.raw`(?<!\p{L})(?:por favor|puedes?|podrías?|podéis|necesit(?:o|amos)|hay que|(?:dime|avísame|mándame)|per favore|per piacere|potrest[ei]|puoi|potete|bisogna|fammi sapere|dimmi|poderias?|precis(?:o|amos)|(?:me|nos) (?:avise|diga|mande|envie)|proszę|(?:możesz|mógłbyś|mogłabyś)|potrzebuj\p{L}+|trzeba|daj znać)(?!\p{L})`, 'iu'),
   /ください|お願い|いただけ|でしょうか|请|請|麻烦|麻煩|能否|能不能|可以吗|需要/,
   /^(?:be|bring|call|send|write|check|remember|don[’']t|do not)\s/i,
 ];
 const FACT = /[\d€$£₺¥]|zł/i;
 /** Together with a time: until then something is wanted. */
-const DUE = /(?<!\p{L})(?:by|before|until|no later than|bis|spätestens|vor|avant|jusqu[’'](?:à|au)|antes d[eo]l?|hasta|entro|fino a|até|do|przed|kadar|önce)(?!\p{L})|まで|之前/iu;
+const DUE = pattern(String.raw`(?<!\p{L})(?:by|before|until|no later than|bis|spätestens|vor|avant|jusqu[’'](?:à|au)|antes d[eo]l?|hasta|entro|fino a|até|do|przed|kadar|önce)(?!\p{L})|まで|之前`, 'iu');
 const HELLO = /^(?:hi|hello|hey|dear|love|best|thanks|thank you|regards|cheers|kind regards|selam|merhaba|sevgiler|saygılar|teşekkürler|iyi günler|günaydın|hallo|liebe|viele grüße|mit freundlichen|danke|vielen dank|bonjour|salut|cher|merci|cordialement|bien à|hola|gracias|saludos|un abrazo|ciao|gentile|grazie|cordiali|un saluto|olá|oi|obrigad[oa]|abraços|atenciosamente|cześć|dzień dobry|dziękuję|pozdrawiam)(?!\p{L})|^(?:こんにちは|お世話に|よろしく|ありがとう|你好|您好|谢谢|此致)/iu;
 const CJK = /[\u3040-\u30ff\u3400-\u9fff]/;
 /** 0: only politeness. 1: nice to know. 2: something one has to know. 3: somebody wants something. */

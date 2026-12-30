@@ -1,10 +1,8 @@
 // The whole app, on the mailbox of api.ts.
-import '../../src/app.css';
 import { mount } from 'svelte';
-import App from '../../src/App.svelte';
 import { apiPromise } from '../../src/lib/api';
+import { setLanguage } from '../../src/lib/i18n';
 
 (window as unknown as { opened: string[] }).opened = [];
-await apiPromise;
-mount(App, { target: document.getElementById('app')! });
-document.documentElement.dataset.ready = '1';
+const [{ default: Look }] = await Promise.all([import('../../src/look/Look.svelte'), apiPromise, setLanguage('en')]);
+mount(Look, { target: document.getElementById('app')!, props: { onbooted: () => (document.documentElement.dataset.ready = '1') } });

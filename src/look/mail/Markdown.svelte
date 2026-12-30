@@ -1,9 +1,9 @@
 <script lang="ts">
   import { marked } from 'marked';
   import DOMPurify from 'dompurify';
-  import { api } from '../../lib/api';
   import { linkAddress } from '../../lib/utils/html';
   import { quiet } from '../../lib/utils/trusted';
+  import { opens } from './plain';
 
   let { text, streaming = false, oncite }: { text: string; streaming?: boolean; oncite?: (n: number) => void } = $props();
 
@@ -68,7 +68,8 @@
     if (a) {
       e.preventDefault();
       const href = a.getAttribute('href') ?? '';
-      if (/^(https?:|mailto:)/i.test(href)) api.openUrl(href);
+      // An address is written to here, as from a letter.
+      if (/^(https?:|mailto:)/i.test(href)) opens(href);
     }
   }
 </script>

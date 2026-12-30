@@ -1,12 +1,13 @@
 // What one types about time, in one line: "coffee with Maya on Thursday at 3 for an hour".
 import { intlLocale } from '../../lib/i18n';
 import { ui } from '../../lib/stores/ui.svelte';
+import { pattern } from '../../lib/utils/pattern';
 import { NOW, big, today, type Id } from '../world';
 import { lasts, times, type Found } from './tongue';
 
 export interface Plan { d: number; from: number; to: number; title: string; who: Id[] }
 /** What stands at the edge of what is left when the time is taken out, and says nothing without it. */
-const LEFT = /^(?:[\s,.;:–—-]|(?:at|on|by|for|um|am|ab|à|le|el|a|al|alle|il|o|w|we|em|no|na|às|saat|günü)(?=\s|$))+|(?:[\s,;:–—-]|(?<=\s)(?:at|on|by|for|um|am|ab|à|le|el|a|al|alle|il|o|w|we|em|no|na|às|saat|günü|に|の))+$/giu;
+const LEFT = pattern(String.raw`^(?:[\s,.;:–—-]|(?:at|on|by|for|um|am|ab|à|le|el|a|al|alle|il|o|w|we|em|no|na|às|saat|günü)(?=\s|$))+|(?:[\s,;:–—-]|(?<=\s)(?:at|on|by|for|um|am|ab|à|le|el|a|al|alle|il|o|w|we|em|no|na|às|saat|günü|に|の))+$`, 'giu');
 const long = () => ui.settings.defaultEventMinutes || 60;
 
 /** The day, the hour and how long, and what is left of the line without them. */

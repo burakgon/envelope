@@ -1,13 +1,15 @@
-// The page hostile messages are tried in: the interface's own components, used as its reader, its
-// composer and its assistant use them, next to a part of the interface that must stay as it is.
-import '../../src/app.css';
+// The page hostile messages are tried in: the interface's own parts, used as its reader, its
+// writer and its assistant use them, next to a part of the interface that must stay as it is.
+import '../../src/look/style/base.css';
 import { mount, unmount, type Component } from 'svelte';
 import { apiPromise } from '../../src/lib/api';
-import Editor from '../../src/lib/components/Editor.svelte';
-import MailFrame from '../../src/lib/components/MailFrame.svelte';
-import Markdown from '../../src/lib/components/Markdown.svelte';
+import { written } from '../../src/lib/utils/html';
 import { linkTarget } from '../../src/lib/utils/links';
 import { printMessage } from '../../src/lib/utils/print';
+import MailFrame from '../../src/look/mail/MailFrame.svelte';
+import Markdown from '../../src/look/mail/Markdown.svelte';
+import { Pen } from '../../src/look/mail/pen';
+import { rebuild } from '../../src/look/mail/plain';
 
 interface Hostile {
   id: number;
@@ -24,6 +26,7 @@ window.addEventListener('message', (e) => seen.told.push(String(e.data)));
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const shown: ReturnType<typeof mount>[] = [];
+const pens: Pen[] = [];
 const frames = () => [...document.querySelectorAll<HTMLIFrameElement>('#mail iframe')];
 /** Everything in a message's document, also when it calls a picture "querySelectorAll". */
 const inside = (doc: Document) => [...Document.prototype.querySelectorAll.call(doc, '*')] as Element[];
@@ -34,8 +37,13 @@ function place(id: number): HTMLElement {
   document.getElementById('mail')!.append(at);
   return at;
 }
-const put = (component: unknown, id: number, props: Record<string, unknown>) => {
-  const target = place(id);
+/** Where something is put into the page itself, not into a frame. */
+const here = (id: number) => {
+  const at = place(id);
+  at.dataset.here = '';
+  return at;
+};
+const put = (component: unknown, id: number, props: Record<string, unknown>, target = place(id)) => {
   shown.push(mount(component as Component, { target, props }));
   return target;
 };
@@ -53,12 +61,30 @@ seen.stage = {
     );
   },
 
-  /** What an assistant that repeats the message would write. */
-  answer: (messages: Hostile[]) => messages.forEach((m) => put(Markdown, m.id, { text: `${m.html}\n\n[x](javascript:ran(${m.id})) ![x](https://evil.test/${m.id}) [1]` })),
+  /** What somebody wrote, written anew out of elements of the app, as the reader does with all that has no layout. */
+  said(messages: Hostile[]) {
+    for (const m of messages) {
+      const into = here(m.id);
+      into.className = 'text selectable';
+      // What was said before lies folded away, and is only written once somebody wants to see it.
+      into.addEventListener('unfold', (e) => (e as CustomEvent<() => void>).detail());
+      const { body } = written(m.html, { allowRemote: m.remote, inlineUrl: (cid) => `${location.origin}/api/inline/${m.id}/${encodeURIComponent(cid)}`, dark: false, darkenDesigned: false, collapseQuotes: true });
+      into.append(...rebuild(body));
+      for (const button of into.querySelectorAll<HTMLElement>('.earlier')) button.click();
+    }
+  },
 
-  /** The message in the editor, as a draft begun in another app brings it. */
+  /** What an assistant that repeats the message would write. */
+  answer: (messages: Hostile[]) => messages.forEach((m) => put(Markdown, m.id, { text: `${m.html}\n\n[x](javascript:ran(${m.id})) ![x](https://evil.test/${m.id}) [1]` }, here(m.id))),
+
+  /** The message where one writes, as a draft begun in another app brings it. */
   edit(messages: Hostile[]) {
-    for (const m of messages) put(Editor, m.id, { html: m.html, own: '', onupdate: () => {} });
+    for (const m of messages) {
+      const pen = new Pen({ hint: () => 'Write', change: () => {}, send: () => {}, files: () => {} });
+      pens.push(pen);
+      here(m.id).append(pen.el);
+      pen.begin(m.html, '');
+    }
   },
 
   /** The message sent to the printer, but for the browser's own dialog, which nobody would answer. */
@@ -146,6 +172,14 @@ seen.stage = {
   /** Does to every message what a reader might, and some of what only a machine does. */
   async poke() {
     const send = (el: Element, event: Event) => EventTarget.prototype.dispatchEvent.call(el, event);
+    for (const el of document.querySelectorAll('#mail [data-here] *')) {
+      for (const name of el.getAttributeNames()) if (/^on/i.test(name)) send(el, new Event(name.slice(2), { bubbles: true, cancelable: true }));
+      if (!/^(?:a|button|img|summary|label|input)$/.test(el.localName) || el.closest('.own-words') || el.classList.contains('earlier')) continue;
+      send(el, new PointerEvent('pointerenter'));
+      send(el, new FocusEvent('focusin', { bubbles: true }));
+      send(el, new MouseEvent('click', { bubbles: true, cancelable: true }));
+      send(el, new PointerEvent('pointerleave'));
+    }
     for (const frame of document.querySelectorAll('iframe')) {
       const doc = frame.contentDocument;
       if (!doc) continue;
@@ -162,13 +196,16 @@ seen.stage = {
     }
   },
 
-  /** What is in the page itself, not in a frame, that text of a stranger's must not bring there. */
-  lookHere() {
+  /** What is in the page itself, not in a frame, that text of a stranger's must not bring there. `pictures`: its own may be shown, and with `remote` those on the web. */
+  lookHere(pictures: boolean, remote: boolean) {
     const found: [number, string][] = [];
-    for (const el of document.querySelectorAll('#mail .prose *, #mail .md *')) {
+    for (const el of document.querySelectorAll('#mail [data-here] *')) {
       const id = Number(el.closest<HTMLElement>('[data-id]')!.dataset.id);
+      const src = el.localName === 'img' ? el.getAttribute('src') : null;
       if (/^(?:script|iframe|frame|object|embed|base|form|style|link|meta|template|svg|math|video|audio)$/.test(el.localName)) found.push([id, `<${el.localName}>`]);
-      if (el.localName === 'img' && el.hasAttribute('src') && !el.getAttribute('src')!.startsWith('data:image/')) found.push([id, `a picture: ${el.getAttribute('src')}`]);
+      if (src !== null && !src.startsWith('data:image/') && !(pictures && (new URL(src, location.href).href.startsWith(`${location.origin}/api/inline/${id}/`) || (remote && /^https?:\/\//.test(src) && new URL(src).origin !== location.origin)))) found.push([id, `a picture: ${src}`]);
+      // Names of classes and elements are ours, never the message's.
+      if (pictures && (el.id || el.hasAttribute('name'))) found.push([id, `<${el.localName} id="${el.id}" name="${el.getAttribute('name')}">`]);
       for (const { name, value } of el.attributes) {
         if (/^on|^(?:srcdoc|formaction|is|popover|background)$|:/i.test(name) || /url\(|position|expression/i.test(name === 'style' ? value : '')) found.push([id, `${name}="${value}"`]);
         // In the editor a link is not followed; what goes out with the message must be none that runs.
@@ -217,13 +254,12 @@ seen.stage = {
   around() {
     const rest = document.documentElement.cloneNode(true) as HTMLElement;
     rest.querySelector('#mail')!.replaceChildren();
-    // The editor's own, there from the first one on.
-    rest.querySelector('head > style[data-tiptap-style]')?.remove();
     return JSON.stringify([document.title, location.href, history.length, document.cookie, Object.keys(localStorage), window.length === frames().length, rest.outerHTML]);
   },
 
   clear() {
     for (const component of shown.splice(0)) unmount(component);
+    for (const pen of pens.splice(0)) pen.stop();
     document.getElementById('mail')!.replaceChildren();
   },
 
