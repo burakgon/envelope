@@ -164,7 +164,11 @@ const discard = async (h = w) => {
   await h.gone('.writer .about');
 };
 /** On the page of the Envelope account, which has every device of the person. */
-const signOut = (h = w) => h.page.locator('.opt', { hasText: 'This device' }).getByRole('button', { name: 'Sign out' }).click();
+const signOut = (h = w) => {
+  // What the app is asking for at that moment is refused, and the browser says so.
+  expected = /401/;
+  return h.page.locator('.opt', { hasText: 'This device' }).getByRole('button', { name: 'Sign out' }).click();
+};
 /** The commands the server ran since it was asked to forget. */
 const commands = async () => (await state()).commands;
 const calls = (list) => list.filter((r) => r.path.startsWith('/api/call')).length;
