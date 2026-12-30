@@ -11,9 +11,11 @@ import { json, onSignedOut, ownPath } from '../lib/cloud/http';
 import { endedHere, isOwn, remember, remembered, renewed, start, tellWorker, UNWRITTEN, visitOf, windows, type Coming, type Person } from '../lib/cloud/person';
 import { SIGN_IN, signInError } from '../lib/cloud/provider';
 import { setLanguage, storedLanguage, t } from '../lib/i18n';
+import { dressTab } from '../lib/utils/tab';
 
 const target = document.getElementById('app')!;
 const params = new URLSearchParams(location.search);
+dressTab();
 
 /** Whoever is signed in now, whatever this window thinks. */
 const whoNow = () => sessionOf(<T>(path: string) => json<T>(path, { anybody: true }));

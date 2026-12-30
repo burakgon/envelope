@@ -1,0 +1,90 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.96863,0.96863,0.96863,1.00000",
+          "srgb:0.70196,0.70196,0.70196,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.16863,0.16863,0.16863,1.00000",
+          "srgb:0.02745,0.02745,0.02745,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "front",
+      "layers": [
+        {
+          "name": "front",
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "front-day.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "front-night.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "front-night.svg"
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "moon",
+      "layers": [
+        {
+          "name": "moon",
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "moon-day.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "moon-night.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "moon-night.svg"
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

@@ -61,6 +61,8 @@ const manifestOf = (language: string, words: Catalog) => ({
     { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
     { src: '/icons/maskable-192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
     { src: '/icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    // For home screens that give all icons one colour.
+    { src: '/icons/monochrome-512.png', sizes: '512x512', type: 'image/png', purpose: 'monochrome' },
   ],
   // The addresses are read in src/lib/utils/launch.ts.
   shortcuts: [
@@ -119,7 +121,7 @@ export function pwa(mode: string): Plugin | false {
         this.emitFile({ type: 'asset', fileName: manifestName(language), source: JSON.stringify(manifestOf(language, catalog)) });
       }
 
-      const files = ['/', '/favicon.svg', '/icons/icon-192.png', '/icons/badge-96.png'];
+      const files = ['/', '/favicon-night.svg', '/favicon-day.svg', '/icons/icon-192.png', '/icons/badge-96.png'];
       const later: string[] = [];
       const languages: Record<string, string> = {};
       let entry = '';

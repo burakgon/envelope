@@ -7,13 +7,14 @@ pub mod away;
 pub mod badge;
 pub mod desktop;
 mod drawing;
+mod icon;
 pub mod instance;
 pub mod notify;
 pub mod place;
 pub mod signals;
 
 use tauri::menu::Menu;
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindow, WebviewWindowBuilder, Wry};
 use tauri_plugin_window_state::StateFlags;
 
@@ -48,11 +49,9 @@ pub fn build(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
 pub fn starting(_: &AppHandle) {}
 
 /// It has started.
-pub fn started(_: &AppHandle) {
-    tauri::async_runtime::spawn_blocking(|| {
-        appimage::join_menu();
-        autostart::refresh();
-    });
+pub fn started(app: &AppHandle) {
+    icon::follow(app);
+    tauri::async_runtime::spawn_blocking(autostart::refresh);
 }
 
 /// The interface has loaded, with somebody signed in.
@@ -155,6 +154,11 @@ pub fn tray_icon(
                 crate::main_window::show(tray.app_handle(), None);
             }
         }))
+}
+
+/// The icon is in the tray.
+pub fn in_tray(tray: &TrayIcon<Wry>) {
+    icon::in_panel(tray);
 }
 
 /// WebKitGTK ships with spell checking off; turn it on for the user's languages.

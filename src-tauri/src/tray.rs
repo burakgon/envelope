@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use tauri::AppHandle;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{TrayIcon, TrayIconBuilder};
 
 use crate::{state, strings, system};
 
@@ -69,7 +69,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     ]);
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&open, &compose, &sync, &separator, &quit])?;
-    system::tray_icon(TrayIconBuilder::with_id(TRAY_ID), &menu)?
+    let tray = system::tray_icon(TrayIconBuilder::with_id(TRAY_ID), &menu)?
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => crate::main_window::show(app, None),
             "compose" => crate::main_window::deliver(app, "mailto", "mailto:"),
@@ -78,19 +78,25 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .build(app)?;
+    system::in_tray(&tray);
     Ok(())
+}
+
+/// The icon, where there is one.
+pub fn icon(app: &AppHandle) -> Option<TrayIcon> {
+    app.tray_by_id(TRAY_ID)
 }
 
 /// Takes the icon away, for another Envelope to show its own.
 pub fn hide(app: &AppHandle) {
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+    if let Some(tray) = icon(app) {
         let _ = tray.set_visible(false);
     }
 }
 
 /// Shows the unread count on the tray icon.
 pub fn set_unread(app: &AppHandle, count: i64) {
-    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+    let Some(tray) = icon(app) else {
         return;
     };
     let tooltip = match count {

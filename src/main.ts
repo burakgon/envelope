@@ -3,8 +3,10 @@ import { mount } from 'svelte';
 import { apiPromise } from './lib/api';
 import { setLanguage, storedLanguage } from './lib/i18n';
 import { limitNativeMenu } from './lib/utils/contextmenu';
+import { dressTab } from './lib/utils/tab';
 
 limitNativeMenu(window);
+if (__TARGET__ !== 'desktop') dressTab();
 
 // Load the catalog remembered from the last run before the first paint; the
 // saved setting is applied again once the settings store has loaded. On the
