@@ -72,6 +72,8 @@ function event(e: Note, el: HTMLElement, dot: HTMLElement): Item[] {
 }
 
 addEventListener('contextmenu', (e) => {
+  // The key for it says nothing about where one is. We do (keys.ts).
+  if (e.isTrusted && !(e as PointerEvent).pointerType && e.button !== 2 && !e.ctrlKey && !nativeMenu(e)) return e.preventDefault();
   // A finger has its own way to ask for it, and that one comes from us (phone/).
   if (e.shiftKey || nativeMenu(e) || (app.at.phone && e.isTrusted && (e as PointerEvent).pointerType !== 'mouse')) return;
   const at = e.target as Element;

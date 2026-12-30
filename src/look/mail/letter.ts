@@ -168,8 +168,10 @@ export class Page {
   }
   /** It waits for something else now. */
   restate() {
-    const el = this.letter && this.state(this.letter);
-    if (el) this.inner.querySelector('.rests')?.replaceWith(el);
+    if (!this.letter) return;
+    const [old, el] = [this.inner.querySelector('.rests'), this.state(this.letter)];
+    if (old && el) old.replaceWith(el);
+    else if (old || el) this.folds.change(() => (old ? old.remove() : this.squeeze.el.after(el!)));
   }
   /** The invitation is about another time now. */
   again() {
@@ -201,6 +203,7 @@ export class Page {
   }
   show(l: Letter, way = 0) {
     this.letter = l;
+    this.el.setAttribute('aria-label', l.subject);
     l.about = undefined;
     for (const s of [...this.said, ...this.mine]) s.end();
     this.said = [];

@@ -229,7 +229,7 @@ export async function check(x: Task) {
         const d = x.day;
         app.did('done', () => (d === null ? t('look.todo.done', { count: 1 }) : t('look.todo.again', { when: onDay(d) })), () => void back());
       });
-    } else x.real = now;
+    } else taskOf(now);
   } catch (e) {
     ticked.delete(real.id);
     goes.delete(x);
@@ -416,7 +416,7 @@ async function drops(l: TaskList) {
 async function bygone() {
   if (!sieve.done) return;
   const some = await Promise.all(lists().map((l) => api.tasks.query({ list: l.id }, true).catch(() => [])));
-  past = some.flat().filter((x) => x.completedAt !== null).sort((a, b) => b.completedAt! - a.completedAt!).map(taskOf);
+  past = some.flat().filter((x) => x.completedAt !== null).sort((a, b) => b.completedAt! - a.completedAt!).map((y) => taskOf(y));
 }
 
 // ---------- One of them ----------
@@ -519,7 +519,7 @@ function details(x: Task, tiny: boolean, root: () => HTMLElement, fit = () => {}
       s.done = !s.done;
       is();
       try {
-        s.real = await api.tasks.complete(s.real.id, s.done);
+        taskOf(await api.tasks.complete(s.real.id, s.done));
       } catch (e) {
         s.done = !s.done;
         is();
@@ -559,9 +559,12 @@ function details(x: Task, tiny: boolean, root: () => HTMLElement, fit = () => {}
     const says = more.value.trim();
     more.value = '';
     void api.tasks.create({ listId: x.real.listId, parentId: x.real.id, title: says }).then((made) => {
+      const writes = document.activeElement === more;
       subs = [...subs, taskOf(made)];
       fillSteps();
       fit();
+      // Whoever writes somewhere else by now goes on there.
+      if (!writes) return;
       more.focus({ preventScroll: true });
       sight(more, 'near', false);
     }, (e) => ((more.value ||= says), toasts.error(errorMessage(e))));
@@ -569,7 +572,7 @@ function details(x: Task, tiny: boolean, root: () => HTMLElement, fit = () => {}
   const stepped = x.real.parentId === null && !!l?.subtasks;
   if (stepped) {
     fillSteps();
-    void api.tasks.subtasks(x.real.id).then((all) => all.length && ((subs = all.map(taskOf)), fillSteps(), fit()), () => {});
+    void api.tasks.subtasks(x.real.id).then((all) => all.length && ((subs = all.map((y) => taskOf(y))), fillSteps(), fit()), () => {});
   }
 
   // What else there is to know

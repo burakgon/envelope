@@ -62,7 +62,10 @@ function subscribes(url: string | null, added: () => void) {
       void ask();
     });
     holder.replaceChildren(h('b', null, t('calendar.subscribe.title')), h('div.one-line', null, input, go), says);
-    after(calm() ? 0 : 60, () => input.focus({ preventScroll: true }));
+    const goes = () => input.focus({ preventScroll: true });
+    goes();
+    // It may only come into the page with everything else.
+    if (document.activeElement !== input) after(calm() ? 0 : 60, goes);
   };
   url === null ? holder.append(line()) : field(url);
   return holder;

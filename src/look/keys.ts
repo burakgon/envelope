@@ -130,6 +130,16 @@ function does(e: KeyboardEvent, k: string): boolean {
     if (k === 'p') return page.step(-1), true;
     if (k === ';') return page.unfold(), true;
   }
+  if (r && (k === 'ContextMenu' || (k === 'F10' && e.shiftKey))) {
+    // The same as with the other button of the mouse, on the row one is at.
+    const el = r.el.querySelector('.sub, .who, b') ?? r.el;
+    const b = el.getBoundingClientRect();
+    return el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + Math.min(24, b.width / 2), clientY: b.bottom - 4 })), true;
+  }
+  if (/^(?:Home|End|Page(?:Up|Down))$/.test(k)) {
+    const by = k.startsWith('Page') ? Math.max(1, Math.floor((a.at.H - 200) / (r?.full || 48))) : 1e6;
+    return list.move(k === 'Home' || k === 'PageUp' ? -by : by), true;
+  }
   if (!r || !l) return false;
   if (k === 'e' || k === 'y') a.archive();
   else if (k === 's') a.star();
@@ -139,7 +149,7 @@ function does(e: KeyboardEvent, k: string): boolean {
   else if (k === 'm') a.mute(r);
   else if (k === 't') void a.todo(r);
   else if (k === 'h' || k === 'b') at_('later') && later(at_('later')!, r);
-  else if (k === '.' || k === 'ContextMenu' || (k === 'F10' && e.shiftKey)) at_('more') && more(at_('more')!, r);
+  else if (k === '.') at_('more') && more(at_('more')!, r);
   else if (k === 'v') at_('more') && folders(at_('more')!, (s) => a.archive(r, s.folder ? 'folder' : (s.key as 'inbox'), s.folder ? s : undefined), [l]);
   else if (k === 'l') labelled(l) && at_('more') && labels(at_('more')!, [l]);
   else if (k === 'F' || k === 'f') void answers.forward(l);

@@ -618,8 +618,10 @@ export class Book {
       listId: real.listId, parentId: real.parentId, title: n.title, notes: real.notes, important: real.important,
       dueDate: ymd(dateOf(n.day)), dueAt: n.allDay ? null : moment(n.day, n.from), minutes: n.allDay ? null : n.to - n.from === 30 && !real.minutes ? null : n.to - n.from,
     });
-    let id = (await api.tasks.update(real.id, input(now))).id;
-    return async () => (id = (await api.tasks.update(id, input(was))).id);
+    // Whoever changes it elsewhere right after that goes on from there.
+    const write = async (id: number, n: Note) => taskOf(await api.tasks.update(id, input(n)), true).real.id;
+    let id = await write(real.id, now);
+    return async () => (id = await write(id, was));
   }
   /** How long one can take something back that others would hear of. */
   wait = 6000;

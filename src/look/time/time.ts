@@ -829,12 +829,13 @@ export class Time {
     return this.cells.find((c) => { const r = c.el.getBoundingClientRect(); return px >= r.left && px < r.right; })?.day ?? null;
   }
   /** Which day and which minute there is under a point of the window. `lies`: when it has stopped moving. */
-  under(px: number, py: number, lies = false) {
+  /** `up`: also where there is no hour, in the row for what takes all day. */
+  under(px: number, py: number, lies = false, up = false) {
     // In the list nothing is at an hour.
     if (this.listed) return null;
     const x = px - this.x;
     const y = py - this.y - HEAD - mix(this.weekH, this.steps.length > 2 ? 26 : WEEK, this.steps.length > 2 ? this.z.x : 0) - this.band.x;
-    if (x < 0 || x > this.w || y < -20 || y > this.view + 40) return null;
+    if (x < 0 || x > this.w || y < -(up ? Math.max(20, this.band.x + 6) : 20) || y > this.view + 40) return null;
     const c = clamp((x - this.gut) / (this.dw + mix(24, 0, this.p)), 0, this.n.x - 0.001);
     if (this.month) return { day: this.begin(monday(0) + Math.floor(this.top.x + clamp(y, 0, this.view - 1) / this.rowH(1)) * 7) + Math.floor(c), min: 0, y };
     return { day: Math.floor((lies ? this.at.to : this.at.x) + c + 0.0001), min: ((y + this.sy.x - 8) / this.hh) * 60, y };

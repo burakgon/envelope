@@ -318,7 +318,8 @@ export function choose(from: HTMLElement, a: Account, take: (sign: string) => vo
     run(step);
   }
   mean(rest(), true);
-  if (!hand) after(30, () => input.focus({ preventScroll: true }));
+  // At once: what one types right after pressing belongs in here.
+  if (!hand) input.focus({ preventScroll: true });
 }
 
 // ---------- A few beside its name ----------

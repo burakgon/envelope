@@ -18,6 +18,7 @@ import { BUNDLES, ahead, bundle, flag, looks, waiters } from './boxes';
 let BED = 0;
 let LINE = 48;
 let SLIM = 80;
+let rows = 0;
 const LABEL = 38;
 /** Where everything stands in a row with three lines: the face, the words, and how high it is. */
 export const geo = { f: 32, fx: 12, fy: 13, x: 58, y: [11, 31, 50], right: 18, slim: [80, 58], bundle: 60, free: 58 };
@@ -128,7 +129,7 @@ export class Row {
   private make(): Parts {
     const { kind, own, look, letter: l } = this;
     if (!this.words) return { el: h(`div.label${own ? '.free' : ''}`, { 'data-short': this.short_ || this.name.slice(0, 3) }, own ?? h('span', null, this.name)) };
-    const frame = (p: Omit<Parts, 'el'>, cls = ''): Parts => ({ ...p, el: h(`div.row.${kind}${cls}`, { role: 'option', 'data-key': this.key }, p.face, p.sign, p.who, p.sub, p.pre, p.time) });
+    const frame = (p: Omit<Parts, 'el'>, cls = ''): Parts => ({ ...p, el: h(`div.row.${kind}${cls}`, { id: `row${++rows}`, role: 'option', 'data-key': this.key }, p.face, p.sign, p.who, p.sub, p.pre, p.time) });
     if (look) return frame({ face: look.face, who: h('b.who', null, h('span', null, look.who)), sub: h('span.sub', null, look.sub ?? ''), pre: first(look.pre ?? ''), time: h('span.at', null, look.at ?? ''), sign: look.to ? sign(look.to) : undefined }, look.cls);
     if (l) {
       this.drawn = looks(l);
@@ -360,7 +361,7 @@ export class Row {
 export class List {
   /** The rows lie on it. It is as wide as the window, however narrow the list gets. */
   private readonly bed = h('div.bed', { role: 'presentation' });
-  readonly el = h('div.list', { role: 'listbox', tabIndex: -1 }, this.bed);
+  readonly el = h('div.list', { role: 'listbox', tabIndex: -1, 'aria-multiselectable': 'true', 'aria-labelledby': 'place' }, this.bed);
   readonly tools = h('div.tools');
   readonly flap = new Flap();
   readonly sy = new Spring(0, [30, 1]);
@@ -535,6 +536,7 @@ export class List {
     this.cur?.el.classList.remove('cur');
     this.cur = r;
     r.el.classList.add('cur');
+    this.el.setAttribute('aria-activedescendant', r.el.id);
     this.wake();
   }
   /** What one was at has gone. The sheet lies on what is below the pointer now, or on the next one. */
@@ -559,6 +561,10 @@ export class List {
     const i = this.cur && !this.cur.gone ? all.indexOf(this.cur) : -1;
     const r = all[clamp(i < 0 ? (by > 0 ? 0 : all.length - 1) : i + by, 0, all.length - 1)] ?? null;
     if (r) this.take(r), this.reveal(r), this.nears(r);
+    // Whoever hears the page instead of seeing it is told what they are at.
+    // Whoever goes on with the keys after pressing on a place is in the list from now on.
+    const at = document.activeElement;
+    if (r && (at === document.body || at?.matches('.side *, .head :is(button, .title)'))) this.el.focus({ preventScroll: true });
     return r;
   }
   private nearing = 0;

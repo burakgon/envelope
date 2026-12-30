@@ -22,8 +22,11 @@ export function readHour(text: string, near = 720): number | null {
 /** `at`: what it is right now. `put`: it is to be this from now on, in minutes since midnight. */
 export function hour(at: () => number, put: (m: number) => void, name: string) {
   let lets = false;
+  /** Something is being typed. Whatever changes meanwhile leaves that alone. */
+  let typed = false;
   const el = h('span.hour-of', { 'data-esc': '', contentEditable: 'plaintext-only', spellcheck: false, role: 'textbox', 'aria-label': name, inputMode: 'numeric' }, clock(at()));
   const tell = () => {
+    typed = false;
     const s = clock(at());
     if (el.textContent !== s) el.textContent = s;
   };
@@ -38,7 +41,8 @@ export function hour(at: () => number, put: (m: number) => void, name: string) {
     } else if (m !== ((at() % 1440) + 1440) % 1440) put(m);
     tell();
   };
-  el.addEventListener('focus', () => requestAnimationFrame(all));
+  el.addEventListener('input', () => (typed = true));
+  el.addEventListener('focus', () => requestAnimationFrame(() => typed || all()));
   // The first press takes all of it. After that one can go into it.
   el.addEventListener('blur', () => (lets || take(), (lets = false), getSelection()?.removeAllRanges()));
   el.addEventListener('keydown', (e) => {
@@ -55,5 +59,5 @@ export function hour(at: () => number, put: (m: number) => void, name: string) {
       all();
     }
   });
-  return { el, tell };
+  return { el, tell: () => typed || tell() };
 }

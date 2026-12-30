@@ -44,6 +44,8 @@ class Hand {
   private mode: Mode = 'move';
   private on = false;
   private off = 0;
+  /** On which of its days one has taken hold of it. */
+  private far = 0;
   private x = 0;
   private y = 0;
   private px = 0;
@@ -67,11 +69,16 @@ class Hand {
       if ((e.target as Element).closest('.ev, input')) return;
       this.at(e.clientX, e.clientY);
     });
+    // In the row above the hours it takes all day.
+    time.long.addEventListener('dblclick', (e) => {
+      const u = (e.target as Element).closest('.ev, button') ? null : time.under(e.clientX, e.clientY, false, true);
+      if (u) this.fresh({ id: `n${++made}`, day: u.day, from: 0, to: 1440, title: '', who: ['you'], cal: calendarFor(app.lens), allDay: true });
+    });
   }
   private begin(target: Element, x: number, y: number, id: number) {
     const el = target.closest<HTMLElement>('.ev');
     // In the list one only presses on things.
-    const u = time.under(x, y) ?? (time.listed && el ? { day: 0, min: 0, y: 0 } : null);
+    const u = time.under(x, y, false, true) ?? (time.listed && el ? { day: 0, min: 0, y: 0 } : null);
     if (!u) return;
     this.el = el;
     this.tick = target.closest<HTMLElement>('.tick');
@@ -79,6 +86,7 @@ class Hand {
     this.ev = this.was = el ? found(el) : null;
     this.mode = !el ? 'draw' : target.closest('.grip') ? 'size' : 'move';
     this.off = el && this.ev ? u.min - this.ev.from : u.min;
+    this.far = this.ev ? clamp(u.day - this.ev.day, 0, (this.ev.until ?? this.ev.day) - this.ev.day) : 0;
   }
   /** Pressed and let go of at the same place. */
   press(target: Element, x: number, y: number) {
@@ -88,7 +96,7 @@ class Hand {
   /** A finger has taken hold of something, or of an hour with nothing in it. It has it at once. */
   take(x: number, y: number, target: Element) {
     const el = target.closest<HTMLElement>('.ev');
-    const u = time.under(x, y);
+    const u = time.under(x, y, false, true);
     const ev = el ? found(el) : null;
     if (!u || (el && (!ev || ev.ghost || holds(ev))) || (!el && time.month)) return null;
     this.el = el;
@@ -97,6 +105,7 @@ class Hand {
     this.ev = this.was = ev ?? null;
     this.mode = !el ? 'draw' : target.closest('.grip') || (el.offsetHeight > 54 && y > el.getBoundingClientRect().bottom - 18) ? 'size' : 'move';
     this.off = ev ? u.min - ev.from : u.min;
+    this.far = ev ? clamp(u.day - ev.day, 0, (ev.until ?? ev.day) - ev.day) : 0;
     this.move({ clientX: x, clientY: y, pointerId: -7 } as PointerEvent, true);
     return {
       move: (f: { x: number; y: number }) => this.on && this.move({ clientX: f.x, clientY: f.y, pointerId: -7 } as PointerEvent),
@@ -123,7 +132,7 @@ class Hand {
     if (!this.on) {
       if (!now && Math.hypot(e.clientX - this.x, e.clientY - this.y) < 4) return;
       if (time.listed) return this.done();
-      if (this.mode === 'draw' && (time.month || !time.under(this.x, this.y))) return this.done();
+      if (this.mode === 'draw' && (time.month || time.under(this.x, this.y, false, true)!.y < 0)) return this.done();
       if (this.mode !== 'draw' && (!this.ev || this.ev.ghost)) return this.done();
       if (this.mode !== 'draw' && holds(this.ev!)) return this.slip?.nod(), this.done();
       this.on = true;
@@ -150,29 +159,35 @@ class Hand {
   }
   private follow() {
     const ev = this.ev;
-    const u = time.under(this.px, this.py);
+    const u = time.under(this.px, this.py, false, true);
     if (!ev || !u) return;
     const s = this.slip;
     // Something to do has no hour. Pulled down into the day it gets one, pulled up it loses it, and so does an appointment.
     const free = this.mode === 'move' && !time.month && !ev.rest && u.y < 4;
-    if (this.mode === 'move' && !time.month && (ev.task || ev.allDay || free)) {
+    if (this.mode === 'move') {
       const was = this.was!;
-      const long = ev.task ? 30 : was.allDay ? 60 : was.to - was.from;
-      const from = free ? (ev.task ? 0 : ev.from) : clamp(round(u.min - (ev.task || was.allDay ? 12 : this.off)), 0, 1440 - long);
-      if (free !== !!ev.allDay || u.day !== ev.day || from !== ev.from) this.change({ ...ev, day: u.day, from, to: from + long, allDay: free });
-    } else if (this.mode === 'move') {
-      const long = ev.to - ev.from;
-      const raw = time.month ? ev.from : u.min - this.off;
-      const from = time.month ? ev.from : clamp(round(raw), 0, 1440 - long);
+      const days = (was.until ?? was.day) - was.day;
+      // What lasts for days stays in the hand on the day on which one has taken hold of it.
+      const band = !time.month && (!!ev.task || !!ev.allDay || free);
+      const keeps = time.month || free;
+      const day = u.day - (keeps ? this.far : 0);
+      const long = !band ? ev.to - ev.from : ev.task ? 30 : was.allDay ? 60 : was.to - was.from;
+      const raw = u.min - (band && (ev.task || was.allDay) ? 12 : this.off);
+      const from = time.month ? ev.from : free ? (ev.task ? 0 : ev.from) : clamp(round(raw), 0, 1440 - long);
       if (s) {
-        s.day.go(u.day, [34, 0.86]);
-        // It follows the hand and still clicks into the quarters.
-        const at = from + clamp(raw - from, -15, 15) * 0.3;
-        s.from.go(at, [58, 1]);
-        s.to.go(at + long, [58, 1]);
-        s.tell(from);
+        s.day.go(day, [34, 0.86]);
+        s.till.go(day + (keeps ? days : 0) + 1, [34, 0.86]);
+        if (!keeps) {
+          // Out of the row above it is under the hand at once.
+          if (ev.allDay) s.from.jump(raw), s.to.jump(raw + long);
+          // It follows the hand and still clicks into the quarters.
+          const at = from + clamp(raw - from, -15, 15) * 0.3;
+          s.from.go(at, [58, 1]);
+          s.to.go(at + long, [58, 1]);
+          s.tell(from);
+        }
       }
-      if (from !== ev.from || u.day !== ev.day) this.change({ ...ev, day: u.day, from, to: from + long });
+      if ((band && free !== !!ev.allDay) || day !== ev.day || from !== ev.from) this.change({ ...ev, day, from, to: from + long, ...(days ? { until: keeps ? day + days : undefined } : {}), ...(band ? { allDay: free } : {}) });
     } else if (this.mode === 'size') {
       const to = clamp(round(u.min), ev.from + 15, 1440);
       if (to !== ev.to) this.change({ ...ev, to });
@@ -284,8 +299,8 @@ class Hand {
     app.wake();
     requestAnimationFrame(() => {
       const s = time.slip(ev.id);
-      // It may not be drawn yet while the day is still on its way.
-      if (!s) return tries < 30 ? this.fresh(ev, tries + 1) : undefined;
+      // It may not be drawn yet while the day is still on its way, and nobody can write in what isn't to be seen.
+      if (!s || s.frame.style.visibility === 'hidden') return tries < 30 ? this.fresh(ev, tries + 1) : undefined;
       let who: Id[] = [];
       let over = false;
       const with_ = h('span.with');
@@ -332,7 +347,7 @@ class Hand {
       input.addEventListener('blur', () => end(true));
       s.el.classList.add('names');
       s.above(4);
-      s.el.replaceChildren(input, h('small', null, span(ev.from, ev.to)), with_);
+      s.el.replaceChildren(input, ev.allDay ? '' : h('small', null, span(ev.from, ev.to)), with_);
       input.focus({ preventScroll: true });
     });
   }
