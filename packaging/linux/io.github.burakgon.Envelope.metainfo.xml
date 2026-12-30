@@ -97,6 +97,15 @@
     <color type="primary" scheme_preference="dark">#16304d</color>
   </branding>
   <releases>
+    <release version="0.11.1" date="2026-12-30">
+      <description>
+        <ul>
+          <li>New pictures where nothing has a star and where nothing is left to do</li>
+          <li>A press opens the letter you pressed, even if a new one comes in above it at that moment</li>
+          <li>Other programs on the same computer can no longer cut Envelope off from the desktop</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.11.0" date="2026-12-30">
       <description>
         <ul>

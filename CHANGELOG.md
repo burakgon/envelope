@@ -4,6 +4,18 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.11.1] — 2026-12-30
+
+Two new pictures, and two repairs.
+
+### Changed
+- When nothing has a star and when nothing is left to do, you see new pictures of the two who live in Envelope. In one of them there is something to press.
+
+### Fixed
+- A press opens the letter you pressed, even if a new one comes in above it at that moment.
+- The pictures in empty places are as large on an ordinary screen as on a sharp one, and smaller in a low window.
+- On Linux, another program on the same computer could cut Envelope off from the desktop or use up its memory ([RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740)). It no longer can.
+
 ## [0.11.0] — 2026-12-30
 
 Envelope has a new interface, from the first page to the last setting, and it is an app for the Mac now, too.

@@ -3,6 +3,7 @@
 import * as app from './app';
 import { h } from './kit/dom';
 import { after, calm, run } from './kit/clock';
+import { hear, hears } from './kit/ears';
 import { Alive, load, scenes, type SceneName } from './kit/alive';
 import type { MessageKey } from '../lib/i18n';
 import { formatCount } from '../lib/i18n';
@@ -18,9 +19,9 @@ const { empty, side, time } = app;
 const WHAT: Record<string, [SceneName, MessageKey, MessageKey | '']> = {
   inbox: ['caught', 'look.none.inbox', 'look.none.inboxText'],
   later: ['wait', 'look.none.later', 'look.none.laterText'],
-  starred: ['first', 'look.none.starred', 'look.none.starredText'],
+  starred: ['stars', 'look.none.starred', 'look.none.starredText'],
   spam: ['nobody', 'look.none.spam', ''],
-  todo: ['first', 'look.none.todo', 'look.none.todoText'],
+  todo: ['lamp', 'look.none.todo', 'look.none.todoText'],
   people: ['nobody', 'look.none.people', 'look.none.peopleText'],
   find: ['nowhere', 'look.none.find', ''],
   else: ['nowhere', 'look.none.else', ''],
@@ -28,7 +29,7 @@ const WHAT: Record<string, [SceneName, MessageKey, MessageKey | '']> = {
 /** With a finger one gets there another way. */
 const HAND: Record<string, MessageKey> = { later: 'look.none.laterHand', starred: 'look.none.starredHand' };
 // They are there before anybody needs them.
-setTimeout(() => (['caught', 'dayoff', 'wait', 'first', 'nowhere', 'nobody'] as const).forEach((x) => void load(x)), 1200);
+setTimeout(() => (['caught', 'dayoff', 'wait', 'stars', 'lamp', 'nowhere', 'nobody'] as const).forEach((x) => void load(scenes[x].file)), 1200);
 /** Why there is nothing, where it isn't that one is through with everything. */
 interface Why { name: SceneName; title: string; text: string; /** How much is here. */ part?: [number, number]; does?: [string, () => void] }
 function why(): Why | null {
@@ -66,6 +67,16 @@ function tells({ text, part }: Why) {
   line.classList.toggle('unknown', !part[1]);
   line.style.setProperty('--k', String(part[1] ? part[0] / part[1] : 0));
 }
+/** The last one out switches off the light. One finds it when one tries. */
+function lit(art: Alive) {
+  const cord = h('i', { 'aria-hidden': 'true', onclick: () => art.switches() });
+  hear(cord, 'pointerdown', () => {
+    art.draws(true);
+    const up = (): void => (off.forEach((f) => f()), art.draws(false));
+    const off = (['pointerup', 'pointercancel'] as const).map((kind) => hears(kind, up));
+  });
+  return h('div.lit', null, art.el, cord);
+}
 /** The two of the house, and what they say. */
 function says(name: SceneName, title: string, text: string, does?: [string, () => void]) {
   if (now?.name !== name) {
@@ -73,7 +84,7 @@ function says(name: SceneName, title: string, text: string, does?: [string, () =
     now = { name, art: new Alive(scenes[name]) };
   }
   const { art } = now;
-  empty.replaceChildren(h('div.nothing', null, art.el, h('b', null, title), text ? h('p', null, text) : null, does ? h('button.soft', { type: 'button', onclick: does[1] }, does[0]) : null));
+  empty.replaceChildren(h('div.nothing', null, name === 'lamp' && art.lives ? lit(art) : art.el, h('b', null, title), text ? h('p', null, text) : null, does ? h('button.soft', { type: 'button', onclick: does[1] }, does[0]) : null));
   empty.classList.add('on');
   if (name !== 'caught') calm() ? art.dawn.jump(1) : (art.dawn.jump(0.15), art.dawn.go(1, [4.4, 1]));
   return art;
