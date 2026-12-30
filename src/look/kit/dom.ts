@@ -54,6 +54,26 @@ export function lay(into: HTMLElement, want: HTMLElement[]) {
   for (const c of [...into.children]) if (!want.includes(c as HTMLElement)) c.remove();
   want.forEach((el, i) => into.children[i] !== el && into.insertBefore(el, into.children[i] ?? null));
 }
+/** Other words in it. The text itself stays: in Safari's engine a press goes nowhere when what it began on has been
+    exchanged by the time it ends, be it for the same words. */
+export function tell(el: Element, s: string) {
+  const text = el.firstChild;
+  if (!(text instanceof Text) || text.nextSibling) el.textContent = s;
+  else if (text.data !== s) text.data = s;
+}
+/** Exactly these, in this order, and what says the same or only has other words stays for the same reason. Not for
+    anything that listens: nobody would notice that it is another one. */
+export function anew(into: Element, want: (HTMLElement | string)[]) {
+  want.forEach((w, i) => {
+    const is = into.childNodes[i];
+    if (!is) into.append(w);
+    else if (typeof w === 'string') is instanceof Text ? is.data !== w && (is.data = w) : is.replaceWith(w);
+    else if (is.isEqualNode(w)) return;
+    else if (is instanceof Element && !is.childElementCount && !w.childElementCount && is.cloneNode(false).isEqualNode(w.cloneNode(false))) tell(is, w.textContent);
+    else is.replaceWith(w);
+  });
+  while (into.childNodes.length > want.length) into.lastChild!.remove();
+}
 /** It was a finger or a pen, no mouse. */
 export const thumb = (e: Event) => ['touch', 'pen'].includes((e as PointerEvent).pointerType);
 /**

@@ -1,7 +1,7 @@
 // The letters. With nothing open a letter is one line; next to an open one it is three, and every word goes to its new
 // place by itself. The list has no lines and no boxes: what one is at lies on the one white sheet of the window.
 import { say } from '../kit/bed';
-import { h } from '../kit/dom';
+import { anew, h, tell } from '../kit/dom';
 import { I } from '../kit/icons';
 import { face } from '../kit/face';
 import { sign } from '../kit/lens';
@@ -163,10 +163,10 @@ export class Row {
       made.face!.replaceWith(f);
       made.face = f;
     }
-    made.who!.replaceChildren(...(this.names(l).filter(Boolean) as HTMLElement[]));
-    made.sub!.textContent = l.subject;
-    made.pre!.firstElementChild!.textContent = l.first;
-    made.time!.replaceChildren(...(this.signs(l).filter(Boolean) as (HTMLElement | string)[]));
+    anew(made.who!, this.names(l).filter(Boolean) as HTMLElement[]);
+    tell(made.sub!, l.subject);
+    tell(made.pre!.firstElementChild!, l.first);
+    anew(made.time!, this.signs(l).filter(Boolean) as (HTMLElement | string)[]);
     made.el.classList.toggle('unread', !!l.unread);
     made.el.classList.toggle('starred', !!l.ear);
     if (this.looked) this.lights();
@@ -214,8 +214,8 @@ export class Row {
     this.many = many;
     if (!this.made) return;
     this.face!.replaceChildren(...inside.slice(0, 4).map((x) => face(x.who, 15)));
-    this.who!.querySelector('em')!.textContent = formatCount(many);
-    this.sub!.textContent = this.inner();
+    tell(this.who!.querySelector('em')!, formatCount(many));
+    tell(this.sub!, this.inner());
     this.known = false;
     this.fits = '';
   }
@@ -359,10 +359,10 @@ export class Row {
   say(look: Partial<Look>) {
     if (this.look) Object.assign(this.look, look);
     if (!this.made) return;
-    if (look.who !== undefined) this.who!.firstElementChild!.textContent = look.who;
-    if (look.sub !== undefined) this.sub!.textContent = look.sub;
-    if (look.pre !== undefined) this.pre!.firstElementChild!.textContent = look.pre;
-    if (this.letter) this.time!.replaceChildren(...(this.signs(this.letter).filter(Boolean) as (HTMLElement | string)[]));
+    if (look.who !== undefined) tell(this.who!.firstElementChild!, look.who);
+    if (look.sub !== undefined) tell(this.sub!, look.sub);
+    if (look.pre !== undefined) tell(this.pre!.firstElementChild!, look.pre);
+    if (this.letter) anew(this.time!, this.signs(this.letter).filter(Boolean) as (HTMLElement | string)[]);
     else if (look.at !== undefined) this.time!.replaceChildren(look.at);
     this.measure();
   }
