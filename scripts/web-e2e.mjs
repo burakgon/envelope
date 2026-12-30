@@ -25,7 +25,7 @@ const part = Number(process.env.PART ?? 0);
 let group = 0;
 
 const url = `http://localhost:${PORT}`;
-const server = spawn('bun', [new URL('./web-server.mjs', import.meta.url).pathname], { env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'inherit'] });
+const server = spawn('bun', [new URL('./web-server.mjs', import.meta.url).pathname], { env: { ...process.env, PORT: String(PORT), FOR: String(process.pid) }, stdio: ['ignore', 'pipe', 'inherit'] });
 await new Promise((ready, no) => {
   server.stdout.on('data', ready);
   server.on('exit', () => no(new Error('the stand-in server did not start')));
@@ -46,6 +46,8 @@ const usual = (m) => (/401/.test(m.text()) && m.location().url === `${url}/api/s
 
 /** The browser asks whether to leave the page, and the person does. */
 let leaves = false;
+/** What the main page has asked the server and has no answer to yet, and since when. */
+const asked = new Map();
 
 function watch(p) {
   p.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
@@ -99,6 +101,16 @@ async function step(name, run) {
   } catch (e) {
     failed++;
     console.log(`FAIL ${name}\n     ${String(e.message ?? e).split('\n').slice(0, 3).join('\n     ')}`);
+    // What stood there says more than what did not come.
+    const there = await main.page.evaluate(() => {
+      const said = (sel) => [...document.querySelectorAll(sel)].filter((x) => x.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map((x) => x.innerText.replace(/\s+/g, ' ').trim().slice(0, 160));
+      const f = document.activeElement;
+      return { asks: said('.question'), toast: said('.toast'), writes: said('.writer, .reply'), card: said('.card'), keyboard: f && `${f.localName}.${f.className}` };
+    }).catch((e) => String(e.message).split('\n')[0]);
+    console.log(`     there: ${JSON.stringify(there)}`);
+    for (const p of problems.slice(before)) console.log(`     ${p}`);
+    const silent = [...asked].map(([r, at]) => `${new URL(r.url()).pathname} for ${Date.now() - at} ms: ${(r.postData() ?? '').slice(0, 160)}`);
+    if (silent.length) console.log(`     without an answer: ${silent.join('\n       ')}`);
     let n = 0;
     for (const p of shots ? browser.contexts().flatMap((c) => c.pages()) : []) await p.screenshot({ path: `${shots}/failed-${failed}-${n++}.png`, timeout: 5000 }).catch(() => {});
     // What it was in the middle of does not trouble the steps after it.
@@ -106,7 +118,10 @@ async function step(name, run) {
     await main.context.setOffline(false).catch(() => {});
     await post('state', { deaf: null, lose: null, stuck: null, refuse: null, down: false, delay: 0, mute: false });
     await main.page.evaluate(() => sessionStorage.removeItem('envelope.place')).catch(() => {});
+    // Something may still be on its way, and the browser asks whether to leave it.
+    leaves = true;
     await main.page.goto(url).catch(() => {});
+    leaves = false;
     await main.page.waitForTimeout(1500);
   }
   expected = /$^/;
@@ -125,6 +140,8 @@ const picture = (page, name) => (shots ? page.screenshot({ path: `${shots}/${nam
 
 const main = await person();
 const { page, context, w } = main;
+page.on('request', (r) => r.url().includes('/api/') && !r.url().endsWith('/api/events') && asked.set(r, Date.now()));
+for (const done of ['requestfinished', 'requestfailed']) page.on(done, (r) => asked.delete(r));
 const button = (name, p = page) => p.getByRole('button', { name, exact: typeof name === 'string' });
 /** A letter in the list, and the page it opens as. */
 const LETTER = '.row.letter .sub';
@@ -442,7 +459,7 @@ await step('an answer gets lost: a message goes out once, a change is made once,
   await page.waitForTimeout(1000);
   await post('state', { lose: null, repeats: 0 });
   await page.reload();
-  await page.locator(LETTER).first().waitFor({ timeout: 10_000 });
+  await page.locator(LETTER).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
   await nth(4);
   truth(!(await listed(gone)), 'it came back after loading again');
   await context.setOffline(false);
@@ -829,7 +846,8 @@ await step('without a network the page opens again, with the mail and what waits
   await w.key('e');
   await page.waitForTimeout(1200);
   await page.reload();
-  await page.locator(LETTER).first().waitFor({ timeout: 10000 });
+  // It comes back to where one was, so the first ones may lie above what one sees.
+  await page.locator(LETTER).filter({ visible: true }).first().waitFor({ timeout: 10000 });
   await nth(4);
   truth(!(await listed(gone)), 'the change is forgotten after loading again');
   await post('forget-requests');

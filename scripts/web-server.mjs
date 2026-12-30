@@ -9,6 +9,7 @@
 
 import { networkInterfaces } from 'node:os';
 import { existsSync, readFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { extname, join } from 'node:path';
 import { brotliCompressSync } from 'node:zlib';
@@ -743,5 +744,19 @@ const server = {
 };
 // `localhost` is one of the two, and the provider is at the other. Not open to the network.
 const ours = Object.values(networkInterfaces()).flatMap((list) => list.map((a) => a.address));
-for (const hostname of ['127.0.0.1', '::1']) if (ours.includes(hostname)) Bun.serve({ ...server, hostname });
+const hosts = ['127.0.0.1', '::1'].filter((host) => ours.includes(host));
+// Two of them can listen at one port, and then each gets some of the requests: that looks like anything but that.
+for (const host of hosts) {
+  const taken = await new Promise((done) => connect({ host, port: PORT }).on('connect', function () { done(true), this.destroy(); }).on('error', () => done(false)));
+  if (taken) console.error(`somebody listens at port ${PORT} already`), process.exit(1);
+}
+for (const hostname of hosts) Bun.serve({ ...server, hostname });
+// A test that is cut off cannot end it any more: it goes when the test has gone.
+if (process.env.FOR) setInterval(() => {
+  try {
+    process.kill(Number(process.env.FOR), 0);
+  } catch {
+    process.exit();
+  }
+}, 1000);
 console.log(`envelope stand-in at http://localhost:${PORT} (invite code: ${INVITE}), ${commands.size} commands`);

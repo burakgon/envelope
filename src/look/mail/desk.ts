@@ -288,8 +288,8 @@ export abstract class Desk {
     if (!(await this.uploaded()) || this.c !== c) return;
     this.writes(c.data);
     this.going = { key: c.key, w };
-    const out = await compose.send(c.key, w ? moment(w.day, w.min) : null, this.crypt.prepare);
-    if (this.going?.key === c.key) this.going = null;
+    // Whatever goes wrong on the way: the next press sends it again.
+    const out = await compose.send(c.key, w ? moment(w.day, w.min) : null, this.crypt.prepare).finally(() => this.going?.key === c.key && (this.going = null));
     if (out === 'attach') void this.files.pick();
     else if (out === 'edit') this.corrects();
   }

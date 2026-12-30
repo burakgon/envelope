@@ -31,7 +31,7 @@ if (shots) mkdirSync(shots, { recursive: true });
 
 let server;
 if (!real) {
-  server = spawn('bun', [new URL('./web-server.mjs', import.meta.url).pathname], { env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'inherit'] });
+  server = spawn('bun', [new URL('./web-server.mjs', import.meta.url).pathname], { env: { ...process.env, PORT: String(PORT), FOR: String(process.pid) }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((ready, no) => {
     server.stdout.on('data', ready);
     server.on('exit', () => no(new Error('the stand-in server did not start')));
