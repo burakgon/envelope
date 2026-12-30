@@ -173,10 +173,15 @@ export class Row {
     this.known = false;
     this.fits = '';
   }
+  /** On a phone the first line of something to do is for its words. What there is to see about it lies below them. */
+  private get low() {
+    return geo.f > 32 && this.kind === 'task';
+  }
   /** In a hand a row is only as high as what it says. */
   private get lines() {
     if (geo.f < 33) return 3;
     const { look, letter: l } = this;
+    if (this.low) return look!.sub || (look!.at as HTMLElement | undefined)?.textContent || (look!.at as HTMLElement | undefined)?.childElementCount ? 2 : 1;
     if (this.free) return look!.sub ? 2 : 1;
     return this.kind === 'bundle' || SLIM < geo.slim[0] || !(l ? l.first : look?.pre) ? 2 : 3;
   }
@@ -290,7 +295,7 @@ export class Row {
     return live;
   }
   put(y: number, w: number, seen: boolean) {
-    if (seen !== this.shown && this.made) this.el.style.visibility = (this.shown = seen) ? 'visible' : 'hidden';
+    if (seen !== this.shown && this.made) this.el.style.visibility = (this.shown = seen) ? 'inherit' : 'hidden';
     if (!seen || !this.made) return;
     const a = clamp(this.there.x);
     this.el.style.transform = `translate3d(${this.dx.x.toFixed(2)}px,${y.toFixed(2)}px,0)`;
@@ -338,10 +343,11 @@ export class Row {
     }
     if (f > 0 || this.quiet) for (const e of [this.who!, this.sub!, this.pre!, this.time!]) e.style.opacity = (this.quiet = f > 0) ? String(1 - smooth(0, 0.4, f)) : '';
     const wide = w - geo.x - geo.right;
-    at(this.who!, mix(56, geo.x, k), mix(ly, geo.y[0] + drop, down), mix(name - 14, w - geo.x - (hand ? Math.max(70, this.timeW + 26) : this.free ? Math.max(40, this.timeW + 22) : 64), k));
-    at(this.sub!, mix(x1, geo.x, left), mix(ly, geo.y[1] + drop, down), mix(sub, Math.min(this.subW, wide), left));
+    at(this.who!, mix(56, geo.x, k), mix(ly, geo.y[0] + drop, down), mix(name - 14, w - geo.x - (this.low ? 14 : hand ? Math.max(70, this.timeW + 26) : this.free ? Math.max(40, this.timeW + 22) : 64), k));
+    at(this.sub!, mix(x1, geo.x, left), mix(ly, geo.y[1] + drop, down), mix(sub, Math.min(this.subW, this.low ? wide - this.timeW - 12 : wide), left));
     at(this.pre!, mix(x1 + sub + 10, geo.x, left), mix(ly, geo.y[2], down), mix(Math.max(0, room - sub - 10), wide, left));
-    this.time!.style.transform = `translate3d(${(w - BED).toFixed(2)}px,${mix(ly, geo.y[0] + drop, k).toFixed(2)}px,0)`;
+    const [tx, ty] = this.low ? [geo.x + (this.look!.sub ? Math.min(this.subW, wide - this.timeW - 12) + 12 : 0) + this.timeW + 14 - BED, 1] : [w - BED, 0];
+    this.time!.style.transform = `translate3d(${tx.toFixed(2)}px,${mix(ly, geo.y[ty] + drop, k).toFixed(2)}px,0)`;
   }
   /** What there is to see about it at one glance, and when it came. */
   private signs(l: Letter) {
@@ -561,6 +567,7 @@ export class List {
   leave() {
     this.flap.shut();
     this.cur?.el.classList.remove('cur');
+    this.el.removeAttribute('aria-activedescendant');
     this.wake();
   }
   next(r: Row, by = 1): Row | null {
@@ -644,6 +651,8 @@ export class List {
     this.open = yes;
     if (this.fingers) return this.wake();
     const i = from ? this.rows.indexOf(from) : 0;
+    // One that has only just come doesn't know yet where it lies.
+    this.places();
     if (from) this.hold = { row: from, at: from.y - this.sy.x, ...this.rest(from, this.small) };
     this.rows.forEach((r, n) => {
       const wait = Math.min(110, Math.abs(n - i) * 9);
@@ -799,6 +808,7 @@ export class List {
     r.k.jump(this.small ? 1 : 0);
     r.there.go(1, ROOM);
     r.measure();
+    this.places();
     this.tidy();
     this.wake();
   }
@@ -831,19 +841,25 @@ export class List {
       });
     this.sy.step(dt);
     if (!this.sy.still(0.05)) live = true;
+    this.places();
+    if (this.hold) {
+      const { row, at, to, from } = this.hold;
+      // It may have been on its way to the other form when it was sent back.
+      const way = to === undefined ? 0 : Math.abs(row.k.to - from!);
+      const go = way < 0.001 ? 0 : Math.abs(row.k.x - from!) / way;
+      this.sy.jump(clamp(row.y - mix(at, to ?? at, clamp(go)), 0, this.max));
+      if (!this.rows.some((r) => r.k.x !== r.k.to || r.there.x !== r.there.to)) this.hold = null;
+    } else if (this.sy.to > this.max && !this.fingers) this.sy.go(this.max);
+    return live;
+  }
+  /** Where each of them lies right now. */
+  private places() {
     let y = 4;
     for (const r of this.rows) {
       r.y = y + r.slide.x;
       y += r.full * r.there.x;
     }
     this.total = y;
-    if (this.hold) {
-      const { row, at, to, from } = this.hold;
-      const go = to === undefined ? 0 : Math.abs(row.k.x - from!);
-      this.sy.jump(clamp(row.y - mix(at, to ?? at, clamp(go)), 0, this.max));
-      if (!this.rows.some((r) => r.k.x !== r.k.to || r.there.x !== r.there.to)) this.hold = null;
-    } else if (this.sy.to > this.max && !this.fingers) this.sy.go(this.max);
-    return live;
   }
   /** The rows one sees, and those just beyond, are in the page. The others are only in here. */
   private attend(top: number, view: number, part: List['part']) {

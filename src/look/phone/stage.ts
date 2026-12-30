@@ -124,10 +124,11 @@ export function draw(): boolean {
       bodies.push({ boxes: [{ x: 0, y: q, w: W, h: turned.h, r: 24 * (1 - smooth(0.9, 1, a)) }], join: 1, fill: '--env', lift: 0.2 });
       if (a > 0.995 || !open.to) turned.el.remove(), (turned = null);
     }
-    // The next one has come up from wherever it was, and for that the list may have gone beyond its ends. As soon as
-    // nobody sees it any more it is back where it can be.
+    // The next one has come from wherever it was, and for that the list may have gone beyond its ends. As soon as nobody
+    // sees it any more it is back where it can be, with the row one will come back to in sight.
     if (open.to && !turned && a > 0.995) {
-      const to = clamp(list.sy.to, 0, list.max);
+      const [r, room] = [list.cur, view - mouth.y - list.under];
+      const to = clamp(r && inRow && !r.gone ? clamp(list.sy.to, r.y + r.full + 4 - room, r.y) : list.sy.to, 0, list.max);
       if (to !== list.sy.to) list.sy.jump(to);
     }
   } else {

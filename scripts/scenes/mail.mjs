@@ -383,7 +383,8 @@ export default [
     run: async (w) => {
       const all = async () => (await w.subjects()).filter((s) => s.includes('Q4 roadmap')).length;
       const top = async () => {
-        await w.click('.row.letter .at', '8:03 AM');
+        // Not on the time itself: under the pointer its place is taken by what one can do with the row.
+        await w.page.locator('.row.letter', { hasText: '8:03 AM' }).first().locator('.sub').click();
         await w.sees('.page:not(.writer) h1', 'Q4 roadmap');
         await w.still('.page:not(.writer) h1');
       };
@@ -399,6 +400,25 @@ export default [
       await w.key('e');
       await w.toast('Archived');
       await w.until(async () => (await all()) < before, 'it is still in the list');
+    },
+  },
+  {
+    name: 'Undo leads back into the letter one was in, also when the next one is open by now',
+    run: async (w) => {
+      await w.open('New onboarding flow');
+      await w.key('e');
+      await w.sees('.page:not(.writer) h1', 'Hafta sonu');
+      await w.key('z');
+      await w.sees('.page:not(.writer) h1', 'New onboarding flow');
+      await w.rowSees('New onboarding flow');
+      // Whoever has gone on by themselves stays where they are.
+      await w.key('e');
+      await w.sees('.page:not(.writer) h1', 'Hafta sonu');
+      await w.key('j');
+      await w.sees('.page:not(.writer) h1', 'Q4 roadmap');
+      await w.key('z');
+      await w.rowSees('New onboarding flow');
+      await w.sees('.page:not(.writer) h1', 'Q4 roadmap');
     },
   },
 ];

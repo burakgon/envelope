@@ -63,10 +63,14 @@ export default [
       const was = await w.subjects();
       await w.swipe(was[0], -40);
       await w.swipe(was[1], 34);
-      await w.drag([200, 600], [214, 420], 200);
-      await w.rests();
-      await w.drag([200, 420], [190, 640], 200);
-      await w.rests();
+      // Held still before it is let go of, it goes nowhere by itself.
+      for (const [from, to] of [[[200, 600], [214, 420]], [[200, 420], [190, 600]]]) {
+        await w.down(...from);
+        await w.to(...to, 220);
+        await w.wait(120);
+        await w.up();
+        await w.rests();
+      }
       w.is((await w.subjects()).slice(0, 5), was.slice(0, 5), 'the list');
       w.is(await w.page.locator('.toast').filter({ visible: true }).count(), 0, 'what was said');
     },
@@ -360,6 +364,264 @@ export default [
       await w.look('the list');
       await w.back();
       await w.sees('.next-up');
+    },
+  },
+  {
+    name: 'an invitation shows its hours, leads into the day and is answered where it is',
+    async run(w) {
+      await w.click('.row.letter .sub', 'Invitation: Product sync');
+      await w.sees('.page .piece .ev', 'Product sync');
+      await w.still('.page .piece');
+      await w.click('.page .piece');
+      await w.sees('.day-sheet .title', 'Tomorrow');
+      await w.sees('.cal .ev.asked b', 'Product sync');
+      await w.look('the day below a letter');
+      await w.back();
+      await w.gone('.knob.mid .seg button', 'Day');
+      await w.still('.page .ask');
+      await w.click('.page .ask button', 'Accept');
+      await w.toast('Daniel');
+      await w.sees('.page .ask .seg button[aria-pressed="true"]', 'Accept');
+      await w.look('answered');
+      await w.undo();
+    },
+  },
+  {
+    name: 'two fingers push a letter together until only what is asked stays',
+    async run(w) {
+      await w.click('.row.letter .sub', 'New onboarding flow');
+      await w.sees('.page:not(.writer) .text');
+      await w.still('.page:not(.writer) .text');
+      const level = () => w.page.evaluate(() => document.querySelector('.page:not(.writer) .inner')?.dataset.level ?? '0');
+      const high = () => w.page.evaluate(() => Math.round(document.querySelector('.page:not(.writer) .said .text').getBoundingClientRect().height));
+      const was = await high();
+      await w.pinch(195, 420, 240, 60, 500);
+      await w.rests();
+      w.yes(+(await level()) > 0, `it is still as long as it was: level ${await level()}`);
+      w.yes((await high()) < was, `it takes as much room as before: ${await high()} of ${was}`);
+      await w.look('in short');
+      await w.pinch(195, 420, 60, 330, 600);
+      await w.rests();
+      w.yes(+(await level()) <= 0, 'it stays short');
+    },
+  },
+  {
+    name: 'any other time is a roll of days and hours',
+    async run(w) {
+      await w.click('.row.letter .sub', 'New onboarding flow');
+      await w.click('.page .bar .later');
+      await w.item('Any other time');
+      await w.sees('.when-else .soft.push', 'Back today');
+      await w.still('.when-else');
+      await w.click('.roll-day[data-day="3"]');
+      await w.sees('.when-else .soft.push', 'Back Saturday');
+      const before = await w.words('.when-else .soft.push');
+      const [x, y] = await w.middle('.when-else .roll');
+      await w.drag([x + 60, y + 30], [x - 100, y + 30], 260);
+      await w.rests();
+      w.yes((await w.words('.when-else .soft.push')) !== before, 'the hours cannot be pulled');
+      await w.look('any other time');
+      await w.click('.when-else .soft.push');
+      await w.toast('Saturday');
+      await w.sees('.page:not(.writer) h1', 'Hafta sonu');
+      // One is back in it, and not in the one that opened after it.
+      await w.undo();
+      await w.sees('.page:not(.writer) h1', 'New onboarding flow');
+      await w.leaves();
+      await w.rowSees('New onboarding flow');
+    },
+  },
+  {
+    name: 'something new is put into the calendar, gets what it needs and goes again',
+    async run(w) {
+      await w.day();
+      await w.view(0);
+      await w.click('.knob.right .new');
+      await w.sees('.cal .ev input');
+      await w.type('Dentist');
+      await w.key('Enter');
+      await w.toast('In your calendar');
+      await w.click('.cal .ev b', 'Dentist');
+      await w.sees('.card .note .name');
+      await w.still('.card .note');
+      await w.click('.card .note .extra[data-id="note"]');
+      await w.type('Bring the card');
+      await w.look('an appointment of one\'s own');
+      await w.click('.card .note header .icon[title="Delete"]');
+      await w.gone('.cal .ev b', 'Dentist');
+      await w.sees('.toast');
+    },
+  },
+  {
+    name: 'a finger that stays on an hour makes something new there, and carries what is there',
+    async run(w) {
+      await w.day();
+      await w.view(0);
+      const [x, y] = await w.middle('.cal .ev b', 'Lunch & learn');
+      await w.hold([x, y - 108]);
+      await w.up();
+      await w.sees('.cal .ev input');
+      await w.type('Call the bank');
+      await w.key('Enter');
+      await w.sees('.cal .ev b', 'Call the bank');
+      await w.wait(400);
+      const was = await w.box('.cal .ev', 'Call the bank');
+      await w.hold([was.x + was.width / 2, was.y + was.height / 2]);
+      await w.to(was.x + was.width / 2, was.y + was.height / 2 - 54, 300);
+      await w.up();
+      await w.rests();
+      const now = await w.box('.cal .ev', 'Call the bank');
+      w.yes(now.y < was.y - 30, `it has not gone up: ${was.y} to ${now.y}`);
+      await w.toast('Moved');
+    },
+  },
+  {
+    name: 'something to do is added with what one says, and ticked off',
+    async run(w) {
+      await w.place('To do');
+      await w.click('.adds-one');
+      await w.type('Buy flowers tomorrow at 5pm');
+      await w.sees('.add .means', 'Tomorrow');
+      await w.look('adding something to do');
+      await w.key('Enter');
+      await w.toast('Added');
+      await w.find('.row.task .who', 'Buy flowers');
+      const box = await w.box('.row.task .who', 'Buy flowers');
+      await w.tap(34, box.y + box.height / 2);
+      await w.gone('.row.task .who', 'Buy flowers');
+      await w.toast('Done');
+      await w.undo();
+      await w.find('.row.task .who', 'Buy flowers');
+    },
+  },
+  {
+    name: 'somebody is written to from their page, and somebody new is added',
+    async run(w) {
+      await w.place('People');
+      await w.click('.row.person .who', 'Priya');
+      await w.sees('.page.somebody h1', 'Priya');
+      await w.still('.page.somebody h1');
+      await w.click('.page.somebody .two .soft', 'Write');
+      await w.sees('.writer .to .chip', 'Priya');
+      await w.back();
+      await w.gone('.writer .to .chip');
+      await w.until(async () => (await w.count('.page.somebody h1')) || (await w.count('.row.person .who')), 'one is nowhere');
+    },
+  },
+  {
+    name: 'loading the page again leads back to the letter one was in',
+    async run(w) {
+      await w.click('.row.letter .sub', 'Q4 roadmap');
+      await w.sees('.page:not(.writer) h1', 'Q4 roadmap');
+      await w.wait(600);
+      await w.page.reload();
+      await w.sees('.page:not(.writer) h1', 'Q4 roadmap');
+      await w.sees('.page:not(.writer) .said');
+      await w.leaves();
+      await w.sees('.row.letter .sub', 'Q4 roadmap');
+    },
+  },
+  {
+    name: 'an address leads to a letter, and is clean afterwards',
+    with: { at: '?open=thread&id=6', ready: '.page:not(.writer) h1' },
+    async run(w) {
+      await w.sees('.page:not(.writer) h1', 'Interview loop');
+      w.is(new URL(w.page.url()).search, '', 'the address');
+      await w.leaves();
+      await w.sees('.row.letter .sub', 'Interview loop');
+    },
+  },
+  {
+    name: 'held sideways everything is still there',
+    with: { size: [844, 390] },
+    async run(w) {
+      await w.look('the list, sideways');
+      await w.click('.row.letter .sub');
+      await w.sees('.page:not(.writer) .said');
+      await w.look('a letter, sideways');
+      await w.click('.deck .reply .words');
+      await w.type('Hello');
+      await w.look('an answer, sideways');
+      await w.back();
+      await w.sees('.row.letter .sub');
+      await w.day();
+      await w.look('the day, sideways');
+      await w.view(2);
+      await w.look('a week, sideways');
+      await w.view(3);
+      await w.look('a month, sideways');
+      await w.mail();
+      await w.click('.knob.right .write');
+      await w.sees('.writer .to input');
+      await w.look('a new letter, sideways');
+    },
+  },
+  {
+    name: 'turned while one reads, the letter stays',
+    async run(w) {
+      await w.click('.row.letter .sub', 'New onboarding flow');
+      await w.sees('.page:not(.writer) h1', 'New onboarding flow');
+      await w.wait(500);
+      await w.page.setViewportSize({ width: 844, height: 390 });
+      await w.wait(700);
+      await w.sees('.page:not(.writer) h1', 'New onboarding flow');
+      await w.look('turned');
+      await w.page.setViewportSize({ width: 390, height: 844 });
+      await w.wait(700);
+      await w.sees('.page:not(.writer) h1', 'New onboarding flow');
+      await w.leaves();
+      await w.look('turned back');
+    },
+  },
+  {
+    name: 'where the keyboard takes half of the screen one still sees what one writes, and Send',
+    async run(w) {
+      await w.write('Maya', 'Lunch', 'See you at one');
+      await w.page.setViewportSize({ width: 390, height: 500 });
+      await w.wait(700);
+      const inside = async (selector) => { const b = await w.box(selector); w.yes(b.y >= 0 && b.y + b.height <= 500, `${selector} is at ${b.y}, ${b.height} high`); };
+      await inside('.writer .own-words');
+      await inside('.knob.right .send');
+      await w.look('writing with the keyboard open');
+    },
+  },
+  {
+    name: 'whoever wants less motion gets everything at once',
+    with: { calm: true },
+    async run(w) {
+      await w.click('.row.letter .sub', 'New onboarding flow');
+      await w.sees('.page:not(.writer) h1', 'New onboarding flow');
+      await w.leaves();
+      await w.swipe('Q4 roadmap', -190);
+      await w.rowGone('Q4 roadmap');
+      await w.undo();
+      await w.rowSees('Q4 roadmap');
+      await w.day();
+      await w.view(3);
+      await w.view(0);
+      await w.mail();
+      await w.write('Maya', 'Lunch', 'See you at one');
+      await w.click('.knob.right .send');
+      await w.toast('');
+      await w.gone('.writer .about');
+    },
+  },
+  {
+    name: 'what fingers can do lies on top once, and goes to the left',
+    with: { local: { 'envelope.look.ways': '' } },
+    async run(w) {
+      await w.sees('.row.outside .who', 'Getting around');
+      await w.click('.row.outside .who', 'Getting around');
+      await w.sees('.page.outside .ways');
+      await w.look('getting around');
+      await w.leaves();
+      await w.gone('.row.outside .who', 'Getting around');
+      await w.page.reload();
+      await w.sees('.row.letter .sub');
+      await w.wait(500);
+      w.is(await w.count('.row.outside .who'), 0, 'it is there again');
+      await w.settings('Getting around');
+      await w.sees('.page.sets .ways');
     },
   },
 ];

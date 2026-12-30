@@ -30,7 +30,7 @@ export class Seg {
   go(i: number, now = false) {
     const first = this.at < 0;
     this.at = i;
-    this.all.forEach((b, n) => b.classList.toggle('on', n === i));
+    this.says();
     const el = this.all[i];
     if (!el) return void (this.s.go(0), run(this.step));
     const v = this.el.classList.contains('up');
@@ -45,6 +45,7 @@ export class Seg {
     this.draw();
     run(this.step);
   }
+  private says = () => this.all.forEach((b, n) => (b.classList.toggle('on', n === this.at), b.setAttribute('aria-pressed', String(n === this.at))));
   button = (i: number) => this.all[i];
   /** Between two of them, for something that goes there without a step. */
   between(k: number, i = 0) {
@@ -53,7 +54,7 @@ export class Seg {
     this.b.jump(p.offsetLeft + p.offsetWidth + (q.offsetLeft + q.offsetWidth - p.offsetLeft - p.offsetWidth) * k);
     this.s.jump(1);
     this.at = i + (k > 0.5 ? 1 : 0);
-    this.all.forEach((b, n) => b.classList.toggle('on', n === this.at));
+    this.says();
     this.draw();
   }
   private draw() {

@@ -104,6 +104,11 @@ export class Hand {
     const there = (el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
     await this.until(async () => !(await this.page.locator(selector, text === undefined ? undefined : { hasText: text }).evaluateAll((all, f) => all.some(new Function('return ' + f)()), String(there))), `${selector} ${text ?? ''} is still there`);
   }
+  /** Where it lies and how large it is. */
+  async box(selector, text) {
+    await this.sees(selector, text);
+    return this.$(selector, text).boundingBox();
+  }
   count(selector, text) {
     return this.page.locator(selector, text === undefined ? undefined : { hasText: text }).count();
   }
@@ -225,7 +230,7 @@ export async function walk(url, scenes, { size = [1440, 900], lang = 'en-US', zo
   let failed = 0;
   const run = async (s) => {
     const o = { size, lang, zone, touch, theme: 'dark', ...s.with };
-    const context = await browser.newContext({ viewport: { width: o.size[0], height: o.size[1] }, locale: o.lang, timezoneId: o.zone, colorScheme: o.theme, hasTouch: o.touch, isMobile: o.touch, deviceScaleFactor: o.touch ? 2 : 1, acceptDownloads: true });
+    const context = await browser.newContext({ viewport: { width: o.size[0], height: o.size[1] }, locale: o.lang, timezoneId: o.zone, colorScheme: o.theme, reducedMotion: o.calm ? 'reduce' : 'no-preference', hasTouch: o.touch, isMobile: o.touch, deviceScaleFactor: o.touch ? 2 : 1, acceptDownloads: true });
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
     const problems = [];

@@ -198,7 +198,8 @@ function fades() {
   }
 }
 function tick(dt: number) {
-  if (calm()) fades();
+  const less = calm();
+  if (less) fades();
   for (const s of [open, tall, wide, paper.k]) s.step(dt);
   let live = ![open.still(0.0004), tall.still(0.0004), wide.still(0.05), paper.k.still(0.004)].every(Boolean);
   live = light(dt) || live;
@@ -207,6 +208,8 @@ function tick(dt: number) {
   live = time.step(dt) || live;
   live = draw() || live;
   for (const f of also) live = f(dt) || live;
+  // What gets somewhere in one step has been drawn where it was before that, and nothing would ask for another picture.
+  if (less) live = draw() || live;
   return live;
 }
 /** The lining the sheet lies on. From one letter to the next it goes over softly. */
@@ -698,10 +701,10 @@ export const faceAt = (r: Row): Spot => {
   // Pulled out of the picture it is still seen at its edge.
   return { x: Math.max(at.phone ? 28 : -1e4, list.x + r.dx.x + geo.fx + geo.f / 2), y: b.y + mix((r.full - geo.f) / 2, geo.fy, r.k.x) + geo.f / 2, s: geo.f / 32 };
 };
-/** Where one goes on when a row leaves. */
-function leaves(r: Row) {
+/** Where one goes on when a row leaves. If it was open, that is the letter that has opened in its place. */
+function leaves(r: Row): Letter | null {
   // What was found is still found.
-  if (lies === 'find') return;
+  if (lies === 'find') return null;
   const next = list.next(r);
   const was = list.cur === r;
   list.drop(r);
@@ -709,17 +712,19 @@ function leaves(r: Row) {
     const rest = r.parent.inside.filter((l) => l !== r.letter);
     rest.length ? r.parent.holds(rest) : list.drop(r.parent);
   }
-  if (!was) return;
+  if (!was) return null;
   // Another one lies open, and stays so.
   const reads = open.to && !other && page.letter !== r.letter && list.rows.find((x) => x.letter === page.letter && !x.gone);
-  if (reads) return void list.take(reads);
-  if (next && open.to && !other && set.after === 'next') show(next, 1);
-  else if (open.to && !other) shut();
+  if (reads) return list.take(reads), null;
+  if (next && open.to && !other && set.after === 'next') return show(next, 1), next.letter ?? null;
+  if (open.to && !other) shut();
   else if (next) list.take(next);
   else if (open.to) shut();
   else list.leave();
+  return null;
 }
-const returns = (r: Row, n: number, b: Place, from: Spot) => {
+/** `after`: what one has been reading since then, because this one had gone. */
+const returns = (r: Row, n: number, b: Place, from: Spot, after_: Letter | null = null) => {
   if (b === 'find') return count();
   if (at.place !== b) go(b);
   let row = list.rows.find((x) => x.letter === r.letter) ?? null;
@@ -731,7 +736,10 @@ const returns = (r: Row, n: number, b: Place, from: Spot) => {
   else if (row.gone) list.back(row, 0);
   const it = row;
   count();
-  if (calm() || !it) return;
+  // One is back in it, as if nothing had happened.
+  const reads = !!it?.letter && !!after_ && !!open.to && !other && page.letter === after_;
+  if (reads) show(it!, -1);
+  if (calm() || !it || (reads && at.phone)) return;
   // Into a bundle that is shut it goes as small as those that are in it.
   if (it.kind === 'bundle') return void fly(face(l.who, 32), from, () => ({ ...faceAt(it), s: 0.47 }), { bend: -40, feel: [17, 1] });
   it.face!.style.visibility = 'hidden';
@@ -771,13 +779,13 @@ export function archive(r: Row | null = list.cur, to: keyof typeof GOES = 'archi
   const thrown = at.phone && r.dx.x < -40;
   leave(r, () => goal, thrown ? { bend: 58, feel: [13, 1], land: () => side.gulp(into) } : { bend: at.phone ? 40 : -34, land: () => side.gulp(into) });
   if (thrown) r.dx.go(-list.w - 40, [22, 1]);
-  leaves(r);
+  const next = leaves(r);
   count();
   did(`${to}${shelf?.key ?? ''}`, (n) => (to === 'folder' ? t('look.done.folder', { count: n, folder: shelf!.name }) : t(GOES[to], { count: n })), () => {
     back();
     again();
     side.gape(into), after(120, () => side.gulp(into));
-    returns(r, n, from, goal);
+    returns(r, n, from, goal, next);
   }, undefined, step);
 }
 /** From the trash nothing comes back, so one is asked first. */
@@ -800,13 +808,14 @@ export function mute(r: Row | null = list.cur) {
   const { back, step } = boxes.mute(l, on);
   const gone = on && (from === 'inbox' || (at.alone && was === 'inbox')) && l.box !== 'inbox';
   const goal = middle(side.icon('archive'), 0.3);
-  if (gone) side.gape('archive'), leave(r, () => goal, { bend: -34, land: () => side.gulp('archive') }), leaves(r);
+  if (gone) side.gape('archive'), leave(r, () => goal, { bend: -34, land: () => side.gulp('archive') });
   else r.fresh();
+  const next = gone ? leaves(r) : null;
   count();
   did(on ? 'mute' : 'heard', (many) => (!on ? t('mail.unmuted') : many > 1 ? t('mail.mutedCount', { count: many }) : t('mail.muted')), () => {
     back();
     r.fresh();
-    if (gone) returns(r, n, from, goal);
+    if (gone) returns(r, n, from, goal, next);
     count();
   }, undefined, gone ? step : undefined);
 }
@@ -910,7 +919,7 @@ export function later(r: Row | null, w: When, at_?: Spot, only: Letter | null = 
   const goes = !seen && at.phone ? small.spot(w.day, w.min) : null;
   const goal = goes ? goes() : seen ? time.spot(w.day, w.min) : middle(side.icon('later'), 0.4);
   leave(r, goes ?? (() => goal), { feel: [14, 1], land: () => (time.book.onway.delete(id) && time.book.put(note), goes ? small.gulp() : seen || side.gulp('later')) }, at_);
-  leaves(r);
+  const next = leaves(r);
   count();
   if (open.to && list.cur && seen) after(700, () => page.letter && open.to && about(page.letter));
   did('later', words, () => {
@@ -919,7 +928,7 @@ export function later(r: Row | null, w: When, at_?: Spot, only: Letter | null = 
     time.book.drop(id);
     // The calendar goes back to what one was looking at.
     if (seen) open.to && !other ? about(page.letter) : time.show(0);
-    returns(r, n, from, goal);
+    returns(r, n, from, goal, next);
   }, undefined, step);
 }
 /** Nobody needs to answer any more, or one is told again then. */

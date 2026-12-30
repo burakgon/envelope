@@ -135,6 +135,12 @@ export class Thumb extends Hand {
     await this.sees('.knob.mid .seg button');
     await this.still('.day-sheet');
   }
+  /** Back from the calendar. The drop on the right is then for a letter again, and no longer for an appointment. */
+  async mail() {
+    await this.click('.knob.left .to-mail');
+    await this.sees('.next-up');
+    await this.gone('.knob.right .new');
+  }
   async view(i) {
     await this.page.locator('.knob.mid .seg button').nth(i).tap();
     await this.wait(700);

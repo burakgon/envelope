@@ -194,7 +194,7 @@ export default [
       await w.open('New onboarding flow');
       await w.place('starred');
       await w.gone(`${page} h1`);
-      w.is(await w.page.evaluate(() => [__app.list.flap.on.to, document.querySelectorAll('.row.cur').length]), [0, 0], 'what is taken');
+      w.is([await w.count('.row.cur'), await w.count('.list[aria-activedescendant]')], [0, 0], 'what is taken');
       await w.key('j');
       await w.key('Enter');
       await w.sees(`${page} h1`, 'New onboarding flow');

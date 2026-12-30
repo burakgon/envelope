@@ -300,12 +300,26 @@ function hint() {
   const s = `${c?.high ? '★  ' : ''}${c && c.day !== null ? `${dated(c.day)}${c.min !== undefined ? ` ${clock(c.min)}` : ''}` : ''}`.trim();
   into.hidden = sieve.list !== null || store.writable.length < 2 || !!app.lens;
   if (l) into.replaceChildren(l.accountId === null ? h('i', { html: I.todo }) : sign(String(l.accountId), 14), h('span', null, listName(l)));
-  if (heard.textContent === s) return;
-  heard.textContent = s;
-  if (s && !calm()) heard.animate([{ transform: 'translateX(8px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.2,1.2,.35,1)' });
+  if (heard.textContent !== s) {
+    heard.textContent = s;
+    if (s) comes(heard, 'translateX(8px)');
+  }
+  below();
+}
+const comes = (el: HTMLElement, from: string) => calm() || el.animate([{ transform: from, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.2,1.2,.35,1)' });
+/** On a phone the words have the line for themselves. When it is and where it will be lie below them. */
+function below() {
+  const two = app.at.phone && document.activeElement === add && !(into.hidden && !heard.textContent);
+  const tall = two ? 94 : 48;
+  if (top.tall === tall) return;
+  top.tall = tall;
+  add.parentElement!.classList.toggle('and-below', two);
+  if (two) comes(into, 'translateY(-10px)');
+  again();
 }
 add.addEventListener('input', hint);
 add.addEventListener('focus', hint);
+add.addEventListener('blur', () => after(60, below));
 add.addEventListener('keydown', (e) => {
   if (composing(e)) return;
   if (e.key === 'Escape' || e.key === 'Enter' || !(e.ctrlKey || e.metaKey)) e.stopPropagation();
