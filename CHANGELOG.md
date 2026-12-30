@@ -15,6 +15,9 @@ Envelope accounts are by invitation for now, and you can be the one who invites.
 - A code that is not valid says that it may have been used already.
 - On macOS before 26 the icon is the one by day everywhere.
 
+### Fixed
+- After a reload, or a restart for an update, the list is where it was. It had moved by a few rows, more so the further down one was.
+
 ## [0.12.0] — 2026-12-30
 
 Envelope has a new icon: an envelope of glass with the Moon in it. By night the Moon is full, by day it is a new one.

@@ -293,6 +293,40 @@ await step('a letter opens, and the one after it is here before one asks for it'
   await w.key('Escape');
 });
 
+await step('loaded again, everything stands where it stood: the list, a letter in it, a page of the settings', async () => {
+  expected = NOBODY;
+  /** Which rows one sees, and how high each of them stands. */
+  const rows = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('.list .row')]
+        .filter((r) => r.checkVisibility({ visibilityProperty: true }) && r.innerText.trim())
+        .map((r) => [Math.round(r.getBoundingClientRect().top), r.innerText.trim().slice(0, 30)])
+        .filter(([y]) => y > 60 && y < innerHeight),
+    );
+  const again = async (what) => {
+    await w.rests();
+    const was = await rows();
+    truth(was.length > 3, `${what}: ${JSON.stringify(was)}`);
+    await page.reload();
+    await until(async () => (await rows()).length > 3, `${what}: no rows`, 10000);
+    await page.waitForTimeout(900);
+    same(await rows(), was, what);
+  };
+  await page.mouse.move(600, 500);
+  await page.mouse.wheel(0, 400);
+  await page.waitForTimeout(400);
+  await again('the list');
+  await page.mouse.click(620, 480);
+  await w.sees(`${PAGE} h1`);
+  await page.waitForTimeout(700);
+  await again('a letter is open');
+  await w.key('Escape');
+  await w.settings('Notifications');
+  await again('a page of the settings');
+  await w.place('inbox');
+  await nth(1);
+});
+
 await step('switching folders shows what was there without asking', async () => {
   await w.place('sent');
   await w.sees(LETTER);

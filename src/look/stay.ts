@@ -88,12 +88,14 @@ export async function returns(was: { look?: number; writing?: Writing[] } | null
   const known = () => (app.isMail(h.box) || h.box === 'find' ? boxes.here(app.isMail(h.box) ? app.kind(h.box) : 'find').known : list.rows.length > 0);
   for (let i = 0; i < 50 && !row() && !(known() && i > 2) && !busy; i++) await wait(60);
   if (!busy && app.box() === h.box) {
-    list.sy.jump(clamp(h.y, 0, list.max));
+    // Once more when something is open: the rows are higher then.
+    const stands = () => (settle(), list.stand(h.y));
+    stands();
     const r = row();
-    if (h.open && r) app.show(r), list.reveal(r);
+    if (h.open && r) app.show(r), stands(), list.reveal(r);
     else if (h.thread !== null) {
       const l = await boxes.fetch(h.thread);
-      if (l && !busy) await letter(l);
+      if (l && !busy) await letter(l), stands();
     } else if (r) list.take(r);
     // The calendar lay over it.
     if (h.place === 'calendar' && at.place !== 'calendar') app.go('calendar');
