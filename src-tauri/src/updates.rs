@@ -1,17 +1,18 @@
 //! Newer versions of Envelope. GitHub is asked what the latest release is;
 //! nothing about the person or their mail goes out.
 //!
-//! An AppImage is one file, so Envelope replaces it by itself. What takes its
-//! place was signed with the project's key, as the version it is said to be:
-//! whoever gets hold of the downloads can neither slip in a program of their
-//! own nor an old Envelope with a hole in it.
+//! An AppImage is one file, and an app for macOS one folder, so Envelope
+//! replaces itself. What takes its place was signed with the project's key, as
+//! the version it is said to be: whoever gets hold of the downloads can neither
+//! slip in a program of their own nor an old Envelope with a hole in it.
 //!
 //! It runs from the next start on, and that comes by itself when nobody would
 //! notice: while Envelope is in the tray, or is what the person has left the
-//! computer with (`away.rs`). Until it has shown that it runs, the one before
-//! is kept (`trial.rs`).
+//! computer with (`linux/away.rs`, `mac/away.rs`). Until it has shown that it
+//! runs, the one before is kept (`trial.rs`).
 
-mod away;
+#[cfg(any(target_os = "macos", test))]
+mod bundle;
 mod trial;
 
 use std::fs::File;
@@ -27,11 +28,12 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 
 use self::trial::Trials;
-use crate::{appimage, main_window, notify, state, tray, windows};
+#[cfg(target_os = "macos")]
+pub use self::trial::beside;
+use crate::system::{self, away, place as here};
+use crate::{main_window, notify, state, tray, windows};
 
 const RELEASES: &str = "https://github.com/burakgon/envelope/releases";
-/// The same name in every release, so that a link to the latest one lasts.
-const FILE: &str = "Envelope-x86_64.AppImage";
 /// The public half of the key releases are signed with. Whoever makes releases
 /// of their own has another.
 const KEY: &str = match option_env!("ENVELOPE_UPDATE_KEY") {
@@ -98,14 +100,52 @@ pub struct Release {
     pub refused: bool,
 }
 
-/// What a release says of itself (`latest.json`, made in
-/// .github/workflows/release.yml).
-#[derive(Debug, Clone, Deserialize)]
+/// The latest release, and the file of it for this system.
+#[derive(Debug, Clone)]
 struct Latest {
     version: String,
     size: u64,
     /// minisign's, as its tools write it.
     signature: String,
+}
+
+/// What a release says of itself (`latest.json`, made in
+/// .github/workflows/release.yml).
+#[derive(Debug, Deserialize)]
+struct Said {
+    version: String,
+    /// The AppImage. It has no name of its own: Envelopes up to 0.10 look for
+    /// it here.
+    #[serde(flatten)]
+    appimage: Option<Signed>,
+    macos: Option<Signed>,
+}
+
+/// One of its files.
+#[derive(Debug, Deserialize)]
+struct Signed {
+    size: u64,
+    signature: String,
+    /// The oldest version of the system that it runs on.
+    needs: Option<String>,
+}
+
+impl Said {
+    /// What there is for a system: nothing, too, where this computer's is
+    /// older than the file needs.
+    fn of(self, mac: bool, system: Option<&str>) -> Option<Latest> {
+        let file = if mac { self.macos } else { self.appimage }?;
+        let older = |needs: &str| system.is_some_and(|system| is_newer(needs, system));
+        if file.needs.as_deref().is_some_and(older) {
+            tracing::info!("Envelope {} needs a newer system", self.version);
+            return None;
+        }
+        Some(Latest {
+            version: self.version,
+            size: file.size,
+            signature: file.signature,
+        })
+    }
 }
 
 /// How to answer for the latest release.
@@ -266,9 +306,9 @@ async fn latest(releases: &str) -> Result<Option<Latest>, String> {
     let text = envelope_net::read_limited(answer, 64 * 1024)
         .await
         .map_err(|e| e.to_string())?;
-    serde_json::from_slice(&text)
-        .map(Some)
-        .map_err(|e| format!("GitHub's answer makes no sense: {e}"))
+    let said: Said = serde_json::from_slice(&text)
+        .map_err(|e| format!("GitHub's answer makes no sense: {e}"))?;
+    Ok(said.of(cfg!(target_os = "macos"), here::system().as_deref()))
 }
 
 fn http() -> Result<reqwest::Client, String> {
@@ -289,10 +329,9 @@ fn shown(e: reqwest::Error) -> String {
     last.to_string()
 }
 
-/// The file to replace: where Envelope is an AppImage in a folder it may
-/// write to.
+/// The file to replace: where Envelope is one, in a folder it may write to.
 fn place() -> Option<PathBuf> {
-    let file = appimage::file()?;
+    let file = here::to_replace()?;
     let probe = file.with_file_name(format!(".envelope-{}", std::process::id()));
     File::create(&probe).ok()?;
     let _ = std::fs::remove_file(probe);
@@ -302,17 +341,6 @@ fn place() -> Option<PathBuf> {
 /// Whether newer versions can take the place of this one.
 pub fn by_itself() -> bool {
     place().is_some()
-}
-
-/// Whether the person pays for what goes over the connection, as with a
-/// phone's.
-async fn is_metered() -> bool {
-    use gtk::gio::prelude::NetworkMonitorExt;
-    // Asking takes a word with the network's manager.
-    let ask = || gtk::gio::NetworkMonitor::default().is_network_metered();
-    tauri::async_runtime::spawn_blocking(ask)
-        .await
-        .unwrap_or(false)
 }
 
 /// Puts the version that was found in the place of this one. A download that
@@ -338,11 +366,16 @@ pub async fn install(app: &AppHandle, asked: bool) -> Result<Release, String> {
     else {
         return waits(FOUND.lock().clone());
     };
-    if !asked && is_metered().await {
+    if !asked && away::is_metered().await {
         return waits(Some(latest));
     }
     let file = place().ok_or("Envelope cannot replace itself here")?;
-    let url = format!("{}/download/v{}/{FILE}", releases().0, latest.version);
+    let url = format!(
+        "{}/download/v{}/{}",
+        releases().0,
+        latest.version,
+        here::FILE
+    );
     let part = fetch(&file, &url, &latest, KEY, |percent| {
         let _ = app.emit("update-progress", percent);
     })
@@ -364,7 +397,15 @@ struct Part(PathBuf);
 
 impl Drop for Part {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = trial::remove(&self.0);
+    }
+}
+
+/// What is started to have Envelope run, of the file it is or of the folder.
+fn program(file: &Path) -> PathBuf {
+    match file.is_dir() {
+        true => file.join("Contents/MacOS/envelope"),
+        false => file.to_owned(),
     }
 }
 
@@ -383,9 +424,11 @@ async fn fetch(
     if latest.size > LARGEST {
         return Err("the new version is too large to be one".into());
     }
-    let name = file.file_name().unwrap_or_default().to_string_lossy();
     // One from a computer that stopped meanwhile is written over.
-    let part = Part(file.with_file_name(format!(".{name}.next")));
+    let part = Part(trial::beside(
+        file,
+        if file.is_dir() { "part" } else { "next" },
+    ));
     let mut out = File::create(&part.0).map_err(not_stored)?;
     let mut answer = http()?
         .get(url)
@@ -416,6 +459,13 @@ async fn fetch(
         out.sync_all().map_err(not_stored)?;
         drop(out);
         check(&part.0, &latest, &key)?;
+        #[cfg(any(target_os = "macos", test))]
+        if file.is_dir() {
+            let next = Part(trial::beside(&file, "next"));
+            bundle::unpack(&part.0, &next.0).map_err(not_stored)?;
+            here::is_ours(&next.0);
+            return Ok(next);
+        }
         let as_before = std::fs::metadata(file).map_err(not_stored)?.permissions();
         std::fs::set_permissions(&part.0, as_before).map_err(not_stored)?;
         Ok(part)
@@ -428,8 +478,8 @@ impl Part {
     /// Has it say what it is. One that cannot do even that (something of the
     /// computer is too old for it) would not start here.
     async fn says_its_version(&self, version: &str) -> Result<(), String> {
-        let mut ask = std::process::Command::new(&self.0);
-        crate::desktop::outside(&mut ask);
+        let mut ask = std::process::Command::new(program(&self.0));
+        system::desktop::outside(&mut ask);
         ask.arg("--version").stdin(std::process::Stdio::null());
         let mut ask = tokio::process::Command::from(ask);
         let answer = tokio::time::timeout(STALLED, ask.kill_on_drop(true).output()).await;
@@ -458,7 +508,7 @@ impl Part {
     /// it is, also when the computer stops in the middle.
     async fn take_place(self, file: PathBuf) -> Result<(), String> {
         tauri::async_runtime::spawn_blocking(move || {
-            std::fs::rename(&self.0, &file).map_err(not_stored)?;
+            trial::replace(&self.0, &file).map_err(not_stored)?;
             // The name is on the disk only then.
             if let Some(dir) = file.parent().and_then(|dir| File::open(dir).ok()) {
                 let _ = dir.sync_all();
@@ -515,25 +565,30 @@ pub fn restart(app: &AppHandle, view: Option<Value>) {
     });
 }
 
-/// Called as Envelope ends. This one stays until the next has shown that it
+/// Called as Envelope ends. Somebody stays until the next has shown that it
 /// runs, as there may be nobody to start it a second time.
 pub fn start_again() {
     let Some(next) = AGAIN.lock().take() else {
         return;
     };
-    let Some(file) = appimage::file().or_else(|| std::env::current_exe().ok()) else {
+    let Some(file) = here::file().or_else(|| std::env::current_exe().ok()) else {
         return;
     };
     // Else it would find this one, and leave it to it.
-    tauri::async_runtime::block_on(crate::single_instance::step_down());
-    // What was hidden is gone from the screen only then.
-    #[cfg(target_os = "linux")]
-    if let Some(display) = gtk::gdk::Display::default() {
-        display.flush();
+    tauri::async_runtime::block_on(system::instance::step_down());
+    system::makes_room();
+    #[cfg(target_os = "macos")]
+    if Trials::standard().is_on() && watcher::begin(&file, &next) {
+        return;
     }
+    see_to_it(&file, &next);
+}
+
+/// Starts the next Envelope, once more if need be, and at last the one before.
+fn see_to_it(file: &Path, next: &main_window::Next) {
     let trials = Trials::standard();
     for _ in 0..trial::STARTS {
-        match begin(&file, &next) {
+        match begin(file, next) {
             Ok(it) => {
                 if !ended_badly(it, &trials) {
                     return;
@@ -546,25 +601,60 @@ pub fn start_again() {
         }
     }
     if let Some(before) = trials.go_back()
-        && let Err(e) = begin(&before, &next)
+        && let Err(e) = begin(&before, next)
     {
         tracing::error!("{} does not start: {e}", before.display());
     }
 }
 
+/// On a Mac an app is in the way for as long as its process is there: with its
+/// icons, and as the one that a click in the Dock goes to. So the program of
+/// the version before stays in a process of its own, which is no app.
+#[cfg(target_os = "macos")]
+pub mod watcher {
+    use super::{Path, PathBuf, main_window, program, see_to_it, system, trial};
+
+    const SAYS: &str = "--sees-to-the-next";
+
+    pub(super) fn begin(file: &Path, next: &main_window::Next) -> bool {
+        let before = program(&trial::beside(file, "before"));
+        let mut command = std::process::Command::new(before);
+        system::desktop::outside(&mut command);
+        system::desktop::as_launched(&mut command, None);
+        command.arg(SAYS).arg(file);
+        if !next.shown {
+            command.arg("--minimized");
+        }
+        command
+            .spawn()
+            .inspect_err(|e| tracing::warn!("nobody sees to the new version: {e}"))
+            .is_ok()
+    }
+
+    /// Whether this process is there for that alone; then it has done it.
+    pub fn is_it() -> bool {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().is_none_or(|arg| arg != SAYS) {
+            return false;
+        }
+        if let Some(file) = args.next().map(PathBuf::from) {
+            let next = main_window::Next {
+                shown: args.all(|arg| arg != "--minimized"),
+                token: None,
+            };
+            see_to_it(&file, &next);
+        }
+        true
+    }
+}
+
 fn begin(file: &Path, next: &main_window::Next) -> io::Result<std::process::Child> {
-    let mut command = std::process::Command::new(file);
-    crate::desktop::outside(&mut command);
+    let mut command = std::process::Command::new(program(file));
+    system::desktop::outside(&mut command);
     if !next.shown {
         command.arg("--minimized");
     }
-    // As a desktop does it, so that the window may take the focus.
-    for name in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {
-        match &next.token {
-            Some(token) => command.env(name, token),
-            None => command.env_remove(name),
-        };
-    }
+    system::desktop::as_launched(&mut command, next.token.as_deref());
     command.spawn()
 }
 
@@ -588,15 +678,15 @@ fn ended_badly(mut it: std::process::Child, trials: &Trials) -> bool {
 /// Called as Envelope starts. A version that was started before and never came
 /// to run makes place for the one before and starts it: then this one ends.
 pub fn makes_place() -> bool {
-    if appimage::file().is_none() {
+    if here::file().is_none() {
         return false;
     }
     let Some(before) = Trials::standard().started(current()) else {
         return false;
     };
-    tauri::async_runtime::block_on(crate::single_instance::step_down());
-    let mut command = std::process::Command::new(&before);
-    crate::desktop::outside(&mut command);
+    tauri::async_runtime::block_on(system::instance::step_down());
+    let mut command = std::process::Command::new(program(&before));
+    system::desktop::outside(&mut command);
     match command.args(std::env::args_os().skip(1)).spawn() {
         Ok(_) => true,
         Err(e) => {
@@ -631,7 +721,7 @@ pub fn runs() {
 
 /// Whether version `a` comes after `b` (`major.minor.patch`; a missing part
 /// counts as 0, and anything after a `-` or `+` is ignored).
-fn is_newer(a: &str, b: &str) -> bool {
+pub fn is_newer(a: &str, b: &str) -> bool {
     fn parts(v: &str) -> Option<[u64; 3]> {
         let core = v.trim().trim_start_matches('v').split(['-', '+']).next()?;
         let mut out = [0; 3];

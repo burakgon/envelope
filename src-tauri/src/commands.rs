@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::cloud::Provider;
 use crate::elsewhere::FoundAccount;
 use crate::state::AppState;
+use crate::system;
 use crate::updates::{self, Look, Release};
 
 type R<T> = Result<T, Failure>;
@@ -71,6 +72,7 @@ pub fn app_ready(app: AppHandle, window: tauri::WebviewWindow) -> Vec<crate::mai
         return Vec::new();
     }
     updates::loaded();
+    system::in_use(&app);
     crate::main_window::ready(&app)
 }
 
@@ -89,12 +91,12 @@ pub fn main_release(app: AppHandle, ask: u64, view: serde_json::Value) -> bool {
 
 #[tauri::command]
 pub fn autostart_get() -> bool {
-    crate::autostart::is_enabled()
+    system::autostart::is_enabled()
 }
 
 #[tauri::command]
 pub async fn autostart_set(enabled: bool) -> R<()> {
-    crate::autostart::set(enabled).map_err(failed)
+    system::autostart::set(enabled).map_err(failed)
 }
 
 /// Translations for notifications and the tray menu, in the interface language.
@@ -102,6 +104,7 @@ pub async fn autostart_set(enabled: bool) -> R<()> {
 pub fn set_native_strings(app: AppHandle, strings: std::collections::HashMap<String, String>) {
     crate::strings::remember(strings);
     crate::tray::relabel(&app);
+    system::relabel(&app);
 }
 
 #[tauri::command]
@@ -215,7 +218,7 @@ pub async fn open_url(app: AppHandle, url: String) -> R<()> {
 #[tauri::command]
 pub fn set_decorations(app: AppHandle, native: bool) {
     for w in app.webview_windows().values() {
-        let _ = w.set_decorations(native);
+        system::set_frame(w, native);
     }
 }
 

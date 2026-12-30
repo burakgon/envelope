@@ -546,7 +546,13 @@ async fn signing_in() {
     assert!(test.client.is_signed_in().await.unwrap());
     test.ask().await.unwrap();
     // The computer's name goes with it, once.
-    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+    let name = if cfg!(target_os = "macos") {
+        let mut asks = std::process::Command::new("scutil");
+        let said = asks.args(["--get", "ComputerName"]).output().unwrap();
+        String::from_utf8(said.stdout).unwrap()
+    } else {
+        std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap()
+    };
     let given = test.server.at.asked.lock().clone();
     if name.trim() != "localhost" {
         assert_eq!(given["device_name"], name.trim());

@@ -200,13 +200,14 @@ fn unescape(value: &str) -> String {
 // ----- Thunderbird ----------------------------------------------------------------------
 
 /// Thunderbird's profile folders (the default ones first) in its usual,
-/// Flatpak and Snap locations.
+/// Flatpak, Snap and macOS locations.
 fn thunderbird_profiles(home: &Path, config: &Path) -> Vec<PathBuf> {
     let roots = [
         home.join(".thunderbird"),
         home.join(".var/app/org.mozilla.Thunderbird/.thunderbird"),
         home.join("snap/thunderbird/common/.thunderbird"),
         config.join("thunderbird"),
+        home.join("Library/Thunderbird"),
     ];
     let mut out = Vec::new();
     for root in roots {

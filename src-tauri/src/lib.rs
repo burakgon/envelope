@@ -2,64 +2,35 @@
 //! account, to the web UI, and both to the desktop.
 
 mod account;
-mod appimage;
-mod autostart;
 mod badge;
 mod cloud;
 mod commands;
 mod desktop;
-#[cfg(target_os = "linux")]
-mod drawing;
 mod elsewhere;
 mod here;
+mod launch;
 mod main_window;
 mod notify;
 mod protocol;
 mod signals;
-mod single_instance;
 mod state;
 mod strings;
 mod tray;
 mod updates;
 mod windows;
 
+/// What each system does in its own way, by the same names.
+#[cfg(target_os = "linux")]
+#[path = "linux/mod.rs"]
+mod system;
+#[cfg(target_os = "macos")]
+#[path = "mac/mod.rs"]
+mod system;
+
+use launch::Instance;
 use state::AppState;
+use tauri::Manager;
 use tauri::ipc::Invoke;
-use tauri::{AppHandle, Manager};
-
-/// Handles `mailto:` and `webcal:` links, `--compose` and message or calendar
-/// files passed on the command line.
-fn handle_args(app: &AppHandle, args: &[String], cwd: &std::path::Path) {
-    for arg in args.iter().skip(1) {
-        if arg.starts_with("mailto:") {
-            main_window::deliver(app, "mailto", arg);
-        } else if arg.starts_with("webcal:") || arg.starts_with("webcals:") {
-            main_window::deliver(app, "webcal", arg);
-        } else if arg == "--compose" {
-            main_window::deliver(app, "mailto", "mailto:");
-        } else if let Some(path) = file_arg(arg, cwd) {
-            main_window::deliver(app, "open-file", path.to_string_lossy());
-        }
-    }
-}
-
-/// A file named on the command line, as a path or a `file:` URL.
-fn file_arg(arg: &str, cwd: &std::path::Path) -> Option<std::path::PathBuf> {
-    if arg.starts_with('-') {
-        return None;
-    }
-    let path = if arg.starts_with("file:") {
-        url::Url::parse(arg).ok()?.to_file_path().ok()?
-    } else {
-        std::path::PathBuf::from(arg)
-    };
-    let path = if path.is_absolute() {
-        path
-    } else {
-        cwd.join(path)
-    };
-    path.is_file().then_some(path)
-}
 
 /// The commands of the shell itself (those of the engine: [`commands::call`]).
 fn shell_commands(invoke: Invoke) -> bool {
@@ -73,6 +44,10 @@ fn shell_commands(invoke: Invoke) -> bool {
         commands::restart,
         commands::autostart_get,
         commands::autostart_set,
+        #[cfg(target_os = "macos")]
+        system::desktop::mail_links_get,
+        #[cfg(target_os = "macos")]
+        system::desktop::mail_links_take,
         commands::set_native_strings,
         commands::accounts_elsewhere,
         commands::account_add_oauth,
@@ -116,21 +91,18 @@ pub fn run() {
                 .unwrap_or_else(|_| "warn,envelope_client=info,envelope=info".into()),
         )
         .init();
+    #[cfg(target_os = "macos")]
+    if updates::watcher::is_it() {
+        return;
+    }
     tracing::info!("Envelope {}", env!("CARGO_PKG_VERSION"));
 
-    #[cfg(target_os = "linux")]
-    {
-        // The desktop finds the menu entry of a window, and with it the icon,
-        // by this name.
-        gtk::glib::set_prgname(Some(appimage::ID));
-        gtk::glib::set_application_name("Envelope");
-        drawing::choose(&here::Paths::standard());
-    }
+    system::begin();
 
     // A second launch hands its arguments to the running Envelope and ends
-    // here, before GTK starts.
-    let instance = match tauri::async_runtime::block_on(single_instance::claim()) {
-        Ok(single_instance::Instance::HandedOver) => return,
+    // here, before anything of it is on screen.
+    let instance = match tauri::async_runtime::block_on(system::instance::claim()) {
+        Ok(Instance::HandedOver) => return,
         Ok(instance) => instance,
         Err(e) => {
             eprintln!("{e}");
@@ -141,18 +113,13 @@ pub fn run() {
         return;
     }
 
-    let result = tauri::Builder::default()
+    let result = system::build(tauri::Builder::default())
         // Size and position of the main window are restored each time it is
-        // made (main_window.rs), which shows it once its interface has loaded;
-        // its title bar follows the setting. Windows of their own keep one
-        // size per kind instead (windows.rs).
+        // made (main_window.rs), which shows it once its interface has loaded.
+        // Windows of their own keep one size per kind instead (windows.rs).
         .plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::all()
-                        - tauri_plugin_window_state::StateFlags::VISIBLE
-                        - tauri_plugin_window_state::StateFlags::DECORATIONS,
-                )
+                .with_state_flags(system::kept_of_the_window())
                 .with_filter(|label| label == "main")
                 .build(),
         )
@@ -161,37 +128,33 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let state = tauri::async_runtime::block_on(async { AppState::start(handle) })?;
-            let in_tray = std::env::args().any(|a| a == "--minimized") && tray::available();
             app.manage(state);
-            // The texts of the tray menu and notifications, from the last time.
+            // The texts of the menus and notifications, from the last time.
             strings::load();
-            main_window::start(app.handle(), in_tray)?;
+            let app = app.handle();
+            system::starting(app);
+            let in_tray = system::starts_hidden() && tray::available();
+            main_window::start(app, in_tray)?;
             let args: Vec<String> = std::env::args().collect();
-            handle_args(app.handle(), &args, &appimage::started_in());
-            if let single_instance::Instance::First { bus, mut launches } = instance {
-                badge::set_bus(bus.clone());
-                let app = app.handle().clone();
+            launch::take(app, &args, &system::started_in());
+            if let Instance::First(mut launches) = instance {
+                let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    // Holds the name while Envelope runs.
-                    let _bus = bus;
                     while let Some(launch) = launches.recv().await {
                         let handle = app.clone();
                         let _ = app.run_on_main_thread(move || {
                             main_window::show(&handle, launch.token);
-                            handle_args(&handle, &launch.args, &launch.cwd);
+                            launch::take(&handle, &launch.args, &launch.cwd);
                         });
                     }
                 });
             }
-            if let Err(e) = tray::create(app.handle()) {
+            if let Err(e) = tray::create(app) {
                 tracing::warn!("could not create the tray icon: {e}");
             }
-            badge::start(app.handle());
-            updates::keep_up(app.handle());
-            tauri::async_runtime::spawn_blocking(|| {
-                appimage::join_menu();
-                autostart::refresh();
-            });
+            badge::start(app);
+            updates::keep_up(app);
+            system::started(app);
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -238,79 +201,15 @@ pub fn run() {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.close();
                 }
-                #[cfg(target_os = "linux")]
-                drawing::works();
+                system::ended();
                 updates::runs();
                 updates::start_again();
             }
-            _ => {}
+            event => system::heard(app, &event),
         }),
         Err(e) => {
             eprintln!("Envelope failed to start: {e}");
             std::process::exit(1);
         }
-    }
-}
-
-/// WebKitGTK ships with spell checking off; turn it on for the user's languages.
-#[cfg(target_os = "linux")]
-pub(crate) fn enable_spell_checking(window: &tauri::WebviewWindow) {
-    let languages = spell_languages();
-    let _ = window.with_webview(move |webview| {
-        use webkit2gtk::{WebContextExt, WebViewExt};
-        if let Some(context) = webview.inner().context() {
-            context.set_spell_checking_enabled(true);
-            let refs: Vec<&str> = languages.iter().map(String::as_str).collect();
-            context.set_spell_checking_languages(&refs);
-        }
-    });
-}
-
-/// Dictionary names (`tr_TR`, `en_US`, …) from the locale environment, English last.
-#[cfg(target_os = "linux")]
-fn spell_languages() -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut push = |tag: &str| {
-        let tag = tag.split(['.', '@']).next().unwrap_or("").trim();
-        if !tag.is_empty() && tag != "C" && tag != "POSIX" && !out.iter().any(|t| t == tag) {
-            out.push(tag.to_string());
-        }
-    };
-    if let Ok(list) = std::env::var("LANGUAGE") {
-        list.split(':').for_each(&mut push);
-    }
-    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-        if let Ok(v) = std::env::var(var) {
-            push(&v);
-        }
-    }
-    push("en_US");
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::Path;
-
-    #[test]
-    fn finds_files_named_on_the_command_line() {
-        let dir = std::env::temp_dir().join(format!("envelope-args-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("sub dir")).unwrap();
-        let file = dir.join("sub dir").join("invite.ics");
-        std::fs::write(&file, "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n").unwrap();
-
-        assert_eq!(file_arg("sub dir/invite.ics", &dir), Some(file.clone()));
-        assert_eq!(
-            file_arg(file.to_str().unwrap(), Path::new("/")),
-            Some(file.clone())
-        );
-        let url = url::Url::from_file_path(&file).unwrap().to_string();
-        assert!(url.contains("sub%20dir"), "{url}");
-        assert_eq!(file_arg(&url, Path::new("/")), Some(file.clone()));
-        assert_eq!(file_arg("--minimized", &dir), None);
-        assert_eq!(file_arg("missing.eml", &dir), None);
-        assert_eq!(file_arg("sub dir", &dir), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

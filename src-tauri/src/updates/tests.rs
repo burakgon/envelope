@@ -2,6 +2,7 @@ use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 
+use super::trial::beside;
 use super::*;
 
 /// A key made for these tests (`tauri signer generate`).
@@ -13,6 +14,17 @@ untrusted comment: signature from tauri secret key
 RUQ29whPHRDkUUHK+DYoSCvR11ngMsV9rASxZlkg4Fcf40xTXYeGAcrSa+og8mXMy1MdDG9gtnTEX8FZUL9aPkme8287p3KYPQo=
 trusted comment: timestamp:1798282074\tfile:Envelope-0.9.0-x86_64.AppImage\tversion:0.9.0
 aRSCiVwyU5hXxEPqpMK7DxZaF9y3viSt5Qf8lGOFEKUd4JKYgXs5jd6kfnOQYkGTLXnc5JykLLk/50/8DyG7DA==
+";
+
+/// An app as it is on macOS, in an archive, which a key signed that is gone.
+/// Its program says that it is Envelope 0.9.0.
+const APP: &[u8] = include_bytes!("tests/Envelope.app.tar.gz");
+const APP_KEY: &str = "RWSH4MplhJfjoXaVx340mcfzq2GwoAw6b7KYmD4vbYqJkq6l655GLhQv";
+const APP_SIGNATURE: &str = "\
+untrusted comment: signature from tauri secret key
+RUSH4MplhJfjoWAx8GyNkOmiLrTR63dwR5DfwTjQNRM0Trs+lY4/HvO7TibxcYEL5+7CS8tYivOt4/97i35LsNVF8intdMa9jw8=
+trusted comment: timestamp:1798593397\tfile:app.tar.gz\tversion:0.9.0
+LFLvTmKe3JfBnLSXGjY4evEq0eJPW7yCtAg4cbImFjCvTvFHqIr7B4qxpY1SQYUns+/mQ7407bvufkegZna3BQ==
 ";
 
 fn latest(version: &str) -> Latest {
@@ -97,6 +109,42 @@ async fn takes_the_place_of_the_old_one() {
     let mode = std::fs::metadata(folder.file()).unwrap().permissions();
     assert_eq!(mode.mode() & 0o777, 0o750, "runs for whom the old one ran");
     assert_eq!(folder.names(), ["Envelope.AppImage"]);
+}
+
+#[tokio::test]
+async fn an_app_that_is_a_folder_does_too() {
+    let folder = Folder::new("app");
+    let app = folder.0.join("Post & Kalender.app");
+    let says = |app: &Path| std::fs::read_to_string(program(app)).unwrap();
+    std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+    std::fs::write(program(&app), "the old one").unwrap();
+    let new = Latest {
+        version: "0.9.0".into(),
+        size: APP.len() as u64,
+        signature: APP_SIGNATURE.into(),
+    };
+    let url = serve("200 OK", APP);
+    // Not by our word: nothing of it is unpacked.
+    assert!(fetch(&app, &url, &new, KEY, |_| {}).await.is_err());
+    assert_eq!(folder.names().len(), 2, "{:?}", folder.names());
+
+    let part = fetch(&app, &url, &new, APP_KEY, |_| {}).await.unwrap();
+    part.says_its_version("0.9.0").await.unwrap();
+    let trials = Trials::of(&folder.0);
+    trials.begin(&app, "0.9.0");
+    assert_eq!(says(&app), "the old one");
+    part.take_place(app.clone()).await.unwrap();
+    assert!(says(&app).contains("Envelope 0.9.0"));
+    assert_eq!(says(&beside(&app, "before")), "the old one");
+    // It did not run, and the one before is as it was.
+    assert_eq!(trials.go_back(), Some(app.clone()));
+    assert_eq!(says(&app), "the old one");
+    let mut names = folder.names();
+    names.sort();
+    assert_eq!(
+        names,
+        ["Envelope.AppImage", "Post & Kalender.app", "update.json"]
+    );
 }
 
 #[tokio::test]
@@ -200,14 +248,51 @@ async fn nothing_else_takes_it() {
 
 #[tokio::test]
 async fn knows_the_latest_release() {
-    let text = br#"{ "version": "0.9.0", "size": 11, "signature": "s", "more": 1 }"#;
+    let text = br#"{ "version": "0.9.0", "size": 11, "signature": "s", "more": 1,
+        "macos": { "size": 12, "signature": "m", "needs": "13.0", "more": 1 } }"#;
     let found = super::latest(&serve("200 OK", text)).await.unwrap();
-    assert_eq!(found.unwrap().version, "0.9.0");
+    let found = found.unwrap();
+    assert_eq!(found.version, "0.9.0");
+    // Each system has a file of its own.
+    let ours = [(11, "s"), (12, "m")][usize::from(cfg!(target_os = "macos"))];
+    assert_eq!((found.size, found.signature.as_str()), ours);
     // The releases up to 0.6 have no such file.
     let found = super::latest(&serve("404 Not Found", b"")).await;
     assert!(found.unwrap().is_none());
     assert!(super::latest(&serve("500 Oh", b"")).await.is_err());
     assert!(super::latest(&serve("200 OK", b"<html>")).await.is_err());
+}
+
+#[test]
+fn each_system_has_a_file_of_its_own() {
+    const TEXT: &str = r#"{ "version": "0.11.0", "size": 11, "signature": "s",
+        "macos": { "size": 12, "signature": "m", "needs": "13.0" } }"#;
+    let said = |text: &str, mac, system: Option<&str>| {
+        let said: Said = serde_json::from_str(text).unwrap();
+        said.of(mac, system).map(|it| (it.version, it.size))
+    };
+    let is = |size| Some(("0.11.0".to_owned(), size));
+    assert_eq!(said(TEXT, false, None), is(11));
+    assert_eq!(said(TEXT, true, Some("13.0.0")), is(12));
+    assert_eq!(said(TEXT, true, Some("26.1.0")), is(12));
+    assert_eq!(said(TEXT, true, Some("12.7.6")), None, "too old for it");
+    // Releases that have only one of them, as those up to 0.10.
+    let linux = r#"{ "version": "0.11.0", "size": 11, "signature": "s" }"#;
+    assert_eq!(said(linux, true, Some("26.1.0")), None);
+    assert_eq!(said(linux, false, None), is(11));
+    let mac = r#"{ "version": "0.11.0", "macos": { "size": 12, "signature": "m" } }"#;
+    assert_eq!(said(mac, false, None), None);
+
+    /// What Envelopes up to 0.10 read.
+    #[derive(Deserialize)]
+    struct Before {
+        version: String,
+        size: u64,
+        signature: String,
+    }
+    let before: Before = serde_json::from_str(TEXT).unwrap();
+    assert_eq!((before.version.as_str(), before.size), ("0.11.0", 11));
+    assert_eq!(before.signature, "s");
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::appimage;
+use super::appimage;
 
 const ENTRY: &str = "io.github.burakgon.Envelope.desktop";
 

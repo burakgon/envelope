@@ -178,7 +178,7 @@ const code = sourceFiles(join(root, 'src'))
 const prefixes = [...code.matchAll(/[`'"]([a-zA-Z][\w.]*\.)\$\{/g)].map((m) => m[1]);
 // native.* texts are handed to the desktop shell, which looks them up by key.
 const shellDir = join(root, 'src-tauri/src');
-const shell = readdirSync(shellDir)
+const shell = readdirSync(shellDir, { recursive: true })
   .filter((f) => f.endsWith('.rs'))
   .map((f) => readFileSync(join(shellDir, f), 'utf8'))
   .join('\n');

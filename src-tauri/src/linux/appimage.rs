@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 
 /// What the desktop knows Envelope by.
 pub const ID: &str = "io.github.burakgon.Envelope";
-const ENTRY: &str = include_str!("../../packaging/linux/io.github.burakgon.Envelope.desktop");
+const ENTRY: &str = include_str!("../../../packaging/linux/io.github.burakgon.Envelope.desktop");
 
 macro_rules! icon {
     ($size:literal, $end:literal) => {
@@ -20,7 +20,7 @@ macro_rules! icon {
                 $end
             ),
             include_bytes!(concat!(
-                "../../packaging/icons/hicolor/",
+                "../../../packaging/icons/hicolor/",
                 $size,
                 "/apps/io.github.burakgon.Envelope.",
                 $end
@@ -81,7 +81,7 @@ pub fn join_menu() {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
-            crate::desktop::outside(&mut index);
+            super::desktop::outside(&mut index);
             let _ = index.status();
         }
         Err(e) => tracing::warn!("Envelope could not be put into the menu: {e}"),
