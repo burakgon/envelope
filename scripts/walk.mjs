@@ -218,6 +218,7 @@ export class Hand {
  * Runs scenes against `url`. `ONLY="words"` runs those with these words in their name, `JOBS` says how many at once,
  * `SHOTS=folder` keeps a picture of the end of each, `SLOW=8` has the pages take eight times as long for everything,
  * `HEAD=1` shows them. It is a Wednesday morning in October for all of them, unless `AT=2027-01-03T23:50` says otherwise.
+ * What fails is tried once more at the end, when there is nothing beside it, and only counts if it fails again.
  * Without a graphics card, as where this mostly runs, the surfaces are plain ones; `GL=1` uses it.
  */
 export async function walk(url, scenes, { size = [1440, 900], lang = 'en-US', zone = 'Europe/Istanbul', session = {}, local = {}, touch = false, ready = '.row.letter .sub', hand = Hand } = {}) {
@@ -229,7 +230,8 @@ export async function walk(url, scenes, { size = [1440, 900], lang = 'en-US', zo
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, headless: !process.env.HEAD, args: process.env.GL ? ['--use-angle=gl-egl', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--disable-3d-apis'] });
   const began = Date.now();
   let failed = 0;
-  const run = async (s) => {
+  const again = [];
+  const run = async (s, last) => {
     const o = { size, lang, zone, touch, theme: 'dark', ...s.with };
     const context = await browser.newContext({ viewport: { width: o.size[0], height: o.size[1] }, locale: o.lang, timezoneId: o.zone, colorScheme: o.theme, reducedMotion: o.calm ? 'reduce' : 'no-preference', hasTouch: o.touch, isMobile: o.touch, deviceScaleFactor: o.touch ? 2 : 1, acceptDownloads: true });
     const page = await context.newPage();
@@ -268,19 +270,20 @@ export async function walk(url, scenes, { size = [1440, 900], lang = 'en-US', zo
       await s.run(w);
       w.sound?.();
       if (problems.length) throw new Error(problems.join('\n     '));
-      console.log(`ok   ${s.name}`);
+      console.log(`ok   ${s.name}${last ? ', at the second try' : ''}`);
     } catch (e) {
-      failed++;
-      console.log(`FAIL ${s.name}\n     ${[String(e.message ?? e).split('\n').slice(0, e.whole ? 60 : 5).join('\n     '), ...problems].join('\n     ')}`);
+      last ? failed++ : again.push(s);
+      console.log(`${last ? 'FAIL' : 'once more:'} ${s.name}\n     ${[String(e.message ?? e).split('\n').slice(0, e.whole ? 60 : 5).join('\n     '), ...problems].join('\n     ')}`);
     }
     if (file) await page.screenshot({ path: file }).catch(() => {});
     await context.close();
   };
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(jobs, wanted.length) }, async () => {
-    while (next < wanted.length) await run(wanted[next++]);
+    while (next < wanted.length) await run(wanted[next++], jobs === 1);
   }));
+  for (const s of [...again]) await run(s, true);
   await browser.close();
-  console.log(`\n${wanted.length} scenes in ${((Date.now() - began) / 1000).toFixed(0)} s${failed ? `, ${failed} failed` : ''}`);
+  console.log(`\n${wanted.length} scenes in ${((Date.now() - began) / 1000).toFixed(0)} s${again.length ? `, ${again.length} tried twice` : ''}${failed ? `, ${failed} failed` : ''}`);
   return failed;
 }

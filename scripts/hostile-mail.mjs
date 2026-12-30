@@ -198,7 +198,7 @@ async function open(browser, { build: name, page: file = '', without = [], older
   context.on('page', (p) => seen.other.push(`a window was opened: ${p.url()}`));
   page.on('download', (d) => seen.other.push(`a download: ${d.url()}`));
   const load = async () => {
-    await page.goto(`${place.origin}/${name}/${file}?off=${without.join()}`);
+    await page.goto(`${place.origin}/${name}/${file}?off=${without.join()}`, { timeout: 90_000 });
     await page.waitForFunction(() => document.documentElement.dataset.ready, null, { timeout: 20_000 });
     seen.other.length = seen.stopped.length = 0;
     place.asked.length = place.left.length = 0;

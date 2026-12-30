@@ -108,5 +108,4 @@ export default [
       await w.until(async () => (await w.subjects()).length > 0, 'nothing is found');
     },
   },
-  },
 ];
