@@ -6,7 +6,7 @@
 //   bun scripts/icons.mjs           writes all of it (needs rsvg-convert)
 //   bun scripts/icons.mjs --check   says whether the drawings that are there are the ones this makes
 //
-// The icon of macOS 26 (Envelope.icon) is put together by Xcode while the app is bundled.
+// The icon for macOS (Envelope.icon) is put together by Xcode while the app is bundled.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -267,8 +267,8 @@ const shortcut = (glyph) => {
 picture('packaging/icons/web/compose-96.png', 96, shortcut('<path d="m14.6 5.1 4.3 4.3M4.4 15.5 15.7 4.2a3 3 0 0 1 4.3 4.3L8.7 19.7l-5.3 1Z"/>'));
 picture('packaging/icons/web/calendar-96.png', 96, shortcut('<rect x="3.5" y="4.5" width="17" height="16" rx="4.2"/><path d="M3.5 9.8h17M8 2.7v3.6M16 2.7v3.6"/>'));
 
-// macOS 26 and later: the parts, one above the other. The system rounds the corners, lays its light on them and
-// changes between day and night by itself.
+// macOS: the parts, one above the other. From 26 on the system rounds the corners, lays its light on them and changes
+// between day and night by itself.
 const part = (look, ...parts) => icon(look, { box: [0, 0, 1024], round: false, parts });
 const srgb = (hex) => `srgb:${hex.slice(1).match(/../g).map((c) => (parseInt(c, 16) / 255).toFixed(5)).join(',')},1.00000`;
 /** It goes from the top to the bottom, whatever one asks for, and only the uppermost third of it is seen: there it is what
@@ -308,12 +308,12 @@ const put = (file, content) => {
 for (const [file, text] of drawings) put(file, text);
 for (const [file, [size, text]] of pictures) put(file, png(size, text));
 
-// macOS before 26: on the grid that Apple gives icons, 824 of 1024, and whole pixels where it is small. It puts one that
-// keeps to something else on a grey plate.
+// For a Mac that does not take the one above; macOS 15 does, and shows the day's there. On the grid that Apple gives
+// icons, 824 of 1024, and on whole pixels where it is small.
 const onGrid = (size) => {
   const air = Math.floor((size * 100) / 1024);
   const unit = 1024 / size;
-  return png(size, icon('night', { box: [air * unit, air * unit, (size - 2 * air) * unit], pixels: size - 2 * air }));
+  return png(size, icon('day', { box: [air * unit, air * unit, (size - 2 * air) * unit], pixels: size - 2 * air }));
 };
 /** A file of pieces with four letters and a length before each. */
 const pieces = (all) => Buffer.concat(all.map(([type, data]) => {
