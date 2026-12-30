@@ -130,7 +130,7 @@ export function pwa(mode: string): Plugin | false {
         if (language) languages[language] = path;
         if (file.type === 'chunk' && file.isEntry) entry = path;
         const notes = file.type === 'chunk' && !!file.facadeModuleId?.includes('/CHANGELOG.md');
-        // Pictures are on the page to sign in, which people who use the app do not see.
+        // Pictures are for places where there is nothing: the app fetches them once it has started (src/look/empty.ts).
         (language || notes || path.endsWith('.webp') || (path.endsWith('.woff2') && !LATIN.test(path)) ? later : files).push(path);
       }
       const page = bundle['index.html'];

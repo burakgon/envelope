@@ -77,7 +77,10 @@ export const load = (file: string) => {
   if (!pics.has(file)) {
     const i = new Image();
     i.src = files[`../art/${file}.webp`];
-    pics.set(file, i.decode().then(() => i));
+    const comes = i.decode().then(() => i);
+    pics.set(file, comes);
+    // Without a connection: it is asked for again the next time.
+    comes.catch(() => pics.delete(file));
   }
   return pics.get(file)!;
 };
