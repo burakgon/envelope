@@ -2,6 +2,7 @@
 import './real/ready';
 import './style/base.css';
 import './style/phone.css';
+import './style/finger.css';
 import { api } from '../lib/api';
 import { mail } from '../lib/stores/mail.svelte';
 import { pgp } from '../lib/stores/pgp.svelte';

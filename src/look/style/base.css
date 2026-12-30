@@ -284,7 +284,9 @@ mark { color: var(--strong); background: rgb(var(--ink) / .11); border-radius: 4
 .board, .build { margin: 16px 0; }
 
 /* ---------- Writing ---------- */
-[data-hint].blank::before { content: attr(data-hint); color: var(--t3); pointer-events: none; float: left; height: 0; } [contenteditable] { outline: 0; user-select: text; cursor: text; white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-hint].blank::before { content: attr(data-hint); color: var(--t3); pointer-events: none; float: left; height: 0; }
+/* While nobody writes there, the buttons stand on the same line. */
+.reply:not(.on) .words[data-hint].blank::before { height: 22px; margin-bottom: -22px; max-width: calc(100% - 14px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } [contenteditable] { outline: 0; user-select: text; cursor: text; white-space: pre-wrap; overflow-wrap: anywhere; }
 .reply { pointer-events: auto; position: relative; display: block; width: 100%; max-width: 640px; height: 48px; padding: 0; border-radius: 24px; background: var(--key); box-shadow: var(--lift); overflow: hidden; cursor: text; transition: background-color .15s, border-radius .2s; } .reply:hover, .reply.on { background: var(--key-over); } .reply.on { border-radius: 18px; }
 .reply .within { position: absolute; left: 0; right: 0; top: 0; max-height: calc(100% - 46px); overflow-y: auto; scrollbar-width: none; } .reply:not(.on) .within { max-height: none; right: 48px; overflow: hidden; }
 .reply .words { min-height: 48px; padding: 13px 20px; font-size: 14.5px; line-height: 22px; } .reply .files.own { margin: 0 14px 10px; }

@@ -23,7 +23,8 @@ wide.push({
   down: (f) => letters.hold() && !f.el.closest('.tools'),
   pull: (f, way) => {
     const r = list.find(f.y);
-    if (way === 'x') return r?.letter && !pick.picked().length ? pull.grip(r) : null;
+    // One of several that were picked takes the others along.
+    if (way === 'x') return r?.letter && (!pick.picked().length || pick.picked().includes(r)) ? pull.grip(r) : null;
     if (r?.letter && f.el.closest('.face') && pick.picked().length) return pick.paint(r);
     return letters.grip();
   },

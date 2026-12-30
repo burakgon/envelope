@@ -37,7 +37,9 @@ export const EDGE = 8;
 export const app = h('div.look');
 export const liquid = new Liquid(true);
 export const side = new Side();
-export const wake = () => run(tick);
+/** Whoever asked for less motion: so many more pictures, once everything is where it belongs. */
+let rest = 0;
+export const wake = () => ((rest = 2), run(tick));
 liquid.onlost = wake;
 export const list = new List(wake);
 export const page = new Page();
@@ -111,10 +113,14 @@ export function strip(now = false) {
   now ? wide.jump(at.strip) : wide.go(at.strip, [20, 0.94]);
   if (time.own || (n && time.n.to !== n)) time.wide(Math.max(1, n), false, now);
 }
+/** One presses with a finger here, not with a pointer. */
+const fingers = matchMedia('(pointer: coarse)');
+fingers.addEventListener('change', () => size());
 export function size() {
   at.W = innerWidth;
   at.H = innerHeight - (ui.phone ? 0 : Math.round(safe.keys.to));
   at.phone = ui.phone;
+  app.classList.toggle('broad', fingers.matches && !at.phone);
   const [high, round] = at.phone ? [0, -1] : roofed();
   at.roof = high, room.top = 10 + high, room.low = 10 + innerHeight - at.H, liquid.round = round;
   app.style.setProperty('--roof', `${high}px`), app.style.setProperty('--round', `${Math.max(0, round)}px`);
@@ -208,8 +214,8 @@ function tick(dt: number) {
   live = time.step(dt) || live;
   live = draw() || live;
   for (const f of also) live = f(dt) || live;
-  // What gets somewhere in one step has been drawn where it was before that, and nothing would ask for another picture.
-  if (less) live = draw() || live;
+  // What gets somewhere in one step is often what something else waits for, and is painted where it had been before.
+  if (less) live = (rest = live ? 2 : rest - 1) > 0;
   return live;
 }
 /** The lining the sheet lies on. From one letter to the next it goes over softly. */

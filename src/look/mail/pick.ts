@@ -11,7 +11,7 @@ import { after, calm } from '../kit/clock';
 import type { Box } from '../kit/liquid';
 import { t, type Letter } from '../world';
 import * as boxes from './boxes';
-import { ask } from './later';
+import { ask, pull } from './later';
 import { folders, labelled, labels } from './more';
 import type { Row } from './list';
 
@@ -127,6 +127,12 @@ export async function unread() {
 }
 
 // ---------- With the hand ----------
+
+pull.group = (r) => {
+  const some = picked();
+  if (some.length < 2 || !some.includes(r)) return null;
+  return { later: (w) => each((x) => app.later(x, w)), goes: (to) => (to === 'inbox' ? put({ key: 'inbox', name: '' }) : archive()) };
+};
 
 let from: Row | null = null;
 let on = true;

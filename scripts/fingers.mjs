@@ -1,8 +1,10 @@
 // What makes a screen no good for a phone. Both run in the page (page.evaluate), so each has all it needs; the walks on a
 // phone use them (thumb.mjs, web-e2e-phone.mjs).
 
-/** Targets that a finger misses: under 44 px, also with what they reach past themselves. */
-export function small() {
+/** Targets that a finger misses: under 44 px, also with what they reach past themselves. A `large` screen is held still, or
+ *  lies on a table: there a finger meets a little less. */
+export function small(large = false) {
+  const [narrow, tall] = large ? [32, 40] : [36, 43];
   const found = [];
   const targets = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab], [role=option], [role=checkbox], [role=switch], [role=menuitem], [contenteditable=true]';
   // What lies over everything for a while, or over what goes on below it.
@@ -34,7 +36,7 @@ export function small() {
     const w = r.width >= 43.5 ? r.width : reach(-1, 0) + reach(1, 0);
     const h = r.height >= 43.5 ? r.height : reach(0, -1) + reach(0, 1);
     // Side by side in one drop some are a little narrower.
-    if (Math.min(w, h) >= 36 && Math.max(w, h) >= 43) continue;
+    if (Math.min(w, h) >= narrow && Math.max(w, h) >= tall) continue;
     // Cut by the edge of what scrolls: whole once it is scrolled.
     const box = (() => {
       for (let up = el.parentElement; up; up = up.parentElement) if (/auto|scroll/.test(getComputedStyle(up).overflow) || up.matches('.list, .card')) return up.getBoundingClientRect();

@@ -196,10 +196,11 @@ function windowOf(): { kind: WindowKind; id: number | null } {
 }
 
 /**
- * A phone, or a window as small as one: narrow, or a touch screen as low as a phone held sideways.
- * The desktop app never is one, however small its window or large its zoom.
+ * A phone, or a window as small as one: narrow, or a touch screen as low as a phone held sideways. (One that is wider
+ * than any of them is a tablet whose keyboard is open.) The desktop app never is one, however small its window or large
+ * its zoom.
  */
-const PHONE = '(max-width: 700px), (pointer: coarse) and (max-height: 500px)';
+const PHONE = '(max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 960px)';
 const small = () => __TARGET__ !== 'desktop' && typeof matchMedia !== 'undefined' && matchMedia(PHONE).matches;
 
 class Ui {

@@ -624,4 +624,59 @@ export default [
       await w.sees('.page.sets .ways');
     },
   },
+  {
+    name: 'the first start asks for an address, knows who it is with, and opens',
+    with: { ready: '.first input', session: { 'envelope.demo.single': '99', 'envelope.look.opened': '' } },
+    async run(w) {
+      const add = '.first';
+      await w.look('the first start');
+      await w.click(`${add} input[type="email"]`);
+      await w.type('someone@icloud.com');
+      await w.key('Enter');
+      await w.sees(`${add} .adding-says`, 'app-specific password');
+      await w.look('a password');
+      await w.click(`${add} .icon[aria-label="Clear"]`);
+      await w.click(`${add} button`, 'Google');
+      await w.sees(`${add} button`, 'Sign in with Google');
+      await w.click(`${add} button`, 'Use an app password');
+      await w.sees(`${add} input[type="password"]`);
+      await w.click(`${add} .icon[aria-label="Clear"]`);
+      await w.click(`${add} input[type="email"]`);
+      await w.type('me@example.org');
+      await w.key('Enter');
+      await w.click(`${add} button`, 'Server settings');
+      await w.sees(`${add} input[aria-label="Incoming (IMAP)"]`);
+      await w.look('the servers');
+      await w.click(`${add} button`, 'Not now');
+      await w.gone(add);
+      await w.sees('.empty b', 'Add an account');
+      await w.look('nothing here yet');
+      // And from there it can be asked for again.
+      await w.click('.empty button', 'Add account');
+      await w.sees(`${add} input[type="email"]`);
+    },
+  },
+  {
+    name: 'one more account is added from where the accounts are',
+    async run(w) {
+      await w.click('.head .lens');
+      await w.item('Add account');
+      await w.sees('.joins input[type="email"]');
+      await w.look('one more account');
+      await w.click('.joins input[type="email"]');
+      await w.type('someone@ik.me');
+      await w.key('Enter');
+      await w.sees('.joins .adding-part', 'Calendar and contacts');
+      await w.look('a mailbox and its calendar');
+      // One step back is the page's list, the next one where one was.
+      await w.leaves();
+      await w.sees('.row.set .who', 'Accounts');
+      await w.back();
+      await w.sees('.row.letter .sub');
+      await w.click('.head .lens');
+      await w.click('.card .item', 'alex.morgan@icloud.com');
+      await w.rowSees('Hafta sonu');
+      await w.rowGone('New onboarding flow');
+    },
+  },
 ];

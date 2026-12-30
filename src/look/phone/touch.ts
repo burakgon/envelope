@@ -46,6 +46,8 @@ let mine: Zone[] = [];
 let timer = () => {};
 /** Until then a click is not meant. */
 let deaf = 0;
+/** Until then the click of the browser comes too late: it has been made up for (`owe`). */
+let paid = 0;
 export const quiet = (ms = 320) => (deaf = performance.now() + ms);
 export const held = () => !!grip;
 
@@ -110,8 +112,8 @@ addEventListener('pointerdown', (e) => {
   if (!counts(e) || e.button) return void (fingers.size || (deaf = 0));
   if (at.phone && e.altKey && e.pointerType === 'mouse' && !fingers.size) return alt(e);
   const el = e.target as Element;
-  // What belongs to a finger is nobody's else.
-  if (fingers.size === 0) (owner = -1), (deaf = 0);
+  // What belongs to a finger is nobody's else. A click that was paid out already belonged to the one before.
+  if (fingers.size === 0) (owner = -1), (deaf = paid = 0);
   const f: Finger = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, vx: 0, vy: 0, el, at: e.timeStamp };
   fingers.set(f.id, f);
   trail.set(f.id, [{ x: f.x, y: f.y, t: e.timeStamp }]);
@@ -170,7 +172,6 @@ addEventListener('pointermove', (e) => {
 // Right after something was thrown a browser takes the next touch for the hand that stops it, and the click that belongs
 // to it never comes. Here it is only a list that goes on by itself: so whoever presses a button meanwhile has pressed it.
 let owed: Finger | null = null;
-let paid = 0;
 const owe = (f: Finger) => {
   owed = f;
   setTimeout(() => {

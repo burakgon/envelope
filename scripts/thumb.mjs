@@ -183,15 +183,16 @@ export class Thumb extends Hand {
     const [own, base] = [await catalog(this.o.lang.replace(/^(?!pt|zh)(..).*/, '$1')), await catalog('en')];
     return own[key] ?? base[key];
   }
-  /** Nothing is wider than the screen, and whatever one presses is large enough for a finger. */
-  async look(what) {
+  /** Nothing is wider than the screen, and whatever one presses is large enough for a finger. (`all`: also what one
+   *  doesn't press now, because something else is in front.) */
+  async look(what, all = true) {
     await this.wait(500);
     if (this.o.shots) {
       const dir = join(this.o.shots, 'looks');
       await mkdir(dir, { recursive: true });
       await this.page.screenshot({ path: join(dir, `${`${this.o.name} ${String(++this.shown).padStart(2, '0')} ${what}`.replace(/[^\p{L}\d]+/gu, '-').slice(0, 110)}.png`) });
     }
-    const bad = [...(await this.page.evaluate(wide)).map((x) => `sticks out: ${x}`), ...(this.o.size[0] < 340 ? [] : await this.page.evaluate(small)).map((x) => `small: ${x}`)];
+    const bad = [...(await this.page.evaluate(wide)).map((x) => `sticks out: ${x}`), ...(this.o.size[0] < 340 || !all ? [] : await this.page.evaluate(small, this.o.size[0] > 700)).map((x) => `small: ${x}`)];
     for (const x of bad) {
       // The same thing in several places is told once.
       const id = x.replace(/ "[^]*"/, '');

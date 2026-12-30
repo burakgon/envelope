@@ -421,4 +421,29 @@ export default [
       await w.sees('.page:not(.writer) h1', 'Q4 roadmap');
     },
   },
+  {
+    name: 'one of several that were picked takes the others along, wherever it is pulled',
+    run: async (w) => {
+      const face = (subject) => w.page.locator('.row.letter', { has: w.page.locator('.sub', { hasText: subject }) }).locator('.face');
+      const pull = async (subject, by) => {
+        const b = await w.$('.row.letter .sub', subject).boundingBox();
+        await w.page.mouse.move(b.x + 40, b.y + b.height / 2);
+        await w.page.mouse.down();
+        await w.page.mouse.move(b.x + 40 + by, b.y + b.height / 2 + 1, { steps: 12 });
+        await w.wait(120);
+        await w.page.mouse.up();
+      };
+      for (const [by, says] of [[-130, '2 archived'], [150, '2 come back later']]) {
+        for (const s of ['Q4 roadmap', 'Offsite planning']) await face(s).click();
+        await w.sees('.several', '2 selected');
+        await pull('Q4 roadmap', by);
+        await w.toast(says);
+        await w.rowGone('Q4 roadmap');
+        await w.rowGone('Offsite planning');
+        await w.undo();
+        await w.rowSees('Q4 roadmap');
+        await w.rowSees('Offsite planning');
+      }
+    },
+  },
 ];

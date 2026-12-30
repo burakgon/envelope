@@ -111,6 +111,8 @@ class Pull {
   /** The day that lay open before, and whether the hand is over it now. */
   private lay = 0;
   private there = false;
+  /** Whoever has hold of one of several that were picked has hold of all of them (pick.ts). */
+  group: (r: Row) => { later(w: When): void; goes(to: 'archive' | 'inbox'): void } | null = () => null;
 
   constructor() {
     list.el.prepend(this.tape, this.left);
@@ -222,9 +224,10 @@ class Pull {
   private end() {
     const [r, w, armed, goes] = [this.row!, this.stop, this.armed && this.d < 0, this.goes];
     this.over();
-    if (w) app.later(r, w);
+    const all = this.group(r);
+    if (w) all ? all.later(w) : app.later(r, w);
     else if (takes?.drop()) r.gone || r.dx.go(0, [27, 0.62]);
-    else if (armed) app.archive(r, goes!);
+    else if (armed) all ? all.goes(goes!) : app.archive(r, goes!);
     else r.dx.go(0, [27, 0.62]);
     app.wake();
   }
