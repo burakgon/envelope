@@ -41,7 +41,7 @@ Calendars (`sync/calendar.rs`: CalDAV, Google, Graph, EWS), contacts (`sync/cont
 
 New mail runs through the user's rules (`rules.rs`) before anything is notified; replies in muted conversations skip the inbox there too. Each account then decides what notifies — all new mail, people only, VIPs only (`vip.rs`) or nothing — before the shell shows it.
 
-A few views are queries over what is already stored rather than synced data of their own: the VIPs mailbox and `is:vip` (`vip.rs`), the senders of list mail in Subscriptions (`subscriptions.rs`), and the birthdays of the address books for the calendar (`birthdays.rs`). The app for Linux talks to the server of the account, and besides that only asks GitHub once a day whether there is a newer release ([below](#the-app-for-linux)), which can be turned off.
+A few views are queries over what is already stored rather than synced data of their own: the VIPs mailbox and `is:vip` (`vip.rs`), the senders of list mail under Newsletters (`subscriptions.rs`), and the birthdays of the address books for the calendar (`birthdays.rs`). The app for Linux talks to the server of the account, and besides that only asks GitHub once a day whether there is a newer release ([below](#the-app-for-linux)), which can be turned off.
 
 ## Nothing waits
 
@@ -111,7 +111,7 @@ A release is one app for both kinds of processors, signed with a Developer ID an
 - **Documents** (`envelope-reader`). An agent gets the text of attached PDF and office files. Strangers made them, so the server starts itself again for each (`read-document`): that process gets the one file, none of the server's settings or keys, 640 MB of memory and 12 seconds of processor time, and can write no file. The parsers are in Rust, without C. Words a person would not see are left out and counted.
 - **The guard for connections** (`envelope-net`). Addresses of mail servers, calendars and pictures are typed by people or come in mail. A server connects to public addresses only, judged by the address a name leads to at the moment of connecting, redirects included. Every connection of the workspace is made by this crate, and `clippy.toml` refuses the others.
 
-## The app for Linux
+## Around the interface
 
 `src-tauri` is windows around the same interface, with what a browser cannot do: the tray, notifications with buttons, files, `mailto:` links, starting with the computer. It has no engine and no mailbox. `envelope-client` signs it in through the browser (it is an OAuth client of the server, `envelope-desktop`), makes the interface's calls to the server and hears the events, also while no window is open (`cloud.rs`). What the interface keeps of the lists and conversations that were opened lies in the web view's storage, as in a browser, and goes when the person signs out.
 
@@ -119,9 +119,18 @@ A release is one app for both kinds of processors, signed with a Developer ID an
 
 ## The interface
 
-Svelte 5 with runes. State lives in stores under `src/lib/stores` (`mail`, `ui`, `calendar`, `contacts`, `compose`, …), components under `src/lib/components`. Long lists are virtualized. Keyboard shortcuts are handled in `App.svelte`; the command palette (`CommandPalette.svelte`) reaches every action.
+State lives in Svelte 5 stores with runes under `src/lib/stores` (`mail`, `ui`, `calendar`, `contacts`, `compose`, …), which know nothing about how anything looks. What one sees is `src/look`: plain TypeScript that builds its own elements, because nearly all of it moves.
 
-It is built three times from the same source: for the desktop, for the web (`vite --mode web`) and as the demo; `__TARGET__` says which. `src/lib/cloud` has how a server is reached and what is kept on the device. Only the app for Linux has `src/desktop` (its first page and signing in), and only the web app `src/web` (signing in, and the page that asks about an agent) and `src/service-worker.ts` (the app's own files without a network, and notifications). On a phone the views are the same components inside `components/phone/PhoneShell.svelte`, one screen at a time, and `src/phone.css` has what looks different there.
+- **One clock.** Everything that moves is a spring (`kit/spring.ts`) that goes by one clock (`kit/clock.ts`). The clock stands still as long as nothing moves, and a movement that is interrupted goes on from where it is. With `?film` in the address the clock is led by hand, picture by picture: `scripts/tour.mjs` films the README's tour that way.
+- **The surfaces** are drawn by the graphics card, on one canvas below the words and one above (`kit/liquid.ts`): a page, its flap and the row it belongs to are one shape that flows. Without a graphics card plain boxes take their place. Words are always elements of the page, for screen readers, search and selection.
+- **What is real** (`real/`) turns what the stores hold into what is shown: letters, people, events, tasks. The same conversation is always the same object, so its row can go on moving while the server answers.
+- **Two layouts.** `app.ts` has the window: places, list, page, day. On a phone `phone/` lays out the same list, page and calendar in its own way; `ui.phone` says which of them it is.
+- **Speed.** Measured in WebKit, and worth keeping to: what has children doesn't change its size (a frame moves over a bed that keeps its own, `kit/bed.ts`), no listeners for the pointer are added while one works (`kit/ears.ts`), and a row has elements only while it is seen.
+- **Strangers' words** never become part of the page as HTML. What people write is built anew out of elements of our own (`mail/plain.ts`), and a message with a layout of its own stays in a frame (`mail/MailFrame.svelte`, see [Showing mail safely](#showing-mail-safely)).
+
+`keys.ts` has the keyboard shortcuts, and the search (`mail/find.ts`, `mail/leads.ts`) reaches every action.
+
+It is built three times from the same source: for the desktop, for the web (`vite --mode web`) and as the demo; `__TARGET__` says which. `src/lib/cloud` has how a server is reached and what is kept on the device. Only the apps for Linux and macOS have `src/desktop` (the first page and signing in), and only the web app `src/web` (signing in, and the page that asks about an agent) and `src/service-worker.ts` (the app's own files without a network, and notifications).
 
 ## Testing
 

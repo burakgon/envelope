@@ -1,10 +1,12 @@
-// The pictures of the README and of the app's page in software centres, out of the demo.
+// The pictures of the README (WebP, at twice the size) and of the app's page in software centres (PNG), out of the
+// demo. scripts/tour.mjs makes the moving one.
 //
 //   bun run build:demo && bun scripts/screenshots.mjs [folder] [names]
 //
-// With this computer's graphics card, for the glass; GL=0 without one. CHROMIUM=/path for a system browser,
-// AT=2026-12-28T09:12 for another day.
-import { mkdirSync } from 'node:fs';
+// Needs cwebp. With this computer's graphics card, for the glass; GL=0 without one. CHROMIUM=/path for a system
+// browser, AT=2026-12-28T09:12 for another day.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Thumb } from './thumb.mjs';
 import { Hand, launch, serve, visit } from './walk.mjs';
@@ -14,6 +16,10 @@ mkdirSync(out, { recursive: true });
 const site = await serve(process.env.DIST ?? fileURLToPath(new URL('../dist-demo', import.meta.url)));
 const browser = await launch(process.env.GL !== '0');
 const kept = { session: { 'envelope.demo.banner': 'hidden', 'envelope.look.opened': '1' }, local: { 'envelope.look.ways': '1' } };
+
+const webp = (name, png) => execFileSync('cwebp', ['-quiet', '-q', '84', '-m', '6', '-alpha_q', '90', '-o', `${out}/${name}.webp`, '--', '-'], { input: png });
+/** The page for software centres names those it shows. */
+const centres = readFileSync(fileURLToPath(new URL('../packaging/linux/io.github.burakgon.Envelope.metainfo.xml', import.meta.url)), 'utf8');
 
 /** A letter that is open, with the day beside it. */
 const letter = (w) => w.open('New onboarding flow');
@@ -29,7 +35,7 @@ const pictures = {
   invite: { run: (w) => w.open('Tokyo office tour') },
   compose: {
     run: async (w) => {
-      await w.write('priya', 'Roadmap review', 'Hi Priya,\n\nthe draft reads well. Could we go through the milestones together before Friday?');
+      await w.write('priya', 'Roadmap review', 'Hi Priya,\n\nthe draft reads well. Could we go through the milestones together?');
       await w.click('.writer .acts .icon[title="Suggest free times"]');
       await w.wait(900);
     },
@@ -143,7 +149,7 @@ async function phone() {
   const page = await browser.newPage({ viewport: { width: 1260, height: 640 }, deviceScaleFactor: 2 });
   await page.setContent(`<style>body { margin: 0; padding: 10px; display: flex; gap: 20px; } img { width: 290px; border-radius: 36px; box-shadow: 0 0 0 1px #6668, 0 0 0 5px #111, 0 0 0 6px #6666; }</style>${all.map((src) => `<img src="${src}">`).join('')}`);
   await page.waitForTimeout(300);
-  await page.screenshot({ path: `${out}/phone.png`, omitBackground: true, clip: { x: 0, y: 0, width: 4 * 290 + 3 * 20 + 20, height: Math.round((290 * 844) / 390) + 20 } });
+  webp('phone', await page.screenshot({ omitBackground: true, clip: { x: 0, y: 0, width: 4 * 290 + 3 * 20 + 20, height: Math.round((290 * 844) / 390) + 20 } }));
   await page.close();
   console.log('saved', 'phone');
 }
@@ -165,7 +171,8 @@ for (const [name, { run, theme = 'dark', size = [1440, 900], set }] of Object.en
     console.log(`FAIL ${name}: ${String(e.message ?? e).split('\n')[0]}`);
     process.exitCode = 1;
   }
-  await page.screenshot({ path: `${out}/${name}.png` });
+  webp(name, await page.screenshot());
+  if (centres.includes(`/${name}.png`)) await page.screenshot({ path: `${out}/${name}.png`, scale: 'css' });
   await context.close();
   console.log('saved', name);
 }
