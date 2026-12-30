@@ -49,7 +49,8 @@ jobs:
       - run: bunx --bun playwright install --with-deps chromium
       # Walks through the main screens of the demo build, then on a phone.
       - run: JOBS=4 bun run e2e
-      - run: JOBS=6 bun run e2e:phone
+      # Each of them is a finger: on a computer that is too busy it lets go too late.
+      - run: JOBS=3 bun run e2e:phone
 
   web:
     name: Web app

@@ -76,7 +76,7 @@ const LETTER = '.row.letter .sub';
 const PAGE = '.page:not(.writer)';
 /** Which letter is so far down, by its subject. */
 const nth = async (n) => {
-  await w.until(async () => (await w.subjects()).length > n, 'there are too few letters');
+  await w.until(async () => (await w.subjects()).length > n, async () => `there are too few letters${(await page.evaluate(() => navigator.onLine)) ? '' : ' without a network'}: ${JSON.stringify(await w.subjects())}, and it says “${await w.words('.head')}”`);
   return (await w.subjects())[n];
 };
 async function until(check, failure, ms = 8000) {
