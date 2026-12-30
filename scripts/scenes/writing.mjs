@@ -44,7 +44,7 @@ export default [
   },
   {
     name: 'a sent letter lies in Sent',
-    with: { set: { undoSendDelayMs: 0 } },
+    with: { set: { undoSendSeconds: 0 } },
     run: async (w) => {
       await w.write('Maya', 'Straight away', 'Hello');
       await w.click('.writer .send');
@@ -142,6 +142,28 @@ export default [
       await w.gone('.writer');
       await w.row('Not finished').click();
       await w.until(async () => (await body(w)).includes('Some words and more'), 'the change is gone');
+    },
+  },
+  {
+    name: 'a draft opens again however soon it is pressed after it was put away',
+    run: async (w) => {
+      await w.write('Maya', 'Again and again', 'Begun');
+      await w.key('Escape');
+      await w.gone('.writer');
+      await w.folder('Drafts');
+      let all = 'Begun';
+      for (const [n, ms] of [0, 40, 90, 160, 300].entries()) {
+        await w.row('Again and again').click();
+        await w.until(async () => (await body(w)).includes(all), async () => `after ${ms} ms: “${await body(w)}”`);
+        await w.click('.writer .words');
+        await w.key('Control+Home', 'End');
+        await w.type(` ${n}`);
+        all += ` ${n}`;
+        await w.key('Escape');
+        await w.gone('.writer');
+        await w.wait(ms);
+      }
+      await w.until(async () => (await w.count('.row.letter .sub', 'Again and again')) === 1, 'it is there more than once');
     },
   },
   {
@@ -339,7 +361,7 @@ export default [
   },
   {
     name: 'what is quoted is introduced in the language of the interface',
-    with: { set: { language: 'de' } },
+    with: { set: { language: 'de', undoSendSeconds: 0 } },
     run: async (w) => {
       await w.open('Hafta sonu planı?');
       await w.key('Shift+F');

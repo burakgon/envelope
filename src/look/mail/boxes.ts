@@ -164,6 +164,14 @@ export function read(l: Letter, then: (() => void) | null = () => {}): Promise<v
   for (const x of lately.splice(0, Math.max(0, lately.length - KEEP))) asked.delete(x), (x.messages = undefined);
   return got.finally(() => then && tells.get(l)?.delete(then));
 }
+/** What it had is gone, and something else is in its place. That may have to come into the list first. */
+export async function anew(l: Letter) {
+  const was = l.row.id;
+  const again = () => (asked.delete(l), (l.messages = undefined), read(l));
+  await again();
+  for (let i = 0; i < 25 && !l.messages && l.row.id === was; i++) await new Promise((r) => setTimeout(r, 100));
+  if (!l.messages && l.row.id !== was) await again();
+}
 /** What a letter asks one for: that is written in a file for calendars, which the app reads. */
 export async function invitation(l: Letter, message: number): Promise<void> {
   try {

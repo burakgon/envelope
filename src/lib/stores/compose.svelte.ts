@@ -275,9 +275,16 @@ class Compose {
     });
   }
 
+  /**
+   * Which draft a message in Drafts was a copy of. With every save there is another one, and whoever presses a draft
+   * just then may press the one before.
+   */
+  private copies = new Map<number, number>();
+
   /** Opens a draft for editing (or brings its composer forward). */
   async openDraft(draft: number | Draft) {
     const id = typeof draft === 'number' ? draft : draft.id;
+    if (typeof draft !== 'number' && draft.serverMessageId != null) this.copies.set(draft.serverMessageId, id);
     const existing = this.list.find((c) => c.draftId === id);
     if (existing) {
       existing.minimized = false;
@@ -295,20 +302,28 @@ class Compose {
     }
   }
 
-  /** Opens a draft message (from Drafts, or in a conversation) in a composer to edit it. */
-  async editMessage(m: MessageView) {
+  /**
+   * Opens a draft message (from Drafts, or in a conversation) in a composer to edit it. False when it is not there any more, unless
+   * it is known which draft that was; nothing is said about it then.
+   */
+  async editMessage(m: MessageView, quiet = false): Promise<boolean> {
     const open = this.list.find((c) => c.sourceMessageId === m.id);
     if (open) {
       open.minimized = false;
       open.focus++;
-      return;
+      return true;
     }
     try {
       if (isEncrypted(m)) await pgp.open(m.id);
       await this.openDraft(await api.draftForMessage(m.id));
     } catch (e) {
-      toasts.error(t('compose.draftOpenFailed', { error: errorMessage(e) }));
+      const gone = (e as { kind?: string } | null)?.kind === 'notFound';
+      const id = gone ? this.copies.get(m.id) : undefined;
+      if (id !== undefined) await this.openDraft(id);
+      else if (gone && quiet) return false;
+      else toasts.error(t('compose.draftOpenFailed', { error: errorMessage(e) }));
     }
+    return true;
   }
 
   get(key: number): ComposerState | undefined {

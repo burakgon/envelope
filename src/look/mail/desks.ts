@@ -139,8 +139,13 @@ async function goes(l: Letter) {
   }
   if (l.row.localDraftId != null) return compose.openDraft(l.row.localDraftId);
   if (!l.messages) await boxes.read(l);
-  const m = l.messages?.findLast((x) => x.flags.draft);
-  if (m) await compose.editMessage(m);
+  const draft = () => l.messages?.findLast((x) => x.flags.draft);
+  const m = draft();
+  if (m && (await compose.editMessage(m, true))) return;
+  // With every save its copy at the mail server is another one, and this was the one before.
+  await boxes.anew(l);
+  const now = draft();
+  if (now) await compose.editMessage(now);
 }
 app.drafted((l) => void coming(() => goes(l)));
 page.ondraft = (m) => void coming(() => compose.editMessage(m));
