@@ -4,6 +4,11 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.11.3] — 2026-12-30
+
+### Fixed
+- A letter that is only just arriving while Envelope looks for new mail shows up a moment later. It could stay away until the connection to the mail server was made anew.
+
 ## [0.11.2] — 2026-12-30
 
 ### Fixed
@@ -407,7 +412,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.11.2...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.11.3...HEAD
+[0.11.3]: https://github.com/burakgon/envelope/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/burakgon/envelope/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/burakgon/envelope/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/burakgon/envelope/compare/v0.10.0...v0.11.0
