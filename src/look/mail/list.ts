@@ -224,6 +224,7 @@ export class Row {
     this.name = name;
     if (!this.made) return;
     this.time!.lastChild!.textContent = name;
+    this.measure();
     if (!calm() && faces.x < 0.5) this.time!.animate([{ opacity: 0 }, { opacity: 1 }], 260);
   }
   /** What it says, for the one that isn't there yet. */
@@ -283,7 +284,7 @@ export class Row {
     this.known = true;
     if (this.free) this.whoW = Math.ceil(this.who!.getBoundingClientRect().width) + 1;
     this.subW = Math.ceil(this.sub.getBoundingClientRect().width) + 1;
-    this.timeW = this.free || this.item ? Math.ceil(this.time!.getBoundingClientRect().width) : 0;
+    this.timeW = Math.ceil(this.time!.getBoundingClientRect().width);
     this.fits = '';
   }
   step(dt: number) {
@@ -343,7 +344,7 @@ export class Row {
     }
     if (f > 0 || this.quiet) for (const e of [this.who!, this.sub!, this.pre!, this.time!]) e.style.opacity = (this.quiet = f > 0) ? String(1 - smooth(0, 0.4, f)) : '';
     const wide = w - geo.x - geo.right;
-    at(this.who!, mix(56, geo.x, k), mix(ly, geo.y[0] + drop, down), mix(name - 14, w - geo.x - (this.low ? 14 : hand ? Math.max(70, this.timeW + 26) : this.free ? Math.max(40, this.timeW + 22) : 64), k));
+    at(this.who!, mix(56, geo.x, k), mix(ly, geo.y[0] + drop, down), mix(name - 14, w - geo.x - (this.low ? 14 : hand ? Math.max(70, this.timeW + 26) : Math.max(this.free ? 40 : 64, this.timeW + 22)), k));
     at(this.sub!, mix(x1, geo.x, left), mix(ly, geo.y[1] + drop, down), mix(sub, Math.min(this.subW, this.low ? wide - this.timeW - 12 : wide), left));
     at(this.pre!, mix(x1 + sub + 10, geo.x, left), mix(ly, geo.y[2], down), mix(Math.max(0, room - sub - 10), wide, left));
     const [tx, ty] = this.low ? [geo.x + (this.look!.sub ? Math.min(this.subW, wide - this.timeW - 12) + 12 : 0) + this.timeW + 14 - BED, 1] : [w - BED, 0];

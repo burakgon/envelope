@@ -89,7 +89,6 @@ type Goes = 'archive' | 'inbox' | 'trash';
 class Pull {
   private row: Row | null = null;
   private x0 = 0;
-  private y0 = 0;
   private id = -1;
   private on = false;
   /** How far. */
@@ -123,14 +122,13 @@ class Pull {
       if (e.button || (e.target as Element).closest('.tools') || app.at.phone || thumb(e)) return;
       const r = list.find(e.clientY);
       if (!r?.letter || this.on) return;
-      [this.row, this.x0, this.y0, this.id] = [r, e.clientX, e.clientY, e.pointerId];
+      [this.row, this.x0, this.id] = [r, e.clientX, e.pointerId];
     });
     addEventListener('pointermove', (e) => {
       if (!this.row || e.pointerId !== this.id || this.by === 'pad') return;
-      const [dx, dy] = [e.clientX - this.x0, e.clientY - this.y0];
+      const dx = e.clientX - this.x0;
       if (!this.on) {
-        // Straight to an hour goes aslant, too.
-        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) return void (this.row = null);
+        // Straight to an hour goes aslant, too, however steeply it begins.
         if (Math.abs(dx) < 7) return;
         this.begin('hand');
         this.x0 += Math.sign(dx) * 7;

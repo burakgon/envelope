@@ -422,6 +422,25 @@ export default [
     },
   },
   {
+    name: 'a letter is taken to an hour with the mouse, also when one begins straight down',
+    run: async (w) => {
+      const b = await w.$('.row.letter .sub', 'Hafta sonu').boundingBox();
+      const c = await w.$('.cal').boundingBox();
+      const { mouse } = w.page;
+      await mouse.move(b.x + 40, b.y + 6);
+      await mouse.down();
+      await mouse.move(b.x + 42, b.y + 90, { steps: 6 });
+      await mouse.move(c.x + c.width * 0.6, c.y + c.height * 0.6, { steps: 14 });
+      await w.wait(300);
+      await mouse.up();
+      await w.toast('Comes back');
+      await w.rowGone('Hafta sonu');
+      await w.sees('.cal .ev.rest', 'Elif');
+      await w.undo();
+      await w.rowSees('Hafta sonu');
+    },
+  },
+  {
     name: 'one of several that were picked takes the others along, wherever it is pulled',
     run: async (w) => {
       const face = (subject) => w.page.locator('.row.letter', { has: w.page.locator('.sub', { hasText: subject }) }).locator('.face');
