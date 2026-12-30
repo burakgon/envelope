@@ -376,4 +376,18 @@
   footer a:hover {
     color: var(--t1);
   }
+  @media (pointer: coarse) {
+    footer a {
+      position: relative;
+    }
+    footer a::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: max(100% + 16px, 44px);
+      height: 44px;
+      translate: -50% -50%;
+    }
+  }
 </style>

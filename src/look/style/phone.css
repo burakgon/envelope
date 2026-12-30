@@ -218,11 +218,11 @@
 .installs li i svg { width: 22px; height: 22px; }
 
 /* A field that doesn't fit beside its name gets the whole line below it. */
-.phone .adding .opt > :is(input, .of-server) { flex: 1 1 262px; max-width: none; } .phone .opt input:not([type='checkbox']), .phone .of-server .picks-one { height: 44px; padding-left: 13px; border-radius: 13px; } .phone .of-server { grid-template-columns: minmax(0, 1fr) 72px; }
+.phone .adding .opt > :is(input, .of-server) { flex: 1 1 262px; max-width: none; } .phone .opt input:not([type='checkbox']), .phone .of-server .picks-one { height: 44px; padding-left: 13px; border-radius: 13px; } .phone .of-server { grid-template-columns: minmax(0, 1fr) 72px; } .phone :is(.adds, .acc-ends) { row-gap: 14px; }
 /* ---------- As large as a finger ---------- */
 /* What is small to look at reaches further than one sees: it is never lower than a finger is wide, and what stands alone
    isn't narrower either. */
 :is(.phone, .broad) :is(.crown-sub, .icon, .send, .tick, .switch, .soft, .extra, .link, .lies, .lock-says, .copies, .from, .chip, .vip, .zone, button.is-kind, .with-face, .save-all, .wrote > button, .seg > button, .toast button, .on-day, .to-page, .by small[role])::after { content: ''; position: absolute; z-index: auto; inset: auto; left: 50%; top: 50%; width: max(100%, var(--wide, 0px)); height: max(100%, var(--tall, 44px)); translate: -50% -50%; background: none; opacity: 1; pointer-events: auto; }
 :where(:is(.phone, .broad) :is(.icon, .tick, .switch, .soft, .extra, .link, .lies, .lock-says, .copies, .from, .chip, .vip, .zone, button.is-kind, .with-face, .save-all, .wrote > button, .seg > button, .toast button, .on-day, .to-page, .by small[role])) { position: relative; }
-:is(.phone, .broad) :is(.tick, .switch, .send, .copies, .ideas, button.is-kind), .phone :is(.is-twice, .of-news, .ends-with) .icon { --wide: 44px; } .phone .reply .acts .icon { width: 38px; } .phone .city { height: 42px; border-radius: 21px; }
+:is(.phone, .broad) :is(.tick, .switch, .send, .copies, .ideas, button.is-kind, .opt > .icon), .phone :is(.is-twice, .of-news, .ends-with) .icon { --wide: 44px; } .phone .reply .acts .icon { width: 38px; } .phone .city { height: 42px; border-radius: 21px; }
 .phone .crown-sub::after { left: -10px; top: -23px; width: calc(100% + 20px); height: auto; bottom: -6px; translate: none; }

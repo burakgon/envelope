@@ -129,7 +129,12 @@ export function draw(): boolean {
     if (open.to && !turned && a > 0.995) {
       const [r, room] = [list.cur, view - mouth.y - list.under];
       const to = clamp(r && inRow && !r.gone ? clamp(list.sy.to, r.y + r.full + 4 - room, r.y) : list.sy.to, 0, list.max);
-      if (to !== list.sy.to) list.sy.jump(to);
+      if (to !== list.sy.to) {
+        // The rows were moved out of the way from where they had been.
+        const by = to - list.sy.x;
+        list.sy.jump(to);
+        if (list.part) (list.part.up += by), (list.part.down += by);
+      }
     }
   } else {
     page.place(0, 0, 0, 0, W);

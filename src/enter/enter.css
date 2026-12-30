@@ -66,6 +66,9 @@
 .enter .e-busy { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; opacity: .8; animation: enter-turns .8s linear infinite; } @keyframes enter-turns { to { rotate: 360deg; } }
 .enter .e-waits { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 22px; color: var(--t2); }
 
+/* With a finger: what is small to look at reaches further than one sees. */
+@media (pointer: coarse) { .enter .e-word { position: relative; } .enter :is(.e-word, .e-back)::after { content: ''; position: absolute; left: 50%; top: 50%; width: max(100% + 12px, 44px); height: 44px; translate: -50% -50%; } .enter .e-words { gap: 24px 26px; } }
+
 /* Somebody was in, and what they were writing lies behind this. */
 .enter.e-again { position: fixed; inset: 0; z-index: 3000; overflow: auto; }
 @media (prefers-reduced-motion: reduce) { .enter .e-step { animation-duration: .01s; } }
