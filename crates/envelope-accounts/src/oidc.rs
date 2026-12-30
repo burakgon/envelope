@@ -422,10 +422,13 @@ impl Accounts {
         let new = match known {
             Some(_) => None,
             None => {
-                self.may_sign_up(visit.invite.as_deref())
+                let admitted = self
+                    .may_sign_up(visit.invite.as_deref())
+                    .await?
                     .map_err(Why::NoSignUp)?;
                 let name = somebody.name.clone();
-                Some(NewPerson::new(self, Uuid::new_v4(), name, somebody.email.clone()).await?)
+                let new = NewPerson::new(self, Uuid::new_v4(), name, somebody.email.clone());
+                Some((new.await?, admitted))
             }
         };
         let (signed_in, is_new) = transaction!(self.store, tx => {
@@ -436,14 +439,20 @@ impl Accounts {
                     let person = row.try_get("person")?;
                     (self.sign_in(tx, person, browser, visit.remember).await?, false)
                 }
-                (None, Some(new)) => {
+                (None, Some((new, admitted))) => {
                     new.add(self, tx).await?;
+                    admitted.come_in(tx, new.id).await?;
                     insert(tx, provider, &somebody, new.id).await?;
                     (self.sign_in(tx, new.id, browser, visit.remember).await?, true)
                 }
                 // They were removed at this very moment.
                 (None, None) => return Err(Failed::from(Error::SignedOut)),
             }
+        })
+        .map_err(|e| match e {
+            // Somebody else has come with the same invitation meanwhile.
+            Error::Forbidden(_) => Why::NoSignUp(NoSignUp::Invite),
+            e => Why::Failed(e),
         })?;
         if is_new {
             tracing::info!(person = %signed_in.person, how = provider.as_str(), "signed up");

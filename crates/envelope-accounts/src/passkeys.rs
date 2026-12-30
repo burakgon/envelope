@@ -22,7 +22,7 @@ use webauthn_rs::prelude::{
 };
 
 use crate::limit::{Client, Kind};
-use crate::people::{self, NewPerson, clean_name};
+use crate::people::{self, Admitted, NewPerson, clean_name};
 use crate::session::{Browser, Fresh, Person};
 use crate::store::{Failed, Store, ask, transaction};
 use crate::{Accounts, Json, now, secret};
@@ -134,6 +134,9 @@ struct SigningUp {
     person: Uuid,
     name: String,
     state: PasskeyRegistration,
+    /// Not there when a server of before 0.13 began it.
+    #[serde(default)]
+    admitted: Admitted,
 }
 
 #[derive(Deserialize)]
@@ -149,8 +152,9 @@ async fn start_sign_up(
 ) -> Result<impl IntoResponse> {
     accounts.limits.take(Kind::SignIn, client)?;
     let webauthn = accounts.webauthn()?;
-    accounts
+    let admitted = accounts
         .may_sign_up(body.invite.as_deref())
+        .await?
         .inspect_err(|why| tracing::warn!(?why, "refused a sign-up"))?;
     let name =
         clean_name(&body.name, 100).ok_or_else(|| Error::Invalid("A name is needed.".into()))?;
@@ -162,6 +166,7 @@ async fn start_sign_up(
         person,
         name,
         state,
+        admitted,
     };
     Ok(axum::Json(Started {
         id: accounts.keep_pending("sign-up", &signing_up).await?,
@@ -196,6 +201,7 @@ async fn finish_sign_up(
             return Err(Failed::from(in_use()));
         }
         person.add(&accounts, tx).await?;
+        started.admitted.come_in(tx, person.id).await?;
         add(tx, person.id, &browser.name, &passkey).await?;
         accounts.sign_in(tx, person.id, &browser, body.remember).await?
     })?;

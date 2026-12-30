@@ -96,10 +96,10 @@ pub fn never(headers: &HeaderMap, query: &str, body: &[u8]) {
             _ => {}
         }
     }
-    // The way back to an agent, and what it asked for.
+    // The way back to an agent, and what it asked for; an invitation.
     let inner: Vec<_> = fields
         .iter()
-        .filter(|(name, _)| ["redirect", "request", "next"].contains(&name.as_str()))
+        .filter(|(name, _)| ["redirect", "request", "next", "link"].contains(&name.as_str()))
         .flat_map(|(_, value)| {
             let query = value.split_once('?').map_or(value.as_str(), |(_, q)| q);
             url::form_urlencoded::parse(query.as_bytes()).into_owned()

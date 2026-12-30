@@ -92,9 +92,31 @@ const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// A code to write down: 25 letters, 125 random bits.
 pub fn recovery_code() -> String {
-    let mut code = String::with_capacity(29);
-    for (i, byte) in random::<25>().iter().enumerate() {
-        if i > 0 && i % 5 == 0 {
+    letters::<25>(5)
+}
+
+/// A recovery code as it was given out, however it was typed; `None` when it
+/// cannot be one.
+pub fn read_recovery_code(typed: &str) -> Option<String> {
+    read_letters(typed, 25)
+}
+
+/// The code of an invitation: 12 letters, 60 random bits. It lets one person
+/// in, within days, and where it is tried is counted.
+pub fn invitation() -> String {
+    letters::<12>(4).to_ascii_lowercase()
+}
+
+/// The code of an invitation, as [`read_recovery_code`] reads the other one.
+pub fn read_invitation(typed: &str) -> Option<String> {
+    read_letters(typed, 12)
+}
+
+/// `N` letters, with a dash after every so many.
+fn letters<const N: usize>(group: usize) -> String {
+    let mut code = String::with_capacity(N + N / group);
+    for (i, byte) in random::<N>().iter().enumerate() {
+        if i > 0 && i % group == 0 {
             code.push('-');
         }
         // 256 is a multiple of 32: every letter is as likely.
@@ -103,10 +125,8 @@ pub fn recovery_code() -> String {
     code
 }
 
-/// A recovery code as it was given out, however it was typed; `None` when it
-/// cannot be one.
-pub fn read_recovery_code(typed: &str) -> Option<String> {
-    let mut letters = String::with_capacity(25);
+fn read_letters(typed: &str, many: usize) -> Option<String> {
+    let mut letters = String::with_capacity(many);
     for c in typed.chars() {
         let c = match c.to_ascii_uppercase() {
             'O' => '0',
@@ -115,12 +135,12 @@ pub fn read_recovery_code(typed: &str) -> Option<String> {
             c if c.is_ascii() && LETTERS.contains(&(c as u8)) => c,
             _ => return None,
         };
-        if letters.len() == 25 {
+        if letters.len() == many {
             return None;
         }
         letters.push(c);
     }
-    (letters.len() == 25).then_some(letters)
+    (letters.len() == many).then_some(letters)
 }
 
 #[cfg(test)]
@@ -143,6 +163,24 @@ mod tests {
             assert_eq!(read_recovery_code(wrong), None, "{wrong}");
         }
         assert_ne!(recovery_code(), code);
+    }
+
+    #[test]
+    fn an_invitation_is_read_the_same_way() {
+        let code = invitation();
+        assert_eq!(code.len(), 14);
+        assert_eq!(code, code.to_ascii_lowercase());
+        let read = read_invitation(&code).unwrap();
+        assert_eq!(read, code.to_ascii_uppercase().replace('-', ""));
+        assert_eq!(read_invitation(&format!(" {read}\n")).as_ref(), Some(&read));
+        assert_eq!(
+            read_invitation("oil0-0000-0000").as_deref(),
+            Some("011000000000")
+        );
+        for wrong in ["", "dev", &format!("{code}0"), &recovery_code()] {
+            assert_eq!(read_invitation(wrong), None, "{wrong}");
+        }
+        assert_ne!(invitation(), code);
     }
 
     #[test]

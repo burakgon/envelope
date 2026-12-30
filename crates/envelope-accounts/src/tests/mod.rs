@@ -12,6 +12,7 @@
 
 mod directory;
 mod dsql;
+mod invites;
 mod log;
 mod oauth;
 mod oidc;

@@ -107,7 +107,8 @@ impl Config {
         let sign_ups = match var(get, "ENVELOPE_SIGN_UPS")?.as_deref() {
             Some("open") => SignUps::Open,
             Some("closed") => SignUps::Closed,
-            // Nobody comes in by accident: without codes, no one can.
+            // Nobody comes in by accident: without codes, only whom somebody
+            // invites who may.
             None | Some("invite") => {
                 let codes: Vec<String> = var(get, "ENVELOPE_INVITES")?
                     .unwrap_or_default()
@@ -115,11 +116,7 @@ impl Config {
                     .map(|code| code.trim().to_owned())
                     .filter(|code| !code.is_empty())
                     .collect();
-                if codes.is_empty() {
-                    SignUps::Closed
-                } else {
-                    SignUps::Invite(codes)
-                }
+                SignUps::Invite(codes)
             }
             Some(other) => {
                 return Err(Wrong(format!(
@@ -267,11 +264,16 @@ mod tests {
 
     #[test]
     fn nobody_can_sign_up_until_someone_says_who() {
-        assert_eq!(read(&[]).unwrap().sign_ups, SignUps::Closed);
+        // Only with an invitation, of which there is none yet.
+        assert_eq!(read(&[]).unwrap().sign_ups, SignUps::Invite(vec![]));
         assert_eq!(
             read(&[("ENVELOPE_SIGN_UPS", "invite"), ("ENVELOPE_INVITES", " , ")])
                 .unwrap()
                 .sign_ups,
+            SignUps::Invite(vec![])
+        );
+        assert_eq!(
+            read(&[("ENVELOPE_SIGN_UPS", "closed")]).unwrap().sign_ups,
             SignUps::Closed
         );
         assert_eq!(

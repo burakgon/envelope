@@ -97,6 +97,10 @@ fn main() -> ExitCode {
                         let accounts = accounts(&config).await?;
                         people::list(&accounts, &mut std::io::stdout()).await
                     }
+                    Wanted::MayInvite { id, may } => {
+                        let accounts = accounts(&config).await?;
+                        people::may_invite(&accounts, id, may, &mut std::io::stdout()).await
+                    }
                     Wanted::Remove { id, sure } => {
                         let (typed, mut out) = (std::io::stdin(), std::io::stdout());
                         if !sure && !typed.is_terminal() {

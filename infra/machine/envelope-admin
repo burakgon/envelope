@@ -1,6 +1,7 @@
 #!/bin/bash
-# envelope-admin people | remove <id>: a command of the service itself, with the
-# settings and secrets the service has. For root, in a shell on the machine.
+# envelope-admin people | remove <id> | may-invite <id> yes|no: a command of the
+# service itself, with the settings and secrets the service has. For root, in a
+# shell on the machine.
 #
 # It runs as the service's user, but in a unit of its own: it cannot write to the
 # mailboxes, and what it says goes to whoever asked and into no log.
@@ -8,9 +9,9 @@ set -euo pipefail
 
 # Anything else could start a second server on the same mailboxes.
 case ${1:-} in
-people | remove) ;;
+people | remove | may-invite) ;;
 *)
-  echo "usage: envelope-admin people | remove <id>" >&2
+  echo "usage: envelope-admin people | remove <id> | may-invite <id> yes|no" >&2
   exit 64
   ;;
 esac

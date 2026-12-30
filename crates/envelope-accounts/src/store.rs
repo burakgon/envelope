@@ -182,6 +182,14 @@ impl Store {
                  WHERE g.person = t.person AND g.id = t.device) LIMIT 1000)",
                 now,
             ),
+            // For a day longer than they are good for: somebody may have begun
+            // to sign up with one.
+            (
+                "invitations nobody came with",
+                "DELETE FROM invites WHERE code IN \
+                 (SELECT code FROM invites WHERE used_by IS NULL AND expires_at < $1 LIMIT 1000)",
+                now - DAY,
+            ),
             // Clients that registered themselves and were never let in. They can
             // be large, so fewer at a time.
             (
@@ -780,6 +788,23 @@ const SCHEMA: &[Step] = &[
             since bigint NOT NULL
         )",
     ),
+    // Whether somebody may invite others, by the word of whoever runs the
+    // server; null as good as false.
+    Step::Table("ALTER TABLE people ADD COLUMN IF NOT EXISTS may_invite boolean"),
+    // Links that let one person in. `person` made it, `used_by` came with it.
+    Step::Table(
+        "CREATE TABLE IF NOT EXISTS invites (
+            code text PRIMARY KEY,
+            id uuid NOT NULL,
+            person uuid NOT NULL,
+            created_at bigint NOT NULL,
+            expires_at bigint NOT NULL,
+            used_by uuid,
+            used_at bigint
+        )",
+    ),
+    Step::Index("invites_person", "invites (person)"),
+    Step::Index("invites_used_by", "invites (used_by)"),
 ];
 
 /// How many indexes there are besides those of the keys.

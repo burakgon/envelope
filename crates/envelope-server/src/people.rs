@@ -1,5 +1,5 @@
 //! What whoever runs the server can do beside the running one, with the same
-//! environment: see who has an account, and delete one.
+//! environment: see who has an account, delete one, and say who may invite.
 
 use std::io::{BufRead, Write};
 
@@ -13,8 +13,10 @@ pub const USAGE: &str = "\
 envelope-server                      runs the service
 envelope-server people               lists the accounts
 envelope-server remove <id> [--yes]  deletes an account and its mailbox; asks first, without --yes
+envelope-server may-invite <id> yes|no
+                                     lets somebody invite others, in their settings, or no longer
 
-All three take their settings from the environment (docs/CLOUD.md, \"Configuration\").";
+All of them take their settings from the environment (docs/CLOUD.md, \"Configuration\").";
 
 /// What the program is started for.
 #[derive(Debug, PartialEq, Eq)]
@@ -22,6 +24,7 @@ pub enum Wanted {
     Service,
     People,
     Remove { id: Uuid, sure: bool },
+    MayInvite { id: Uuid, may: bool },
 }
 
 impl Wanted {
@@ -38,6 +41,11 @@ impl Wanted {
             ["people"] => Some(Wanted::People),
             ["remove", id] => remove(id, false),
             ["remove", id, "--yes"] | ["remove", "--yes", id] => remove(id, true),
+            ["may-invite", id, answer @ ("yes" | "no")] => {
+                let id = id.parse().ok()?;
+                let may = answer == "yes";
+                Some(Wanted::MayInvite { id, may })
+            }
             _ => None,
         }
     }
@@ -89,6 +97,23 @@ pub async fn remove(
     .map_err(unwritten)
 }
 
+/// Lets somebody invite others, or no longer. The running server needs nothing
+/// said: it asks the database.
+pub async fn may_invite(
+    accounts: &Accounts,
+    id: Uuid,
+    may: bool,
+    out: &mut impl Write,
+) -> Result<(), Wrong> {
+    if !accounts.let_invite(id, may).await.map_err(failed)? {
+        return Err(Wrong("nobody has this id".into()));
+    }
+    if let Some(somebody) = accounts.somebody(id).await.map_err(failed)? {
+        writeln!(out, "{}", line(&somebody)).map_err(unwritten)?;
+    }
+    Ok(())
+}
+
 fn agreed(typed: &mut impl BufRead, out: &mut impl Write) -> std::io::Result<bool> {
     write!(
         out,
@@ -108,7 +133,8 @@ fn unwritten(error: std::io::Error) -> Wrong {
     Wrong(error.to_string())
 }
 
-/// Id, name, when made, when last here, ways to sign in, agents.
+/// Id, name, when made, when last here, ways to sign in, agents, and whether
+/// they may invite.
 fn line(somebody: &Somebody) -> String {
     let some = |many: i64, one: &str, more: &str| match many {
         0 => None,
@@ -130,10 +156,15 @@ fn line(somebody: &Somebody) -> String {
         ways.join(", ")
     };
     let agents = some(somebody.agents, "1 agent", "agents").unwrap_or("no agents".into());
+    let invites = if somebody.may_invite {
+        "  may invite"
+    } else {
+        ""
+    };
     format!(
         // Quoted as a string of code is, so that no name can pass for more
         // than a name.
-        "{}  {:?}  made {}  seen {}  {ways}  {agents}",
+        "{}  {:?}  made {}  seen {}  {ways}  {agents}{invites}",
         somebody.id,
         somebody.name,
         time(somebody.created_at),
@@ -168,11 +199,17 @@ mod tests {
         assert_eq!(read(&["remove", ID]), remove(false));
         assert_eq!(read(&["remove", ID, "--yes"]), remove(true));
         assert_eq!(read(&["remove", "--yes", ID]), remove(true));
+        let invite = |may| Some(Wanted::MayInvite { id, may });
+        assert_eq!(read(&["may-invite", ID, "yes"]), invite(true));
+        assert_eq!(read(&["may-invite", ID, "no"]), invite(false));
         for wrong in [
             &["remove"][..],
             &["remove", "Ada"],
             &["remove", ID, "yes"],
             &["remove", ID, ID],
+            &["may-invite", ID],
+            &["may-invite", ID, "maybe"],
+            &["may-invite", "Ada", "yes"],
             &["people", ID],
             &["People"],
             &["serve"],
@@ -195,6 +232,7 @@ mod tests {
             microsoft: 0,
             recovery_code: true,
             agents: 1,
+            may_invite: false,
         };
         assert_eq!(
             line(&somebody),
@@ -207,6 +245,9 @@ mod tests {
         (somebody.recovery_code, somebody.agents) = (false, 3);
         let line = line(&somebody);
         assert!(line.ends_with("  no way to sign in  3 agents"), "{line}");
+        somebody.may_invite = true;
+        let line = super::line(&somebody);
+        assert!(line.ends_with("  3 agents  may invite"), "{line}");
     }
 
     #[test]
