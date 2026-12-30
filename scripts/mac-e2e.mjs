@@ -248,17 +248,19 @@ await walk([
     if (Math.abs(back.x - to.x - 60) > 4) throw new Error(`behind others: dragged from ${to.x}, ${to.y} to ${back.x}, ${back.y}`);
   }],
   ['full screen', async () => {
+    // On its way there and back the system knows of no window for a moment.
+    const full = () => ui('get value of attribute "AXFullScreen" of window 1').catch(() => '');
     await run('open', APP);
     await sleep(500);
     await choose('View', 'Enter Full Screen');
-    await until(async () => (await ui('get value of attribute "AXFullScreen" of window 1')) === 'true', 'it does not fill the screen');
+    await until(async () => (await full()) === 'true', 'it does not fill the screen');
     await sleep(1800);
     await look('full screen');
     equal(await js('main', () => !document.querySelector('.roof') || document.querySelector('.roof').hidden), true, 'the strip is gone');
     await hand('key', 'cmd+ctrl+f').catch(() => {});
     await sleep(500);
-    if ((await ui('get value of attribute "AXFullScreen" of window 1')) === 'true') await choose('View', 'Exit Full Screen');
-    await until(async () => (await ui('get value of attribute "AXFullScreen" of window 1')) === 'false', 'it stays in full screen');
+    if ((await full()) === 'true') await choose('View', 'Exit Full Screen');
+    await until(async () => (await full()) === 'false', 'it stays in full screen');
     await sleep(1500);
   }],
   ['links and files from elsewhere', async () => {
