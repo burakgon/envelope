@@ -5,6 +5,32 @@ const add = async (w, words) => {
   await w.type(words);
   await w.key('Enter');
 };
+/** A new list with nothing in it. */
+const garden = async (w) => {
+  await w.place('todo');
+  await w.click('.head .sieve');
+  await w.click('.card button[title="New list"]');
+  await w.wait(300);
+  await w.type('Garden');
+  await w.key('Enter', 'Escape');
+  await w.sees('.empty b', 'Nothing left to do');
+};
+const still = (w) => w.page.evaluate(() => !!document.querySelector('.empty .alive.still'));
+/** Whether there is paint on the Moon, where the brush turns. */
+const moon = async (w, ticked) => {
+  let is = 0;
+  await w.until(async () => {
+    const png = (await w.$('.empty .alive').screenshot()).toString('base64');
+    is = await w.page.evaluate(async (s) => {
+      const img = Object.assign(new Image(), { src: `data:image/png;base64,${s}` });
+      await img.decode();
+      const on = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
+      on.drawImage(img, img.width * 0.468, img.height * 0.382, img.width * 0.022, img.height * 0.04, 0, 0, 1, 1);
+      return on.getImageData(0, 0, 1, 1).data[0];
+    }, png);
+    return ticked ? is < 45 : is > 85;
+  }, () => `where the brush turns the Moon is ${is} bright`);
+};
 export default [
   {
     name: 'g k goes there, one types and it is on the list, with its day and hour',
@@ -178,16 +204,10 @@ export default [
     },
   },
   {
-    name: 'nothing left to do has a picture of its own, and there one can switch off the Moon',
+    name: 'nothing left to do has a picture of its own, and there the Moon is ticked off like everything else',
     run: async (w) => {
-      await w.place('todo');
-      await w.click('.head .sieve');
-      await w.click('.card button[title="New list"]');
-      await w.wait(300);
-      await w.type('Garden');
-      await w.key('Enter', 'Escape');
-      await w.sees('.empty b', 'Nothing left to do');
-      await w.sees('.empty .alive[aria-label="Last one out."]');
+      await garden(w);
+      await w.sees('.empty .alive[aria-label="Consider it done."]');
       w.is(Math.round((await w.box('.empty .alive')).width), 560, 'the width of the picture');
       // In a low window it makes room for the line above it.
       await w.page.setViewportSize({ width: 780, height: 520 });
@@ -195,41 +215,53 @@ export default [
       await w.until(async () => {
         [line, art] = [await w.box('.list .add'), await w.box('.empty .alive')];
         // Above the Moon there is a little of the dark.
-        return art.width < 500 && art.y + art.height * 0.07 >= line.y + line.height * 0.75;
+        return art.width < 500 && art.y + art.height * 0.04 >= line.y + line.height * 0.75;
       }, () => `the picture reaches into the line where one adds something: ${JSON.stringify([line, art])}`);
       await w.page.setViewportSize({ width: 1440, height: 900 });
       await w.wait(300);
-      // Without a graphics card it holds still, and then there is nothing to press either.
-      if (await w.page.evaluate(() => !!document.querySelector('.empty .alive.still'))) return w.is(await w.count('.empty .lit'), 0, 'places to press on a still picture');
-      const lit = async (much) => {
-        let is = 0;
-        await w.until(async () => {
-          const png = (await w.$('.empty .alive').screenshot()).toString('base64');
-          is = await w.page.evaluate(async (s) => {
-            const img = Object.assign(new Image(), { src: `data:image/png;base64,${s}` });
-            await img.decode();
-            const on = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
-            // The middle of the Moon.
-            on.drawImage(img, img.width * 0.42, img.height * 0.2, img.width * 0.15, img.height * 0.3, 0, 0, 1, 1);
-            return on.getImageData(0, 0, 1, 1).data[0];
-          }, png);
-          return much ? is > 120 : is < 50;
-        }, () => `the Moon is ${is} bright`);
-      };
-      await lit(true);
-      const { x, y, width, height } = await w.box('.empty .lit i');
-      const at = [x + width / 2, y + height * 0.8];
-      // Whoever goes elsewhere before letting go has not pulled.
+      // Without a graphics card it holds still, and then there is nothing to press either. The mark is on it all the same.
+      await moon(w, true);
+      if (await still(w)) return w.is(await w.count('.empty .moon'), 0, 'places to press on a still picture');
+      const { x, y, width, height } = await w.box('.empty .moon i');
+      const at = [x + width / 2, y + height / 2];
+      // Whoever goes elsewhere before letting go has not pressed it.
       await w.page.mouse.move(...at);
       await w.page.mouse.down();
-      await w.page.mouse.move(x + width / 2, y + height + 60);
+      await w.page.mouse.move(x + width / 2, y + height + 160);
       await w.page.mouse.up();
       await w.wait(300);
-      await lit(true);
+      await moon(w, true);
       await w.page.mouse.click(...at);
-      await lit(false);
+      await moon(w, false);
       await w.page.mouse.click(...at);
-      await lit(true);
+      await moon(w, true);
+    },
+  },
+  {
+    name: 'the last box one ticks off goes up and is the Moon, and Undo takes that back at any time',
+    run: async (w) => {
+      await garden(w);
+      await w.sees('.empty .alive');
+      const flat = await still(w);
+      await add(w, 'Water the tomatoes');
+      await w.sees('.row.task .who', 'Water the tomatoes');
+      await w.key('Escape');
+      await w.gone('.empty.on');
+      await w.click('.row.task .tick');
+      if (!flat) await w.sees('.rises');
+      await w.sees('.empty b', 'Nothing left to do');
+      await w.gone('.rises');
+      await moon(w, true);
+      await w.key('z');
+      await w.sees('.row.task:not(.done) .who', 'Water the tomatoes');
+      await w.gone('.empty.on');
+      w.is(await w.page.evaluate(() => getComputedStyle(document.querySelector('.row.task .tick svg')).visibility), 'visible', 'the box in front of it');
+      // Whoever is quicker than that doesn't have it flying about where they are now.
+      await w.click('.row.task .tick');
+      await w.gone('.row.task');
+      await w.key('z');
+      await w.sees('.row.task:not(.done) .who', 'Water the tomatoes');
+      w.is(await w.count('.rises'), 0, 'boxes on their way');
     },
   },
   {

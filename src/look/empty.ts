@@ -4,7 +4,8 @@ import * as app from './app';
 import { h } from './kit/dom';
 import { after, calm, run } from './kit/clock';
 import { hear, hears } from './kit/ears';
-import { Alive, load, scenes, type SceneName } from './kit/alive';
+import { fly, middle } from './kit/fly';
+import { Alive, parts, scenes, type SceneName } from './kit/alive';
 import type { MessageKey } from '../lib/i18n';
 import { formatCount } from '../lib/i18n';
 import { health } from '../lib/stores/accountHealth.svelte';
@@ -14,6 +15,8 @@ import { account, accounts, t } from './world';
 import * as boxes from './mail/boxes';
 import { finder } from './mail/find';
 import { clear } from './mail/sieve';
+import { tick } from './phone/touch';
+import { TICK } from './time/time';
 
 const { empty, side, time } = app;
 const WHAT: Record<string, [SceneName, MessageKey, MessageKey | '']> = {
@@ -21,7 +24,7 @@ const WHAT: Record<string, [SceneName, MessageKey, MessageKey | '']> = {
   later: ['wait', 'look.none.later', 'look.none.laterText'],
   starred: ['stars', 'look.none.starred', 'look.none.starredText'],
   spam: ['nobody', 'look.none.spam', ''],
-  todo: ['lamp', 'look.none.todo', 'look.none.todoText'],
+  todo: ['done', 'look.none.todo', 'look.none.todoText'],
   people: ['nobody', 'look.none.people', 'look.none.peopleText'],
   find: ['nowhere', 'look.none.find', ''],
   else: ['nowhere', 'look.none.else', ''],
@@ -29,7 +32,7 @@ const WHAT: Record<string, [SceneName, MessageKey, MessageKey | '']> = {
 /** With a finger one gets there another way. */
 const HAND: Record<string, MessageKey> = { later: 'look.none.laterHand', starred: 'look.none.starredHand' };
 // They are there before anybody needs them.
-setTimeout(() => (['caught', 'dayoff', 'wait', 'stars', 'lamp', 'nowhere', 'nobody'] as const).forEach((x) => void load(scenes[x].file)), 1200);
+setTimeout(() => (['caught', 'dayoff', 'wait', 'stars', 'done', 'nowhere', 'nobody'] as const).forEach((x) => void parts(scenes[x])), 1200);
 /** Why there is nothing, where it isn't that one is through with everything. */
 interface Why { name: SceneName; title: string; text: string; /** How much is here. */ part?: [number, number]; does?: [string, () => void] }
 function why(): Why | null {
@@ -49,11 +52,13 @@ function why(): Why | null {
 }
 /** It was never looked at on this device, and right now nobody can be asked for it. */
 const missing = (b: app.Mails): Why | null => (!net.on && boxes.here(app.kind(b)).away ? { name: 'nowhere', title: t('cloud.notHere.title'), text: t('cloud.notHere.text') } : null);
-let now: { name: SceneName; art: Alive } | null = null;
+interface Shown { name: SceneName; art: Alive }
+let now: Shown | null = null;
 let shown = '';
 let last = 0;
 
 function end() {
+  flight?.();
   now?.art.end();
   now = null;
   empty.replaceChildren();
@@ -67,32 +72,76 @@ function tells({ text, part }: Why) {
   line.classList.toggle('unknown', !part[1]);
   line.style.setProperty('--k', String(part[1] ? part[0] / part[1] : 0));
 }
-/** The last one out switches off the light. One finds it when one tries. */
-function lit(art: Alive) {
-  const cord = h('i', { 'aria-hidden': 'true', onclick: () => art.switches() });
-  hear(cord, 'pointerdown', () => {
-    art.draws(true);
-    const up = (): void => (off.forEach((f) => f()), art.draws(false));
+/** What is done is ticked off, and why not the Moon. One takes that back as everywhere: one presses it. */
+function moon(art: Alive) {
+  const [x, y, r] = art.scene.round!;
+  const box = h('i', { 'aria-hidden': 'true', style: { left: `${(x - r) * 100}%`, top: `${y * 100}%`, width: `${r * 200}%` }, onclick: () => (tick(), art.ticks()) });
+  hear(box, 'pointerdown', () => {
+    art.presses(true);
+    const up = (): void => (off.forEach((f) => f()), art.presses(false));
     const off = (['pointerup', 'pointercancel'] as const).map((kind) => hears(kind, up));
   });
-  return h('div.lit', null, art.el, cord);
+  return h('div.moon', null, art.el, box);
+}
+/** The last round box one has ticked off is as round and as white as the Moon. So it goes up there, and that is what it is from then on. */
+function rises(art: Alive, there: () => void): boolean {
+  const box = calm() || !art.lives ? null : app.list.rows.find((r) => r.gone && r.here && r.el.matches('.task.done'))?.el.querySelector<SVGElement>('.tick svg');
+  const moon = empty.querySelector('.moon i');
+  if (!box || !moon) return false;
+  // Of the picture of the box its disc is only a part.
+  const size = (moon.getBoundingClientRect().width * 18) / 15.5;
+  const el = h('i.rises', { style: { '--s': `${size}px` }, html: TICK });
+  let goal = middle(moon);
+  flight?.();
+  flight = fly(el, middle(box, box.getBoundingClientRect().width / size), () => (moon.isConnected ? (goal = middle(moon)) : goal), {
+    feel: [10.5, 0.76], bend: 60, long: 0.4, keep: true,
+    land: () => {
+      // Exactly there, and a little smaller: it is heavier than it looks, and the Moon gives.
+      el.style.transform = `translate3d(${goal.x}px,${goal.y}px,0) scale(.97)`;
+      el.classList.add('lands');
+      art.presses(true);
+      after(60, () => art.presses(false));
+      art.dawn.jump(0.3).go(1, [4.2, 1]);
+      there();
+      after(400, () => el.remove());
+    },
+  });
+  box.style.visibility = 'hidden';
+  after(700, () => (box.style.visibility = ''));
+  return true;
+}
+let flight: (() => void) | null = null;
+/** With the last box ticked off one knows what comes next. That is made as long as nothing moves, so that nothing stumbles once it does. */
+let next: Shown | null = null;
+function soon() {
+  const all = app.box() === 'todo' ? app.list.rows.filter((r) => r.kind === 'task' && !r.gone) : [];
+  if (next || !all.length || !all.every((r) => (r.item as { done?: boolean }).done)) return;
+  const it: Shown = (next = { name: 'done', art: new Alive(scenes.done) });
+  after(1500, () => next === it && (it.art.end(), (next = null)));
 }
 /** The two of the house, and what they say. */
 function says(name: SceneName, title: string, text: string, does?: [string, () => void]) {
   if (now?.name !== name) {
     end();
-    now = { name, art: new Alive(scenes[name]) };
+    if (next?.name === name) (now = next), (next = null);
+    else now = { name, art: new Alive(scenes[name]) };
   }
   const { art } = now;
-  empty.replaceChildren(h('div.nothing', null, name === 'lamp' && art.lives ? lit(art) : art.el, h('b', null, title), text ? h('p', null, text) : null, does ? h('button.soft', { type: 'button', onclick: does[1] }, does[0]) : null));
+  empty.replaceChildren(h('div.nothing', null, art.scene.round && art.lives ? moon(art) : art.el, h('b', null, title), text ? h('p', null, text) : null, does ? h('button.soft', { type: 'button', onclick: does[1] }, does[0]) : null));
   empty.classList.add('on');
   if (name !== 'caught') calm() ? art.dawn.jump(1) : (art.dawn.jump(0.15), art.dawn.go(1, [4.4, 1]));
+  if (!art.scene.mark) return art;
+  // It rises, and there it is ticked off.
+  art.clean();
+  const ticks = () => void (now?.art === art && art.ticks(true));
+  rises(art, ticks) ? art.dawn.jump(0) : after(calm() ? 0 : 480, ticks);
   return art;
 }
 app.onEmpty((n) => {
   const lies = app.box();
   // What machines write lies there too, but it doesn't wait for anybody.
   const none = app.wheres.get(lies)?.bare ? app.wheres.get(lies)!.bare!() : lies === 'find' ? app.nowhere() : !app.wheres.has(lies) && (!n || boxes.here(app.kind(lies as app.Mails)).comes);
+  if (!none && lies === 'todo' && !calm()) after(330, soon);
   // It may be only that what one has asked for isn't here.
   const sifted = none && app.isMail(lies) && boxes.sifts() > 0;
   const its = none && (app.isMail(lies) || lies === 'find') ? (missing(lies as app.Mails) ?? (sifted || lies === 'find' ? null : why())) : null;
@@ -103,6 +152,7 @@ app.onEmpty((n) => {
   if (id === shown) return void (its?.part && tells(its));
   shown = id;
   if (!none) {
+    flight?.();
     empty.classList.remove('on');
     const was = now;
     after(calm() ? 0 : 240, () => now === was && !shown && end());

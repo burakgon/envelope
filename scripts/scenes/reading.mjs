@@ -173,8 +173,8 @@ export default [
       await w.toast('2');
       await w.key('Escape');
       await w.folder('Trash');
-      const many = (await w.subjects()).length;
-      w.is(many, 2, 'letters in the trash');
+      const many = 2;
+      await w.until(async () => (await w.subjects()).length === many, `there are not ${many} letters in the trash`);
       await w.click('.of-place');
       await w.item('Empty Trash');
       await w.sees('.question', '2');

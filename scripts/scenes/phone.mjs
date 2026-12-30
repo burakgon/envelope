@@ -522,6 +522,7 @@ export default [
       await w.key('Enter');
       await w.toast('Added');
       await w.find('.row.task .who', 'Buy flowers');
+      await w.still('.row.task .who', 'Buy flowers');
       const box = await w.box('.row.task .who', 'Buy flowers');
       await w.tap(34, box.y + box.height / 2);
       await w.gone('.row.task .who', 'Buy flowers');

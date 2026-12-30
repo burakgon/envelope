@@ -4,6 +4,14 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.11.4] — 2026-12-30
+
+### Changed
+- When nothing is left to do, you see a new picture of the two who live in Envelope. Tick off the last task of a list and watch where its box goes.
+
+### Fixed
+- A task you had ticked off and brought back with Undo still looked done.
+
 ## [0.11.3] — 2026-12-30
 
 ### Fixed
@@ -412,7 +420,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.11.3...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.11.4...HEAD
+[0.11.4]: https://github.com/burakgon/envelope/compare/v0.11.3...v0.11.4
 [0.11.3]: https://github.com/burakgon/envelope/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/burakgon/envelope/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/burakgon/envelope/compare/v0.11.0...v0.11.1

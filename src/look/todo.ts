@@ -106,9 +106,10 @@ function row(x: Task): Row {
     return r;
   });
   if (says.get(r) !== sig) {
-    says.set(r, sig);
     r.say({ who: x.title, sub: where(x), at });
     if (r.here) marks(x);
+    ticks(r.el, x);
+    says.set(r, sig);
   }
   return r;
 }
@@ -160,12 +161,16 @@ app.wheres.set('todo', {
   ],
 });
 
+const ticks = (el: HTMLElement | null | undefined, x: Task) => {
+  el?.classList.toggle('done', !!x.done);
+  el?.querySelector('.tick')?.setAttribute('aria-checked', String(!!x.done));
+};
 /** What it looks like when it is done, wherever it is to be seen. */
 function marks(x: Task) {
-  for (const el of [at_(x)?.el, shown === x ? sheet.inner : null, small?.of === x ? small.el : null]) {
-    el?.classList.toggle('done', !!x.done);
-    el?.querySelector('.tick')?.setAttribute('aria-checked', String(!!x.done));
-  }
+  const r = at_(x);
+  // It looks different from what was written down about it: when it has gone and comes back, one looks again.
+  if (r) says.delete(r);
+  for (const el of [r?.el, shown === x ? sheet.inner : null, small?.of === x ? small.el : null]) ticks(el, x);
 }
 /** Where one goes on when this one leaves. */
 const follows = (r: Row) => {

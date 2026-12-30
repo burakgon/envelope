@@ -97,6 +97,14 @@
     <color type="primary" scheme_preference="dark">#16304d</color>
   </branding>
   <releases>
+    <release version="0.11.4" date="2026-12-30">
+      <description>
+        <ul>
+          <li>A new picture for when nothing is left to do: tick off the last task of a list and watch where its box goes</li>
+          <li>A task you had ticked off and brought back with Undo no longer looks done</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.11.3" date="2026-12-30">
       <description>
         <p>A letter that is only just arriving while Envelope looks for new mail shows up a moment later, and no longer stays away.</p>
