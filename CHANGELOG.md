@@ -6,7 +6,7 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [0.11.1] — 2026-12-30
 
-Two new pictures, and two repairs.
+Two new pictures, and a few repairs.
 
 ### Changed
 - When nothing has a star and when nothing is left to do, you see new pictures of the two who live in Envelope. In one of them there is something to press.
