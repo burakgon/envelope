@@ -377,7 +377,16 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
       } else if (e.key === 'Enter' || (e.key === 'Tab' && input.value.trim())) {
         e.preventDefault();
         if (!input.value.trim()) return input.blur();
-        void looks.first().then((f) => f && add(f.ids));
+        // What is typed until one knows whom that means is the next one.
+        const was = input.value;
+        void looks.first().then((f) => {
+          const now = input.value;
+          if (!f || !now.startsWith(was)) return;
+          add(f.ids);
+          if (now === was) return;
+          input.value = now.slice(was.length);
+          looks.type(input.value);
+        });
       } else if (e.key === 'Backspace' && !input.value && others().length) e.preventDefault(), (el.querySelector(`.guest[data-id="${CSS.escape(others().at(-1)!)}"] .icon`) as HTMLElement | null)?.click();
     });
     input.addEventListener('blur', () => after(160, () => {

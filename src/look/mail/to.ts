@@ -12,7 +12,7 @@ import { drawn } from '../kit/signs';
 import { clamp } from '../kit/spring';
 import { I } from '../kit/icons';
 import { account, accounts, people, person, t, type Id } from '../world';
-import { means, seeker, type Found } from './whom';
+import { means, seeker, still, type Found } from './whom';
 
 const key = (a: Address) => a.email.trim().toLowerCase();
 /** A few letters of a name are enough, or an address nobody has written to yet, or the name of a group. */
@@ -22,13 +22,15 @@ export class To {
   readonly el: HTMLElement;
   private found = h('div.guess', { role: 'listbox' });
   private some: Found[] = [];
+  /** What they were found for. */
+  private asked = '';
   private cur = 0;
   private marked = false;
   /** Who stands in another line already. */
   not = (): Address[] => [];
   /** Where else somebody could stand. */
   others = (): To[] => [];
-  private seek = seeker(() => [], (f) => this.offers(f), 6);
+  private seek = seeker(() => [], (f, q) => this.offers(f, q), 6);
   constructor(private change: () => void, private next: () => void, readonly name = t('composer.to')) {
     this.input = h<HTMLInputElement>('input', { spellcheck: false, autocomplete: 'off', autocapitalize: 'off', inputMode: 'email', 'aria-label': name });
     this.el = h('div.to', { onclick: (e: Event) => (e.target as Element).closest('.chip') || this.input.focus() }, h('small', null, name), this.input, this.found);
@@ -53,8 +55,10 @@ export class To {
       if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && this.some.length) (e.preventDefault(), (this.cur = clamp(this.cur + (e.key === 'ArrowDown' ? 1 : -1), 0, this.some.length - 1)), this.points());
       else if (['Enter', 'Tab', ',', ';'].includes(e.key) && s && !e.shiftKey) {
         e.preventDefault();
-        if (this.some[this.cur]) this.add(this.some[this.cur].of);
-        else if (!this.takes()) void this.seek.first().then((f) => (f && this.input.value.trim() === s ? this.add(f.of) : this.wrong()));
+        const f = this.some[this.cur];
+        // Whoever types faster than the answers come has typed on since these were found. A whole address is what it says.
+        const whole = this.asked !== s && parseAddresses(s).every((a) => EMAIL.test(a.email)) && this.takes();
+        if (!whole) f && (this.asked === s || still(f, s)) ? this.add(f.of) : this.waits();
         if (e.key === 'Tab') this.next();
       } else if (e.key === ' ' && EMAIL.test(s)) (e.preventDefault(), this.takes());
       else if ((e.key === 'Enter' && this.all.length) || (e.key === 'Tab' && !e.shiftKey)) (e.preventDefault(), this.next());
@@ -79,8 +83,9 @@ export class To {
     this.seek.type(s);
   }
   private taken = () => new Set([...this.all, ...this.not()].map(key));
-  private offers(all: Found[]) {
+  private offers(all: Found[], q = '') {
     const taken = this.taken();
+    this.asked = q;
     this.some = all.map((f) => ({ ...f, of: f.of.filter((a) => !taken.has(key(a))) })).filter((f) => f.of.length);
     this.cur = 0;
     if (document.activeElement !== this.input) this.some = [];
@@ -106,6 +111,19 @@ export class To {
   flush() {
     const s = this.input.value.trim();
     if (s && !this.takes()) this.add([{ name: null, email: s }]);
+  }
+  /** Whom one means isn't known yet. What is typed until then is the next one. */
+  private waits() {
+    const was = this.input.value;
+    void this.seek.first().then((f) => {
+      const now = this.input.value;
+      if (!now.startsWith(was)) return;
+      if (!f) return now === was ? this.wrong() : undefined;
+      this.add(f.of);
+      if (now === was) return;
+      this.input.value = now.slice(was.length);
+      this.typed();
+    });
   }
   private wrong() {
     if (!calm()) this.input.animate([{ transform: 'none' }, { transform: 'translateX(-5px)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(-2px)' }, { transform: 'none' }], { duration: 300, easing: 'ease-out' });

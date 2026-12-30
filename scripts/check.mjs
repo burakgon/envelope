@@ -25,7 +25,7 @@ const [chrome, safari] = await Promise.all([starts(chromium, { executablePath: p
 const notes = [];
 if (!nextest) notes.push('cargo-nextest is not installed: the Rust tests take several times as long.');
 if (!postgres) notes.push("PostgreSQL's programs are not installed: most tests of envelope-accounts pass without trying anything.");
-if (!safari) notes.push('WebKit does not start here: hostile mail is only tried in Chromium.');
+if (!safari) notes.push('WebKit does not start here: hostile mail and the walk are only tried in Chromium.');
 
 const few = String(Math.max(2, Math.floor(availableParallelism() / 5)));
 
@@ -45,6 +45,8 @@ const checks = {
   // A page that has to wait for a processor is slower than anybody has patience for: not all of these at once.
   'demo: walk': { run: 'bun run e2e', after: ['demo: built'], env: { JOBS: few } },
   'demo: walk on a phone': { run: 'bun run e2e:phone', after: ['demo: built'], env: { JOBS: few } },
+  // The engine of Safari and of both desktop apps. With what the others leave of the computer: it draws without a graphics card.
+  ...(safari ? { 'demo: walk in WebKit': { run: 'bun run e2e', after: ['demo: walk'], env: { JOBS: few, ENGINE: 'webkit' } } } : {}),
 
   'web: built': { run: 'bun run build:web' },
   'web: walk': { run: 'bun run e2e:web', after: ['web: built'], env: { JOBS: few } },

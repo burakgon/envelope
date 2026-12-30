@@ -415,6 +415,46 @@ await step('what is typed after R goes into the reply, also before the server ha
 });
 
 group = 2;
+await step('whom a message goes to is what was typed, also when that is faster than the answers', async () => {
+  const slow = async (r) => {
+    await new Promise((done) => setTimeout(done, 700));
+    await r.continue().catch(() => {});
+  };
+  const calls = /\/api\/call/;
+  const to = async (...them) => {
+    const there = () => page.locator('.writer .to').first().locator('.chip').evaluateAll((all) => all.map((x) => x.title));
+    await until(async () => JSON.stringify(await there()) === JSON.stringify(them), async () => `to: ${await there()}`);
+    same(await page.locator('.writer .to input').first().inputValue(), '', 'left over');
+  };
+  await w.key('c');
+  await w.sees('.writer .about');
+  await w.type('maya@exampl');
+  await w.sees('.writer .guess button', 'maya@exampl');
+  await page.route(calls, slow);
+  await w.type('e.com');
+  await page.keyboard.press('Tab');
+  await to('maya@example.com');
+  // Whoever was found for the beginning of a name is still meant by more of it.
+  await page.unroute(calls);
+  await w.click('.writer .to input');
+  await w.type('dan');
+  await w.sees('.writer .guess button', 'Daniel');
+  await page.route(calls, slow);
+  await w.type('iel');
+  await page.keyboard.press('Enter');
+  await to('maya@example.com', 'daniel@lumen.dev');
+  // Nobody has answered yet, and the next one is typed already.
+  await w.type('priya');
+  await page.keyboard.press('Enter');
+  await w.type('sofia');
+  await w.sees('.writer .guess button', 'Sofia');
+  await page.keyboard.press('Enter');
+  await page.unroute(calls);
+  await to('maya@example.com', 'daniel@lumen.dev', 'priya@lumen.dev', 'sofia@lumen.dev');
+  await discard();
+  await quiet();
+});
+
 await step('a message closed while it is being saved is one draft, and sent it is none', async () => {
   const write = async (name) => {
     await post('forget-requests');

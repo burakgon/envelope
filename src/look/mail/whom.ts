@@ -2,7 +2,7 @@
 // are looked through, and groups. Whoever isn't known yet is known as soon as their address is there.
 import { api } from '../../lib/api';
 import type { Address } from '../../lib/api/types';
-import { parseAddresses } from '../../lib/utils/compose';
+import { EMAIL, parseAddresses } from '../../lib/utils/compose';
 import { people, person, type Id } from '../world';
 import { flat } from './list';
 
@@ -41,18 +41,26 @@ export async function find(q: string, not: Id[] = [], most = 5): Promise<Found[]
     return { name: g.name, of, ids: [...new Set(of.map(looked))] };
   }).filter((g) => g.ids.length);
   const seen = new Set(not);
-  const each = [...typed, ...human].filter((f) => { const k = f.ids[0] === 'you' ? f.of[0].email.toLowerCase() : f.ids[0]; return !seen.has(k) && seen.add(k); });
+  // As long as it is only the beginning of an address, it is rather that of somebody one knows.
+  const whole = typed.every((f) => EMAIL.test(f.of[0].email));
+  const each = [...(whole ? typed : []), ...human, ...(whole ? [] : typed)].filter((f) => { const k = f.ids[0] === 'you' ? f.of[0].email.toLowerCase() : f.ids[0]; return !seen.has(k) && seen.add(k); });
   return [...sets, ...each].slice(0, most);
 }
+/** Whether they can still be meant by what stands there now: an answer is about what stood there when it was asked for. */
+export function still(f: Found, q: string) {
+  const s = flat(q.trim());
+  const says = (x: string | null | undefined) => !!x && (flat(x).startsWith(s) || flat(x).split(/[\s,]+/).some((w) => w.startsWith(s)));
+  return !!s && (says(f.name) || (!f.name && (says(f.of[0]?.name) || says(people[f.ids[0]]?.name) || !!f.of[0]?.email.toLowerCase().startsWith(s))));
+}
 /** Looks for them while one types. Only the last question counts. */
-export function seeker(not: () => Id[], show: (f: Found[]) => void, most?: number) {
+export function seeker(not: () => Id[], show: (f: Found[], q: string) => void, most?: number) {
   let n = 0;
   let last: Promise<Found[]> = Promise.resolve([]);
   return {
     type(q: string) {
       const k = ++n;
       last = find(q, not(), most);
-      last.then((f) => k === n && show(f));
+      last.then((f) => k === n && show(f, q.trim()));
     },
     /** Whom one has typed, also if they are still being looked for. */
     first: async (): Promise<Found | undefined> => (await last)[0],

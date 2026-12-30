@@ -131,7 +131,7 @@ export class Row {
   }
   private make(): Parts {
     const { kind, own, look, letter: l } = this;
-    if (!this.words) return { el: h(`div.label${own ? '.free' : ''}`, { 'data-short': this.short_ || this.name.slice(0, 3) }, own ?? h('span', null, this.name)) };
+    if (!this.words) return { el: h(`div.label${own ? '.free' : ''}`, { 'data-short': this.short_ || (this.name.length < 3 ? this.name : '') }, own ?? h('span', null, this.name)) };
     const frame = (p: Omit<Parts, 'el'>, cls = ''): Parts => ({ ...p, el: h(`div.row.${kind}${cls}`, { id: `row${++rows}`, role: 'option', 'data-key': this.key }, p.face, p.sign, p.who, p.sub, p.pre, p.time) });
     if (look) return frame({ face: look.face, who: h('b.who', null, h('span', null, look.who)), sub: h('span.sub', null, look.sub ?? ''), pre: first(look.pre ?? ''), time: h('span.at', null, look.at ?? ''), sign: look.to ? sign(look.to) : undefined }, look.cls);
     if (l) {
