@@ -189,7 +189,9 @@ export class Slip {
     s.height = `${high.toFixed(1)}px`;
     s.opacity = o < 0.999 ? o.toFixed(3) : '';
     s.visibility = o < 0.004 ? 'hidden' : '';
-    const size = chip || high < 27 ? 'tiny' : high < 43 ? 'low' : high > 50 && (w > 158 || (w > 90 && high > 68)) ? (high < 66 ? 'large close' : 'large') : 'mid';
+    // Where there is hardly any room beside each other its name runs along it, as on the back of a book.
+    const slim = w < 30 && high > 38 && !chip && !this.ev.task && !this.ev.rest;
+    const size = slim ? 'slim' : chip || high < 27 ? 'tiny' : high < 43 ? 'low' : high > 50 && (w > 158 || (w > 90 && high > 68)) ? (high < 66 ? 'large close' : 'large') : 'mid';
     if (size !== this.size) this.el.dataset.size = this.size = size;
     // What is over of it is pale already.
     const e = this.ev;

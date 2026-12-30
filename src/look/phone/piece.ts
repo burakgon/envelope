@@ -3,7 +3,7 @@
 import * as app from '../app';
 import { h } from '../kit/dom';
 import { faces } from '../kit/face';
-import { clock, onDay, span, t, type Letter } from '../world';
+import { oclock, onDay, span, t, type Letter } from '../world';
 import { colourOf, lay, mine as own_, type Note } from '../time/book';
 
 const { page, time } = app;
@@ -27,7 +27,7 @@ export function piece(l: Letter, open: () => void): HTMLElement | null {
   to = Math.min(1440, Math.max(from + 180, Math.ceil((v.to + 20) / 60) * 60));
   from = Math.min(from, to - 180);
   const lines = [];
-  for (let m = from; m <= to; m += 60) lines.push(h('i.hour', { style: { top: `${((m - from) / 60) * HOUR}px` } }, m < to ? h('span', null, clock(m)) : null));
+  for (let m = from; m <= to; m += 60) lines.push(h('i.hour', { style: { top: `${((m - from) / 60) * HOUR}px` } }, m < to ? h('span', null, oclock(m / 60)) : null));
   el = h('button.piece', { type: 'button', 'aria-label': t('look.piece.open', { when: onDay(v.day) }), style: { height: `${((to - from) / 60) * HOUR + 1}px` }, onclick: open }, lines, h('span.in-piece'));
   draw();
   return el;
@@ -41,8 +41,10 @@ export function draw() {
   if (!v) return;
   const said = page.answers.get(of.id) ?? -1;
   const real = time.book.of(v.uid, v.day);
-  const own: Note = real && !real.ghost ? real : { ...v, ghost: true };
-  const rest = time.book.day(v.day).all.filter((e) => !e.allDay && !e.ghost && !e.rest && !e.task && !e.offer && e !== real && !e.no && e.to > from && e.from < to);
+  // Where somebody would rather have it, it isn't yet.
+  const moves = !!v.counter && !!real && (real.from !== v.from || real.to !== v.to);
+  const own: Note = real && !real.ghost && !moves ? real : { ...v, ghost: true };
+  const rest = time.book.day(v.day).all.filter((e) => !e.allDay && !e.ghost && !e.rest && !e.task && !e.offer && e !== own && (e !== real || moves) && !e.no && e.to > from && e.from < to);
   const all = said === 2 ? rest : [...rest, own].sort((a, b) => a.from - b.from || b.to - a.to);
   const id = `${of.id} ${said} ${all.map((e) => `${e.id}${e.from}${e.to}${e.maybe}${e.ghost}${e.open}`).join()}`;
   if (id === was) return;

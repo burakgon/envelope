@@ -56,4 +56,23 @@ export function lay(into: HTMLElement, want: HTMLElement[]) {
 }
 /** It was a finger or a pen, no mouse. */
 export const thumb = (e: Event) => ['touch', 'pen'].includes((e as PointerEvent).pointerType);
+/**
+ * What one presses under a field that keeps the focus meanwhile. A mouse has it at once. A finger may as well have come to
+ * pull at what it lies on, so it has it when it lets go; what went away under it before that would leave the rest of the
+ * tap to whatever lies below.
+ */
+export const takes = (take: () => void): Props => {
+  let had = false;
+  return {
+    onpointerdown: (e: Event) => ((had = !thumb(e)), had && (e.preventDefault(), take())),
+    onmousedown: (e: Event) => e.preventDefault(),
+    onclick: () => (had ? (had = false) : take()),
+  };
+};
+/** The same for a place one begins to write in by pressing beside its words. */
+export function begins(el: HTMLElement, f: (e: MouseEvent) => void) {
+  let finger = false;
+  el.addEventListener('pointerdown', (e) => ((finger = thumb(e)), finger || f(e)));
+  el.addEventListener('click', (e) => finger && ((finger = false), f(e)));
+}
 export const $ = <T extends HTMLElement = HTMLElement>(q: string, at: ParentNode = document) => at.querySelector<T>(q)!;

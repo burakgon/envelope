@@ -48,7 +48,7 @@ const things = (): Lead[] => [
   place('sent', t('mailbox.sent'), I.send, 'G T', 'sent'),
   place('archive', t('mailbox.archive'), I.box, 'G A', 'archive done'),
   place('todo', t('look.todo'), I.todo, 'G K', `${t('tasks.palette.kwTasks')} to do tasks checklist`),
-  place('people', t('threadList.tabPeople'), I.humans, 'G P', `${t('palette.kw.contacts')} contacts address book`),
+  place('people', t('search.people'), I.humans, 'G P', `${t('palette.kw.contacts')} contacts address book`),
   place('calendar', t('sidebar.modeCalendar'), I.days, '0', 'calendar'),
   ...(([['look.cal.three', 'D'], ['calendar.view.week', 'W'], ['calendar.view.month', 'M'], ['look.cal.list', 'A']] as const).map(([name, key], i): Lead => does(`cal${i}`, t(name), t('look.lead.view'), i > 2 ? I.rows : I.days, () => large(() => (i > 2 ? time.list(true) : time.scale.pick(i))), `view ${['day', 'week', 'month', 'agenda schedule upcoming'][i]} ${t('calendar.view.agenda')}`, key))),
   does('today', t('time.today'), t('look.lead.view'), I.calendar(new Date().getDate()), () => large(() => time.today()), 'today now', 'T'),

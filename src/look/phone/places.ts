@@ -15,7 +15,7 @@ import { onme } from '../me';
 const { side, at } = app;
 type Way = [Place, MessageKey, Own];
 const MAIL: Way[] = [['inbox', 'mailbox.inbox', I.inbox], ['later', 'look.later', I.clock], ['starred', 'mailbox.starred', I.stars], ['sent', 'mailbox.sent', I.sent], ['archive', 'mailbox.archive', I.box], ['folder', 'sidebar.folders', I.folder]];
-const MORE: Way[] = [['todo', 'look.todo', I.todo], ['people', 'threadList.tabPeople', I.humans]];
+const MORE: Way[] = [['todo', 'look.todo', I.todo], ['people', 'search.people', I.humans]];
 export function places(from: HTMLElement) {
   const line = ([p, name, icon]: Way): Item => {
     const n = side.counts.get(p)?.textContent ?? '';

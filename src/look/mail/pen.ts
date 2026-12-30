@@ -6,6 +6,7 @@ import { BackgroundColor, Color, FontSize, TextStyle } from '@tiptap/extension-t
 import StarterKit from '@tiptap/starter-kit';
 import { Picture, waitingPictures } from './picture';
 import { Signature, focusAboveSignature, replaceSignature, signatureRange } from './signature';
+import { lands } from './text';
 import { toasts } from '../../lib/stores/toasts.svelte';
 import { chord } from '../../lib/utils/keys';
 import { quiet } from '../../lib/utils/trusted';
@@ -99,7 +100,7 @@ export class Pen {
       onUpdate: () => (this.look(), this.hand.change()),
       onSelectionUpdate: () => shape.look(this),
       onTransaction: () => shape.tell(this),
-      onFocus: () => (shape.look(this), this.hand.focus?.(true)),
+      onFocus: () => (shape.look(this), this.hand.focus?.(true), lands(it.view.dom, () => it.view.focus())),
       onBlur: () => (shape.leave(this), this.hand.focus?.(false)),
     }));
     started();
@@ -164,7 +165,7 @@ export class Pen {
   /** Nobody means the last line of a signature by pressing below it, or on it while nothing is written yet. */
   private aims(e: MouseEvent) {
     const it = this.it;
-    if (!it || e.button || e.shiftKey || e.detail > 1) return;
+    if (!it || e.button || e.shiftKey || (e.detail > 1 && it.view.hasFocus())) return;
     const r = signatureRange(it);
     if (!r) return;
     const at = it.view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos ?? it.state.doc.content.size;

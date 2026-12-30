@@ -5,7 +5,7 @@ import { EMAIL, parseAddresses, sendable } from '../../lib/utils/compose';
 import { composing } from '../../lib/utils/format';
 import { menu, type Item } from '../kit/card';
 import { after, calm } from '../kit/clock';
-import { h } from '../kit/dom';
+import { h, takes } from '../kit/dom';
 import { face, faces } from '../kit/face';
 import { sign } from '../kit/lens';
 import { drawn } from '../kit/signs';
@@ -85,10 +85,10 @@ export class To {
     this.cur = 0;
     if (document.activeElement !== this.input) this.some = [];
     this.found.replaceChildren(...this.some.map((f) => {
-      const take = (e: Event) => (e.preventDefault(), this.add(f.of));
+      const take = takes(() => this.add(f.of));
       return f.name
-        ? h('button', { type: 'button', tabIndex: -1, role: 'option', onpointerdown: take }, faces(f.ids, 24, 3), h('b', null, f.name), h('small', null, t('look.whom.many', { count: f.of.length })))
-        : h('button', { type: 'button', tabIndex: -1, role: 'option', onpointerdown: take }, face(f.ids[0], 24), h('b', null, f.ids[0] === 'you' ? f.of[0].name || f.of[0].email : people[f.ids[0]].name), h('small', null, f.of[0].email));
+        ? h('button', { type: 'button', tabIndex: -1, role: 'option', ...take }, faces(f.ids, 24, 3), h('b', null, f.name), h('small', null, t('look.whom.many', { count: f.of.length })))
+        : h('button', { type: 'button', tabIndex: -1, role: 'option', ...take }, face(f.ids[0], 24), h('b', null, f.ids[0] === 'you' ? f.of[0].name || f.of[0].email : people[f.ids[0]].name), h('small', null, f.of[0].email));
     }));
     this.points();
   }

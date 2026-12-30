@@ -228,7 +228,7 @@ export function again(keep = true) {
   app.count();
 }
 app.wheres.set('people', {
-  name: t('threadList.tabPeople'), rows, n: () => 0, many: () => seen().length,
+  name: t('search.people'), rows, n: () => 0, many: () => seen().length,
   open: (r, way) => {
     const g = group();
     // While one looks for somebody for a group, pressing them brings them in.
@@ -906,7 +906,7 @@ export function key_(e: KeyboardEvent, k: string): boolean {
 // ---------- What the search finds of it ----------
 
 others.push((): Lead[] => [
-  { id: 'new contact', name: t('contacts.newContact'), sub: t('threadList.tabPeople'), look: () => h('span.face.what', { style: { '--s': '32px' }, html: I.plus }), key: 'G P  N', words: `${t('contacts.newContact')} ${t('palette.kw.contacts')} add somebody`, go: begin },
+  { id: 'new contact', name: t('contacts.newContact'), sub: t('search.people'), look: () => h('span.face.what', { style: { '--s': '32px' }, html: I.plus }), key: 'G P  N', words: `${t('contacts.newContact')} ${t('palette.kw.contacts')} add somebody`, go: begin },
   ...store.groups.filter((g) => g.members.length).map((g): Lead => ({
     id: `group ${g.id}`, name: g.name, sub: t('groups.peopleCount', { count: g.members.length }), look: () => h('span.face.what', { style: { '--s': '32px' }, html: I.humans }), words: `${g.name} ${t('look.who.group')} group`,
     go: () => (begins(), app.go('people'), app.shut(true), Object.assign(sieve, { group: g.id, book: null, vip: false }), chosen()),

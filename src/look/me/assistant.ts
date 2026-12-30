@@ -10,7 +10,7 @@ import { mail } from '../../lib/stores/mail.svelte';
 import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
 import { ui } from '../../lib/stores/ui.svelte';
 import { dateFormat, relative } from '../../lib/utils/format';
-import { h } from '../kit/dom';
+import { h, takes } from '../kit/dom';
 import { I } from '../kit/icons';
 import { sign } from '../kit/lens';
 import { field, fill } from '../mail/text';
@@ -61,11 +61,10 @@ function provider(presets: AiPreset[], first: AiConfig): (Piece | Piece[])[] {
   const offers = () => {
     const q = model.value.trim().toLowerCase();
     const some = document.activeElement !== model || !models ? [] : models.filter((m) => m.id.toLowerCase() === s.model.toLowerCase() || !q || q === s.model.toLowerCase() || `${m.id} ${m.name}`.toLowerCase().includes(q)).slice(0, 40);
-    folds.change(() => list.replaceChildren(...some.map((m) => h(`button.model${m.id === s.model ? '.on' : ''}`, { type: 'button', role: 'option', onpointerdown: (e: Event) => {
-      e.preventDefault();
+    folds.change(() => list.replaceChildren(...some.map((m) => h(`button.model${m.id === s.model ? '.on' : ''}`, { type: 'button', role: 'option', ...takes(() => {
       model.value = m.id;
       model.blur();
-    } }, h('span', null, m.name), h('small', null, price(m))))));
+    }) }, h('span', null, m.name), h('small', null, price(m))))));
   };
   model.addEventListener('focus', () => {
     offers();

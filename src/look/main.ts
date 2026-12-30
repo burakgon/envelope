@@ -48,6 +48,7 @@ a.page.onact = (what, el) => {
   else if (what === 'star') a.star(r);
   else if (what === 'later') r && later(el, r);
   else if (what === 'more') r && more(el, r);
+  // What repeats has no other time one could propose. There one writes when one would have time.
   else if (what === 'other') l && (l.asks?.info.canPropose ? propose(l) : void answers.other(l));
   else if (what === 'yes' || what === 'no') l && void settle(l, what === 'yes');
   else if (what === 'forget') l && void forget(l);

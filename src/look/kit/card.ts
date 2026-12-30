@@ -127,8 +127,11 @@ export class Card {
         this.keep!.style.pointerEvents = 'none';
       }
     }
-    const w = opt.w;
-    const hh = this.high();
+    let w = opt.w;
+    let hh = this.high();
+    // What a menu says can be read to its end, if there is room for that.
+    const over_ = Math.max(0, ...[...content.querySelectorAll<HTMLElement>(':scope.menu .item:not(.own) > span')].map((x) => x.scrollWidth - x.clientWidth));
+    if (over_) (w = Math.min(innerWidth - 24, Math.round(w * 1.5), w + over_ + 1)), (content.style.width = `${w}px`), (hh = this.high());
     const m = 10;
     const fits = (way: Way) => (way === 'over' ? true : way === 'down' ? f.y + f.h + hh < innerHeight - room.low : way === 'up' ? f.y - hh > room.top : way === 'left' ? f.x - w > m : f.x + f.w + w < innerWidth - m);
     const ways = opt.way ?? ['down', 'up'];
@@ -147,7 +150,7 @@ export class Card {
           : { x: clamp(f.x - (opt.shift?.[0] ?? 0), 4, innerWidth - w - 4), y: clamp(f.y - (opt.shift?.[1] ?? 0), 4, Math.max(4, innerHeight - hh - 4)), w, h: hh, r: 18 }
         : way === 'down' || way === 'up'
         ? { x: along(f.x, f.w, w, innerWidth), y: way === 'down' ? Math.max(room.top, Math.min(f.y + f.h - 1, innerHeight - hh - room.low)) : Math.max(room.top, f.y - hh + 1), w, h: hh, r: over.closest('.phone') ? 22 : 14 }
-        : { x: way === 'left' ? f.x - w + 1 : f.x + f.w - 1, y: along(f.y, f.h, hh, innerHeight), w, h: hh, r: 14 };
+        : { x: clamp(way === 'left' ? f.x - w + 1 : f.x + f.w - 1, m, innerWidth - w - m), y: along(f.y, f.h, hh, innerHeight), w, h: hh, r: 14 };
     const g = this.goal;
     this.wish = g.y;
     this.c = new Spring(g.y, NEAR);

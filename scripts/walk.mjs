@@ -253,18 +253,19 @@ export async function walk(url, scenes, { size = [1440, 900], lang = 'en-US', zo
       });
     }, Date.parse(o.clock ?? process.env.AT ?? '2026-10-14T08:50:00+03:00'));
     if (process.env.SLOW) await (await context.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.SLOW) });
-    const w = new hand(page, context, o);
+    const w = new hand(page, context, { ...o, name: s.name, shots });
     const file = shots && join(shots, `${s.name.replace(/[^\p{L}\d]+/gu, '-').slice(0, 80)}.png`);
     try {
       await page.goto(url + (o.at ?? ''));
       if (o.ready ?? ready) await w.sees(o.ready ?? ready);
       await w.wait(300);
       await s.run(w);
+      w.sound?.();
       if (problems.length) throw new Error(problems.join('\n     '));
       console.log(`ok   ${s.name}`);
     } catch (e) {
       failed++;
-      console.log(`FAIL ${s.name}\n     ${[String(e.message ?? e).split('\n').slice(0, 5).join('\n     '), ...problems].join('\n     ')}`);
+      console.log(`FAIL ${s.name}\n     ${[String(e.message ?? e).split('\n').slice(0, e.whole ? 60 : 5).join('\n     '), ...problems].join('\n     ')}`);
     }
     if (file) await page.screenshot({ path: file }).catch(() => {});
     await context.close();

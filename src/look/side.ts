@@ -21,7 +21,7 @@ const ALL: [Place, MessageKey, Own, string][] = [
 ];
 const MORE: typeof ALL = [
   ['todo', 'look.todo', I.todo, 'G K'],
-  ['people', 'threadList.tabPeople', I.humans, 'G P'],
+  ['people', 'search.people', I.humans, 'G P'],
 ];
 export const ORDER: Place[] = ['find', ...ALL.map((x) => x[0]), 'calendar', ...MORE.map((x) => x[0]), 'settings'];
 export class Side {

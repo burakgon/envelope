@@ -13,7 +13,7 @@ import { quiet } from '../../lib/utils/trusted';
 import * as app from '../app';
 import { after, calm } from '../kit/clock';
 import { lies } from '../kit/bed';
-import { h } from '../kit/dom';
+import { begins, h } from '../kit/dom';
 import { face } from '../kit/face';
 import { middle } from '../kit/fly';
 import { Folds, place } from '../kit/folds';
@@ -114,8 +114,8 @@ export class Writer extends Desk {
     for (const x of [this.cc, this.bcc]) x.input.addEventListener('blur', () => after(200, () => this.lines.some((l) => l.contains(document.activeElement)) || this.copies(false)));
     Files.over(this.el, () => (this.c ? this.files : null));
     // Below what is written one writes on.
-    this.body.addEventListener('pointerdown', (e) => {
-      if ((e as PointerEvent).button || (e.target as Element).closest('.whose, .about, .words, .file, .guess, .texts, .along, .marks, .tail')) return;
+    begins(this.body, (e) => {
+      if (e.button || (e.target as Element).closest('.whose, .about, .words, .file, .guess, .texts, .along, .marks, .tail')) return;
       e.preventDefault();
       this.pen.focus();
     });

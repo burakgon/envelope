@@ -147,7 +147,7 @@ export class Page {
     return h('div.ask', null,
       h('div', null, when, h('small', null, more)),
       this.piece(l),
-      v.gone ? (v.info.eventId === null ? null : h('div.ask-row', null, soft('forget', t('invite.removeFromCalendar')))) : h('div.ask-row', null, seg.el, v.info.canPropose ? soft('other', t('look.ask.other')) : null));
+      v.gone ? (v.info.eventId === null ? null : h('div.ask-row', null, soft('forget', t('invite.removeFromCalendar')))) : h('div.ask-row', null, seg.el, soft('other', t('look.ask.other'))));
   }
   /** Somebody would rather have it at another time. */
   private offers(l: Letter, when: HTMLElement) {

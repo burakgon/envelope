@@ -13,7 +13,7 @@ import { chord } from '../../lib/utils/keys';
 import * as app from '../app';
 import { card, source, type Item } from '../kit/card';
 import { after, calm, run } from '../kit/clock';
-import { h } from '../kit/dom';
+import { begins, h } from '../kit/dom';
 import { face } from '../kit/face';
 import { Folds } from '../kit/folds';
 import { I } from '../kit/icons';
@@ -105,8 +105,8 @@ class Reply extends Desk {
     page.foot.append(this.el);
     page.el.append(lets());
     Files.over(page.el, () => (page.foot.classList.contains('none') || app.other ? null : this.files));
-    this.el.addEventListener('pointerdown', (e) => {
-      if ((e as PointerEvent).button || (e.target as Element).closest(this.pen.begun ? 'button, .words, .file, .mark' : 'button, .file, .mark')) return;
+    begins(this.el, (e) => {
+      if (e.button || (e.target as Element).closest(this.pen.begun ? 'button, .words, .file, .mark' : 'button, .file, .mark')) return;
       e.preventDefault();
       this.lies ? void this.begin() : this.pen.focus();
     });

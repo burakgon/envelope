@@ -79,7 +79,7 @@ export function folders(from: HTMLElement, pick: (s: Shelf) => void, letters?: L
   ]);
   const many = places.length + kept.length + all.length;
   return menu(from, [...places, ...kept, ...all], {
-    w: 244, way: letters ? ['down', 'left'] : ['right', 'down'], align: letters && !from.closest('.row') ? 'end' : 'start',
+    w: 244, way: letters ? ['down', 'left'] : app.at.phone ? ['up', 'down'] : ['right', 'down'], align: letters && !from.closest('.row') ? 'end' : 'start',
     find: letters || many > 14 ? { holder: t(letters ? 'moveMenu.moveTo' : 'look.folder.find'), none: (q) => some.filter((a) => !boxes.shelves(a.id).some((s) => s.name.toLowerCase() === q.toLowerCase())).map((a, i): Item => ({
       label: t(mail.byLabel(a.real) ? 'folders.createLabelNamed' : 'folders.createFolderNamed', { name: q }), icon: I.plus, line: !i, hint: some.length > 1 ? a.name : '', does: () => void make(a.id, q, pick),
     })) } : undefined,
@@ -180,7 +180,7 @@ function nest(f: Folder, from: HTMLElement) {
   menu(from, [
     ...(store.canNest(f, null) ? [{ label: t('look.folder.top'), icon: I.up, does: () => void store.nestFolder(f, null) }] : []),
     ...all.map((s): Item => ({ label: s.name, ...look(s.folder!), deep: s.deep, also: path(s.folder!), does: () => void store.nestFolder(f, s.folder!) })),
-  ], { w: 236, way: ['down', 'right'], align: 'start', find: all.length > 8 ? { holder: t('look.folder.find') } : undefined });
+  ], { w: 236, way: app.at.phone ? ['up', 'down'] : ['down', 'right'], align: 'start', find: all.length > 8 ? { holder: t('look.folder.find') } : undefined });
 }
 /** What one can do with a place itself. */
 export function shelfItems(s: Shelf, from: HTMLElement): { items: Item[]; above?: HTMLElement } {

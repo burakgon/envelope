@@ -116,12 +116,13 @@ export default [
     },
   },
   {
-    name: 'another time is proposed for an invitation, and Maybe is the answer; a series offers none',
+    name: 'another time is proposed for an invitation, and Maybe is the answer; for a series one writes when one is free',
     run: async (w) => {
       await w.open('Product sync');
-      await w.sees('.page .ask');
-      await w.is(await w.count('.page .ask button', 'Another time'), 0, 'ways to another time for a series');
-      await w.key('Escape');
+      await w.click('.page .ask button', 'Another time');
+      await w.sees('.page .reply .slot');
+      await w.key('Escape', 'Escape');
+      await w.gone('.page:not(.writer) h1');
       await w.find('.row.letter .sub', 'Tokyo office tour');
       await w.open('Tokyo office tour');
       await w.click('.page .ask button', 'Another time');
