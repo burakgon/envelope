@@ -146,6 +146,8 @@ const discard = async (h = w) => {
   await h.click('.writer .trash');
   await h.gone('.writer .about');
 };
+/** On the page of the Envelope account, which has every device of the person. */
+const signOut = (h = w) => h.page.locator('.opt', { hasText: 'This device' }).getByRole('button', { name: 'Sign out' }).click();
 /** The commands the server ran since it was asked to forget. */
 const commands = async () => (await state()).commands;
 const calls = (list) => list.filter((r) => r.path.startsWith('/api/call')).length;
@@ -1071,7 +1073,7 @@ await step('Google becomes one more way to sign in', async () => {
   const [popup] = await Promise.all([page.waitForEvent('popup'), button('Add Google').click()]);
   await popup.getByRole('link', { name: 'Allow' }).waitFor();
   await page.waitForTimeout(3500);
-  await button('Waiting for Google…').waitFor();
+  await w.sees('.page.sets button', 'Waiting for Google…');
   await Promise.all([popup.waitForEvent('close'), popup.getByRole('link', { name: 'Allow' }).click()]);
   await w.sees('.page.sets', 'alex@gmail.example');
   await w.key('Escape', 'Escape');
@@ -1085,7 +1087,7 @@ async function endWriting(name) {
   await w.type(' at all');
   await page.getByRole('heading', { name: 'Sign in again' }).waitFor({ timeout: 8000 });
   // It stands behind the page to sign in, where nothing is drawn.
-  const written = (await editor().textContent()).trim();
+  const written = (await editor().textContent()).split('—')[0].trim();
   truth(written.startsWith('Not to be lost'), `written: ${written}`);
   return written;
 }
@@ -1131,11 +1133,11 @@ await step('an agent asks: who, where to, and nothing allowed in a hurry or by d
   const p = watch(await context.newPage());
   await p.goto(ask());
   await p.getByRole('heading', { name: 'Give “Claude” access?' }).waitFor();
-  truth((await p.locator('.who').innerText()).includes('claude.example'), 'the address is not shown');
+  truth((await p.locator('.e-who').innerText()).includes('claude.example'), 'the address is not shown');
   same(await p.evaluate(() => document.activeElement?.tagName), 'H1', 'what has the focus');
-  truth(!(await p.getByRole('checkbox', { name: /^Send mail/ }).isChecked()), 'sending is on by itself');
-  truth(await p.getByRole('checkbox', { name: /^Read mail/ }).isChecked(), 'reading was asked for');
-  await p.getByRole('checkbox', { name: /^Send mail/ }).check();
+  truth(!(await p.getByRole('switch', { name: /^Send mail/ }).isChecked()), 'sending is on by itself');
+  truth(await p.getByRole('switch', { name: /^Read mail/ }).isChecked(), 'reading was asked for');
+  await p.getByRole('switch', { name: /^Send mail/ }).check();
   await p.getByRole('alert').filter({ hasText: 'hide instructions' }).waitFor();
   await picture(p, 'consent-sending');
   await button('Only read', p).click();
@@ -1151,7 +1153,7 @@ await step('an agent asks: who, where to, and nothing allowed in a hurry or by d
     }, 'the page does not go to its beginning');
     await until(async () => {
       await p.keyboard.press('End');
-      return p.evaluate(() => [...document.querySelectorAll('.actions button')].every((b) => b.getBoundingClientRect().bottom <= innerHeight && b.getBoundingClientRect().top >= 0));
+      return p.evaluate(() => [...document.querySelectorAll('.e-acts button')].every((b) => b.getBoundingClientRect().bottom <= innerHeight && b.getBoundingClientRect().top >= 0));
     }, `at ${width}x${height} the answers are out of reach`);
     same(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `it fits ${width} pixels`);
   }
@@ -1199,13 +1201,13 @@ await step('signed in a while ago: an agent is let in only after signing in once
   // It comes back for more. What it was given is the measure: single mailboxes do not become all of them.
   await p.goto(notes);
   await p.getByText('So far it may use: All mailboxes.').waitFor();
-  await p.getByRole('radio', { name: 'Only these' }).check();
+  await p.getByRole('switch', { name: /^All mailboxes/ }).uncheck();
   await until(() => button('Allow', p).isEnabled(), 'Allow stays off');
   await button('Allow', p).click();
   await p.waitForURL('https://notes.example/callback**');
   await p.goto(notes);
   await p.getByText('So far it may use: alex@').waitFor();
-  truth(await p.getByRole('radio', { name: 'Only these' }).isChecked(), 'all mailboxes are ticked again');
+  truth(!(await p.getByRole('switch', { name: /^All mailboxes/ }).isChecked()), 'all mailboxes are ticked again');
   await picture(p, 'consent-again');
   await p.close();
 });
@@ -1217,7 +1219,7 @@ await step('an agent asks somebody who is not signed in: that comes first, then 
   await google.waitFor();
   truth(await google.evaluate((b) => b.getBoundingClientRect().bottom <= innerHeight), 'the page to sign in is out of sight');
   same(await p.locator('main').count(), 1, 'pages shown');
-  same(await p.locator('.about').count(), 0, 'talk about Envelope');
+  same(await p.locator('.e-about').count(), 0, 'talk about Envelope');
   await google.click();
   await p.getByRole('link', { name: 'Allow' }).click();
   await p.getByRole('heading', { name: 'Give “Claude” access?' }).waitFor();
@@ -1247,48 +1249,52 @@ await step('the page that asks shows nothing inside another page', async () => {
 });
 
 await step('Settings: the agent, what it did, a token shown once, and removing them', async () => {
-  await page.keyboard.press('Control+,');
-  await page.locator('.window nav button', { hasText: 'Agents' }).click();
-  const claude = page.locator('.cloud-section .row', { hasText: 'Read mail' }).filter({ hasText: 'Claude' });
+  await w.settings('Assistant');
+  const claude = page.locator('.fold', { has: page.locator('.fold-head', { hasText: 'Claude' }) });
   await claude.waitFor();
-  truth((await page.locator('.cloud-section').innerText()).includes(`${url}/mcp`), 'the address to connect with');
-  await claude.getByRole('button', { name: 'Activity' }).click();
+  await w.sees('.page.sets', `${url}/mcp`);
+  await claude.locator('.fold-head').click();
+  await claude.getByText('Read mail').waitFor();
   await claude.getByText('Searched for "invoice"').waitFor();
   await picture(page, 'agents');
   await button('Make a token').click();
   await page.getByLabel('What it is for').fill('Backup script');
+  await page.waitForTimeout(400);
   await picture(page, 'token');
-  await page.locator('.make').getByRole('button', { name: 'Make a token' }).click();
-  truth(/^env_/.test(await page.locator('.token').innerText()), 'no token');
-  await button('Done').click();
-  same(await page.locator('.token').count(), 0, 'tokens still shown');
+  await w.click('.of-token .push', 'Make a token');
+  await until(async () => /^env_/.test((await w.words('.once code')).trim()), 'no token');
+  // Shown once: whoever comes back does not see it again.
+  await w.settings('Reading');
+  await w.settings('Assistant');
+  await w.sees('.fold-head', 'Backup script');
+  same(await page.locator('.once code').count(), 0, 'tokens still shown');
+  await w.click('.fold-head', 'Claude');
   await claude.getByRole('button', { name: 'Remove' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+  await w.click('.question button', 'Remove');
   await claude.waitFor({ state: 'detached' });
 });
 
 await step('Settings: name, passkeys, devices and notifications', async () => {
-  const tab = (name) => page.locator('.window nav button', { hasText: name }).click();
-  await tab('Envelope account');
-  await page.locator('.cloud-section form .input').first().fill('Alex M.');
-  await button('Save').click();
-  await page.locator('.toast', { hasText: 'Saved' }).first().waitFor();
-  await page.locator('.cloud-section .row', { hasText: 'Chrome on Linux' }).first().waitFor();
+  await w.settings('Envelope account');
+  const name = page.locator('.page.sets input[aria-label="Name"]');
+  await name.fill('Alex M.');
+  await name.press('Enter');
+  await said('Saved');
+  await w.sees('.opt', 'Added');
+  await w.sees('.opt', 'This device');
   await picture(page, 'account');
-  await tab('Devices');
-  await page.locator('.cloud-section .row', { hasText: 'This device' }).waitFor();
-  await picture(page, 'devices');
-  await tab('Notifications');
-  await page.getByText('Notifications on this device').waitFor();
-  await tab('General');
-  await page.getByText('Open e-mail links in Envelope').waitFor();
+  await w.settings('Notifications');
+  await w.sees('.page.sets', 'Notifications on this device');
+  await w.settings('Writing');
+  await w.sees('.page.sets', 'Open e-mail links in Envelope');
+  await w.settings('Appearance');
   same(await page.getByText('Start with').count(), 0, 'settings only a desktop has');
-  await page.keyboard.press('Escape');
+  await w.key('Escape', 'Escape');
 });
 
 group = 7;
 await step('notifications: the browser is asked for nothing before a yes; on, on for the next session as well, off, and gone with signing out', async () => {
-  const { page: p, context } = await person();
+  const { page: p, w: h, context } = await person();
   // The browser's part, which the browser of a test has not: what it remembers is in a cookie, which signing out leaves alone.
   await context.addInitScript(() => {
     const kept = () => JSON.parse(decodeURIComponent(document.cookie.match(/push=([^;]*)/)?.[1] ?? '%7B%7D'));
@@ -1309,15 +1315,18 @@ await step('notifications: the browser is asked for nothing before a yes; on, on
   const enter = () => p.evaluate(() => fetch('/stand-in/enter', { method: 'POST' }).then((r) => r.json())).then((s) => s.device);
   const open = async () => {
     await p.goto(url);
-    await row(4, p).waitFor();
+    await h.sees('.lens');
     await p.waitForFunction(() => navigator.serviceWorker.controller);
     await p.waitForTimeout(500);
   };
-  const settings = async () => {
-    await p.keyboard.press('Control+,');
-    await p.locator('.window nav button', { hasText: 'Notifications' }).click();
-  };
+  const settings = () => h.settings('Notifications');
   const toggle = p.getByRole('switch', { name: 'Notifications on this device' });
+  /** It turns at once; the browser and the server have been asked when it can be pressed again. */
+  const press = async () => {
+    await toggle.click();
+    await p.waitForTimeout(60);
+    await h.gone('.page.sets .busy');
+  };
   const signedUp = async () => (await state()).pushes;
   const pretend = (more) => p.evaluate((more) => void window.pretend(more), more);
   const endpoint = () => p.evaluate(() => window.pretended().endpoint);
@@ -1330,15 +1339,15 @@ await step('notifications: the browser is asked for nothing before a yes; on, on
   await settings();
   // Closed without an answer, then a browser that cannot.
   await pretend({ answer: 'default' });
-  await toggle.click();
+  await press();
   await p.waitForTimeout(300);
-  same([await toggle.isEnabled(), await p.locator('.toast').count()], [true, 0], 'after closing the question');
+  same([await toggle.isEnabled(), await p.locator('.toast.on', { hasText: 'notifications' }).count()], [true, 0], 'after closing the question');
   await pretend({ answer: 'granted', broken: true });
-  await toggle.click();
-  await p.locator('.toast', { hasText: 'couldn’t turn on notifications' }).waitFor();
+  await press();
+  await h.toast('couldn’t turn on notifications');
   same([await toggle.getAttribute('aria-checked'), await signedUp()], ['false', {}], 'after the browser failed');
   await pretend({ broken: false });
-  await toggle.click();
+  await press();
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'true', 'it is not on');
   const first = await endpoint();
   same(await signedUp(), { [first]: device }, 'signed up');
@@ -1352,24 +1361,25 @@ await step('notifications: the browser is asked for nothing before a yes; on, on
   await until(async () => (await signedUp())[first] === device, 'the new session has no notifications');
   await settings();
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'true', 'it is not on any more');
-  await toggle.click();
+  await press();
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'false', 'it is not off');
   same([await signedUp(), await endpoint()], [{}, null], 'after switching it off');
   // No, for good: said once, and there is nothing left to press.
   const again = async (more) => {
     await pretend(more);
-    await p.locator('.window nav button', { hasText: 'Devices' }).click();
-    await p.locator('.window nav button', { hasText: 'Notifications' }).click();
+    await h.settings('Reading');
+    await settings();
   };
   await again({ permission: 'default', answer: 'denied' });
-  await toggle.click();
-  await p.locator('.toast', { hasText: 'Your browser blocks notifications' }).waitFor();
-  await until(() => toggle.isDisabled(), 'it can be pressed though the browser says no');
+  await press();
+  await h.toast('Your browser blocks notifications');
+  await until(async () => (await toggle.count()) === 0, 'it can be pressed though the browser says no');
+  await h.sees('.opt', 'Allow them in its settings for this page');
   await again({ permission: 'granted', answer: 'granted' });
-  await toggle.click();
+  await press();
   await until(async () => (await toggle.getAttribute('aria-checked')) === 'true', 'it is not on again');
-  await p.locator('.window nav button', { hasText: 'Envelope account' }).click();
-  await button('Sign out', p).click();
+  await h.settings('Envelope account');
+  await signOut(h);
   await button('Sign in with a passkey', p).waitFor();
   same(await endpoint(), null, 'the browser still gets them after signing out');
   await post('state', { pushKey: null, pushes: {} });
@@ -1379,17 +1389,16 @@ await step('notifications: the browser is asked for nothing before a yes; on, on
 group = 6;
 await step('signed in a while ago: a new recovery code, by Google in a window; and the code itself does', async () => {
   expected = /403/;
-  await page.keyboard.press('Control+,');
-  await page.locator('.window nav button', { hasText: 'Envelope account' }).click();
+  await w.settings('Envelope account');
   const make = async () => {
     await longAgo();
-    await button('Make a new code').click();
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Make a new code' }).click();
+    await w.click('.page.sets .opt button', 'Make a new code');
+    await w.click('.question button', 'Make a new code');
     await sure().waitFor();
   };
   const shown = async () => {
     await sure().waitFor({ state: 'detached' });
-    const code = page.locator('.cloud-section output');
+    const code = page.locator('.once code');
     await until(async () => (await code.count()) > 0 && (await code.innerText()) !== recovery, 'no new code');
     recovery = await code.innerText();
   };
@@ -1405,7 +1414,7 @@ await step('signed in a while ago: a new recovery code, by Google in a window; a
   await sure().getByLabel('Recovery code').fill(recovery);
   await sure().getByRole('button', { name: 'Continue' }).click();
   await shown();
-  await page.keyboard.press('Escape');
+  await w.key('Escape', 'Escape');
 });
 
 // ----- how long things take ----------------------------------------------------------------------------------------------------
@@ -1416,10 +1425,11 @@ const times = {};
 async function timed(p, what, act) {
   await p.evaluate((what) => {
     const text = (css) => document.querySelector(css)?.textContent.trim();
+    const seen = (el) => el.getBoundingClientRect().height > 0;
     const shown = () =>
       what.subject
-        ? text('.reader .subject-block h2') === what.subject && [...document.querySelectorAll('.reader iframe')].some((f) => f.contentDocument?.body?.innerText.trim())
-        : text('.list h1') === what.folder && ![undefined, what.first].includes(document.querySelector('.list .row')?.id);
+        ? text('.page:not(.writer) h1') === what.subject && [...document.querySelectorAll('.page:not(.writer) .said:not([data-message="-1"]) :is(.text, .framed)')].some((x) => seen(x) && (x.innerText.trim() || x.querySelector('iframe')?.contentDocument?.body?.innerText.trim()))
+        : text('#place') === what.folder && [...document.querySelectorAll('.row.letter')].some((r) => r.querySelector('.sub') && seen(r.querySelector('.sub')) && !what.first.includes(r.dataset.key));
     window.shown = new Promise((resolve) => {
       const begin = () => {
         const start = performance.now();
@@ -1447,7 +1457,7 @@ const LATENCY = 60;
 
 await step(`times, with ${LATENCY} ms to the server and back`, async () => {
   await post('state', { delay: LATENCY });
-  const { page: p, context } = await person();
+  const { page: p, w: h, context } = await person();
   const size = (kinds) =>
     p.evaluate(async (kinds) => {
       await document.fonts.ready;
@@ -1459,56 +1469,61 @@ await step(`times, with ${LATENCY} ms to the server and back`, async () => {
   await button('Sign in with a passkey', p).waitFor();
   times['the page to sign in, first visit'] = { ms: await painted(p), kB: await size(all) };
   await p.evaluate(() => fetch('/stand-in/enter', { method: 'POST' }));
-  const listed = () =>
-    p.evaluate(() => new Promise((r) => {
-      const look = () => (document.querySelector('.list .row') ? requestAnimationFrame(() => r(Math.round(performance.now()))) : setTimeout(look, 4));
+  const there = () =>
+    p.evaluate((letter) => new Promise((r) => {
+      const look = () => (document.querySelector(letter) ? requestAnimationFrame(() => r(Math.round(performance.now()))) : setTimeout(look, 4));
       look();
-    }));
+    }), LETTER);
   await p.goto(url);
-  times['the inbox, first time on this device'] = { ms: await listed(), kB: await size(all) };
+  times['the inbox, first time on this device'] = { ms: await there(), kB: await size(all) };
   await quiet(p);
   await p.waitForTimeout(1500);
   const again = [];
   for (let i = 0; i < 3; i++) {
     await p.reload();
-    again.push(await listed());
+    again.push(await there());
     await p.waitForTimeout(700);
   }
   times['the inbox, again'] = { ms: middle(again) };
   await quiet(p);
 
-  const read = async (n) => {
-    const text = await about(n, p);
-    const ms = await timed(p, { subject: text }, () => row(n, p).click());
-    return { ms, asked: (await commands()).includes('thread') };
+  /** Presses on the letter that is so far down among those in sight, with another subject than the last one. */
+  let last = '';
+  const read = async (from) => {
+    const letters = await p.locator(LETTER).evaluateAll((all) => all.map((x, i) => ({ i, y: x.getBoundingClientRect().top, text: x.textContent.trim() })).filter((x) => x.y > 90 && x.y < innerHeight - 90).sort((a, b) => a.y - b.y));
+    const one = letters.slice(from).find((x) => x.text !== last);
+    last = one.text;
+    const ms = await timed(p, { subject: one.text }, () => p.locator(LETTER).nth(one.i).click());
+    return { ms, asked: (await commands()).some((c) => c === 'thread' || c === 'load_bodies') };
   };
   const near = [];
-  for (const n of [1, 3, 5, 7]) near.push(await read(n));
+  for (const n of [1, 3, 0, 4]) near.push(await read(n));
   truth(near.every((x) => !x.asked), 'conversations read ahead were asked for');
   times['a conversation read ahead'] = { ms: middle(near.map((x) => x.ms)) };
+  // Far below what was read ahead, in a list of hundreds.
+  await h.key('Escape');
+  await h.place('archive');
+  await h.rests();
   const far = [];
-  for (let i = 0; i < 3; i++) {
-    // Far below what was read ahead.
-    await p.locator('.list .row').first().hover();
-    await p.mouse.wheel(0, 1300);
-    await p.waitForTimeout(400);
-    const shown = await p.locator('.list .row').evaluateAll((rows) => rows.findIndex((r) => r.getBoundingClientRect().top > 350));
-    far.push(await read(shown));
+  for (let i = 0; i < 4; i++) {
+    await p.locator('.list').hover({ position: { x: 200, y: 400 } });
+    await p.mouse.wheel(0, 1500);
+    await p.waitForTimeout(500);
+    far.push(await read(2 + i));
   }
   truth(far.some((x) => x.asked), 'all of them were read ahead');
   times['a conversation asked for'] = { ms: middle(far.filter((x) => x.asked).map((x) => x.ms)) };
+  await h.key('Escape');
 
-  const open = async (name) => {
-    const first = await p.locator('.list .row').first().getAttribute('id');
-    const ms = await timed(p, { folder: name, first }, () => p.locator('.sidebar button', { hasText: name }).first().click());
+  const open = async (name, title) => {
+    const first = await p.locator('.row.letter').evaluateAll((all) => all.map((r) => r.dataset.key));
+    const ms = await timed(p, { folder: title, first }, () => h.click(`.way[data-way=${name}]`));
+    await h.rests();
     return { ms, asked: (await commands()).includes('threads') };
   };
-  const unseen = [];
-  for (const name of ['Hiring', 'Releases', 'Design']) unseen.push(await open(name));
-  if (unseen.some((x) => x.asked)) times['a folder asked for'] = { ms: middle(unseen.filter((x) => x.asked).map((x) => x.ms)) };
   const seen = [];
-  for (const name of ['Sent', 'All Inboxes', 'Sent', 'All Inboxes']) seen.push(await open(name));
-  times['a folder seen before or read ahead'] = { ms: middle(seen.map((x) => x.ms)) };
+  for (const [name, title] of [['sent', 'Sent'], ['inbox', 'Inbox'], ['archive', 'Archive'], ['sent', 'Sent'], ['inbox', 'Inbox']]) seen.push(await open(name, title));
+  times['a place seen before or read ahead'] = { ms: middle(seen.map((x) => x.ms)) };
   await post('state', { delay: 0 });
   await context.close();
 });
@@ -1519,9 +1534,8 @@ const databases = (p = page) => p.evaluate(async () => (await indexedDB.database
 
 await step('signing out leaves nothing of the mail on the device', async () => {
   truth((await databases()).length > 0, 'nothing was kept on the person’s own device');
-  await page.keyboard.press('Control+,');
-  await page.locator('.window nav button', { hasText: 'Envelope account' }).click();
-  await button('Sign out').click();
+  await w.settings('Envelope account');
+  await signOut();
   await button('Sign in with a passkey').waitFor();
   same(await databases(), [], 'databases left');
   same(await page.evaluate(() => Object.keys(localStorage).filter((k) => /person/.test(k))), [], 'the person');
@@ -1530,12 +1544,11 @@ await step('signing out leaves nothing of the mail on the device', async () => {
 });
 
 await step('on a shared device nothing is written, and the session ends with the browser', async () => {
-  await page.getByRole('checkbox', { name: /This is my own device/ }).uncheck();
+  await page.getByRole('switch', { name: /This is my own device/ }).uncheck();
   await page.getByText('Nothing is kept here').waitFor();
   await button('Sign in with a passkey').click();
-  await row(4).waitFor();
-  await row(0).click();
-  await page.locator('.reader iframe').first().waitFor();
+  await w.open(await nth(1));
+  await until(async () => (await w.words(`${PAGE} .said:last-of-type`)).length > 40, 'it does not show');
   await page.waitForTimeout(1500);
   same(await databases(), [], 'databases');
   same(await page.evaluate(() => Object.keys(localStorage).filter((k) => /person/.test(k))), [], 'the person');
@@ -1544,21 +1557,19 @@ await step('on a shared device nothing is written, and the session ends with the
 });
 
 await step('the recovery code signs in, too', async () => {
-  await page.keyboard.press('Control+,');
-  await page.locator('.window nav button', { hasText: 'Envelope account' }).click();
-  await button('Sign out').click();
+  await w.settings('Envelope account');
+  await signOut();
   await button('Use a recovery code').click();
   await page.getByLabel('Recovery code').fill(recovery.toLowerCase().replaceAll('-', ' '));
   await button('Sign in').click();
   await button('Not now').click();
-  await row(4).waitFor();
+  await nth(4);
 });
 
 await step('the account is deleted only when the word is typed', async () => {
   // What the app asks while it is being deleted is refused.
   expected = /401/;
-  await page.keyboard.press('Control+,');
-  await page.locator('.window nav button', { hasText: 'Envelope account' }).click();
+  await w.settings('Envelope account');
   await button('Delete account…').click();
   const now = button('Delete forever');
   truth(await now.isDisabled(), 'it can be pressed at once');
@@ -1573,7 +1584,7 @@ await step('a session that opens nothing ends at the page to sign in', async () 
   expected = /401/;
   await page.evaluate(() => fetch('/stand-in/enter', { method: 'POST' }));
   await page.goto(url);
-  await row(4).waitFor();
+  await nth(4);
   await post('no-mailbox');
   await button('Create an account').waitFor({ timeout: 20000 });
   same(await page.evaluate(() => fetch('/api/session').then((r) => r.status)), 401, 'the session');
