@@ -97,6 +97,11 @@
     <color type="primary" scheme_preference="dark">#16304d</color>
   </branding>
   <releases>
+    <release version="0.11.2" date="2026-12-30">
+      <description>
+        <p>The hand that holds the Moon still, in the picture for when nothing is left to do, is on the right way round now.</p>
+      </description>
+    </release>
     <release version="0.11.1" date="2026-12-30">
       <description>
         <ul>
