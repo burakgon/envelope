@@ -105,7 +105,7 @@ class Finder {
     app.finds({
       rows: () => this.enters(), open: () => (app.small.tell(), this.input.focus({ preventScroll: true }), this.input.select()), shut: () => this.shut(), add: () => this.add(), lead: (r) => this.lead(r), again: () => this.look(true),
       renewed: () => this.turn(true), n: () => (this.q || boxes.sifts() ? boxes.many('find') : 0),
-      none: () => !!(this.q || boxes.sifts()) && this.answered && !list.rows.some((r) => r.words && !r.gone),
+      none: () => !!(this.q || boxes.sifts()) && (this.answered || boxes.here('find').away) && !list.rows.some((r) => r.words && !r.gone),
     });
     sieve.narrowed((says) => this.narrow(says));
   }
@@ -271,7 +271,9 @@ class Finder {
     const rows = letters.map((l) => List.row(l));
     for (const r of rows) r.mark(this.words, this.says.get(r.letter!.id));
     this.reads(letters);
-    return [...(this.q ? [...(this.plan ? [this.more] : []), ...this.led] : [this.faces]), ...rows];
+    // Without a connection it is only what lies here.
+    const only = this.q && rows.length && !this.answered && boxes.here('find').away ? [List.device()] : [];
+    return [...(this.q ? [...(this.plan ? [this.more] : []), ...this.led] : [this.faces]), ...only, ...rows];
   }
   /** Where a letter says it, if one can't see that from here. */
   private reads(letters: Letter[]) {

@@ -406,6 +406,8 @@ export const shelved = (f: typeof abouts) => (abouts = f);
 export const free = (key: string, el: HTMLElement, tall: number) => new Row('free', key, undefined, '', [], el, tall);
 export function rows(b: Mails): Row[] {
   const all = b === 'folder' ? abouts(letters_(b)) : letters_(b);
+  const { known, away } = boxes.here(b);
+  if (away && !known && all.length) all.unshift(List.device());
   const here = guests.filter((g) => !g.look?.only || g.look.only === b);
   return here.length ? [...here, ...all] : all;
 }
@@ -444,7 +446,8 @@ export function count() {
   side.count('todo', wheres.get('todo')?.n() ?? 0);
   for (const id of [null, ...accounts.map((x) => x.id)]) side.lens.count(id, boxes.waiting(id));
   // As long as nobody knows what is in there, nobody says that there is nothing.
-  fillEmpty(own === undefined && !boxes.here(kind(mailed)).known ? 1 : n);
+  const here = own === undefined ? boxes.here(kind(mailed)) : null;
+  fillEmpty(here && !here.known && !here.away ? 1 : n);
   for (const f of oncount) f();
 }
 /** Another answer about the mail has come. Whoever is reading isn't disturbed by it. */

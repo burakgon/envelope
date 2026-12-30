@@ -8,6 +8,7 @@ import type { MessageKey } from '../lib/i18n';
 import { formatCount } from '../lib/i18n';
 import { health } from '../lib/stores/accountHealth.svelte';
 import { mail } from '../lib/stores/mail.svelte';
+import { net } from './net';
 import { account, accounts, t } from './world';
 import * as boxes from './mail/boxes';
 import { clear } from './mail/sieve';
@@ -44,6 +45,8 @@ function why(): Why | null {
   const hides = app.box() === 'archive' && those.find((a) => health.hidesArchive(a));
   return hides ? { name: 'nowhere', title: t('look.none.else'), text: t('coming.hidden', { name: hides.label ?? hides.email }) } : null;
 }
+/** It was never looked at on this device, and right now nobody can be asked for it. */
+const missing = (b: app.Mails): Why | null => (!net.on && boxes.here(app.kind(b)).away ? { name: 'nowhere', title: t('cloud.notHere.title'), text: t('cloud.notHere.text') } : null);
 let now: { name: SceneName; art: Alive } | null = null;
 let shown = '';
 let last = 0;
@@ -82,7 +85,7 @@ app.onEmpty((n) => {
   const none = app.wheres.get(lies)?.bare ? app.wheres.get(lies)!.bare!() : lies === 'find' ? app.nowhere() : !app.wheres.has(lies) && (!n || boxes.here(app.kind(lies as app.Mails)).comes);
   // It may be only that what one has asked for isn't here.
   const sifted = none && app.isMail(lies) && boxes.sifts() > 0;
-  const its = none && app.isMail(lies) && !sifted ? why() : null;
+  const its = none && (app.isMail(lies) || lies === 'find') ? (missing(lies as app.Mails) ?? (sifted || lies === 'find' ? null : why())) : null;
   const id = none ? `${lies} ${lies === 'folder' ? boxes.shelf.key : ''} ${app.lens} ${sifted} ${its?.title ?? ''}` : '';
   if (id === shown) return void (its?.part && tells(its));
   shown = id;

@@ -364,6 +364,8 @@ export class Card {
 /** `body`: what is in its line, when that is more than a name. `line`: something else begins here. `add`: below this head there may be one more, and this is told its name. */
 export interface Item {
   add?: (name: string) => void; body?: HTMLElement; line?: boolean; label: string; hint?: string; icon?: Own; does?: () => void; enter?: () => void; on?: boolean; head?: HTMLElement;
+  /** What there is to know about it stands below it. */
+  says?: string;
   /** It is turned on and off, and the menu stays open. `none`: right now it says nothing. */
   is?: () => boolean; none?: () => boolean;
   /** What a new one is called where one adds it. */
@@ -474,7 +476,7 @@ export function menu(from: HTMLElement, all: Item[], opt: MenuLook = {}) {
     rows[i].classList.toggle('none', !on && !!it.none?.());
     rows[i].setAttribute('aria-checked', String(on));
   });
-  const parts = all.map((x) => (x.head ? [head(x)] : x.line ? [h('div.item-line'), row(x)] : [row(x)]));
+  const parts = all.map((x) => (x.head ? [head(x)] : [...(x.line ? [h('div.item-line')] : []), row(x), ...(x.says ? [h('p.item-says', null, x.says)] : [])]));
   tell();
   const own = items.length;
   const body = h('div.items', { role: 'menu', tabIndex: -1 }, drop, parts);
@@ -488,7 +490,7 @@ export function menu(from: HTMLElement, all: Item[], opt: MenuLook = {}) {
     items.length = own;
     let above: HTMLElement | null = null;
     all.forEach((x, n) => {
-      const el = parts[n].at(-1) as HTMLElement;
+      const el = parts[n].at(x.says ? -2 : -1) as HTMLElement;
       if (x.head) return void ((above = el), (el.hidden = !!q));
       el.hidden = !words.every((w) => plain(`${x.label} ${x.also ?? ''}`).includes(w));
       if (parts[n].length > 1) (parts[n][0] as HTMLElement).hidden = !!q;

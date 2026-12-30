@@ -468,6 +468,8 @@ export class List {
     const name = day > -7 ? dayName(Math.min(day, 0)) : monthOf(day);
     return List.had?.get(key) ?? new Row('label', key, undefined, name, [], undefined, LABEL, undefined, day > -7 ? DAY3[weekday(Math.min(day, 0))] : name.slice(0, 3));
   }
+  /** Without a connection: below it is only what lies here, not everything there is. */
+  static device = () => List.same('on-device', () => new Row('label', 'on-device', undefined, t('look.find.onDevice')));
   /** `up`: the oldest is first. */
   static rows(letters: Letter[], bundles = true, up = false): Row[] {
     const shown = bundles;

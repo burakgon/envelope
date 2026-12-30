@@ -140,15 +140,19 @@ export function read(l: Letter, then: (() => void) | null = () => {}): Promise<v
       tell();
       // A long conversation comes in parts, the newest first: a server gives out only so much at once.
       const missing = l.messages.filter((m) => !m.body && !m.tooLarge).map((m) => m.id);
+      if (!missing.length) l.lacks = false;
       for (let end = missing.length; end > 0; end -= 100) {
         const more = new Map((await api.loadBodies(missing.slice(Math.max(0, end - 100), end))).map((m) => [m.id, m]));
         l.messages = l.messages!.map((m) => more.get(m.id) ?? m);
+        l.lacks = false;
         tell();
       }
     } catch (e) {
       asked.delete(l);
+      // Not all of it was ever on this device, and nobody can be asked for it right now.
+      if (outOfReach(e)) (l.lacks = true), tell();
       // Gone in the meantime: whoever lists it will say so.
-      if ((e as { kind?: string })?.kind !== 'notFound' && tells.get(l)?.size) toasts.error(t('mail.downloadFailed', { error: errorMessage(e) }));
+      else if ((e as { kind?: string })?.kind !== 'notFound' && tells.get(l)?.size) toasts.error(t('mail.downloadFailed', { error: errorMessage(e) }));
     }
   })();
   asked.set(l, { state: now, got });
@@ -609,15 +613,13 @@ class Pile {
     this.stale = false;
     const asked = ++tick;
     this.busy = (async () => {
-      try {
-        const [own] = await Promise.all([this.besides(), ...this.sources.map((s) => s.load(0, Math.max(PAGE, s.rows.length)))]);
-        this.own = own;
-        this.away = false;
-        this.take(asked);
-      } catch (e) {
-        this.away = outOfReach(e);
-        if (!this.away) toasts.error(errorMessage(e));
-      }
+      const all = await Promise.allSettled([(async () => (this.own = await this.besides()))(), ...this.sources.map((s) => s.load(0, Math.max(PAGE, s.rows.length)))]);
+      const no = all.flatMap((x) => (x.status === 'rejected' ? [x.reason] : []));
+      const wrong = no.find((e) => !outOfReach(e));
+      if (wrong) toasts.error(errorMessage(wrong));
+      this.away = no.length > 0 && !wrong;
+      // Of what lies in several places one sees at least those that are here.
+      if (!wrong) this.take(asked, !no.length);
       this.busy = null;
       onchange();
     })();
@@ -628,13 +630,13 @@ class Pile {
     if (this.busy || !this.more) return;
     const asked = ++tick;
     this.busy = Promise.all(this.sources.filter((s) => s.more).map((s) => s.load(s.rows.length, PAGE)))
-      .then(() => this.take(asked), (e) => void (outOfReach(e) || toasts.error(errorMessage(e))))
+      .then(() => this.take(asked, true), (e) => void (outOfReach(e) || toasts.error(errorMessage(e))))
       .then(() => ((this.busy = null), onchange()));
     await this.busy;
   }
-  private take(asked: number) {
-    this.asked = asked;
-    this.here = true;
+  /** `all`: everybody has answered. */
+  private take(asked: number, all: boolean) {
+    if (all) (this.asked = asked), (this.here = true);
     // Of several lists one can only show as much as all of them know.
     let upTo = -Infinity;
     if (this.sources.length > 1 && this.sort === 'newest') for (const s of this.sources) if (s.more && s.rows.length) upTo = Math.max(upTo, s.rows.at(-1)!.lastDate);
@@ -796,6 +798,8 @@ const waits = new Map<Id | null, number>();
 let counted = -1;
 /** Counts what is unread, for each account and for all of them. */
 async function count() {
+  // Without a connection nobody has counted anew: what one has done since then is all there is to know.
+  if (!net.on) return;
   const asked = ++tick;
   const f: ListFilter = { unread: true, ...(split() ? { category: 'people' } : {}) };
   try {

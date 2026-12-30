@@ -9,7 +9,7 @@ import { Spring, clamp, mix, smooth } from './spring';
 import { accounts, t, type Account, type Id } from '../world';
 import { formatCount } from '../../lib/i18n';
 import { health } from '../../lib/stores/accountHealth.svelte';
-import { net, onnet } from '../net';
+import { net, noNet, onnet } from '../net';
 
 export const sign = (id: Id, size = 10) => {
   const a = accounts.find((x) => x.id === id);
@@ -58,6 +58,7 @@ export class Lens {
     this.draw();
     // Without a connection it says so, and nothing else changes.
     onnet(() => {
+      this.el.title = net.away ? noNet() : t('settings.tab.accounts');
       if (this.card) return;
       this.draw();
       if (!calm()) this.words.lastElementChild!.animate([{ transform: 'translateY(6px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.2,.9,.25,1)' });
@@ -68,9 +69,9 @@ export class Lens {
     this.pile.replaceChildren(badge(a));
     this.pile.classList.toggle('some', accounts.length > 1);
     const words = says(a);
-    if (this.titled) return this.words.replaceChildren(this.titled, h('small.whose-is', null, h('span', null, a?.name ?? all_(), net.on ? null : h('em', null, `, ${t('look.lens.offline')}`)), h('i', { html: I.down })));
-    if (!net.on) words.lastElementChild!.replaceChildren(h('em', null, t('look.lens.noNet')));
-    this.words.replaceChildren(words, h('small.short', null, net.on ? (a?.name ?? (accounts.length > 1 ? t('threadList.tabAll') : all_())) : t('look.lens.noNet')));
+    if (this.titled) return this.words.replaceChildren(this.titled, h('small.whose-is', null, h('span', null, a?.name ?? all_(), net.away ? h('em', null, `, ${net.waits ? t('look.lens.changesToo', { count: net.waits }) : t('look.lens.offline')}`) : null), h('i', { html: I.down })));
+    if (net.away) words.lastElementChild!.replaceChildren(h('em', null, net.waits ? t('look.lens.changes', { count: net.waits }) : t('look.lens.noNet')));
+    this.words.replaceChildren(words, h('small.short', null, net.away ? t('look.lens.noNet') : (a?.name ?? (accounts.length > 1 ? t('threadList.tabAll') : all_()))));
   }
   /** On a phone the place stands on it, too. */
   dress(el: HTMLElement | null) {
@@ -125,7 +126,7 @@ export class Lens {
         ...all.map((a, i) => ({ label: a?.name ?? all_(), body: lines[i], does: () => ((this.quiet = true), this.onpick(a?.id ?? null), (this.quiet = false)) })),
         ...accounts.filter((a) => !health.problem(a.real) && ails(a)).map((a) => ({ label: t('accountAlert.signInButton'), hint: a.name, icon: I.lock, does: () => health.fill(a.real) })),
         ...accounts.filter((a) => health.problem(a.real)).map((a) => (health.problem(a.real) === 'signIn' ? { label: t('settings.accounts.signInAgain'), hint: a.name, icon: I.lock, does: () => this.onsignin(a) } : { label: t('accountAlert.details'), hint: a.name, icon: I.info, does: () => void health.details(a.real) })),
-        net.on ? { label: t('look.lens.check'), hint: this.looked(), icon: I.fetch, line: true, does: () => this.oncheck() } : { label: t('look.lens.noNet'), hint: t('outbox.tryAgain'), icon: I.offline, line: true, does: () => this.oncheck() },
+        net.on ? { label: t('look.lens.check'), hint: this.looked(), icon: I.fetch, line: true, does: () => this.oncheck() } : { label: t(net.ours ? 'cloud.unreachableTitle' : 'look.lens.noNet'), says: net.waits ? noNet() : undefined, hint: t('outbox.tryAgain'), icon: I.offline, line: true, does: () => this.oncheck() },
         { label: t('sidebar.addAccount'), icon: I.plus, does: () => this.onadd() },
         { label: t('look.lens.manage'), icon: I.gear, does: () => this.onmanage() },
       ],
@@ -136,7 +137,7 @@ export class Lens {
     // Everybody begins in the pile and goes to their own line.
     const goals = lines.map((el) => [el.children[0].getBoundingClientRect(), el.children[1].getBoundingClientRect()]);
     const ks = lines.map((_, i) => new Spring(calm() ? 1 : 0, [27 - Math.min(5, i), 0.8]));
-    const rest = [...c.content.querySelectorAll<HTMLElement>('.item')].slice(lines.length);
+    const rest = [...c.content.querySelectorAll<HTMLElement>('.item, .item-says')].slice(lines.length);
     let front = own;
     let shuts = false;
     const draw = () => {

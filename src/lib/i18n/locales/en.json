@@ -2651,5 +2651,12 @@
 
   "look.set.sky": "The night sky as an envelope, with the Moon as its seal. Two people stand on a hill in front of it.",
 
-  "look.letter.whole": "{count, plural, one {# more message in this conversation} other {# more messages in this conversation}}"
+  "look.letter.whole": "{count, plural, one {# more message in this conversation} other {# more messages in this conversation}}",
+
+  "look.find.onDevice": "On this device",
+
+  "look.lens.changes": "{count, plural, one {Offline, # change} other {Offline, # changes}}",
+  "look.lens.changesToo": "{count, plural, one {offline, # change} other {offline, # changes}}",
+
+  "look.letter.notHere": "The rest of it isn’t on this device yet. It loads as soon as you’re back online."
 }

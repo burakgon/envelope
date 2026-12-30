@@ -28,7 +28,7 @@ import { heard as heard_, signs } from '../me';
 import { arrange, told } from '../mail/desks';
 import { unlocks } from '../mail/lock';
 import { List } from '../mail/list';
-import { net } from '../net';
+import { net, noNet, onnet } from '../net';
 import { opened } from '../phone/mouth';
 import { set } from '../set';
 import { there } from '../start';
@@ -206,6 +206,16 @@ export function connect() {
     }),
   ];
   app.oncount.push(rests);
+  // Whoever hears the window instead of seeing it is told as well.
+  const spoken = app.app.appendChild(h('div.unseen-says', { role: 'status' }));
+  onnet(() => {
+    spoken.textContent = net.away ? noNet() : '';
+    if (net.away) app.count();
+    if (!net.on) return;
+    // What wasn't here can come now.
+    boxes.renew();
+    if (app.page.letter?.lacks) app.page.renew();
+  });
   app.side.lens.oncheck = () => void check();
   opened(check);
   app.side.lens.looked = () => (dayOf(looked) ? '' : clock(minOf(looked)));

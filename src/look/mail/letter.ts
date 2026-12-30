@@ -223,6 +223,7 @@ export class Page {
       if (this.letter !== l) return;
       const late = performance.now() - asked > 90 && this.said.length > 0;
       late ? this.folds.change(() => this.fill()) : this.fill();
+      this.missing(l);
       this.onlaid(l);
     });
     if (calm() || this.still) return;
@@ -304,7 +305,13 @@ export class Page {
     const l = this.letter;
     if (!l) return;
     this.starred(!!l.ear, false);
-    void boxes.read(l, () => this.letter === l && (this.fill(), this.onlaid(l)));
+    void boxes.read(l, () => this.letter === l && (this.fill(), this.missing(l), this.onlaid(l)));
+  }
+  /** The rest of it can't come right now. */
+  private missing(l: Letter) {
+    const old = this.inner.querySelector('.not-here');
+    if (!l.lacks) return old?.remove();
+    this.inner.append(old ?? h('p.not-here', null, h('i', { html: I.offline }), t('look.letter.notHere')));
   }
   starred(on: boolean, moves = true) {
     if (this.el.classList.contains('starred') === on && this.star.firstElementChild) return;

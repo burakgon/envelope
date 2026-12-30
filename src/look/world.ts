@@ -217,6 +217,8 @@ export interface Letter {
   outbox?: OutboxItem;
   /** What is in it, as soon as it is here. */
   messages?: MessageView[];
+  /** Not all of it is here, and without a connection it can't come. */
+  lacks?: boolean;
   /** All of what it belongs to, when messages are listed one by one. */
   whole?: ThreadSummary;
   about?: About;
