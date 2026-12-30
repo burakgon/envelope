@@ -69,6 +69,16 @@ class Hand {
       if ((e.target as Element).closest('.ev, input')) return;
       this.at(e.clientX, e.clientY);
     });
+    // The keys get to everything as well: what they are at comes into sight, and Enter presses it.
+    time.el.addEventListener('focusin', (e) => {
+      const el = (e.target as Element).closest<HTMLElement>('.ev');
+      if (el?.matches(':focus-visible')) time.sees(el);
+    });
+    time.el.addEventListener('click', (e) => {
+      const el = e.detail ? null : (e.target as Element).closest<HTMLElement>('.ev');
+      const ev = el && found(el);
+      if (ev) onpress(ev, el);
+    });
     // In the row above the hours it takes all day.
     time.long.addEventListener('dblclick', (e) => {
       const u = (e.target as Element).closest('.ev, button') ? null : time.under(e.clientX, e.clientY, false, true);

@@ -23,7 +23,7 @@ import { Folds } from '../kit/folds';
 import { sign } from '../kit/lens';
 import { toggle } from '../kit/sheet';
 import { formatCount } from '../../lib/i18n';
-import { NOW, account, accounts, clock, date3, dayName, dateOf, dayOf, minOf, people, t, type Id, type Letter } from '../world';
+import { NOW, account, accounts, clock, date3, dayName, dateOf, dayOf, minOf, people, t, type Id, type Letter, type Person } from '../world';
 import * as boxes from './boxes';
 import { keep } from './bridge';
 import { answers } from './desks';
@@ -317,6 +317,7 @@ export function more(el: HTMLElement, r: Row, all = false) {
     ...(draft || l.who === 'you' || l.who === 'us' || !p.mail ? [] : [
       { label: p.name, head: face(l.who, 16) },
       { label: t(p.machine ? 'look.about.machine' : 'look.about.person'), icon: I.humans, does: () => person(l.who, el, l) },
+      isBlocked(p.mail) ? { label: t('message.unblockSender'), icon: I.shieldline, does: () => unblock(p.mail) } : { label: t('message.blockSender'), icon: I.shieldline, does: () => void blocks(p) },
     ]),
   ], { w: 240, align: beside ? 'start' : 'end', above: phone && often.length ? h('div.tops', null, often.map((x) => h('button.top', { type: 'button', 'data-slide': '', onclick: () => (c.shut(), x.does!()) }, h('i', { html: x.icon! }), h('span', null, x.label)))) : undefined });
 }
@@ -395,6 +396,10 @@ async function next(id: Id) {
   const all = await api.calendar.occurrences(Date.now(), dateOf(62).getTime()).catch(() => [] as Occurrence[]);
   return all.map((o) => noteOf(o, `n${o.key}`)).filter((e) => e.who.includes(id) && !e.no && (e.day || e.allDay || e.to > NOW)).sort((a, b) => a.day - b.day || a.from - b.from)[0] ?? null;
 }
+/** One doesn't go on reading somebody one has blocked: what is open of them goes along with the rest. */
+async function blocks(p: Person) {
+  if ((await blockSender({ name: p.name, email: p.mail })) && app.open.to && !app.other && people[page.letter?.who ?? ''] === p) app.shut();
+}
 /** Everything between you and somebody, in short. `l`: the letter one was at. */
 export function person(id: Id, el: HTMLElement, l: Letter | null = page.letter) {
   const p = people[id];
@@ -429,7 +434,7 @@ export function person(id: Id, el: HTMLElement, l: Letter | null = page.letter) 
   const m = l && l.who === id ? l.messages?.findLast((x) => x.unsubscribe) : undefined;
   leaves.append(...[
     p.machine && m ? link(t('message.unsubscribe'), I.stop, go(() => void off(m.id, email))) : null,
-    isBlocked(email) ? link(t('message.unblockSender'), I.shieldline, go(() => unblock(email))) : link(t('message.blockSender'), I.shieldline, go(() => void blockSender({ name: p.name, email: p.mail }))),
+    isBlocked(email) ? link(t('message.unblockSender'), I.shieldline, go(() => unblock(email))) : link(t('message.blockSender'), I.shieldline, go(() => void blocks(p))),
     link(t('message.createRule'), I.sieve, go(() => {
       ui.rulesDraft = { id: '', name: p.name, enabled: true, accountId: l ? +l.to : null, match: 'all', conditions: [{ field: 'from', op: 'contains', value: p.mail }], actions: [{ kind: 'archive' }], stop: false };
       ui.open('settings', 'rules');

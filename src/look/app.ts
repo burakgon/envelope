@@ -282,7 +282,7 @@ function draw() {
   head.classList.toggle('slim', !thin && slim < (lies === 'find' ? 460 : 330) && open.to > 0.5);
   head.classList.toggle('thin', thin && open.to > 0.5);
   head.style.opacity = list.el.style.opacity = empty.style.opacity = String(there);
-  head.style.visibility = p.w > 60 ? 'visible' : 'hidden';
+  head.style.visibility = list.el.style.visibility = p.w > 60 ? 'visible' : 'hidden';
   list.draw(lx, ly, lw, view);
   empty.style.transform = `translate3d(${lx}px,${ly}px,0)`;
   empty.style.width = `${lw.toFixed(1)}px`;

@@ -26,9 +26,9 @@ const when = async (w, name) => {
 };
 export default [
   {
-    name: 'Tab goes to the calendar and back, d w m a are its views, t is today',
+    name: '0 goes to the calendar and back, d w m a are its views, t is today',
     run: async (w) => {
-      await w.key('Tab');
+      await w.key('0');
       await w.sees('.cal.wide .seg button.on', 'Week');
       for (const [k, name] of [['m', 'Month'], ['a', 'List'], ['d', '3 days'], ['w', 'Week']]) await w.key(k), await w.sees('.cal.wide .seg button.on', name);
       const month = await w.words('.cal header .title');
@@ -36,7 +36,7 @@ export default [
       await w.sees('.cal header .title', 'November');
       await w.key('t');
       await w.sees('.cal header .title', month);
-      await w.key('Tab');
+      await w.key('0');
       await w.gone('.cal.wide .seg');
     },
   },

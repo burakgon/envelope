@@ -83,7 +83,7 @@ function does(e: KeyboardEvent, k: string): boolean {
   if (k === 'Enter' && e.shiftKey) return row() && api.platform !== 'web' && mail.openWindow(row()!.letter!.row), true;
   if (k === 'Enter' || k === 'o') return !calendar && list.cur && a.show(list.cur), true;
   if (k === 'Escape') return calendar ? a.go(a.box()) : open.to ? a.shut() : a.box() !== 'inbox' ? a.go('inbox') : a.lens && a.through(null), true;
-  if (k === 'Tab') return a.go(calendar ? a.box() : 'calendar'), true;
+  if (k === '0') return a.go(calendar ? a.box() : 'calendar'), true;
   if (/^[1-9]$/.test(k)) return a.through([null, ...accounts.map((x) => x.id)][+k - 1] ?? null), true;
   if (k === 'z') return a.undo(), true;
   if (k === '/') return a.go('find'), true;

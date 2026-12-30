@@ -89,7 +89,7 @@ function signs(x: Task) {
   const some = sieve.list === null && lists().length > 1 && l;
   return h('span.at-in', null, [
     real.error ? h('i.has.wrong', { html: I.bang, title: t('tasks.row.notSaved', { error: real.error }) }) : null,
-    real.important ? h('i.has.high', { html: I.starred, title: t('tasks.row.important') }) : null,
+    real.important ? h('i.has.weighs', { html: I.starred, title: t('tasks.row.important') }) : null,
     real.repeats ? h('i.has', { html: I.again, title: t('tasks.row.repeats') }) : null,
     real.source ? h('i.has', { html: I.letter, title: t('tasks.detail.fromMessage') }) : null,
     real.subtaskCount ? h('small.of', { title: t('tasks.row.subtasks', { done: real.subtasksDone, count: real.subtaskCount }) }, `${real.subtasksDone}/${real.subtaskCount}`) : null,

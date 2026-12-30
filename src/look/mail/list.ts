@@ -345,7 +345,7 @@ export class Row {
   /** What there is to see about it at one glance, and when it came. */
   private signs(l: Letter) {
     const x = this.name && l.until ? [l.goes ? I.send : I.later, l.goes ? t('look.list.goes') : t('look.list.back')] : l.invite ? [I.days, t('invite.invitation')] : l.clip ? [I.clip, t('search.hasAttachment')] : null;
-    return [l.high ? h('i.has.high', { title: t('importance.high') }, '!') : null, l.mute ? h('i.has', { html: I.mute, title: t('look.list.muted') }) : null, x ? h('i.has', { html: x[0] as Own, title: x[1] }) : null, this.name || l.at];
+    return [l.high ? h('i.has.weighs', { title: t('importance.high') }, '!') : null, l.mute ? h('i.has', { html: I.mute, title: t('look.list.muted') }) : null, x ? h('i.has', { html: x[0] as Own, title: x[1] }) : null, this.name || l.at];
   }
   /** Something about it is different now. */
   say(look: Partial<Look>) {
@@ -363,7 +363,7 @@ export class Row {
 export class List {
   /** The rows lie on it. It is as wide as the window, however narrow the list gets. */
   private readonly bed = h('div.bed', { role: 'presentation' });
-  readonly el = h('div.list', { role: 'listbox', tabIndex: -1, 'aria-multiselectable': 'true', 'aria-labelledby': 'place' }, this.bed);
+  readonly el = h('div.list', { role: 'listbox', tabIndex: 0, 'aria-multiselectable': 'true', 'aria-labelledby': 'place' }, this.bed);
   readonly tools = h('div.tools');
   readonly flap = new Flap();
   readonly sy = new Spring(0, [30, 1]);
@@ -395,8 +395,15 @@ export class List {
 
   constructor(readonly wake: () => void) {
     for (const [id, name, key, icon] of [['archive', t('threadList.archive'), 'E', I.archive], ['later', t('look.later'), 'H', I.later], ['star', t('threadList.star'), 'S', I.star]] as const)
-      this.tools.append(h(`button.icon.${id}`, { type: 'button', title: `${name}  ${key}`, 'aria-label': name, html: icon, onclick: (e: Event) => (e.stopPropagation(), this.over && this.onact(id, this.over, e.currentTarget as HTMLElement)) }));
+      this.tools.append(h(`button.icon.${id}`, { type: 'button', tabIndex: -1, title: `${name}  ${key}`, 'aria-label': name, html: icon, onclick: (e: Event) => (e.stopPropagation(), this.over && this.onact(id, this.over, e.currentTarget as HTMLElement)) }));
     this.el.append(this.tools);
+    // Tab leads here: then one is at the first one of them.
+    this.el.addEventListener('focus', () => this.cur || !this.el.matches(':focus-visible') || this.move(1));
+    this.el.addEventListener('focusin', (e) => {
+      const el = e.target as HTMLElement;
+      const r = el !== this.el && el.matches(':focus-visible') ? this.rows.find((r) => r.here && r.el.contains(el)) : null;
+      if (r) this.reveal(r);
+    });
     this.el.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
     this.el.addEventListener('pointermove', (e) => this.fingers || ((this.keys = false), (this.px = e.clientX), (this.py = e.clientY), this.point()));
     addEventListener('keydown', (e) => !/^(Shift|Control|Alt|Meta)$/.test(e.key) && !this.keys && ((this.keys = true), this.point()), true);

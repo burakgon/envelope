@@ -82,7 +82,8 @@ const blockRule = (emails: string[], name = ''): MailRule => ({
  * Blocks a sender after asking: their new mail goes to Spam (the "Blocked senders" rule, first among
  * the rules), and so do the conversations from them already here. Undo unblocks and moves them back.
  */
-export async function blockSender(sender: Address) {
+/** Whether one was sure. */
+export async function blockSender(sender: Address): Promise<boolean> {
   const email = sender.email.trim().toLowerCase();
   const once = blockRule([email]);
   // Conversations they alone wrote: a group conversation they joined stays.
@@ -93,7 +94,7 @@ export async function blockSender(sender: Address) {
     confirmLabel: t('blocking.block'),
     danger: true,
   });
-  if (!sure) return;
+  if (!sure) return false;
   const rules = ui.settings.rules;
   const current = rules.find((r) => r.id === BLOCKED_RULE);
   const updated = current
@@ -113,6 +114,7 @@ export async function blockSender(sender: Address) {
     unblock(email, true);
     await undoAll(undos);
   }, 10_000);
+  return true;
 }
 
 /** Lets a sender's mail into the inbox again. */

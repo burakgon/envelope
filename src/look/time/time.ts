@@ -241,7 +241,7 @@ export class Time {
   readonly sub = h('span.date');
   readonly home = h('button.pill.home', { type: 'button', title: `${t('time.today')}  T`, onclick: () => this.today() }, t('time.today'));
   readonly right: HTMLElement;
-  readonly grow = h('button.icon.grow', { type: 'button', title: `${t('look.cal.large')}  Tab`, html: I.grow, onclick: () => this.ongrow() });
+  readonly grow = h('button.icon.grow', { type: 'button', title: `${t('look.cal.large')}  0`, html: I.grow, onclick: () => this.ongrow() });
   readonly new = h('button.write.new', { type: 'button', title: `${t('sidebar.newEvent')}  C`, 'aria-label': t('sidebar.newEvent'), onclick: () => this.onnew() }, h('i', { html: I.plus }), h('span', null, t('calendar.header.newEventButton')));
   readonly which = h('button.pill.which', { type: 'button', title: t('calendar.sidebar.calendars'), 'aria-label': t('calendar.sidebar.calendars'), onclick: () => this.onwhich(this.which) }, h('i', { html: I.layers }), h('span', null, t('calendar.sidebar.calendars')), h('i.down', { html: I.down }));
   ongrow = () => {};
@@ -683,7 +683,7 @@ export class Time {
     if (now) for (const s of [this.n, this.at, this.col, this.shut]) s.jump(s.to);
     this.head = '';
     for (const [cls, on] of [['wide', days > 1], ['own', own], ['beside', !own]] as const) this.el.classList.toggle(cls, on);
-    this.grow.title = `${own ? t('look.cal.beside') : t('look.cal.large')}  Tab`;
+    this.grow.title = `${own ? t('look.cal.beside') : t('look.cal.large')}  0`;
     delete this.grow.dataset.tag;
     this.zoned();
     if (came) this.scale.go(lists ? this.steps.length + 1 : this.month ? this.steps.length : this.steps.indexOf(this.views), true);
@@ -796,6 +796,19 @@ export class Time {
     const view = this.view - this.under_;
     const to_ = (a + b) / 2 - view * 0.42;
     if (always || a < s + 40 || b > s + view - 30) this.sy.go(clamp(to_ < dawn && a > dawn && b < dawn + view - 60 ? dawn : to_, 0, this.max), [17, 1]);
+    this.wake();
+  }
+  /** The keys are at it: it comes into sight. */
+  sees(el: HTMLElement) {
+    if (this.long.contains(el)) return;
+    const s = this.listed ? this.ly : this.sy;
+    const goes = this.month ? 0 : s.to - s.x;
+    const [a, b] = [el.getBoundingClientRect(), this.field.getBoundingClientRect()];
+    const [up, low] = [a.top - goes - b.top - 40, a.bottom - goes - b.bottom + this.under_ + 18];
+    const by = up < 0 ? up : low > 0 ? Math.min(low, up) : 0;
+    if (!by) return;
+    if (this.month) this.top.go(Math.round(this.top.to) + Math.sign(by));
+    else (this.aims = false), s.go(clamp(s.to + by, 0, this.max), [26, 1]);
     this.wake();
   }
   private laid = new Set<Id>();

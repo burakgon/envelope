@@ -26,7 +26,7 @@ export function keys() {
     [t('shortcuts.groupNavigation'), [
       ['J K', t('shortcuts.nextPreviousConversation')], ['Enter', t('shortcuts.openConversation')], ...(api.platform === 'web' ? [] : [['Shift Enter', t('view.openInWindow')] as [string, string]]), ['Esc', t('look.set.stepBack')], ['/', t('common.search')], ['F', t('threadList.filter')],
       ['G I', t('shortcuts.goToInbox')], ['G L', t('look.later')], ['G S', t('shortcuts.goToStarred')], ['G T', t('shortcuts.goToSent')], ['G D', t('shortcuts.goToDrafts')], ['G O', t('sidebar.folders')], ['G C', t('shortcuts.openCalendar')], ['G K', t('tasks.shortcuts.openTasks')], ['G P', t('shortcuts.openContacts')],
-      ['Tab', t('look.set.mailAndCalendar')], [',', t('settings.title')],
+      ['0', t('look.set.mailAndCalendar')], [',', t('settings.title')],
     ]],
     [t('shortcuts.groupReading'), [
       ['Space', t('shortcuts.scrollDown')], ['Home End', t('shortcuts.topBottom')], ['N P', t('shortcuts.nextPreviousMessage')], [';', t('shortcuts.expandAll')], ['- +', t('look.set.squeeze')], ['Ctrl P', t('message.print')],

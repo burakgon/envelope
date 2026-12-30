@@ -48,6 +48,14 @@ export function paint() {
 }
 export const mount = (app: HTMLElement) => (app.append(below, liquid.el, liquid.plain, over), void film.ends.push(paint));
 
+/** Whether what one did last was done with the keys. */
+let keyed = false;
+addEventListener('keydown', (e) => void (/^(Shift|Control|Alt|Meta)$/.test(e.key) || (keyed = true)), true);
+addEventListener('pointerdown', () => void (keyed = false), true);
+/** Everything in there that Tab can go to. */
+const stops = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex], [contenteditable]')]
+  .filter((x) => x.tabIndex >= 0 && !(x as HTMLButtonElement).disabled && x.getClientRects().length && getComputedStyle(x).visibility === 'visible');
+
 /** On a phone what one touches grows into what there is to know about it. */
 export const grown = (w: number, home?: () => HTMLElement | null) => ({ w, way: ['over'] as Way[], grows: true, pad: 0, r: 9, home });
 /** What of the window isn't there for a card. */
@@ -81,18 +89,21 @@ export class Card {
   private loosed = false;
   /** It was opened with a pointer: the ring around what the keys are at would say something else. */
   private pointed: boolean;
+  /** What had the focus before. */
+  private had: HTMLElement | null;
   onshut = () => {};
   private off = () => {};
   /** There may be more or less room for it than before. */
   onfit = () => {};
   constructor(private from: HTMLElement, readonly content: HTMLElement, opt: { way?: Way[]; w: number; pad?: number; r?: number; copy?: boolean; align?: 'start' | 'end' | 'middle'; solid?: boolean; shift?: [number, number]; /** What was pressed isn't there meanwhile: it has become this. */ grows?: boolean; /** Where that is now. */ home?: () => HTMLElement | null; /** It only says something, and takes nothing from anybody. */ quiet?: boolean }) {
     if (!opt.quiet) card?.shut(), (card = this), (source = from), (this.off = lies(() => this.shut()));
-    this.pointed = !from.matches(':focus-visible');
+    this.pointed = !keyed;
+    this.had = document.activeElement as HTMLElement | null;
     const b = from.getBoundingClientRect();
     const pad = opt.pad ?? 0;
     this.flap = { x: b.left - pad, y: b.top - pad, w: b.width + 2 * pad, h: b.height + 2 * pad, r: opt.r ?? Math.min(b.height / 2 + pad, 18) };
     const f = this.flap;
-    this.el = h('div.card', { role: 'dialog' }, content);
+    this.el = h('div.card', { role: 'dialog', tabIndex: -1, 'aria-label': (from.getAttribute('aria-label') || from.title || from.textContent || '').trim().slice(0, 80) }, content);
     content.style.width = `${opt.w}px`;
     over.append(this.el);
     if (opt.copy !== false) {
@@ -148,7 +159,9 @@ export class Card {
     if (calm()) for (const s of this.all) s.jump(s.to);
     floats.push(this.float);
     below.append(...this.frost);
-    if (!opt.quiet) setTimeout(() => this.gone || (this.deaf = hears('pointerdown', this.away))), addEventListener('keydown', this.key, true);
+    if (!opt.quiet) setTimeout(() => this.gone || (this.deaf = hears('pointerdown', this.away))), addEventListener('keydown', this.key, true), addEventListener('keydown', this.tab);
+    // Whoever works with the keys goes on in here.
+    if (!opt.quiet && keyed) after(60, () => this.gone || (document.activeElement === this.had && this.el.focus({ preventScroll: true })));
     this.step(0);
     run(this.step);
   }
@@ -226,10 +239,23 @@ export class Card {
     // A letter it doesn't know shuts it. It isn't meant for what lies below, which one doesn't see right now.
     else if (!this.onkey(e)) {
       if (e.key.length > 1 || e.ctrlKey || e.metaKey || e.altKey) return;
+      // Space presses what has the focus.
+      if (e.key === ' ' && (e.target as HTMLElement).closest('.card button, .card [role="button"], .card a, .card select')) return;
       this.shut();
     }
     e.preventDefault();
     e.stopPropagation();
+  };
+  /** Tab stays in here as long as it is open. */
+  private tab = (e: KeyboardEvent) => {
+    if (e.key !== 'Tab' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    const all = stops(this.el);
+    const i = all.indexOf(document.activeElement as HTMLElement);
+    const next = i < 0 ? (e.shiftKey ? all.length - 1 : 0) : i + (e.shiftKey ? -1 : 1);
+    // In between the browser knows its way.
+    if (i >= 0 && all[next]) return;
+    e.preventDefault();
+    all[(next + all.length) % all.length]?.focus();
   };
   shut() {
     if (this.gone) return;
@@ -238,9 +264,12 @@ export class Card {
     this.off();
     this.deaf();
     removeEventListener('keydown', this.key, true);
+    removeEventListener('keydown', this.tab);
     this.el.style.pointerEvents = 'none';
     const at = document.activeElement as HTMLElement | null;
-    if (at?.closest('.card') || (this.pointed && at === this.from)) at.blur();
+    // With the keys one is back where one was. After a press the ring around it would only be in the way.
+    if (at?.closest('.card')) this.pointed || !this.had?.isConnected || this.had === document.body ? at.blur() : this.had.focus({ preventScroll: true });
+    else if (this.pointed && at === this.from) at.blur();
     this.moves();
     const f = this.flap;
     this.l.go(f.x, HOME);
@@ -514,10 +543,7 @@ export function menu(from: HTMLElement, all: Item[], opt: MenuLook = {}) {
   const had = document.activeElement as HTMLElement | null;
   const writes = !!had?.closest('input, textarea, [contenteditable]');
   if (!field && !writes) after(60, () => body.isConnected && document.activeElement === had && body.focus({ preventScroll: true }));
-  c.onshut = () => {
-    if (!writes && had?.isConnected && had !== document.body && el.contains(document.activeElement)) had.focus({ preventScroll: true });
-    opt.onshut?.(taken, cur);
-  };
+  c.onshut = () => opt.onshut?.(taken, cur);
   c.onkey = (e) => {
     if (e.key === 'ArrowDown' || e.key === 'j' || (e.key === 'Tab' && !e.shiftKey)) by(1);
     else if (e.key === 'ArrowUp' || e.key === 'k' || e.key === 'Tab') by(-1);

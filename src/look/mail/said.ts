@@ -98,7 +98,8 @@ export class Said {
     // To which of one's own addresses it came says something only if there are several.
     const at = this.mine ? goesTo(m) : p.mail;
     const mine = !this.mine && accounts.length > 1 ? h('span.for', null, woven('message.recipients', { names: h('span.for-own', null, sign(this.l.to, 11), h('span', null, ownName(this.l))) })) : null;
-    this.el.replaceChildren(h('i.rule'), h('header', { 'data-sees': who }, face(who, 34), h('div.by', null, h('b', null, name), h('small', { role: 'button', tabIndex: 0, title: t('look.letter.details') }, at, mine)), time, m.id > 0 ? h('button.icon.of-said', { type: 'button', title: t('common.more'), 'aria-label': t('common.more'), html: I.more, onclick: (e: Event) => this.around.more(this, e.currentTarget as HTMLElement) }) : null), this.box);
+    const matters = m.importance ? h('span.for', null, t(m.importance > 0 ? 'importance.high' : 'importance.low')) : null;
+    this.el.replaceChildren(h('i.rule'), h('header', { 'data-sees': who }, face(who, 34), h('div.by', null, h('b', null, name), h('small', { role: 'button', tabIndex: 0, title: t('look.letter.details') }, at, matters, mine)), time, m.id > 0 ? h('button.icon.of-said', { type: 'button', title: t('common.more'), 'aria-label': t('common.more'), html: I.more, onclick: (e: Event) => this.around.more(this, e.currentTarget as HTMLElement) }) : null), this.box);
     if (!m.crypto) return this.fill(m);
     void pgp.open(m.id);
     this.ends.push(watch(() => {
