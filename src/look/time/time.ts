@@ -390,6 +390,8 @@ export class Time {
     }
     this.z.jump(clamp(this.z.x + by * 0.006));
     this.scale.between(this.z.x, this.steps.length - 1);
+    // Once it is there it is there, also while the fingers go on: then they are about the next one.
+    if (this.z.x === (this.month ? 0 : 1)) return this.far(!this.month);
     this.calm = window.setTimeout(() => this.far(this.z.x > (this.month ? 0.78 : 0.22)), 110);
     this.wake();
   }
