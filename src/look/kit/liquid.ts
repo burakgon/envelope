@@ -156,7 +156,7 @@ export class Liquid {
   /** Everything has to be drawn anew. */
   onlost = () => {};
   /** Where there is no graphics card the processor would have to paint all of it: that takes far longer than a frame. */
-  private static slow = false;
+  static slow = false;
   private build() {
     const gl = (this.gl = Liquid.slow ? null : this.el.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: true }));
     if (!gl || gl.isContextLost()) return void ((this.gl = null), (this.el.style.visibility = 'hidden'));

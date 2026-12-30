@@ -7,13 +7,13 @@ import { updates } from '../../lib/stores/updates.svelte';
 import { versions } from '../../lib/utils/changelog';
 import { dateFormat } from '../../lib/utils/format';
 import { at } from '../app';
-import { Alive, scenes } from '../kit/alive';
-import { calm } from '../kit/clock';
 import { h } from '../kit/dom';
 import { I } from '../kit/icons';
+import { sight } from '../kit/sight';
+import { Sky } from '../kit/sky';
 import { prose, watch } from '../real/borrow.svelte';
 import { accounts, t } from '../world';
-import { bool, folds, hint, lead, link, opens, part, press, row, title } from './kit';
+import { bool, folds, hint, link, opens, part, press, row, title } from './kit';
 
 const KEYS: Record<string, MessageKey> = { Ctrl: 'keys.ctrl', Shift: 'keys.shift', Enter: 'keys.enter', Esc: 'keys.esc', Delete: 'keys.delete', Space: 'tasks.keySpace', PageUp: 'keys.pageUp', PageDown: 'keys.pageDown', Home: 'keys.home', End: 'keys.end' };
 /** Everything without the mouse. */
@@ -45,13 +45,15 @@ export function keys() {
   return [title(t('settings.tab.shortcuts')), ...all.map(([name, some]) => part(name, h('dl.keys', null, some.flatMap(([k, v]) => [h('dt', null, k.split(' ').map((x) => h('kbd', null, KEYS[x] ? t(KEYS[x]) : x))), h('dd', null, v)]))))];
 }
 
-let art: Alive | null = null;
+let art: Sky | null = null;
 let off = () => {};
+/** Whoever asks what is new wants to read it, not to look for it on this page. */
+let asked = false;
+export const reads = () => void (asked = true);
 export function about() {
   art?.end();
   off();
-  art = new Alive(scenes.first);
-  art.dawn.jump(calm() ? 1 : 0.1).go(1, [4, 1]);
+  art = new Sky(t('look.set.sky'));
   const version = h('small');
   const holder = h('div', { 'data-parts': '' });
   const news = h('div', { 'data-parts': '' });
@@ -85,12 +87,14 @@ export function about() {
       more.before(...earlier.slice(n, (n += 8)).map((v) => opens(null, v.version, day(v.date), () => [notes(v.text)])));
       if (n >= earlier.length) more.remove();
     })));
-    news.replaceChildren(opens(null, t('updates.news'), day(first.date), () => [notes(first.text)]), more);
+    const newest = opens(null, t('updates.news'), day(first.date), () => [notes(first.text)]);
+    news.replaceChildren(newest, more);
+    if (asked) newest.turn(true), sight(newest, 'top');
+    asked = false;
   }, () => toasts.error(t('updates.notesFailed')));
   return [
-    h('div.absent-art', null, art.el),
-    h('div.of-app', null, h('h1', null, 'Envelope'), version),
-    lead(t('settings.about.desc')),
+    h('div.of-sky', null, art.el),
+    h('div.of-app', null, h('h1', null, 'Envelope'), version, h('p', null, t('settings.about.desc'))),
     holder, news,
     h('div.acc-ends', null,
       link(I.codes, t('cloud.about.source'), () => void api.openUrl('https://github.com/burakgon/envelope')),

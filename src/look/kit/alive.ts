@@ -1,6 +1,7 @@
 import { hears } from './ears';
 import { calm, run, stop } from './clock';
 import { h } from './dom';
+import { Liquid } from './liquid';
 import { Spring, clamp } from './spring';
 
 // The paintings are not still. There is wind in the hair and in the coats, the strands in the beard glow, and the line of
@@ -96,8 +97,11 @@ export class Alive {
   /** `crop`: which part of the picture (x, y, width, height). */
   constructor(readonly scene: Scene, opt: { crop?: [number, number, number, number] } = {}) {
     this.el = h<HTMLCanvasElement>('canvas.alive', { role: 'img', 'aria-label': scene.text, style: { visibility: 'hidden' } });
-    const gl = (this.gl = this.el.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'high-performance' }));
-    if (!gl) return;
+    const gl = (this.gl = Liquid.slow ? null : this.el.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: true }));
+    if (!gl) {
+      void this.flat(opt.crop ?? [0, 0, 1, 1]);
+      return;
+    }
     const prog = gl.createProgram()!;
     for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]] as const) {
       const sh = gl.createShader(type)!;
@@ -150,6 +154,25 @@ export class Alive {
     // Several can come at once, and only the last one is still true.
     new IntersectionObserver((e) => ((this.seen = e.at(-1)!.isIntersecting), this.seen && this.start())).observe(this.el);
     this.deaf = hears('pointermove', this.see);
+  }
+  /** Without a graphics card it holds still. It is light all the same, and has no edge. */
+  private async flat([x, y, w, hh]: [number, number, number, number]) {
+    const on = this.el.getContext('2d');
+    const img = await load(this.scene.file);
+    if (!on) return;
+    const W = (this.el.width = Math.round(Math.min(1120, img.width * w)));
+    const H = (this.el.height = Math.round((W * img.height * hh) / (img.width * w)));
+    on.drawImage(img, x * img.width, y * img.height, w * img.width, hh * img.height, 0, 0, W, H);
+    const all = on.getImageData(0, 0, W, H);
+    const edge = (k: number, a: number, b: number) => Math.min(1, k / a, (1 - k) / b);
+    for (let i = 0; i < all.data.length; i += 4) {
+      const [px, py] = [((i / 4) % W) / W, Math.floor(i / 4 / W) / H];
+      const light = all.data[i];
+      all.data.set([241, 243, 246, light * edge(px, 0.09, 0.09) * edge(py, 0.12, 0.1)], i);
+    }
+    on.putImageData(all, 0, 0);
+    this.el.classList.add('still');
+    this.el.style.visibility = '';
   }
   private u: (n: string) => WebGLUniformLocation = () => 0 as never;
   private deaf = () => {};
