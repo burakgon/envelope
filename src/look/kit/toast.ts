@@ -20,8 +20,12 @@ export class Toast {
   /** How long one can take it back. */
   ms = 5200;
   onundo = () => {};
+  /** The pointer has come to it. One that only lies there where it comes up doesn't count. */
+  private on = false;
   constructor() {
     this.el.append(this.words, this.more, this.back, this.off);
+    this.el.addEventListener('pointermove', (e) => e.pointerType === 'mouse' && (e.movementX || e.movementY) && (this.on = true));
+    this.el.addEventListener('pointerleave', () => (this.on = false));
     this.off.addEventListener('click', () => (this.shut(), this.read()));
     this.more.addEventListener('click', () => this.does());
     this.back.addEventListener('click', () => this.onundo());
@@ -40,17 +44,22 @@ export class Toast {
     if (more) (this.more.textContent = more[0]), (this.does = more[1]);
     if (same) this.words.animate([{ transform: 'translateY(-5px)', opacity: 0.3 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.2,.9,.25,1)' });
     this.el.classList.add('on');
-    this.stop = after(ms, () => this.shut());
+    this.goes(ms);
+  }
+  /** It goes after a while, but not from under the hand that wants to take something back. */
+  private goes(ms: number) {
+    this.stop();
+    this.stop = after(ms, () => (this.on || this.el.contains(document.activeElement) ? this.goes(900) : this.shut()));
   }
   /** One of them has been taken back. */
   less(words: (n: number) => string) {
     this.n = Math.max(1, this.n - 1);
     this.words.textContent = words(this.n);
-    this.stop();
-    this.stop = after(this.ms, () => this.shut());
+    this.goes(this.ms);
   }
   shut() {
     this.stop();
+    this.on = false;
     this.el.classList.remove('on');
   }
 }

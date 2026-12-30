@@ -164,7 +164,8 @@ export class Card {
     if (calm()) for (const s of this.all) s.jump(s.to);
     floats.push(this.float);
     below.append(...this.frost);
-    if (!opt.quiet) setTimeout(() => this.gone || (this.deaf = hears('pointerdown', this.away))), addEventListener('keydown', this.key, true), addEventListener('keydown', this.tab);
+    // At once: whoever is told of a press is asked before anything on the page is, so the one that opened this is over.
+    if (!opt.quiet) (this.deaf = hears('pointerdown', this.away)), addEventListener('keydown', this.key, true), addEventListener('keydown', this.tab);
     // Whoever works with the keys goes on in here.
     if (!opt.quiet && keyed) after(60, () => this.gone || (document.activeElement === this.had && this.el.focus({ preventScroll: true })));
     this.step(0);
