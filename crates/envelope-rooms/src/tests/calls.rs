@@ -259,7 +259,7 @@ async fn one_person_does_not_slow_the_others_down() {
         .map(|_| {
             let (server, who) = (server.clone(), busy.clone());
             tokio::spawn(async move {
-                let slow = server.post(&who, "/api/call/test_slow", r#"{"ms":3000}"#);
+                let slow = server.post(&who, "/api/call/test_slow", r#"{"ms":30000}"#);
                 slow.await.status()
             })
         })
@@ -277,8 +277,13 @@ async fn one_person_does_not_slow_the_others_down() {
         "{:?}",
         start.elapsed()
     );
+    // Beyond what one person may ask for at once, they are told to wait. There is room again as soon as one of the
+    // others is through, so all of them have to have asked by then.
+    until("those beyond it are told", || {
+        asking.iter().filter(|asked| asked.is_finished()).count() >= 200 - 64
+    })
+    .await;
     server.commands.let_go.cancel();
-    // Beyond what one person may ask for at once, they are told to wait.
     let mut refused = 0;
     for asked in asking {
         match asked.await.unwrap() {
