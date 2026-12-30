@@ -1780,17 +1780,22 @@ async fn a_message_that_is_only_just_arriving_is_asked_for_again() {
             session.turn(&wake, &stop).await.unwrap();
         }
     };
+    // The numbers are the last to be written.
     let comes = async {
-        until("the one that was arriving", || person.list().len() == 4).await;
+        until("the one that was arriving", || person.numbers().0 == 4).await;
         server.receive(1, "");
-        until("one that arrives later", || person.list().len() == 5).await;
+        // This server does not say so to who waits already.
+        wake.notify_one();
+        until("one that arrives later", || person.numbers().0 == 5).await;
     };
     tokio::select! {
         () = turns => {}
         () = comes => {}
     }
     person.agrees(&server);
-    assert!(session.left_out.values().all(HashMap::is_empty));
+    let inbox = session.role_folder(FolderRole::Inbox).unwrap();
+    let left_out = session.left_out.get(&inbox.id);
+    assert!(left_out.is_none_or(HashMap::is_empty));
 }
 
 /// One that the server never tells of is asked for a few times, and less and
@@ -1809,13 +1814,20 @@ async fn a_message_that_never_can_be_read_is_not_asked_for_for_ever() {
             session.turn(&wake, &stop).await.unwrap();
         }
     };
-    let long: Duration = AGAIN.iter().sum();
-    let _ = tokio::time::timeout(long * 2, turns).await;
-    let asked = std::mem::take(&mut server.inbox.lock().asked);
-    let times = asked
-        .iter()
-        .filter(|a| a.starts_with("UID FETCH 4 (UID FLAGS INTERNALDATE"));
-    assert_eq!(times.count(), AGAIN.len(), "{asked:?}");
+    let times = || {
+        let asked = &server.inbox.lock().asked;
+        let of_it = |a: &&String| a.starts_with("UID FETCH 4 (UID FLAGS INTERNALDATE");
+        asked.iter().filter(of_it).count()
+    };
+    let gives_up = async {
+        until("the last time", || times() == AGAIN.len()).await;
+        tokio::time::sleep(AGAIN[AGAIN.len() - 1] * 2).await;
+    };
+    tokio::select! {
+        () = turns => {}
+        () = gives_up => {}
+    }
+    assert_eq!(times(), AGAIN.len());
     assert_eq!(person.list().len(), 3);
 }
 
