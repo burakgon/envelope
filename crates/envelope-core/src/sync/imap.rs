@@ -85,6 +85,26 @@ const WHILE_SEEN: Duration = if cfg!(test) {
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// On so many days a text is asked for again that the server did not give.
 const CHANCES: i64 = 3;
+/// When a message is asked for again that the server names and tells nothing
+/// of. Some name one that is only just arriving before it can be read. If it
+/// still cannot be after the last time, it has peace until the next connection.
+const AGAIN: [Duration; 5] = if cfg!(test) {
+    [
+        Duration::from_millis(50),
+        Duration::from_millis(100),
+        Duration::from_millis(200),
+        Duration::from_millis(400),
+        Duration::from_millis(800),
+    ]
+} else {
+    [
+        Duration::from_secs(1),
+        Duration::from_secs(5),
+        Duration::from_secs(30),
+        Duration::from_secs(5 * 60),
+        Duration::from_secs(30 * 60),
+    ]
+};
 /// How long the sizes of folders are asked for, one by one, before the first
 /// mail is fetched. The others are known once they are opened.
 const SIZING: Duration = Duration::from_secs(2);
@@ -361,6 +381,15 @@ fn recognized(engine: &Engine, account: AccountRow, client: &Client) -> Result<A
     engine.account_row(id)
 }
 
+/// A message that was left out.
+#[derive(Clone, Copy, Debug, Default)]
+struct LeftOut {
+    /// How often it was asked for in vain.
+    times: usize,
+    /// When it is asked for once more.
+    again: Option<Instant>,
+}
+
 struct Session {
     engine: Engine,
     account: AccountRow,
@@ -381,7 +410,7 @@ struct Session {
     history: HashMap<i64, History>,
     /// Messages the server names but does not tell of in a way that can be
     /// read, by folder. Asking for them every time would get no further.
-    left_out: HashMap<i64, HashSet<u32>>,
+    left_out: HashMap<i64, HashMap<u32, LeftOut>>,
     /// What the server said of the inbox (the next number, and how many there
     /// are) when it was looked at once more before waiting.
     looked_at: Option<(Option<u32>, u32)>,
@@ -641,7 +670,20 @@ impl Session {
             .db
             .read(|c| misc::next_op_time(c, account_id))?
             .map(|at| Duration::from_millis((at - now_ms()).max(0) as u64 + 50));
-        if op_due.is_some_and(|d| d <= Duration::from_millis(50)) {
+        // So does a new message that could not be read yet.
+        let again = self
+            .idle_folder()
+            .filter(|f| !self.refused.contains_key(&f.id))
+            .and_then(|f| {
+                self.left_out
+                    .get(&f.id)?
+                    .values()
+                    .filter_map(|m| m.again)
+                    .min()
+            })
+            .map(|at| at.saturating_duration_since(Instant::now()));
+        let due = op_due.into_iter().chain(again).min();
+        if due.is_some_and(|d| d <= Duration::from_millis(50)) {
             return Ok(());
         }
         self.client.rest();
@@ -669,8 +711,8 @@ impl Session {
                 return Ok(());
             }
             let idle_max = remaining.max(self.every.min(Duration::from_secs(30)));
-            let max = op_due.map_or(idle_max, |d| d.min(idle_max));
-            let for_ops = max < idle_max;
+            let max = due.map_or(idle_max, |d| d.min(idle_max));
+            let sooner = max < idle_max;
             let interrupt = async {
                 tokio::select! {
                     _ = wake.notified() => {}
@@ -689,7 +731,7 @@ impl Session {
                 IdleEnd::Changed => {
                     tokio::time::sleep(SETTLES).await;
                 }
-                IdleEnd::Timeout if for_ops => {}
+                IdleEnd::Timeout if sooner => {}
                 IdleEnd::Timeout => self.last_full = None,
                 IdleEnd::Interrupted => {
                     if !stop.is_cancelled() {
@@ -703,8 +745,8 @@ impl Session {
             tokio::select! {
                 _ = stop.cancelled() => {}
                 _ = wake.notified() => { self.last_full = None; }
-                _ = tokio::time::sleep(op_due.map_or(poll, |d| d.min(poll))) => {
-                    if op_due.is_none_or(|d| d >= poll) {
+                _ = tokio::time::sleep(due.map_or(poll, |d| d.min(poll))) => {
+                    if due.is_none_or(|d| d >= poll) {
                         self.last_full = None;
                     }
                 }
@@ -1137,7 +1179,7 @@ impl Session {
             .db
             .read_async(move |c| mail::count_uids(c, folder_id))
             .await?;
-        let left_out = self.left_out.get(&folder_id).map_or(0, HashSet::len);
+        let left_out = self.left_out.get(&folder_id).map_or(0, HashMap::len);
         if !state.complete || here + missing.len() + left_out != sel.exists as usize {
             missing = match history {
                 Some(h) if h.of == of && of.1.is_some() && !state.complete => h.missing,
@@ -1152,6 +1194,14 @@ impl Session {
                 .read_async(move |c| Leaving::of(c, account_id, &remote_id))
                 .await?;
             missing.retain(|u| !leaving.has(*u));
+        }
+
+        // What was only just arriving a while ago can be read by now.
+        let again = self.due_again(folder_id);
+        if !again.is_empty() {
+            missing.extend(again);
+            missing.sort_unstable();
+            missing.dedup();
         }
 
         let notify = !fresh && state.complete;
@@ -1184,13 +1234,16 @@ impl Session {
                         let newer = some.split_off(some.len() / 2);
                         chunks.extend([some, newer]);
                     } else {
-                        self.leave_out(folder_id, some);
+                        self.leave_out(folder_id, some, true);
                     }
                     continue;
                 };
                 let came: HashSet<u32> = items.iter().filter_map(|i| i.uid).collect();
                 some.retain(|uid| !came.contains(uid));
-                self.leave_out(folder_id, some);
+                self.leave_out(folder_id, some, false);
+                if let Some(left_out) = self.left_out.get_mut(&folder_id) {
+                    left_out.retain(|uid, _| !came.contains(uid));
+                }
                 self.store_headers(folder, items, notify, touched).await?;
                 self.coming.came(folder_id, came.len());
                 self.tell(folder);
@@ -1217,11 +1270,34 @@ impl Session {
         }
     }
 
-    fn leave_out(&mut self, folder_id: i64, uids: Vec<u32>) {
-        if !uids.is_empty() {
-            tracing::warn!(folder_id, "left out what cannot be read: {uids:?}");
-            self.left_out.entry(folder_id).or_default().extend(uids);
+    /// Goes on without some messages. What is too large stays so. Any other may
+    /// only just be arriving, and is asked for again.
+    fn leave_out(&mut self, folder_id: i64, uids: Vec<u32>, too_large: bool) {
+        if uids.is_empty() {
+            return;
         }
+        tracing::warn!(
+            folder_id,
+            too_large,
+            "left out what cannot be read: {uids:?}"
+        );
+        let left_out = self.left_out.entry(folder_id).or_default();
+        for uid in uids {
+            let one = left_out.entry(uid).or_default();
+            let wait = AGAIN.get(one.times).filter(|_| !too_large);
+            one.again = wait.map(|wait| Instant::now() + *wait);
+            one.times += 1;
+        }
+    }
+
+    /// The messages of a folder that were left out and are asked for again now.
+    fn due_again(&self, folder_id: i64) -> Vec<u32> {
+        let now = Instant::now();
+        let left_out = self.left_out.get(&folder_id).into_iter().flatten();
+        left_out
+            .filter(|(_, one)| one.again.is_some_and(|at| at <= now))
+            .map(|(uid, _)| *uid)
+            .collect()
     }
 
     /// Whether the server says what changed when it is asked for that.
@@ -1356,8 +1432,8 @@ impl Session {
             .read_async(move |c| {
                 there.sort_unstable();
                 there.dedup();
-                left_out.retain(|uid| there.binary_search(uid).is_ok());
-                there.retain(|uid| !left_out.contains(uid));
+                left_out.retain(|uid, _| there.binary_search(uid).is_ok());
+                there.retain(|uid| !left_out.contains_key(uid));
                 let mut st = c.prepare_cached(
                     "SELECT uid FROM message_folders WHERE folder_id = ? AND uid IS NOT NULL ORDER BY uid",
                 )?;

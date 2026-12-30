@@ -69,6 +69,9 @@ struct Mailbox {
     monsters: Vec<u32>,
     /// Messages with this much more in their headers, in megabytes.
     heavy: BTreeMap<u32, usize>,
+    /// Messages that are only just arriving: it names them, and tells nothing
+    /// of them when it is asked for so many more times.
+    arriving: BTreeMap<u32, usize>,
     /// The message that comes with a file.
     file: Option<u32>,
     /// Gmail: the labels of messages, as it writes them. The others are in the
@@ -583,7 +586,15 @@ fn answer(
             Some(n) => *n -= 1,
             None => {}
         }
-        for (i, m) in inbox.mail.iter().enumerate().filter(|(_, m)| named(m.uid)) {
+        let arriving = inbox.arriving.iter_mut().filter(|(uid, _)| named(**uid));
+        let not_yet: Vec<u32> = arriving
+            .filter_map(|(uid, times)| {
+                *times = times.checked_sub(1)?;
+                Some(*uid)
+            })
+            .collect();
+        let told = |m: &Mail| named(m.uid) && !not_yet.contains(&m.uid);
+        for (i, m) in inbox.mail.iter().enumerate().filter(|(_, m)| told(m)) {
             let (uid, flags, labels) = (m.uid, m.flags, inbox.labels(caps, m.uid));
             let much = "x".repeat(inbox.heavy.get(&uid).map_or(0, |mb| mb << 20));
             let id = uid - inbox.shift;
@@ -1748,7 +1759,64 @@ async fn headers_too_large_stop_nobody() {
         .mail
         .retain(|m| m.uid != 30 && m.uid != 31);
     assert_eq!(sync(&mut session).await, 42);
-    assert_eq!(session.left_out[&inbox.id], HashSet::from([43]));
+    let left_out: Vec<_> = session.left_out[&inbox.id].keys().copied().collect();
+    assert_eq!(left_out, [43]);
+}
+
+/// Some servers name a message that is only just arriving before it can be read.
+/// It comes a moment later, though the server does not speak of it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_is_only_just_arriving_is_asked_for_again() {
+    let server = Server::start(IDLE);
+    server.receive(4, "");
+    // With the first look at the inbox, and with a later one.
+    server.inbox.lock().arriving = [(4, 1), (5, 2)].into();
+    let person = Person::new();
+    let (wake, stop) = (Notify::new(), CancellationToken::new());
+    let mut session = person.connect(&server).await.unwrap();
+    assert_eq!(person.list().len(), 3);
+    let turns = async {
+        loop {
+            session.turn(&wake, &stop).await.unwrap();
+        }
+    };
+    let comes = async {
+        until("the one that was arriving", || person.list().len() == 4).await;
+        server.receive(1, "");
+        until("one that arrives later", || person.list().len() == 5).await;
+    };
+    tokio::select! {
+        () = turns => {}
+        () = comes => {}
+    }
+    person.agrees(&server);
+    assert!(session.left_out.values().all(HashMap::is_empty));
+}
+
+/// One that the server never tells of is asked for a few times, and less and
+/// less often. Then it has peace until the next connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_never_can_be_read_is_not_asked_for_for_ever() {
+    let server = Server::start(IDLE);
+    server.receive(4, "");
+    server.inbox.lock().arriving.insert(4, usize::MAX);
+    let person = Person::new();
+    let (wake, stop) = (Notify::new(), CancellationToken::new());
+    let mut session = person.connect(&server).await.unwrap();
+    server.asked("");
+    let turns = async {
+        loop {
+            session.turn(&wake, &stop).await.unwrap();
+        }
+    };
+    let long: Duration = AGAIN.iter().sum();
+    let _ = tokio::time::timeout(long * 2, turns).await;
+    let asked = std::mem::take(&mut server.inbox.lock().asked);
+    let times = asked
+        .iter()
+        .filter(|a| a.starts_with("UID FETCH 4 (UID FLAGS INTERNALDATE"));
+    assert_eq!(times.count(), AGAIN.len(), "{asked:?}");
+    assert_eq!(person.list().len(), 3);
 }
 
 /// A server says once that there is mail. What it said while the other folders
