@@ -215,11 +215,44 @@ export class Hand {
 }
 
 /**
+ * A page of the demo as somebody has it who comes on a Wednesday morning in October: the same day for every run, or
+ * something about tomorrow would fail on Sundays. The time goes on from there, unless it `stands`. `session` and
+ * `local` are what the browser has kept, `set` are settings of Envelope's.
+ */
+export async function visit(browser, { size, lang = 'en-US', zone = 'Europe/Istanbul', theme = 'dark', touch = false, calm = false, sharp = touch ? 2 : 1, clock, stands = false, session = {}, local = {}, set }) {
+  const context = await browser.newContext({ viewport: { width: size[0], height: size[1] }, locale: lang, timezoneId: zone, colorScheme: theme, reducedMotion: calm ? 'reduce' : 'no-preference', hasTouch: touch, isMobile: touch, deviceScaleFactor: sharp, acceptDownloads: true });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await context.addInitScript(([session, local, set]) => {
+    // Only at the first time: what a scene changes stays through a reload.
+    if (sessionStorage.getItem('walk')) return;
+    sessionStorage.setItem('walk', '1');
+    for (const [k, v] of Object.entries(session)) sessionStorage.setItem(k, v);
+    for (const [k, v] of Object.entries(local)) localStorage.setItem(k, v);
+    if (set) localStorage.setItem('envelope.demo.settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('envelope.demo.settings') ?? '{}'), ...set }));
+  }, [session, local, set]);
+  await context.addInitScript(([at, stands]) => {
+    const Real = Date;
+    const began = Number(sessionStorage.getItem('walk.began')) || Real.now();
+    sessionStorage.setItem('walk.began', String(began));
+    const now = () => (stands ? at : Real.now() - began + at);
+    globalThis.Date = new Proxy(Real, {
+      construct: (d, args, as) => Reflect.construct(d, args.length ? args : [now()], as === globalThis.Date ? d : as),
+      apply: () => new Real(now()).toString(),
+      get: (d, k) => (k === 'now' ? now : Reflect.get(d, k)),
+    });
+  }, [Date.parse(clock ?? process.env.AT ?? '2026-10-14T08:50:00+03:00'), stands]);
+  return { context, page };
+}
+/** Without a graphics card, as where the walks mostly run, the surfaces are plain ones. */
+export const launch = (gl) => chromium.launch({ executablePath: process.env.CHROMIUM || undefined, headless: !process.env.HEAD, args: gl ? ['--use-angle=gl-egl', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--disable-3d-apis'] });
+
+/**
  * Runs scenes against `url`. `ONLY="words"` runs those with these words in their name, `JOBS` says how many at once,
  * `SHOTS=folder` keeps a picture of the end of each, `SLOW=8` has the pages take eight times as long for everything,
- * `HEAD=1` shows them. It is a Wednesday morning in October for all of them, unless `AT=2027-01-03T23:50` says otherwise.
+ * `HEAD=1` shows them, `AT=2027-01-03T23:50` has them on another day.
  * What fails is tried once more at the end, when there is nothing beside it, and only counts if it fails again.
- * Without a graphics card, as where this mostly runs, the surfaces are plain ones; `GL=1` uses it.
+ * `GL=1` uses the graphics card.
  */
 export async function walk(url, scenes, { size = [1440, 900], lang = 'en-US', zone = 'Europe/Istanbul', session = {}, local = {}, touch = false, ready = '.row.letter .sub', hand = Hand } = {}) {
   const wanted = scenes.filter((s) => !process.env.ONLY || process.env.ONLY.split('|').some((w) => s.name.includes(w)));
@@ -227,39 +260,17 @@ export async function walk(url, scenes, { size = [1440, 900], lang = 'en-US', zo
   const jobs = Number(process.env.JOBS) || Math.max(2, Math.min(10, Math.floor(availableParallelism() / 2)));
   const shots = process.env.SHOTS;
   if (shots) await mkdir(shots, { recursive: true });
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, headless: !process.env.HEAD, args: process.env.GL ? ['--use-angle=gl-egl', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--disable-3d-apis'] });
+  const browser = await launch(process.env.GL);
   const began = Date.now();
   let failed = 0;
   const again = [];
   const run = async (s, last) => {
     const o = { size, lang, zone, touch, theme: 'dark', ...s.with };
-    const context = await browser.newContext({ viewport: { width: o.size[0], height: o.size[1] }, locale: o.lang, timezoneId: o.zone, colorScheme: o.theme, reducedMotion: o.calm ? 'reduce' : 'no-preference', hasTouch: o.touch, isMobile: o.touch, deviceScaleFactor: o.touch ? 2 : 1, acceptDownloads: true });
-    const page = await context.newPage();
-    page.setDefaultTimeout(5000);
+    const { context, page } = await visit(browser, { ...o, session: { ...session, ...o.session }, local: { ...local, ...o.local } });
     const problems = [];
     page.on('pageerror', (e) => problems.push(`page error: ${(e.stack ?? e.message).split('\n').slice(0, 3).join(' < ')}`));
     page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text().slice(0, 300)}`));
     page.on('dialog', (d) => (problems.push(`a dialog of the browser: ${d.message()}`), d.dismiss()));
-    await context.addInitScript(([session, local, set]) => {
-      // Only at the first time: what a scene changes stays through a reload.
-      if (sessionStorage.getItem('walk')) return;
-      sessionStorage.setItem('walk', '1');
-      for (const [k, v] of Object.entries(session)) sessionStorage.setItem(k, v);
-      for (const [k, v] of Object.entries(local)) localStorage.setItem(k, v);
-      if (set) localStorage.setItem('envelope.demo.settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('envelope.demo.settings') ?? '{}'), ...set }));
-    }, [{ ...session, ...o.session }, { ...local, ...o.local }, o.set]);
-    // The same day for every run, or a scene about tomorrow would fail on Sundays. The time goes on from there.
-    await context.addInitScript((at) => {
-      const Real = Date;
-      const began = Number(sessionStorage.getItem('walk.began')) || Real.now();
-      sessionStorage.setItem('walk.began', String(began));
-      const now = () => Real.now() - began + at;
-      globalThis.Date = new Proxy(Real, {
-        construct: (d, args, as) => Reflect.construct(d, args.length ? args : [now()], as === globalThis.Date ? d : as),
-        apply: () => new Real(now()).toString(),
-        get: (d, k) => (k === 'now' ? now : Reflect.get(d, k)),
-      });
-    }, Date.parse(o.clock ?? process.env.AT ?? '2026-10-14T08:50:00+03:00'));
     if (process.env.SLOW) await (await context.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.SLOW) });
     const w = new hand(page, context, { ...o, name: s.name, shots });
     const file = shots && join(shots, `${s.name.replace(/[^\p{L}\d]+/gu, '-').slice(0, 80)}.png`);

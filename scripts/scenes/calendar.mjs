@@ -110,6 +110,23 @@ export default [
     },
   },
   {
+    name: 'who is busy then is said, and the card gets as tall as that takes',
+    run: async (w) => {
+      await w.calendar();
+      await w.click('.cal .write.new');
+      await w.sees('.cal .ev input');
+      await w.type('Going through it');
+      await w.key('Enter');
+      await w.click('.cal .ev', 'Going through it');
+      await w.click('.card .note .extra[data-id="invite"]');
+      await w.type('Daniel');
+      await w.key('Enter');
+      await w.sees('.card .note .guest', 'Daniel');
+      await w.sees('.card .suits-at');
+      await w.until(() => w.page.evaluate(() => document.querySelector('.card').getBoundingClientRect().bottom + 1 >= document.querySelector('.card .note').getBoundingClientRect().bottom), 'the end of the card is cut off');
+    },
+  },
+  {
     name: 'somebody is invited: only after one has said so',
     run: async (w) => {
       await w.calendar();

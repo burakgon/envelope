@@ -310,7 +310,11 @@ function draw() {
   // What one looks for needs room to be read.
   head.classList.toggle('slim', !thin && open.to > 0.5 && slim < (lies === 'find' ? 460 : Math.max(330, worded())));
   head.classList.toggle('thin', thin && open.to > 0.5);
-  head.style.opacity = list.el.style.opacity = empty.style.opacity = String(there);
+  head.style.opacity = list.el.style.opacity = String(there);
+  // Beside an answer nobody says any more that there is nothing.
+  const says = other?.el.classList.contains('answer') ? 1 - clamp(open.x * 2) : 1;
+  empty.style.opacity = String(there * says);
+  say(empty, 'visibility', says ? '' : 'hidden');
   head.style.visibility = list.el.style.visibility = p.w > 60 ? 'visible' : 'hidden';
   list.draw(lx, ly, lw, view);
   empty.style.transform = `translate3d(${lx}px,${ly}px,0)`;

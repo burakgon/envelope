@@ -114,16 +114,24 @@ const anew = () => {
   for (const r of a.list.rows) r.measure();
   a.size();
 };
+/** A button pressed with the mouse or a finger doesn't keep the keys: the next one is for what one sees. (Safari never
+    gave them to it.) With the keys one comes by again, and there they stay. */
+const lets = (e: MouseEvent) => {
+  const b = document.activeElement;
+  if (e.detail && b instanceof HTMLButtonElement && b.contains(e.target as Node)) b.blur();
+};
 /** What every window has. */
 function lives() {
   glaze();
   tags();
   addEventListener('resize', a.size);
   addEventListener('keydown', keys);
+  addEventListener('click', lets);
   document.fonts.addEventListener('loadingdone', anew);
   return () => {
     removeEventListener('resize', a.size);
     removeEventListener('keydown', keys);
+    removeEventListener('click', lets);
     document.fonts.removeEventListener('loadingdone', anew);
   };
 }

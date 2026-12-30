@@ -169,7 +169,10 @@ export class Card {
     if (!opt.quiet && keyed) after(60, () => this.gone || (document.activeElement === this.had && this.el.focus({ preventScroll: true })));
     this.step(0);
     run(this.step);
+    this.size.observe(content);
   }
+  /** Some of what is in it comes later: who has time then, for example. */
+  private size = new ResizeObserver(() => this.fit());
   private get all() {
     return [this.l, this.r, this.t, this.b, this.k, this.c];
   }
@@ -268,6 +271,7 @@ export class Card {
     if (card === this) card = null;
     this.off();
     this.deaf();
+    this.size.disconnect();
     removeEventListener('keydown', this.key, true);
     removeEventListener('keydown', this.tab);
     this.el.style.pointerEvents = 'none';
