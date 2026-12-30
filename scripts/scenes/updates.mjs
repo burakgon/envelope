@@ -105,7 +105,9 @@ export default [
       await w.sees('.row.goes-to .who', 'What’s new');
       await w.key('Enter');
       await w.sees('.page.sets .of-version li');
-      for (let i = 0; i < 6 && (await w.count('.page.sets button', 'Earlier versions')); i++) await w.click('.page.sets button', 'Earlier versions'), await w.wait(500);
+      // The last time it is pressed it folds away itself.
+      const more = w.page.locator('.page.sets button:not([inert] *)', { hasText: 'Earlier versions' });
+      for (let i = 0; i < 6 && (await more.count()); i++) await more.click(), await w.wait(500);
       await w.click('.page.sets .fold-head', '0.1.0');
       await w.until(async () => (await w.page.locator('.page.sets .of-version').count()) === 2, 'the first version has nothing to say');
     },

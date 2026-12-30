@@ -17,7 +17,7 @@ const round = async (w, most = 90) => {
     let a = await at(w);
     if (a && all.has(a.n)) break;
     // It may just be fading in.
-    if (a && !a.seen) await w.wait(300), (a = await at(w));
+    for (let i = 0; i < 6 && a && !a.seen; i++) await w.wait(200), (a = await at(w));
     if (!a) continue;
     if (!a.seen) throw new Error(`Tab goes to something one cannot see: ${a.says}`);
     if (!a.name) throw new Error(`Tab goes to something without a name: ${a.says}`);

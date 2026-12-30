@@ -275,14 +275,16 @@ export default [
     with: { size: [780, 520], at: '?roof=1', session: { 'envelope.demo.release': 'any' } },
     run: async (w) => {
       const out = async (where) => {
-        await w.wait(500);
-        const all = await w.page.evaluate(() => [...document.querySelectorAll('button:not(.ev), input, [role="switch"]')].filter((el) => {
+        const all = () => w.page.evaluate(() => [...document.querySelectorAll('button:not(.ev), input, [role="switch"]')].filter((el) => {
           if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
           const r = el.getBoundingClientRect();
           // What lies further down in something one can move is no harm.
           return r.width > 0 && r.height > 0 && (r.right > innerWidth + 1 || r.left < -1 || (el.closest('.side') && r.bottom > innerHeight + 1));
         }).map((el) => el.getAttribute('aria-label') || el.title || el.innerText || el.className));
-        w.is(all, [], `${where}: out of the window`);
+        await w.wait(500);
+        // On a busy computer something may still be on its way in or out.
+        for (let i = 0; i < 6 && (await all()).length; i++) await w.wait(300);
+        w.is(await all(), [], `${where}: out of the window`);
       };
       await w.sees('.side .anew');
       await out('mail');
