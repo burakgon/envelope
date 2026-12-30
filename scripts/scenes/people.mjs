@@ -175,4 +175,24 @@ export default [
       w.is(await w.count('.row.person .who', 'Jonas Lindqvist'), 0, 'people one has left out');
     },
   },
+  {
+    name: 'a note about somebody is kept',
+    run: async (w) => {
+      const who = async (name) => {
+        await (await w.find('.row.person .who', name)).click();
+        await w.sees('.page.somebody h1', name);
+        await w.wait(500);
+      };
+      await w.place('people');
+      await who('Lukas Weber');
+      await w.click('.page.somebody .extra', 'Note');
+      await w.wait(300);
+      await w.type('Likes coffee');
+      await w.key('Escape');
+      await w.wait(500);
+      await who('Zoe Garcia');
+      await who('Lukas Weber');
+      await w.sees('.page.somebody .fact-note', 'Likes coffee');
+    },
+  },
 ];

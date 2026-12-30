@@ -343,4 +343,21 @@ export default [
       await w.sees('.cal header .title', 'November');
     },
   },
+  {
+    name: 'one day of a series is deleted from its menu, and Undo brings it back',
+    run: async (w) => {
+      await w.calendar();
+      await w.sees('.cal .ev', 'Daily standup');
+      await w.wait(400);
+      const all = w.page.locator('.cal .ev', { hasText: 'Daily standup' }).filter({ visible: true });
+      const n = await all.count();
+      await all.last().click({ button: 'right' });
+      await w.item('Delete');
+      await w.item('This event');
+      await w.toast('Deleted');
+      await w.until(async () => (await all.count()) === n - 1, `one of ${n} should be gone`);
+      await w.undo();
+      await w.until(async () => (await all.count()) === n, 'Undo should bring it back');
+    },
+  },
 ];

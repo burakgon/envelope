@@ -332,4 +332,23 @@ export default [
       await w.until(async () => (await body(w, '.reply')).trim() === 'Cumartesi uyar.', async () => `it says “${await body(w, '.reply')}”`);
     },
   },
+  {
+    name: 'whoever wants it so has a letter archived along with the answer',
+    with: { set: { sendAndArchive: true } },
+    run: async (w) => {
+      await w.open('Interview loop');
+      await w.key('r');
+      await w.type('Yes, all three.');
+      await w.key('Control+Enter');
+      await w.until(async () => !(await w.subjects()).some((s) => s.startsWith('Interview loop')), 'the letter should be archived', 9000);
+    },
+  },
+  {
+    name: 'several files are dropped at once',
+    run: async (w) => {
+      await w.write('Maya', 'Files', 'See below');
+      await w.drop('.writer', [['one.txt', 'text/plain', '1'], ['two.txt', 'text/plain', '2'], ['three.txt', 'text/plain', '3']]);
+      for (const n of ['one', 'two', 'three']) await w.sees('.writer .file', `${n}.txt`);
+    },
+  },
 ];

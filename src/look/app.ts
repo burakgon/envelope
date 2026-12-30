@@ -592,6 +592,8 @@ export function show(r: Row, way = 0) {
   list.take(r, !open.to && list.cur !== r);
   if (at.phone && open.to) small.turn(r, way);
   page.show(r.letter, open.to ? way : 0);
+  // From the first moment on: what can't be seen can't be written in, and one may have opened it to answer it.
+  if (!at.phone) page.el.style.visibility = 'visible';
   if (!open.to) unfold(r);
   about(r.letter);
   reads(r);

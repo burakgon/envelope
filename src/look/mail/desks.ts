@@ -3,6 +3,7 @@
 import { api } from '../../lib/api';
 import type { DraftInput, ToastStep } from '../../lib/api/types';
 import { compose, type ComposerState } from '../../lib/stores/compose.svelte';
+import { coming } from '../../lib/utils/ahead';
 import * as app from '../app';
 import { menu } from '../kit/card';
 import { I } from '../kit/icons';
@@ -108,19 +109,20 @@ const lastOf = async (l: Letter) => {
   return l.messages?.findLast((x) => !x.flags.draft) ?? null;
 };
 export const answers = {
-  /** `all`: everybody who has it, or only whoever wrote it. `m`: a certain message of it. */
-  reply: async (l: Letter, all: boolean | null = null, m: number | null = null) => {
+  /** `all`: everybody who has it, or only whoever wrote it. `m`: a certain message of it. The letter may have to open
+      first: what is typed until its line is there goes into it. */
+  reply: (l: Letter, all: boolean | null = null, m: number | null = null) => coming(async () => {
     if (await reads(l)) return reply.begin(all, l.messages?.find((x) => x.id === m) ?? null);
     const it = await lastOf(l);
     const at = l.messages?.find((x) => x.id === m) ?? it;
     if (at) await compose.reply(at, all ? 'replyAll' : 'reply');
-  },
+  }),
   /** It asks for a time, and one has a better one. */
   other: async (l: Letter) => void ((await reads(l)) && reply.other()),
-  forward: async (l: Letter, m: number | null = null) => {
+  forward: (l: Letter, m: number | null = null) => coming(async () => {
     const it = l.messages?.find((x) => x.id === m) ?? (await lastOf(l));
     if (it) await compose.reply(it, 'forward');
-  },
+  }),
   attach: async (l: Letter) => {
     const it = await lastOf(l);
     if (it) compose.forwardAsAttachment(it);
@@ -140,8 +142,8 @@ async function goes(l: Letter) {
   const m = l.messages?.findLast((x) => x.flags.draft);
   if (m) await compose.editMessage(m);
 }
-app.drafted((l) => void goes(l));
-page.ondraft = (m) => void compose.editMessage(m);
+app.drafted((l) => void coming(() => goes(l)));
+page.ondraft = (m) => void coming(() => compose.editMessage(m));
 // What one has begun to answer is kept where one shuts the letter, too.
 app.onfold.push(() => reply.leave());
 export { reply, writer };

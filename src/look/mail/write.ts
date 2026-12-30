@@ -5,6 +5,7 @@ import { api } from '../../lib/api';
 import type { Address, DraftInput, Identity, MessageView } from '../../lib/api/types';
 import { compose, type ComposerState } from '../../lib/stores/compose.svelte';
 import { ui } from '../../lib/stores/ui.svelte';
+import { takeAhead } from '../../lib/utils/ahead';
 import { parseAddresses } from '../../lib/utils/compose';
 import { composing } from '../../lib/utils/format';
 import { written } from '../../lib/utils/html';
@@ -271,10 +272,6 @@ export class Writer extends Desk {
     this.body.scrollTop = 0;
     this.shows();
     this.lays = false;
-    // What was typed while it was on its way here.
-    const typed = compose.takeAhead();
-    if (typed && d.to.length) this.pen.put(typed.split('\n').map((x) => `<p>${x.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`).join(''));
-    else if (typed.trim()) (this.to.input.value = typed.replace(/\n/g, '')), after(0, () => this.to.input.dispatchEvent(new Event('input')));
   }
   /** Somebody has gone on with it on another device. */
   private renews(c: ComposerState) {
@@ -328,10 +325,18 @@ export class Writer extends Desk {
 
   // ---------- The sheet ----------
 
+  /** One writes where something is missing first. What was typed while it was on its way here goes there, too. */
   private focus() {
-    if (!this.to.all.length && !this.cc.all.length) this.to.input.focus({ preventScroll: true });
-    else if (!this.about.textContent?.trim()) end(this.about);
-    else this.pen.focus();
+    const words = takeAhead();
+    const line = words.replace(/\n/g, '');
+    if (!this.to.all.length && !this.cc.all.length) {
+      const { input } = this.to;
+      input.focus({ preventScroll: true });
+      if (line.trim()) (input.value = line), after(0, () => input.dispatchEvent(new Event('input')));
+    } else if (!this.about.textContent?.trim()) {
+      if (line.trim()) fill(this.about, line), this.changed();
+      end(this.about);
+    } else this.pen.focus(), this.pen.types(words);
   }
   private unfold(flies = false) {
     if (at.place === 'calendar') app.go(app.box());

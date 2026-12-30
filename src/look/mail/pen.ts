@@ -152,6 +152,11 @@ export class Pen {
   sign = (html: string | null) => replaceSignature(this.editor, html);
   /** Something that is written already, where one is. */
   put = (html: string) => void this.editor.chain().focus().insertContent(quiet(html)).run();
+  /** What was typed before one could write here. */
+  types(words: string) {
+    const lines = words.split('\n').map((text) => (text ? [{ type: 'text', text }] : []));
+    if (words) this.editor.chain().focus().insertContent(lines.length > 1 ? lines.map((content) => ({ type: 'paragraph', content })) : lines[0]).run();
+  }
   /** Something in the place of all of it. The signature stays. */
   instead(html: string) {
     const it = this.editor;

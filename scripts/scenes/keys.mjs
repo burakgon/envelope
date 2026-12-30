@@ -113,4 +113,64 @@ export default [
       for (const name of ['To', 'Subject']) await w.page.locator('.writer').getByRole('textbox', { name, exact: true }).or(w.page.locator('.writer').getByRole('combobox', { name, exact: true })).first().waitFor({ timeout: 5000 });
     },
   },
+  {
+    name: 'what is typed right after a key is for what that opens, however busy the computer is',
+    run: async (w) => {
+      const slow = await w.page.context().newCDPSession(w.page);
+      await slow.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+      /** One key after the other, without waiting for anything to come up. */
+      const fast = async (...keys) => {
+        for (const k of keys) if (k.length > 1 && !/^(Shift|Control)\+|^(Enter|Escape)$/.test(k)) for (const c of k) await w.page.keyboard.press(c === ' ' ? 'Space' : c);
+        else await w.page.keyboard.press(k);
+      };
+      const own = (s) => w.page.evaluate((s) => { const el = document.querySelector(s); return (el?.value ?? el?.innerText ?? '').trim(); }, s);
+      const says = (s, words) => w.until(async () => (await own(s)) === words, `${s} should say “${words}”`, 9000);
+      // The letter has to open first, and E alone would archive it.
+      await fast('j', 'j', 'j', 'r', 'Yes, see you there');
+      await says('.foot .reply .words', 'Yes, see you there');
+      await fast('Escape', 'Escape');
+      await w.gone('.page:not(.writer) h1');
+      await fast('j', 'j', 'Shift+F', 'maya');
+      await says('.writer .to input', 'maya');
+      await fast('Escape', 'Escape');
+      await w.gone('.writer .about');
+      await fast('/', 'roadmap');
+      await says('.finder input', 'roadmap');
+      await fast('Escape', 'Escape', 'Escape');
+      await fast('0', 'c', 'Lunch with Maya', 'Enter');
+      await w.sees('.cal .ev', 'Lunch with Maya');
+      await w.gone('.cal .ev.names');
+      w.is(await w.count('.cal .ev.names'), 0, 'events without a name');
+    },
+  },
+  {
+    name: 'a press beside a card shuts it, however soon it comes',
+    run: async (w) => {
+      await w.sees('.row.letter .who');
+      for (const ms of [0, 20, 40, 80, 160, 320]) {
+        await w.click('.head .sieve');
+        await w.wait(ms);
+        // There is nothing at that place but the ground of the list.
+        await w.page.mouse.click(640, 20);
+        await w.until(async () => !(await w.page.locator('.card').count()), `the card stays when one presses ${ms} ms after it opened`);
+      }
+      // Its own button shuts it as well, and the card has a picture of that above it.
+      const b = await w.$('.head .sieve').boundingBox();
+      for (let i = 0; i < 2; i++) await w.page.mouse.click(b.x + b.width / 2, b.y + b.height / 2), await w.wait(500);
+      w.is(await w.page.locator('.card').count(), 0, 'cards that opened again');
+    },
+  },
+  {
+    name: 'what is said below waits for the hand that is on it',
+    run: async (w) => {
+      await w.open('Interview loop');
+      await w.key('e');
+      await w.toast('Archived');
+      const b = await w.still('.toast.on');
+      await w.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 });
+      await w.wait(7000);
+      await w.undo();
+      await w.rowSees('Interview loop');
+    },
+  },
 ];

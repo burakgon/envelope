@@ -4,6 +4,7 @@ import { compose } from '../lib/stores/compose.svelte';
 import { dialogs } from '../lib/stores/dialogs.svelte';
 import { mail } from '../lib/stores/mail.svelte';
 import { errorMessage, toasts } from '../lib/stores/toasts.svelte';
+import { typedAhead } from '../lib/utils/ahead';
 import { ctrl, mac } from '../lib/utils/keys';
 import * as a from './app';
 import { at, list, open, page, time } from './app';
@@ -32,8 +33,8 @@ const at_ = (id: string): HTMLElement | null => {
 export function keys(e: KeyboardEvent) {
   // What lies above everything has the keyboard until it is shut.
   if (e.defaultPrevented || dialogs.current) return;
-  // A letter one has begun is on its way here: what is typed already goes into it.
-  if (compose.typeAhead(e)) return;
+  // What one is about to write in is on its way here: what is typed already goes into it.
+  if (typedAhead(e)) return;
   const el = e.target as HTMLElement;
   // On a Mac the key above Enter is the one that deletes.
   const k = mac && e.key === 'Backspace' ? 'Delete' : e.key;

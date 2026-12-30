@@ -465,4 +465,18 @@ export default [
       }
     },
   },
+  {
+    name: 'any other time is given up with its × and with Escape, and the letter stays',
+    run: async (w) => {
+      await w.open('Interview loop');
+      for (const off of [() => w.click('.chooses-says button'), () => w.key('Escape')]) {
+        await w.key('h');
+        await w.item('Any other time');
+        await w.sees('.chooses-says');
+        await off();
+        await w.gone('.chooses-says');
+      }
+      w.yes((await w.subjects()).some((s) => s.startsWith('Interview loop')), 'the letter should still be in the inbox');
+    },
+  },
 ];

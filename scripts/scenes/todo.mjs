@@ -177,4 +177,36 @@ export default [
       await w.sees('.cal .cell.today', '15');
     },
   },
+  {
+    name: 'a list is made, gets another name and is deleted',
+    run: async (w) => {
+      await w.place('todo');
+      await w.click('.head .sieve');
+      await w.click('.card button[title="New list"]');
+      await w.wait(300);
+      await w.type('Garden');
+      await w.key('Enter');
+      await w.sees('.head .sieved-one', 'Garden');
+      await w.key('Escape');
+      const about = async (name) => {
+        await w.click('.head .sieve');
+        await w.sees('.card .item', name);
+        await w.$('.card .item', name).click({ button: 'right' });
+      };
+      await about('Garden');
+      await w.item('Rename list');
+      await w.sees('.question input');
+      await w.key('Control+a');
+      await w.type('Balcony');
+      await w.key('Enter');
+      await w.sees('.head .sieved-one', 'Balcony');
+      await about('Balcony');
+      await w.item('Delete list');
+      await w.click('.question button', 'Delete list');
+      await w.gone('.head .sieved-one');
+      await w.click('.head .sieve');
+      await w.sees('.card .item', 'Tasks');
+      w.is(await w.page.locator('.card .item', { hasText: 'Balcony' }).count(), 0, 'lists that should be gone');
+    },
+  },
 ];

@@ -1,5 +1,6 @@
 // What a hand does in the calendar: it moves things, makes them longer, and draws new ones. What is already there makes
 // room meanwhile, so that one sees how it will be.
+import { coming, takeAhead } from '../../lib/utils/ahead';
 import * as app from '../app';
 import { h, thumb } from '../kit/dom';
 import { faces } from '../kit/face';
@@ -9,6 +10,7 @@ import { NOW, brief, clock, listed, onDay, people, span, t, when, type Id } from
 import { splash } from '../kit/splash';
 import { DAWN, set } from '../set';
 import { calendarFor, type Note } from './book';
+import type { Slip } from './time';
 
 const { time } = app;
 const round = (m: number, by = 15) => Math.round(m / by) * by;
@@ -33,6 +35,18 @@ export const moves = (was: Note, now: Note, size = was.day === now.day && was.fr
 type Mode = 'move' | 'size' | 'draw';
 export let onpress = (_: Note, __: HTMLElement) => {};
 export const pressed = (f: typeof onpress) => (onpress = f);
+
+/** As soon as it is to be seen. The day it is on may still be on its way, and nobody can write in what isn't there yet. */
+const drawn = (id: Id) => new Promise<Slip | null>((there) => {
+  const since = performance.now();
+  const look = () => {
+    const s = time.slip(id);
+    if (s && s.frame.style.visibility !== 'hidden') there(s);
+    else if (performance.now() - since < 1500) requestAnimationFrame(look);
+    else there(null);
+  };
+  requestAnimationFrame(look);
+});
 
 /** What lies there. */
 const found = (el: HTMLElement): Note | null => (time.book.ghost?.id === el.dataset.id ? time.book.ghost : time.book.get(el.dataset.id!));
@@ -303,63 +317,65 @@ class Hand {
     this.fresh({ id: `n${++made}`, day: u.day, from, to: from + set.long, title: '', who: ['you'], cal: calendarFor(app.lens) });
   }
   /** Something new. It gets its name right where it is. Whoever is in that name is shown beside it: they can be invited right after. */
-  fresh(ev: Note, tries = 0) {
+  fresh(ev: Note) {
     if (!ev.cal) return time.book.drop(ev.id), app.toast.say('event', () => t('calendar.toast.noWritableCalendar'), false, 3600);
     if (!time.book.get(ev.id)) time.book.put(ev);
     app.wake();
-    requestAnimationFrame(() => {
-      const s = time.slip(ev.id);
-      // It may not be drawn yet while the day is still on its way, and nobody can write in what isn't to be seen.
-      if (!s || s.frame.style.visibility === 'hidden') return tries < 30 ? this.fresh(ev, tries + 1) : undefined;
-      let who: Id[] = [];
-      let over = false;
-      const with_ = h('span.with');
-      const input = h<HTMLInputElement>('input', { placeholder: t('calendar.editor.titlePlaceholder'), spellcheck: false, autocomplete: 'off' });
-      const end = (keep: boolean) => {
-        if (over) return;
-        over = true;
-        const title = input.value.trim();
-        s.el.classList.remove('names');
-        s.above(0);
-        if (!keep || !title) time.book.drop(ev.id);
-        else {
-          const real = { ...ev, title };
-          time.book.put(real, false);
-          s.fill();
-          const back = time.book.save(null, real);
-          app.did('event', () => t('look.cal.added'), back, !who.length ? undefined : {
-            name: t('look.cal.invite', { name: listed(who.map(brief)) }),
-            says: t('look.cal.invited', { names: listed(who.map(brief)) }),
-            does: () => {
-              const was = time.book.get(ev.id) ?? real;
-              const now = { ...was, who, says: Object.fromEntries(who.map((x) => [x, 'asked' as const])) };
-              time.book.put(now, false);
-              splash(time.slip(ev.id)?.el);
-              return time.book.save(was, now);
-            },
-          });
-        }
-        app.wake();
-      };
-      input.addEventListener('input', () => {
-        const next = named(input.value);
-        if (next.join() === who.join()) return;
-        who = next;
-        with_.replaceChildren(...(who.length ? [faces(who, 18, 3)] : []));
-        with_.firstElementChild?.animate([{ transform: 'scale(0)' }, { transform: 'scale(1.2)', offset: 0.6 }, { transform: 'none' }], { duration: 300, easing: 'ease-out' });
-      });
-      input.addEventListener('keydown', (e) => {
-        e.stopPropagation();
-        if (e.isComposing) return;
-        if (e.key === 'Enter') end(true);
-        else if (e.key === 'Escape') end(false);
-      });
-      input.addEventListener('blur', () => end(true));
-      s.el.classList.add('names');
-      s.above(4);
-      s.el.replaceChildren(input, ev.allDay ? '' : h('small', null, span(ev.from, ev.to)), with_);
-      input.focus({ preventScroll: true });
+    void coming(() => drawn(ev.id).then((s) => (s ? this.names(ev, s) : time.book.drop(ev.id))));
+  }
+  private names(ev: Note, s: Slip) {
+    let who: Id[] = [];
+    let over = false;
+    const with_ = h('span.with');
+    const input = h<HTMLInputElement>('input', { placeholder: t('calendar.editor.titlePlaceholder'), spellcheck: false, autocomplete: 'off' });
+    const end = (keep: boolean) => {
+      if (over) return;
+      over = true;
+      const title = input.value.trim();
+      s.el.classList.remove('names');
+      s.above(0);
+      if (!keep || !title) time.book.drop(ev.id);
+      else {
+        const real = { ...ev, title };
+        time.book.put(real, false);
+        s.fill();
+        const back = time.book.save(null, real);
+        app.did('event', () => t('look.cal.added'), back, !who.length ? undefined : {
+          name: t('look.cal.invite', { name: listed(who.map(brief)) }),
+          says: t('look.cal.invited', { names: listed(who.map(brief)) }),
+          does: () => {
+            const was = time.book.get(ev.id) ?? real;
+            const now = { ...was, who, says: Object.fromEntries(who.map((x) => [x, 'asked' as const])) };
+            time.book.put(now, false);
+            splash(time.slip(ev.id)?.el);
+            return time.book.save(was, now);
+          },
+        });
+      }
+      app.wake();
+    };
+    input.addEventListener('input', () => {
+      const next = named(input.value);
+      if (next.join() === who.join()) return;
+      who = next;
+      with_.replaceChildren(...(who.length ? [faces(who, 18, 3)] : []));
+      with_.firstElementChild?.animate([{ transform: 'scale(0)' }, { transform: 'scale(1.2)', offset: 0.6 }, { transform: 'none' }], { duration: 300, easing: 'ease-out' });
     });
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.isComposing) return;
+      if (e.key === 'Enter') end(true);
+      else if (e.key === 'Escape') end(false);
+    });
+    input.addEventListener('blur', () => end(true));
+    s.el.classList.add('names');
+    s.above(4);
+    s.el.replaceChildren(input, ev.allDay ? '' : h('small', null, span(ev.from, ev.to)), with_);
+    input.focus({ preventScroll: true });
+    // What was typed while it was on its way.
+    const [words, ...more] = takeAhead().split('\n');
+    if (words) (input.value = words), input.dispatchEvent(new Event('input'));
+    if (words && more.length) end(true);
   }
 }
 export const hand = new Hand();

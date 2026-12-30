@@ -7,6 +7,7 @@ import { mail } from '../../lib/stores/mail.svelte';
 import { isContained, pgp } from '../../lib/stores/pgp.svelte';
 import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
 import { ui } from '../../lib/stores/ui.svelte';
+import { takeAhead } from '../../lib/utils/ahead';
 import { messageDate } from '../../lib/utils/format';
 import { htmlToText } from '../../lib/utils/html';
 import { chord } from '../../lib/utils/keys';
@@ -356,7 +357,14 @@ class Reply extends Desk {
     this.on();
     this.offers.lie(true);
     trip?.back(() => {}, boxOf(this.el));
+    this.writesOn();
+  }
+  /** What was typed while the letter was still opening goes in here, too. */
+  private writesOn() {
+    // On a phone it has to be there first: what can't be seen can't be written in.
+    app.small.tell();
     this.pen.focus();
+    this.pen.types(takeAhead());
   }
   private seen = { focus: 0, anew: 0 };
   /** Those it is for, and those it could be for, too. */
@@ -390,7 +398,7 @@ class Reply extends Desk {
       this.addressed(c.data);
       this.lays = false;
       this.shows();
-    } else if (c.focus !== this.seen.focus) this.pen.focus();
+    } else if (c.focus !== this.seen.focus) this.writesOn();
     this.seen = { focus: c.focus, anew: c.anew };
   }
 
@@ -535,7 +543,7 @@ class Reply extends Desk {
       this.faces();
       if (this.c) this.goesTo();
     }
-    this.pen.focus();
+    this.writesOn();
   }
   /** It answers another message from now on. What is written stays. */
   private async answersTo(m: MessageView | null) {

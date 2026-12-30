@@ -691,4 +691,19 @@ export default [
       await w.rowGone('New onboarding flow');
     },
   },
+  {
+    name: 'from the menu of a letter one answers it at once',
+    async run(w) {
+      const [, , third] = await w.subjects();
+      await w.hold('.row.letter .sub', third);
+      await w.sees('.card .item', 'Reply');
+      await w.up();
+      await w.click('.card .item', 'Reply');
+      await w.sees('.page:not(.writer) h1', third);
+      await w.until(() => w.page.evaluate(() => !!document.activeElement?.closest('.reply')), 'the line one answers in should have the keyboard');
+      await w.type('See you there');
+      await w.sees('.deck .reply .words', 'See you there');
+      await w.look('an answer from the menu');
+    },
+  },
 ];
