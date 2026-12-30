@@ -67,7 +67,13 @@ export default [
       await win.key('e');
       await win.toast('Archived');
       await win.undo();
+      await win.gone('.toast.on', 'Archived');
+      // It stays here, and can be put away again.
+      await win.wait(500);
       await win.sees('.page h1', 'Q4 roadmap');
+      await win.sees('.page .text');
+      await win.key('e');
+      await win.toast('Archived');
     },
   },
   {

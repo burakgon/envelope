@@ -16,6 +16,9 @@ class Windows {
   /** What runs the button of a toast, by the kind of its step (the mail and compose stores say). */
   private runners = new Map<ToastStep['kind'], Runner>();
 
+  /** Something done here was undone here: a window of its own shows again what is in it. */
+  onback = () => {};
+
   /** Says what runs the buttons of toasts of these kinds. */
   handle(kinds: ToastStep['kind'][], run: Runner) {
     for (const kind of kinds) this.runners.set(kind, run);
@@ -47,8 +50,10 @@ class Windows {
   /** Shows a toast of this window, or one another window handed over. */
   show({ message, step, duration }: HandOver) {
     const run = () => {
-      const runner = this.runners.get(step.kind);
-      Promise.resolve(runner?.(step)).catch((e) => toasts.error(errorMessage(e)));
+      void this.hold(async () => {
+        await this.runners.get(step.kind)?.(step);
+        this.onback();
+      }).catch((e) => toasts.error(errorMessage(e)));
     };
     if (step.kind === 'open') toasts.show(message, { action: { label: t('common.open'), run }, duration, step });
     else toasts.undoable(message, run, duration, step);

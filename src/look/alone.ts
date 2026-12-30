@@ -77,12 +77,17 @@ export async function alone(id: number | null) {
   if (!l) return;
   it = l;
   ring.was = ring.next = app.liningOf(l.to);
-  const r = List.row(l);
-  app.list.fill([r]);
-  app.show(r);
+  lies(l);
+  // It was on its way out, and stays now.
+  windows.onback = () => shows() || (lies(l), void anew());
   api.window.setTitle(l.row.subject || t('common.noSubject')).catch(() => {});
 }
 let it: Letter | null = null;
+function lies(l: Letter) {
+  const r = List.row(l);
+  app.list.fill([r]);
+  app.show(r);
+}
 /** Something has happened to a conversation: this one is asked for again. */
 export async function anew() {
   if (!it || !app.open.to) return;
