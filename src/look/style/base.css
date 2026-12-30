@@ -38,8 +38,9 @@
 }
 :where(.look) *, :where(.look) *::before, :where(.look) *::after { box-sizing: border-box; }
 :where(.look) * { margin: 0; padding: 0; } :where(.look) input { text-overflow: ellipsis; }
-html, body { height: 100%; margin: 0; overflow: hidden; background: var(--night); overscroll-behavior: none; }
-.look { position: fixed; inset: 0; overflow: hidden; background: var(--night); color: var(--t1); font: 440 13.5px/20px 'Inter Variable', system-ui, sans-serif; font-optical-sizing: auto; font-feature-settings: 'cv11', 'ss03'; letter-spacing: -.003em; -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none; cursor: default; }
+html, body { height: 100%; margin: 0; overflow: clip; background: var(--night); overscroll-behavior: none; }
+/* Nothing of what only cuts off may be moved by the browser, as when it wants to show where one writes. */
+.look { position: fixed; inset: 0; overflow: clip; background: var(--night); color: var(--t1); font: 440 13.5px/20px 'Inter Variable', system-ui, sans-serif; font-optical-sizing: auto; font-feature-settings: 'cv11', 'ss03'; letter-spacing: -.003em; -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none; cursor: default; }
 :where(.look) button { font: inherit; color: inherit; background: none; border: 0; outline: none; text-align: left; cursor: default; letter-spacing: inherit; }
 :where(.look) b { font-weight: 600; } :where(.look) em, :where(.look) i { font-style: normal; } :where(.look) small { font-size: 12.5px; color: var(--t3); }
 :where(.look) a { color: inherit; }
@@ -652,7 +653,7 @@ button.vip, .vip.add { display: inline-flex; align-items: center; gap: 8px; heig
 /* ---------- The frame of the window ---------- */
 /* Where the system leaves it to us (roof.ts): the ground draws the corners, and nothing lies behind it. */
 .look { --roof: 0px; --round: 0px; }
-.roof { position: absolute; left: 0; right: 0; top: 0; height: 34px; z-index: 60; padding: 4px 8px 0; display: flex; justify-content: flex-end; align-items: flex-start; gap: 3px; color: var(--t2); }
+.roof { position: absolute; left: 0; right: 0; top: 0; height: calc(var(--roof) + 8px); z-index: 60; padding: 4px 8px 0; display: flex; justify-content: flex-end; align-items: flex-start; gap: 3px; color: var(--t2); }
 .roof button { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 14px; pointer-events: auto; transition: color .12s, background-color .12s; } .roof button:hover { color: var(--t1); background: rgb(var(--ink) / .1); } .roof button:active { background: rgb(var(--ink) / .17); } .roof svg { width: 15px; height: 15px; }
 :root[data-roof], :root[data-roof] :is(body, #app) { background: transparent; } :root[data-roof] .look { background: transparent; }
 .plain:not(.high, :empty) { right: 0; bottom: 0; background: var(--night); border-radius: var(--round); }

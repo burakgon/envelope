@@ -17,7 +17,7 @@ import { List } from './mail/list';
 import { roof } from './roof';
 import { t, type Letter } from './world';
 
-const { at, liquid, time } = app;
+const { liquid, time } = app;
 const shows = () => app.open.to > 0 || compose.list.length > 0;
 /** The main window isn't there to say what was done. So it is said here, and somebody may still want it back. */
 const asks = () => toasts.items.some((x) => x.action?.undo);
@@ -43,9 +43,12 @@ const seen = (k: number) => {
   roof.style.opacity = String(k);
   app.film();
 };
-/** The letter flies off, and the window it was written in is gone before it is: only the envelope is left to see. */
+/**
+ * The letter flies off, and the window it was written in is gone before it is: only the envelope is left to see. Where
+ * the system draws the corners there is no looking through the window.
+ */
 function fades() {
-  if (liquid.there < 1 || calm() || !at.roof) return;
+  if (liquid.there < 1 || calm() || liquid.round < 0) return;
   let k = 0;
   run((dt) => {
     k = clamp(k + dt / 0.42);

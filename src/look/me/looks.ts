@@ -3,6 +3,7 @@ import { flushSync } from 'svelte';
 import { api } from '../../lib/api';
 import { languages, resolveLanguage, type LanguageSetting } from '../../lib/i18n';
 import { ui, type Theme } from '../../lib/stores/ui.svelte';
+import { mac } from '../../lib/utils/keys';
 import { zoomLevels, zoomPercent } from '../../lib/utils/zoom';
 import * as app from '../app';
 import { calm } from '../kit/clock';
@@ -55,7 +56,7 @@ export function looks() {
     bool(t('look.set.lining'), t('look.set.liningText'), set.lining, (v) => (set.lining = v)),
     one<LanguageSetting>(t('settings.language'), t('settings.languageDesc'), [['system', t('settings.languageSystem', { language: mine })], ...languages.map((l) => [l.code, l.name] as const)], s.language, (v) => void speak(v)),
     api.platform !== 'web' ? one(t('settings.appearance.zoom'), t('look.set.zoomText'), zoomLevels.map((z) => [z, zoomPercent(z)] as const), s.zoom, (z) => ui.set('zoom', z)) : null,
-    api.platform === 'desktop' ? bool(t('settings.appearance.systemTitlebar'), t('settings.appearance.systemTitlebarDesc'), s.nativeTitlebar, (v) => ui.set('nativeTitlebar', v)) : null,
+    api.platform === 'desktop' && !mac ? bool(t('settings.appearance.systemTitlebar'), t('settings.appearance.systemTitlebarDesc'), s.nativeTitlebar, (v) => ui.set('nativeTitlebar', v)) : null,
     hint(t(app.at.phone ? 'look.set.calmPhone' : 'look.set.calm')),
   ];
 }

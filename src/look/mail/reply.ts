@@ -9,6 +9,7 @@ import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
 import { ui } from '../../lib/stores/ui.svelte';
 import { messageDate } from '../../lib/utils/format';
 import { htmlToText } from '../../lib/utils/html';
+import { chord } from '../../lib/utils/keys';
 import * as app from '../app';
 import { card, source, type Item } from '../kit/card';
 import { after, calm, run } from '../kit/clock';
@@ -85,7 +86,7 @@ class Reply extends Desk {
   private start: { p: Promise<ComposerState | null>; gone: { html: string; files: DraftAttachment[] } | null } | null = null;
   private within = h('div.within', null, this.whom, this.marks, this.pen.el, this.files.el);
   protected folds: Folds = new Folds(this.within, () => this.fit());
-  readonly go = h('button.send.round', { type: 'button', title: `${t('common.send')}  ${t('keys.ctrl')} Enter`, 'aria-label': t('common.send'), html: I.up, onclick: () => void this.send() });
+  readonly go = h('button.send.round', { type: 'button', title: `${t('common.send')}  ${chord('Ctrl Enter')}`, 'aria-label': t('common.send'), html: I.up, onclick: () => void this.send() });
   private acts = h('div.acts', null, this.files.button, this.offers.button, this.dots, this.ear.el, this.clock);
   readonly el = h('div.reply', { role: 'group', 'aria-label': t('threadList.reply') }, this.within, this.begun, this.acts, this.go);
   private h = new Spring(48, [30, 0.86]);

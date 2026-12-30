@@ -4,6 +4,7 @@ import { compose } from '../lib/stores/compose.svelte';
 import { dialogs } from '../lib/stores/dialogs.svelte';
 import { mail } from '../lib/stores/mail.svelte';
 import { errorMessage, toasts } from '../lib/stores/toasts.svelte';
+import { ctrl, mac } from '../lib/utils/keys';
 import * as a from './app';
 import { at, list, open, page, time } from './app';
 import { ask as later } from './mail/later';
@@ -17,9 +18,6 @@ import { key_ as folk } from './people';
 import { key_ as todos, nudge } from './todo';
 import { accounts, t } from './world';
 
-/** On a Mac it is the other key. */
-export const mac = /^mac|iphone|ipad/i.test(navigator.platform);
-export const ctrl = (e: KeyboardEvent) => (mac ? e.metaKey : e.ctrlKey);
 let chord = 0;
 /** G and then where to. */
 const TO: Record<string, Place> = { i: 'inbox', l: 'later', s: 'starred', t: 'sent', a: 'archive', c: 'calendar', k: 'todo', p: 'people' };
@@ -37,7 +35,8 @@ export function keys(e: KeyboardEvent) {
   // A letter one has begun is on its way here: what is typed already goes into it.
   if (compose.typeAhead(e)) return;
   const el = e.target as HTMLElement;
-  const k = e.key;
+  // On a Mac the key above Enter is the one that deletes.
+  const k = mac && e.key === 'Backspace' ? 'Delete' : e.key;
   // One field for everything: letters, people, appointments, and whatever one can do.
   if (ctrl(e) && !e.altKey && !e.shiftKey && k.toLowerCase() === 'k' && !at.alone && !el.closest?.('[contenteditable]:not([contenteditable="false"])')) return e.preventDefault(), a.go('find');
   // These two are the same wherever one is, also while one is typing. A browser keeps the first one for itself.
@@ -47,6 +46,9 @@ export function keys(e: KeyboardEvent) {
   if (ctrl(e) && !e.altKey && !e.shiftKey) {
     if (k.toLowerCase() === 'a' && a.mail() && !at.alone && !(open.to && !a.other)) return e.preventDefault(), pick.everything();
     if (k.toLowerCase() === 'p' && open.to && page.letter && !a.other) return e.preventDefault(), print();
+    // There one takes back what one did with it, and an arrow leads to the top or the end of what one reads.
+    if (mac && k.toLowerCase() === 'z') return e.preventDefault(), a.undo();
+    if (mac && open.to && /^Arrow(Up|Down)$/.test(k) && does(e, k === 'ArrowUp' ? 'Home' : 'End')) e.preventDefault();
     return;
   }
   if (e.altKey && !e.ctrlKey && !e.metaKey && at.place === 'todo' && /^Arrow(Up|Down)$/.test(k) && nudge(k === 'ArrowUp' ? -1 : 1)) return e.preventDefault();

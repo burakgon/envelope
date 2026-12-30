@@ -7,6 +7,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { Picture, waitingPictures } from './picture';
 import { Signature, focusAboveSignature, replaceSignature, signatureRange } from './signature';
 import { toasts } from '../../lib/stores/toasts.svelte';
+import { chord } from '../../lib/utils/keys';
 import { quiet } from '../../lib/utils/trusted';
 import { Card, over } from '../kit/card';
 import { after, calm, run } from '../kit/clock';
@@ -19,7 +20,7 @@ import { t } from '../world';
 
 /** A picture larger than that makes a letter heavy to send and to open. */
 const HEAVY = 10 * 1024 * 1024;
-const ctrl = (key: string) => `${t('keys.ctrl')}+${key}`;
+const ctrl = (letter: string) => chord(`Ctrl ${letter}`, '+');
 
 export interface Hand {
   /** What it is for, as long as nothing is written. */

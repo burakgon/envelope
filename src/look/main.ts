@@ -10,7 +10,7 @@ import './empty';
 import { settle, propose } from './mail/bridge';
 import { answers } from './mail/desks';
 import { ask as later } from './mail/later';
-import { more } from './mail/more';
+import { more, print } from './mail/more';
 import './mail/pick';
 import { glaze } from './kit/glass';
 import { tags } from './kit/tag';
@@ -74,7 +74,9 @@ export const settings = me.settings;
 export const { absent, adds, subscribe } = me;
 export const { came } = start;
 export { returns } from './stay';
-export const goes = (what: 'mail' | 'calendar' | 'contacts' | 'tasks') => a.go(({ mail: 'inbox', calendar: 'calendar', contacts: 'people', tasks: 'todo' } as const)[what]);
+export const goes = (what: 'mail' | 'calendar' | 'contacts' | 'tasks' | 'find') => a.go(({ mail: 'inbox', calendar: 'calendar', contacts: 'people', tasks: 'todo', find: 'find' } as const)[what]);
+/** The letter that is open, on paper. */
+export const prints = () => void (a.open.to && a.page.letter && !a.other && print());
 /** The window is another now: larger, or with another frame. */
 export const { size } = a;
 
