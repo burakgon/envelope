@@ -133,7 +133,8 @@ export class Hand {
   /** The rows one sees, by their subject. */
   subjects() {
     return this.page.evaluate(() => {
-      const list = document.querySelector('.list').getBoundingClientRect();
+      const list = document.querySelector('.list')?.getBoundingClientRect();
+      if (!list) return [];
       return [...document.querySelectorAll('.row.letter')].filter((el) => el.querySelector('.sub')?.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map((el) => ({ el, y: el.querySelector('.sub')?.getBoundingClientRect().y ?? -1 })).filter((r) => r.y > list.top - 20 && r.y < list.bottom).sort((a, b) => a.y - b.y).map((r) => r.el.querySelector('.sub').textContent);
     });
   }

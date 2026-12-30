@@ -54,6 +54,7 @@ export class Folds {
       // It stays where it was until there is no room for it any more.
       const own = getComputedStyle(this.root);
       Object.assign(el.style, { position: 'absolute', left: `${w.at[0]}px`, top: `${w.at[1]}px`, width: `${w.w}px`, margin: '0', translate: '', pointerEvents: 'none' });
+      el.inert = true;
       if (own.position === 'static') this.root.style.position = 'relative';
       (w.into.isConnected && !w.into.hasAttribute('data-parts') ? w.into : this.root).append(el);
       const end = w.at[1] + w.h;
@@ -111,7 +112,7 @@ export class Folds {
   };
   private rest() {
     for (const el of this.born.keys()) (el.style.opacity = ''), (el.style.clipPath = ''), (el.style.scale = '');
-    for (const el of this.left.keys()) el.remove(), el.removeAttribute('style');
+    for (const el of this.left.keys()) el.remove(), el.removeAttribute('style'), (el.inert = false);
     for (const el of this.grew.keys()) el.style.clipPath = '';
     this.grew.clear();
     this.born.clear();

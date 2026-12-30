@@ -110,6 +110,8 @@ class Compose {
   private timers = new Map<number, ReturnType<typeof setTimeout>>();
   /** Since when a composer has something that is not saved. */
   private since = new Map<number, number>();
+  /** Composers changed since the mail server's Drafts have what is written in them. */
+  private apart = new Set<number>();
   /** Saves under way, by composer: a first one gives the draft the id that everything after it needs. */
   private saves = new Map<number, Promise<void>>();
   /** Composers asking something before sending, however often Send is pressed meanwhile. */
@@ -360,12 +362,20 @@ class Compose {
     if (timer) clearTimeout(timer);
     const since = this.since.get(key) ?? Date.now();
     this.since.set(key, since);
+    this.apart.add(key);
     this.timers.set(key, setTimeout(() => this.save(key, false), Math.max(0, Math.min(PAUSE, since + LONGEST - Date.now()))));
   }
 
   async save(key: number, upload: boolean) {
     const c = this.get(key);
     if (c) await this.store(c, upload);
+  }
+
+  /** It is put away for a while: the mail server's Drafts have it by then, and with them every other mail program. */
+  async rest(key: number) {
+    if (!this.apart.has(key)) return;
+    clearTimeout(this.timers.get(key));
+    await this.save(key, true);
   }
 
   /** Saves what is being written at once: the app may not be there a second from now. */
@@ -394,6 +404,8 @@ class Compose {
     try {
       c.draftId = await api.saveDraft(before, signed($state.snapshot(c.data) as DraftInput, c.seen), upload);
       c.savedAt = Date.now();
+      // What was written since it was sent there isn't in it.
+      if (upload && !this.since.has(c.key)) this.apart.delete(c.key);
       // From here on it is this device's.
       c.seen ??= 0;
       if (before != null && before !== c.draftId) void this.keptApart(before, c.draftId);
@@ -418,12 +430,19 @@ class Compose {
     if (timer) clearTimeout(timer);
     this.timers.delete(key);
     this.since.delete(key);
+    this.apart.delete(key);
     this.list = this.list.filter((c) => c.key !== key);
   }
 
   /** A draft that could not be saved after all: it is shown to whoever wrote it, unless it is open. */
   giveBack(draftId: number, data: DraftInput) {
-    if (!this.list.some((c) => c.draftId === draftId)) this.open(data);
+    const c = this.list.find((c) => c.draftId === draftId);
+    if (!c) return void this.open(data);
+    // Only this window has it now.
+    this.since.set(c.key, Date.now());
+    this.apart.add(c.key);
+    // Put away, nobody would look for it there; but not over what is being written.
+    if (c.minimized && !this.list.some((x) => !x.inline && !x.minimized)) (c.minimized = false), c.focus++;
   }
 
   /**
@@ -519,7 +538,7 @@ class Compose {
     const c = this.get(key);
     if (!c) return;
     // Anything written is saved as it is now, also when it was closed before its first save.
-    const written = this.timers.has(key);
+    const written = this.apart.has(key);
     await windows.hold(async () => {
       this.remove(key);
       if (written || (c.draftId != null && !quiet)) await this.store(c, true);

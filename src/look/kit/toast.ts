@@ -2,6 +2,7 @@
 import { t } from '../../lib/i18n';
 import { h } from './dom';
 import { after } from './clock';
+import { I } from './icons';
 
 export class Toast {
   readonly el = h('div.toast', { role: 'status' });
@@ -12,16 +13,21 @@ export class Toast {
   private back = h('button', { type: 'button' }, t('common.undo'), h('kbd', null, 'Z'));
   /** The same, but for more than one has touched. */
   private more = h('button.also', { type: 'button', hidden: true });
+  /** What stays until it is read goes when one says so. */
+  private off = h('button.put-by', { type: 'button', title: t('toasts.dismiss'), 'aria-label': t('toasts.dismiss'), html: I.close, hidden: true });
   private does = () => {};
+  private read = () => {};
   /** How long one can take it back. */
   ms = 5200;
   onundo = () => {};
   constructor() {
-    this.el.append(this.words, this.more, this.back);
+    this.el.append(this.words, this.more, this.back, this.off);
+    this.off.addEventListener('click', () => (this.shut(), this.read()));
     this.more.addEventListener('click', () => this.does());
     this.back.addEventListener('click', () => this.onundo());
   }
-  say(kind: string, words: (n: number) => string, undo = true, ms = this.ms, more?: [string, () => void]) {
+  /** `read`: it stays until one puts it away, and this is told. */
+  say(kind: string, words: (n: number) => string, undo = true, ms = this.ms, more?: [string, () => void], read?: () => void) {
     this.stop();
     const same = kind === this.kind && this.el.classList.contains('on');
     this.n = same ? this.n + 1 : 1;
@@ -29,6 +35,8 @@ export class Toast {
     this.words.textContent = words(this.n);
     this.back.hidden = !undo;
     this.more.hidden = !more;
+    this.off.hidden = !read;
+    if (read) this.read = read;
     if (more) (this.more.textContent = more[0]), (this.does = more[1]);
     if (same) this.words.animate([{ transform: 'translateY(-5px)', opacity: 0.3 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.2,.9,.25,1)' });
     this.el.classList.add('on');

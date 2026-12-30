@@ -386,7 +386,7 @@ export class Writer extends Desk {
       this.hide();
       // What was taken out of the line below a letter goes back there.
       if (this.goesHome(c)) this.clears();
-      else c.minimized = true;
+      else (c.minimized = true), void compose.rest(c.key);
     } else {
       this.hide();
       this.clears();

@@ -102,6 +102,8 @@ export interface CacheOptions {
   setting(key: string, value: unknown): void;
   online(): boolean;
   onOnline(cb: (online: boolean) => void): void;
+  /** The session ended: resolves when the person is signed in again. */
+  back(): Promise<void>;
   /** A change made without a network could not be made after all. */
   refused(change: Change, error: unknown): void;
   /** The error of something that cannot be done without a network. */
@@ -539,7 +541,7 @@ export function createCache(o: CacheOptions): Cache {
       const page = value as T.ThreadPage;
       page.items = page.items.slice(0, args.query.limit);
       const { search, offset, limit } = args.query as T.ThreadQuery;
-      if (!search && !offset && limit > 1) aheadOf(page.items, e.args.query.messages);
+      if (!search && !offset && limit > 1) aheadOf(page.items, args.query);
     } else if (e.command === 'thread' || e.command === 'message') {
       aheadAround(args.id, e.command);
     }
@@ -590,16 +592,24 @@ export function createCache(o: CacheOptions): Cache {
 
   // ----- ahead of the person -----------------------------------------------------------------
 
-  let next: { id: number; command: string }[] = [];
+  type Wanted = { id: number; command: string }[];
+  let next: Wanted = [];
+  /** What stands beside the list one looks at (its bundles, what comes back later): after that. */
+  let beside: Wanted = [];
   let preparing = false;
   let rows: number[] = [];
   /** Messages whose text the server does not give (encrypted ones): asked for once. */
   const without = new Set<number>();
   let listsReady = false;
 
-  function aheadOf(items: T.ThreadSummary[], messages: boolean) {
+  function aheadOf(items: T.ThreadSummary[], { mailbox, filter, messages }: T.ThreadQuery) {
+    const wanted = items.slice(0, FIRST).map(({ id }) => ({ id, command: messages ? 'message' : 'thread' }));
+    if (mailbox.kind === 'snoozed' || mailbox.kind === 'followUp' || (filter?.category && filter.category !== 'people')) {
+      beside = [...beside.filter((x) => !wanted.some((w) => w.id === x.id)), ...wanted];
+      return prepare(next);
+    }
     rows = items.map((row) => row.id);
-    prepare(rows.slice(0, FIRST).map((id) => ({ id, command: messages ? 'message' : 'thread' })));
+    prepare(wanted);
   }
 
   function aheadAround(id: number, command: string) {
@@ -608,14 +618,14 @@ export function createCache(o: CacheOptions): Cache {
   }
 
   /** Fetches these when nothing else is going on; what was wanted before them is not any more. */
-  function prepare(wanted: typeof next) {
+  function prepare(wanted: Wanted) {
     if (o.ahead?.() === false) return;
     next = wanted.filter((x) => x.id > 0);
     if (!preparing) {
       preparing = true;
       void idle().then(async () => {
-        while (next.length && live) {
-          await Promise.all(next.splice(0, 3).map(makeReady));
+        while ((next.length || beside.length) && live) {
+          await Promise.all((next.length ? next : beside).splice(0, 3).map(makeReady));
           await idle();
         }
         if (live && !listsReady) await lists();
@@ -627,9 +637,14 @@ export function createCache(o: CacheOptions): Cache {
     const key = keyOf(command, { id });
     let e = await find(key, {});
     if (!e?.current) e = await renew(command, { id }, key, true);
-    const missing = (e.value as T.ThreadDetail).messages.filter((m) => !m.body && !without.has(m.id)).map((m) => m.id);
-    if (!missing.length) return;
-    for (const m of await readBodies(missing, true)) if (!m.body) without.add(m.id);
+    const { messages } = e.value as T.ThreadDetail;
+    const missing = messages.filter((m) => !m.body && !without.has(m.id)).map((m) => m.id);
+    if (missing.length) for (const m of await readBodies(missing, true)) if (!m.body) without.add(m.id);
+    // An invitation is answered as soon as it is open: what it asks for is part of it.
+    const asks = messages.findLast((m) => /^(REQUEST|CANCEL|COUNTER)$/.test(m.calendarMethod ?? ''));
+    if (!asks) return;
+    const [what, args] = [asks.calendarMethod === 'COUNTER' ? 'proposal_info' : 'invite_info', { messageId: asks.id }];
+    if (!(await find(keyOf(what, args), args))?.current) await renew(what, args, keyOf(what, args), true).catch(() => {});
   }
 
   /** The first page of the mailboxes people go to, once. */
@@ -637,24 +652,20 @@ export function createCache(o: CacheOptions): Cache {
     listsReady = true;
     const [settings, folders] = ['settings_get', 'folders'].map((key) => memory.get(key)?.value) as [Args | undefined, T.Folder[] | undefined];
     if (!folders || !settings) return;
-    const roles: T.FolderRole[] = ['inbox', 'drafts', 'sent', 'archive', 'trash', 'junk'];
-    const boxes: T.Mailbox[] = [
-      ...roles.slice(0, 3).map((role) => ({ kind: 'unified', role }) as T.Mailbox),
-      { kind: 'starred' },
-      ...folders
-        .filter((f) => !f.hidden)
-        .sort((a, b) => order(a) - order(b))
-        .slice(0, 14)
-        .map((f) => ({ kind: 'folder', id: f.id }) as T.Mailbox),
+    const roles: T.FolderRole[] = ['sent', 'archive', 'drafts', 'trash', 'junk'];
+    const seen = folders.filter((f) => !f.hidden);
+    const inboxes = seen.filter((f) => f.role === 'inbox');
+    const boxes: [T.Mailbox, T.ListFilter?][] = [
+      [{ kind: 'starred' }],
+      ...roles.map((role): [T.Mailbox] => [{ kind: 'unified', role }]),
+      // Each account by itself, as one sees it when one chooses it.
+      ...(inboxes.length > 1 ? inboxes.slice(0, 6).map((f): [T.Mailbox, T.ListFilter] => [{ kind: 'folder', id: f.id }, settings.splitInbox === false ? {} : { category: 'people' }]) : []),
+      ...seen.filter((f) => !f.role && f.selectable).slice(0, 8).map((f): [T.Mailbox] => [{ kind: 'folder', id: f.id }]),
     ];
-    function order(f: T.Folder) {
-      const at = roles.indexOf(f.role as T.FolderRole);
-      return at < 0 ? roles.length : at;
-    }
-    for (const mailbox of boxes) {
+    for (const [mailbox, filter = {}] of boxes) {
       if (!live) return;
       const name = mailbox.kind === 'unified' ? `unified:${mailbox.role}` : mailbox.kind === 'folder' ? `folder:${mailbox.id}` : mailbox.kind;
-      const query = { mailbox, filter: {}, search: null, sort: settings.sortOrders?.[name] ?? 'newest', messages: settings.conversationView === false, offset: 0, limit: 150 };
+      const query = { mailbox, filter, search: null, sort: settings.sortOrders?.[name] ?? 'newest', messages: settings.conversationView === false, offset: 0, limit: 100 };
       const key = keyOf('threads', { query });
       if ((await find(key, { query }))?.current) continue;
       await renew('threads', { query }, key, true);
@@ -690,7 +701,10 @@ export function createCache(o: CacheOptions): Cache {
     if (c) changes.push(c);
     makeOld(command);
     try {
-      const result = await o.ask(command, args, false, key);
+      // Known only by the id it has here, the server has refused it before: now it may become a draft there.
+      const refused = command === 'save_draft' && args.id >= NEW_DRAFTS;
+      const result = await o.ask(command, refused ? { ...args, id: null } : args, false, key);
+      if (refused) realIds.set(args.id, result as number);
       if (c) made(c, result);
       makeOld(command);
       return result;
@@ -706,6 +720,7 @@ export function createCache(o: CacheOptions): Cache {
       if (['signedOut', 'tooMany'].includes(kindOf(error) ?? '') && WAITS.has(command)) {
         const kept = madeUp(await wait(command, args, key, false));
         if (kindOf(error) === 'tooMany') postpone(TOO_MANY);
+        else onceBack();
         return kept;
       }
       throw error;
@@ -827,6 +842,11 @@ export function createCache(o: CacheOptions): Cache {
     setTimeout(() => void replay(), ms + 20);
   }
 
+  /** The connection for events may outlive a session: then nothing else says that the person is back. */
+  function onceBack() {
+    void o.back().then(() => replay(), () => {});
+  }
+
   /** Makes the changes that wait, one after the other. */
   function replay(): Promise<void> {
     if (!changes.some((c) => c.waiting) || Date.now() < later) return Promise.resolve();
@@ -856,7 +876,7 @@ export function createCache(o: CacheOptions): Cache {
           const kind = kindOf(error) ?? '';
           // Out of reach only for this one: nothing says when that is over.
           if (isNetwork(error)) return o.online() ? postpone(TOO_MANY) : undefined;
-          if (kind === 'signedOut') return;
+          if (kind === 'signedOut') return onceBack();
           if (kind === 'tooMany') return postpone(TOO_MANY);
           if (!NO.has(kind)) {
             c.failed = (c.failed ?? 0) + 1;

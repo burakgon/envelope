@@ -55,6 +55,7 @@ export async function createWebApi(): Promise<Api> {
     online: () => reach.online,
     onOnline: (cb) => void reach.on(cb),
     offline: () => ({ kind: 'network', message: t('cloud.needsNetwork') }),
+    back: signedInAgain,
     refused: (change, e) => {
       toasts.error(t('cloud.changeRefused', { error: String((e as { message?: string })?.message ?? '') }));
       // What was written does not go with it.

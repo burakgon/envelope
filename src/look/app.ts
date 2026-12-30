@@ -255,9 +255,16 @@ function alone() {
   else page.place(s.x, s.y, s.w, s.h, s.w, clear, high);
   // What was there before can be come back to.
   app.classList.toggle('second', !!other && lies === 'alone' && list.rows.length > 0);
+  rooms(s.w);
   toast.el.style.translate = `${(s.x + s.w / 2).toFixed(1)}px ${(-(other ? 64 : rise.x)).toFixed(1)}px`;
   liquid.draw(bodies);
   return time.draw(tx, top, Math.max(tw, 1), high);
+}
+let room_ = 0;
+/** What is said lies above the list or the page, and never reaches beyond it. */
+function rooms(w: number) {
+  const n = Math.max(300, Math.min(620, Math.round(w) - 24));
+  if (n !== room_) toast.el.style.setProperty('--room', `${(room_ = n)}px`);
 }
 function draw() {
   if (at.phone) return small.draw();
@@ -298,6 +305,7 @@ function draw() {
   empty.style.height = `${view}px`;
   // Where the list is only faces it stands in front of the letter, above the line one answers in.
   const q = faces.x * open.x;
+  rooms(mix(lw, at.sheet.w, q));
   toast.el.style.translate = `${mix(lx + lw / 2, at.sheet.x + at.sheet.w / 2, q).toFixed(1)}px ${(-(other ? 64 : rise.x) * q).toFixed(1)}px`;
 
   const bodies: Body[] = [];

@@ -73,8 +73,6 @@ function says(name: SceneName, title: string, text: string, does?: [string, () =
   }
   const { art } = now;
   empty.replaceChildren(h('div.nothing', null, art.el, h('b', null, title), text ? h('p', null, text) : null, does ? h('button.soft', { type: 'button', onclick: does[1] }, does[0]) : null));
-  // What one adds something with stays where it is.
-  empty.classList.toggle('below', app.wheres.has(app.box()));
   empty.classList.add('on');
   if (name !== 'caught') calm() ? art.dawn.jump(1) : (art.dawn.jump(0.15), art.dawn.go(1, [4.4, 1]));
   return art;
@@ -86,6 +84,8 @@ app.onEmpty((n) => {
   // It may be only that what one has asked for isn't here.
   const sifted = none && app.isMail(lies) && boxes.sifts() > 0;
   const its = none && (app.isMail(lies) || lies === 'find') ? (missing(lies as app.Mails) ?? (sifted || lies === 'find' ? null : why())) : null;
+  // What one adds something with, or what else one could do, stays where it is.
+  if (none) empty.classList.toggle('below', app.wheres.has(lies) || (lies === 'find' && app.list.rows.some((r) => !r.gone)));
   const id = none ? `${lies} ${lies === 'folder' ? boxes.shelf.key : ''} ${app.lens} ${sifted} ${its?.title ?? ''}` : '';
   if (id === shown) return void (its?.part && tells(its));
   shown = id;

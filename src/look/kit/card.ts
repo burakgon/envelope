@@ -109,6 +109,8 @@ export class Card {
     if (opt.copy !== false) {
       this.keep = from.cloneNode(true) as HTMLElement;
       this.keep.classList.add('kept');
+      // Its own menu may just be on its way back into it.
+      this.keep.classList.remove('open');
       this.keep.style.opacity = '';
       held.set(from, this);
       // What can't be seen down there can't be seen up here either, whatever else the styles say.

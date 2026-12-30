@@ -13,6 +13,7 @@ import { face } from '../kit/face';
 import type { Place } from '../side';
 import type { Note } from '../time/book';
 import { named } from '../time/hand';
+import { net } from '../net';
 import { NOW, brief, dated, dayOf as dayAt, people, span, t, type Id, type Letter } from '../world';
 import { asked } from './asked';
 import * as boxes from './boxes';
@@ -96,8 +97,8 @@ class Finder {
       } else if (e.key === 'Tab' && !e.shiftKey) {
         // What one has begun to say is said to its end.
         const says = this.led.find((r) => !r.gone && (r.item as Lead).id.startsWith('says '));
-        if (says) this.lead(says);
-        else app.go('calendar');
+        if (!says) return;
+        this.lead(says);
       } else return;
       e.preventDefault();
     });
@@ -105,7 +106,7 @@ class Finder {
     app.finds({
       rows: () => this.enters(), open: () => (app.small.tell(), this.input.focus({ preventScroll: true }), this.input.select()), shut: () => this.shut(), add: () => this.add(), lead: (r) => this.lead(r), again: () => this.look(true),
       renewed: () => this.turn(true), n: () => (this.q || boxes.sifts() ? boxes.many('find') : 0),
-      none: () => !!(this.q || boxes.sifts()) && (this.answered || boxes.here('find').away) && !list.rows.some((r) => r.words && !r.gone),
+      none: () => !!(this.q || boxes.sifts()) && (this.answered || boxes.here('find').away) && !list.rows.some((r) => r.words && !r.gone && (r.item as Lead | undefined)?.id !== 'ask'),
     });
     sieve.narrowed((says) => this.narrow(says));
   }
@@ -319,7 +320,7 @@ class Finder {
     if (says) return says;
     if (this.plan || !words.length) return [];
     const typed = q.split(/\s+/);
-    const ask: Lead[] = asked.can() && typed.length > 1 && q.length > 6 ? [{ id: 'ask', name: t('look.lead.ask', { question: q }), sub: '', look: glyph(I.spark), words: q, sure: isAsking(flat(q).split(/\s+/)), go: (r) => asked.open(q, r) }] : [];
+    const ask: Lead[] = asked.can() && net.on && typed.length > 1 && q.length > 6 ? [{ id: 'ask', name: t('look.lead.ask', { question: q }), sub: '', look: glyph(I.spark), words: q, sure: isAsking(flat(q).split(/\s+/)), go: (r) => asked.open(q, r) }] : [];
     return leads(words, q.length > 2 ? this.when(words) : null, this.found, this.at, [...this.chores(words), ...ask]);
   }
   /** What is to be done is found by its name. */

@@ -174,10 +174,13 @@ class AccountHealth {
   /** The whole error message, with Retry. */
   async details(a: Account) {
     const message = a.sync.state === 'error' || a.sync.state === 'offline' || a.sync.state === 'authError' ? a.sync.message : '';
+    const problem = this.problem(a);
+    // The title says all there is to it.
+    const plain = problem === 'full' || problem === 'waits';
     const again = await dialogs.confirm({
       title: this.text(a),
-      message: t(this.problem(a) === 'unreachable' ? 'accountAlert.unreachableHelp' : 'accountAlert.errorHelp'),
-      detail: message || undefined,
+      message: plain ? undefined : t(problem === 'unreachable' ? 'accountAlert.unreachableHelp' : 'accountAlert.errorHelp'),
+      detail: (!plain && message && errorMessage(message)) || undefined,
       confirmLabel: t('accountAlert.retry'),
     });
     if (again) this.retry(a);

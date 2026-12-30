@@ -96,12 +96,12 @@ function tells() {
       if (!x) return void (last && (app.toast.shut(), (last = 0)));
       if (x.id === last && x.message === said) return;
       [last, said] = [x.id, x.message];
-      const { action, message, duration, step } = x;
+      const { action, message, duration, step, kind } = x;
       // Whoever takes back a letter sees it come back.
       if (message === t('compose.sendingCancelled')) return toasts.dismiss(x.id);
       if (step?.kind === 'send' && action) return told(x.id, step, action.run);
       if (action?.undo) app.did(`told${x.id}`, () => message, action.run);
-      else app.toast.say(`told${x.id}`, () => message, false, duration || 864e5, action && [action.label, () => (toasts.dismiss(x.id), action.run())]);
+      else app.toast.say(`told${x.id}`, () => message, false, duration || 864e5, action && [action.label, () => (toasts.dismiss(x.id), action.run())], duration || kind === 'progress' ? undefined : () => toasts.dismiss(x.id));
     });
   });
 }

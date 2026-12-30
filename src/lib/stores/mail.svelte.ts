@@ -67,10 +67,14 @@ class Mail {
   async loadOutbox() {
     try {
       this.outbox = await api.outbox();
+      // Decided, here or on another device: nothing has to be said about it any more.
+      for (const [id, toast] of this.unclear) if (!this.outbox.some((x) => x.id === id && (x.state === 'unsure' || x.state === 'checking'))) this.unclear.delete(id), toasts.dismiss(toast);
     } catch {
       /* without a network: what waits to be sent is as it was */
     }
   }
+  /** What is said of messages that may have been sent, by their number in the outbox. */
+  private unclear = new Map<number, number>();
 
   private onEvent(e: EngineEvent) {
     switch (e.type) {
@@ -97,8 +101,8 @@ class Mail {
         else toasts.error(t('mail.sendFailed', { error: errorMessage(e.error) }));
         break;
       case 'sendUnclear':
+        this.unclear.set(e.outboxId, toasts.show(t('mail.sendUnclear', { subject: e.subject || t('common.noSubject') }), { kind: 'error', duration: 0 }));
         this.loadOutbox();
-        toasts.show(t('mail.sendUnclear', { subject: e.subject || t('common.noSubject') }), { kind: 'error', duration: 0 });
         break;
       case 'senderReplaced':
         toasts.show(t('mail.senderReplaced', { wanted: e.wanted, used: e.used }), { duration: 0 });
