@@ -3,6 +3,7 @@
 import { at } from '../app';
 import { after, run } from '../kit/clock';
 import { thumb } from '../kit/dom';
+import { hears } from '../kit/ears';
 import { Spring, clamp, type Feel } from '../kit/spring';
 
 export interface Finger {
@@ -108,7 +109,9 @@ const alt = (e: PointerEvent) => {
   far = Math.hypot(a.x - b.x, a.y - b.y) || 1;
   quiet(1e6);
 };
-addEventListener('pointerdown', (e) => {
+// Whoever begins to listen later hears of it after this: a card that a press beside it shuts has the last word on what the
+// rest of that press does.
+hears('pointerdown', (e) => {
   if (!counts(e) || e.button) return void (fingers.size || (deaf = 0));
   if (at.phone && e.altKey && e.pointerType === 'mouse' && !fingers.size) return alt(e);
   const el = e.target as Element;
@@ -142,7 +145,7 @@ addEventListener('pointerdown', (e) => {
       if (g) return tick(12), begin(g, f);
     }
   });
-}, true);
+});
 addEventListener('pointermove', (e) => {
   const f = fingers.get(e.pointerId);
   if (!f) return;

@@ -379,6 +379,30 @@ export default [
     },
   },
   {
+    name: 'a tap beside what is open only shuts it, whatever lies there',
+    async run(w) {
+      const title = () => w.words('.cal .title');
+      const beside = async (x, y) => {
+        await w.click('.cal .ev', 'Lunch & learn');
+        await w.sees('.card .note');
+        await w.wait(400);
+        await w.drag([x, y], [x, y], 0);
+        await w.gone('.card');
+        await w.wait(500);
+      };
+      await w.day();
+      const today = await title();
+      const next = await w.page.locator('.cal .days b, .cal button.cell').filter({ hasText: '15' }).first().boundingBox();
+      await beside(next.x + next.width / 2, next.y + next.height / 2);
+      w.is(await title(), today, 'the day after a tap on another one');
+      await beside(...(await w.middle('.cal .seek-day')));
+      w.is(await w.count('.knob.right .new'), 1, 'what one can do in the calendar, after a tap on the search');
+      // Without anything open the same tap goes there.
+      await w.drag([next.x + next.width / 2, next.y + next.height / 2], [next.x + next.width / 2, next.y + next.height / 2], 0);
+      await w.until(async () => (await title()) !== today, 'the other day did not come');
+    },
+  },
+  {
     name: 'an invitation shows its hours, leads into the day and is answered where it is',
     async run(w) {
       await w.click('.row.letter .sub', 'Invitation: Product sync');

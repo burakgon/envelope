@@ -127,12 +127,12 @@ function lives() {
   addEventListener('resize', a.size);
   addEventListener('keydown', keys);
   addEventListener('click', lets);
-  document.fonts.addEventListener('loadingdone', anew);
+  // The one event for all of them (`loadingdone`) never comes in Safari's engine, whichever app it is in.
+  document.fonts.forEach((face) => face.status !== 'loaded' && void face.loaded.then(anew, () => {}));
   return () => {
     removeEventListener('resize', a.size);
     removeEventListener('keydown', keys);
     removeEventListener('click', lets);
-    document.fonts.removeEventListener('loadingdone', anew);
   };
 }
 /** A window of its own: a conversation, or a letter one writes. */
