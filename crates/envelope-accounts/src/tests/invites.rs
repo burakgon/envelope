@@ -235,6 +235,25 @@ async fn of_two_who_come_with_the_same_one_is_let_in() {
 }
 
 #[tokio::test]
+async fn the_last_day_counts_in_full() {
+    let world = world!(by_invitation());
+    let ada = inviter(&world, "Ada").await;
+    let (_, code) = invite(&ada).await;
+    // Half a day after the fourteenth has begun, and then another half.
+    world
+        .sql("UPDATE invites SET expires_at = expires_at - 14 * 86400000 - 43200000")
+        .await;
+    assert_eq!(list(&ada).await.len(), 1);
+    start(&world.browser(), "Ben", &code).await.ok();
+    world
+        .sql("UPDATE invites SET expires_at = expires_at - 43200000")
+        .await;
+    assert_eq!(list(&ada).await, Vec::<Value>::new());
+    let late = start(&world.browser(), "Eve", &code).await;
+    assert_eq!(late.error(), refused());
+}
+
+#[tokio::test]
 async fn an_invitation_ends() {
     let world = world!(by_invitation());
     let ada = inviter(&world, "Ada").await;

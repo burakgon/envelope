@@ -113,6 +113,7 @@ apps send `Authorization: Bearer`. Errors at this level are `{"message","kind"}`
 | `POST /api/agents/tokens` `{name,scopes,accounts,expiresInDays}` | A token for agents without OAuth, shown once |
 | `POST /api/connect/{google\|microsoft}` `{hint, mailbox?}` → `{url}` · `GET /connect/callback` | Adds a mail account; the page closes itself |
 | `PATCH /api/account` `{name}` · `DELETE /api/account` `{confirm}` | |
+| `GET /api/invites` · `POST /api/invites` → `{invite, link}` · `DELETE /api/invites/{id}` | Links that let one person in each, for whoever may invite others |
 | `POST /api/call/{command}` body: arguments | `{"ok":…}` or `{"err":{"message","kind"}}`, status 200; `"download"` beside `ok` when a file was made. Spaces precede the JSON while a slow command runs |
 | `POST /api/call` `{"calls":[{"id","command","args","key"?}]}` | One line of JSON each, `{"id","ok"\|"err"}`, as they finish. What changes something waits for the calls before it, and those after it wait for it |
 | `POST /api/ai/run` `{task}` | Lines of JSON: `{"event":AiEvent}`…, then `{"ok"\|"err"}`; closing it cancels |
@@ -273,6 +274,13 @@ last row from the database. Whatever a crash leaves of that is done at the next 
 Whoever runs the server can do the same for somebody, beside it: `envelope-server people` lists the accounts, and
 `envelope-server remove <id>` deletes one.
 
+## Inviting others
+
+`ENVELOPE_INVITES` has codes that anybody may use, any number of times. Beside that, whoever runs the server can let
+somebody invite others: `envelope-server may-invite <id> yes`. They find "Invite someone" in their settings, make links
+there that let one person in each within 14 days, and see who has come with them. `no` takes that back, together with the
+links that nobody has used yet. Of a link the database has only the hash of its code.
+
 ## Configuration
 
 | Variable | |
@@ -285,7 +293,7 @@ Whoever runs the server can do the same for somebody, beside it: `envelope-serve
 | `ENVELOPE_STORE` | `s3://bucket/prefix` or `file:///…` |
 | `ENVELOPE_KEYS` | `kms:<key arn>` or `file:<path>`, a file with 32 random bytes in base64 |
 | `ENVELOPE_CELL` | This machine's cell |
-| `ENVELOPE_SIGN_UPS` | `open`, `invite` (the default) or `closed`; `ENVELOPE_INVITES`: codes, comma separated |
+| `ENVELOPE_SIGN_UPS` | `open`, `invite` (the default) or `closed`; `ENVELOPE_INVITES`: codes for anybody, comma separated ("Inviting others", above) |
 | `ENVELOPE_GOOGLE_CLIENT_ID`, `_SECRET` · `ENVELOPE_MICROSOFT_CLIENT_ID`, `_SECRET` | Web clients; sign-in with a provider shows once it has one |
 | `ENVELOPE_VAPID_PRIVATE_KEY` | Web push |
 | `ENVELOPE_BEHIND_CLOUDFLARE` | `1`: requests come through Cloudflare, whose headers say who asks |

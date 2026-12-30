@@ -16,8 +16,12 @@ use crate::session::Person;
 use crate::store::{Failed, Store, ask, transaction};
 use crate::{Accounts, SignUps, now, secret};
 
-/// How long somebody has to come with one.
-const GOOD_FOR: i64 = 14 * 24 * 60 * 60 * 1000;
+const DAY: i64 = 24 * 60 * 60 * 1000;
+/// How long somebody has to come with one, as whoever made it is told.
+const GOOD_FOR: i64 = 14 * DAY;
+/// It lasts a day longer than that: the last day counts in full, wherever
+/// somebody is.
+const SPARE: i64 = DAY;
 /// Invitations of one person that nobody has come with yet.
 const MAX_OPEN: i64 = 50;
 
@@ -50,7 +54,7 @@ impl Invite {
         Ok(Invite {
             id: row.try_get("id")?,
             created_at: row.try_get("created_at")?,
-            expires_at: row.try_get("expires_at")?,
+            expires_at: row.try_get::<i64, _>("expires_at")? - SPARE,
             joined: name.zip(at).map(|(name, at)| Joined { name, at }),
         })
     }
@@ -166,7 +170,7 @@ async fn make(State(accounts): State<Accounts>, Person(who): Person) -> Result<i
         .bind(invite.id)
         .bind(who.user)
         .bind(invite.created_at)
-        .bind(invite.expires_at)
+        .bind(invite.expires_at + SPARE)
         .execute(&mut *tx)
         .await?;
     })?;

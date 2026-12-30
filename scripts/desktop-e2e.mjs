@@ -951,6 +951,29 @@ async function withAnAccount() {
     return;
   }
 
+  if (!remote) {
+    await step('whoever may invite makes a link in the app, too', async () => {
+      const { id } = (await alex.ask('GET', '/api/session')).json.user;
+      // What whoever runs the server does, beside it and with its environment.
+      const pid = Number(readFileSync(join(root, 'cloud/run/server.pid'), 'utf8'));
+      const env = Object.fromEntries(readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').filter(Boolean).map((v) => [v.slice(0, v.indexOf('=')), v.slice(v.indexOf('=') + 1)]));
+      const said = await run(SERVER, ['may-invite', id, 'yes'], env);
+      truth(said.stdout.includes('may invite'), `may-invite: ${said.stdout}${said.stderr}`);
+      await app.settings(texts['look.invite.title']);
+      await app.tap('.makes', texts['look.invite.make']);
+      // Until the server has answered there are only zeros, behind the glass.
+      const code = await until(async () => /^(?!0000-0000)[0-9a-z]{4}(-[0-9a-z]{4}){2}$/.exec(await app.words('.invites code'))?.[0], 'no link', 10);
+      await sleep(900);
+      await app.shot('8-invite');
+      const start = (invite) => alex.ask('POST', '/api/passkeys/sign-up/start', { name: 'Ben Guest', invite });
+      same([(await start(code)).status, (await start('nonsense')).status], [200, 403], 'what the link opens');
+      await app.tap('.takes-back', texts['look.invite.back']);
+      await app.tap('.question .push', texts['look.invite.back']);
+      await app.sees('.makes', texts['look.invite.make']);
+      same((await start(code)).status, 403, 'the link after that');
+    });
+  }
+
   await step('signing out leaves nothing of the person', async () => {
     await app.settings(texts['cloud.account.title']);
     await sleep(500);

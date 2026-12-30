@@ -21,8 +21,9 @@ import { comes, copy, folds, hint, lead, link, part, press, title, waits } from 
 const DAY = 864e5;
 /** The Moon on that day of its half month: 0 full, 14 new. As in the sky it goes from the right. */
 const moon = (day: number) => own(`<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle class="behind" cx="10" cy="10" r="8.5"/><path d="M10 1.5A8.500 8.500 0 0 0 10 18.500A${(8.5 * Math.abs(Math.cos((Math.PI * day) / 14))).toFixed(2)} 8.500 0 0 ${day < 7 ? 0 : 1} 10 1.500Z"/></svg>`);
-const daysLeft = (i: CloudInvite) => Math.max(1, Math.ceil((i.expiresAt - Date.now()) / DAY));
-const signOf = (i: CloudInvite) => h('i.moon-of', { html: moon(14 - Math.min(14, daysLeft(i))) });
+/** One on the last day, which counts in full. The clocks of two computers differ a little. */
+const daysLeft = (i: CloudInvite) => Math.min(14, Math.max(1, Math.ceil((i.expiresAt - Date.now()) / DAY)));
+const signOf = (i: CloudInvite) => h('i.moon-of', { html: moon(14 - daysLeft(i)) });
 const until = (i: CloudInvite) => dateFormat({ day: 'numeric', month: 'long' }).format(i.expiresAt);
 
 /** The upper edge of the front of the envelope: what is in it looks out above the notch. `down`: how far it has gone down. */
@@ -178,7 +179,9 @@ export function invite() {
     } catch (e) {
       toasts.error(errorMessage(e));
       if (el.isConnected) await new Promise<void>((done) => closes(done));
-      if (el.isConnected) folds.change(() => ((shown = was), top.replaceChildren(...before), was && lays()));
+      if (!el.isConnected) return;
+      folds.change(() => ((shown = was), top.replaceChildren(...before), was && lays()));
+      from.focus({ preventScroll: true });
     } finally {
       busy = false;
     }

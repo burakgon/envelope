@@ -151,6 +151,14 @@ function serverPid() {
   return pid;
 }
 
+/** A command of whoever runs the server: beside it and with its environment, as on the machine. */
+function operator(...args) {
+  const pid = serverPid();
+  const env = Object.fromEntries(readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').filter(Boolean).map((v) => [v.slice(0, v.indexOf('=')), v.slice(v.indexOf('=') + 1)]));
+  const { status, stdout, stderr } = spawnSync(`/proc/${pid}/exe`, args, { env, encoding: 'utf8', timeout: 30_000 });
+  return { status, says: stdout + stderr, of: (id) => stdout.split('\n').find((line) => line.startsWith(id)) };
+}
+
 /** How often Sam, whose mail nobody fetches, was given a message. */
 function delivered(subject) {
   const dir = join(root, 'mail/home/sam@envelope.test/Maildir/new');
@@ -909,23 +917,16 @@ try {
   if (!remote) {
     await step('whoever runs the server sees who is there, and can delete an account', async () => {
       const who = await newcomer('Kim Removed');
-      const pid = serverPid();
-      // Beside the running server and with its environment, as on the machine.
-      const env = Object.fromEntries(readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').filter(Boolean).map((v) => [v.slice(0, v.indexOf('=')), v.slice(v.indexOf('=') + 1)]));
-      const run = (...args) => {
-        const { status, stdout, stderr } = spawnSync(`/proc/${pid}/exe`, args, { env, encoding: 'utf8', timeout: 30_000 });
-        return { status, says: stdout + stderr, line: stdout.split('\n').find((line) => line.startsWith(who.id)) };
-      };
-      const people = run('people');
+      const people = operator('people');
       same(people.status, 0, people.says);
-      truth(/ "Kim Removed" .* passkey  no agents$/.test(people.line), `people: ${people.says}`);
-      same(run('start').status, 64, 'a command that there is not');
-      same(run('remove', who.id).status, 1, 'without anybody to ask');
+      truth(/ "Kim Removed" .* passkey  no agents$/.test(people.of(who.id)), `people: ${people.says}`);
+      same(operator('start').status, 64, 'a command that there is not');
+      same(operator('remove', who.id).status, 1, 'without anybody to ask');
       same((await who.at.ask('GET', '/api/session')).status, 200, 'the session after that');
-      const removed = run('remove', who.id, '--yes');
+      const removed = operator('remove', who.id, '--yes');
       same(removed.status, 0, removed.says);
-      truth(run('people').line.includes('deleted'), 'people do not say that it is deleted');
-      same(run('remove', who.id, '--yes').status, 1, 'once more');
+      truth(operator('people').of(who.id).includes('deleted'), 'people do not say that it is deleted');
+      same(operator('remove', who.id, '--yes').status, 1, 'once more');
       // The server looks for them every few minutes, and when it starts.
       same(await stop(cloud), 0, 'the server ends badly');
       cloud = startCloud();
@@ -933,6 +934,39 @@ try {
       same((await who.at.ask('GET', '/api/session')).status, 401, 'the session');
       await nothingLeft(who, who.name);
       await who.at.context.close();
+    }, REST);
+    await step('whoever may invite makes a link that lets one person in', async () => {
+      const host = await newcomer('Ada Host');
+      const may = async () => (await host.at.ask('GET', '/api/session')).json.user.mayInvite;
+      const invite = () => host.at.ask('POST', '/api/invites', {});
+      const [guest, late] = [await device(), await device()];
+      same([await may(), (await invite()).status], [false, 403], 'inviting without leave');
+      const given = operator('may-invite', host.id, 'yes');
+      same([given.status, /  may invite$/.test(given.of(host.id))], [0, true], given.says);
+      same(await may(), true, 'the session after that');
+      const made = await invite();
+      same(made.status, 200, JSON.stringify(made.json ?? made.text));
+      const link = new URL(made.json.link);
+      const code = link.searchParams.get('invite');
+      same([link.origin, /^[0-9a-z]{4}(-[0-9a-z]{4}){2}$/.test(code)], [new URL(base).origin, true], 'the link');
+      same(rowsOf(code, code.replaceAll('-', '')).length, 0, 'the code is in the database');
+      const refused = await late.passkey('sign-up', { name: 'Kim Late', invite: `${code.slice(0, -1)}${code.endsWith('0') ? 1 : 0}` }).catch((e) => e.message);
+      truth(/: 403 /.test(refused), `another code: ${refused}`);
+      const { user } = await guest.passkey('sign-up', { name: 'Ben Guest', invite: ` ${code.toUpperCase()} ` });
+      same(user.mayInvite, false, 'who was invited invites');
+      const after = await late.passkey('sign-up', { name: 'Kim Late', invite: code }).catch((e) => e.message);
+      truth(/: 403 /.test(after), `once more: ${after}`);
+      const list = async () => (await host.at.ask('GET', '/api/invites')).json;
+      same((await list()).map((i) => [i.id, i.joined?.name]), [[made.json.invite.id, 'Ben Guest']], 'who has come');
+      // Whoever leaves is gone from there, and with the leave to invite go the links that nobody has used.
+      same((await guest.ask('DELETE', '/api/account', { confirm: 'delete' })).status, 204, 'the guest leaves');
+      same(await list(), [], 'the guest is still named');
+      const open = new URL((await invite()).json.link).searchParams.get('invite');
+      same(operator('may-invite', host.id, 'no').status, 0, 'taking it back');
+      const useless = await late.passkey('sign-up', { name: 'Kim Late', invite: open }).catch((e) => e.message);
+      truth(/: 403 /.test(useless), `a link of whoever may no longer: ${useless}`);
+      same((await host.at.ask('DELETE', '/api/account', { confirm: 'delete' })).status, 204, 'the host leaves');
+      for (const at of [guest, late, host.at]) await at.context.close();
     }, REST);
     await step('mail of an agent goes out after its time, and never once the agent was removed', async () => {
       await until(() => delivered(ofOther) > 0, 'that of the other agent did not go out', 90);
