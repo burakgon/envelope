@@ -102,7 +102,7 @@ export class Slip {
     const hour = h('small.hour', null, ev.until !== undefined ? `${date3(ev.day)} – ${date3(ev.until)}` : ev.allDay ? '' : clock(ev.from));
     // What is left of it after midnight says when it is over.
     const time = () => (ev.tail ? h('small', null, h('i.till', null, `– ${clock(ev.to)}`)) : h('small', null, h('span', null, clock(ev.from)), h('i.till', null, ` – ${clock(ev.to)}`), ev.place ? ` · ${ev.place}` : ''));
-    if (ev.task) el.replaceChildren(h('i.tick', { html: TICK }), h('b', null, ev.title), hour);
+    if (ev.task) el.replaceChildren(h('i.tick', { html: TICK }), h('b', null, ev.title), hour, ev.allDay || ev.fixed || ev.ghost ? '' : h('u.grip'));
     else if (ev.rest) el.replaceChildren(face(ev.rest.who, 16), h('b', null, ev.rest.goes ? t('look.list.to', { names: people[ev.rest.who].name }) : people[ev.rest.who].name), ev.rest.goes || ev.rest.waits ? h('i.why', { html: ev.rest.goes ? I.send : I.waits }) : '', hour);
     else if (ev.cal === BIRTHDAYS) el.replaceChildren(face(ev.who[0], 15), h('b', null, ev.title));
     else if (ev.allDay) el.replaceChildren(h('b', null, ev.title), ev.ghost && ev.keep ? h('i.keeps', { html: I.plus, title: t('look.cal.keep') }) : '', hour, ev.fixed || ev.ghost ? '' : h('u.grip'));

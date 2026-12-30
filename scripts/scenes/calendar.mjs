@@ -192,6 +192,13 @@ export default [
       const a = await w.$('.cal .ev', 'Prepare for the Q4').boundingBox();
       await drag(w, [a.x + a.width / 2, a.y + a.height / 2], [a.x + a.width / 2, a.y + 330]);
       await w.until(async () => (await w.$('.cal .ev', 'Prepare for the Q4').boundingBox()).y > a.y + 200, 'it does not lie in the day');
+      // Half an hour is low, but its lower edge makes it longer, too.
+      await w.wait(600);
+      const b = await w.$('.cal .ev', 'Prepare for the Q4').boundingBox();
+      await drag(w, [b.x + b.width / 2, b.y + b.height - 3], [b.x + b.width / 2, b.y + b.height + 50]);
+      await w.until(async () => (await w.$('.cal .ev', 'Prepare for the Q4').boundingBox()).height > b.height + 30, 'it is not longer');
+      await w.key('z');
+      await w.until(async () => Math.abs((await w.$('.cal .ev', 'Prepare for the Q4').boundingBox()).height - b.height) < 3, 'it is not as long as before');
       await w.key('z');
       await w.until(async () => Math.abs((await w.$('.cal .ev', 'Prepare for the Q4').boundingBox()).y - a.y) < 12, 'it is not back');
     },

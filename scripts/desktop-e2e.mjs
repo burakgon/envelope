@@ -79,8 +79,8 @@ async function stop(child, signal = 'SIGTERM') {
   await child.ended;
   clearTimeout(late);
 }
-async function until(check, what, seconds = 30) {
-  for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(100)) {
+async function until(check, what, seconds = 30, every = 100) {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(every)) {
     const value = await check();
     if (value) return value;
   }
@@ -197,60 +197,100 @@ class Computer {
   /** A command of the engine, as the interface asks it. */
   call = (command, args = {}) => this.invoke('call', { command, args: JSON.stringify(args) });
   text = () => this.js(() => document.body.innerText);
-  /** Waits until the page has something, and says what it shows if it does not come. */
-  sees = (selector, seconds = 30) =>
-    until(() => this.js((s) => !!document.querySelector(s), selector).catch(() => false), async () => `no ${selector}; the page says: ${(await this.text().catch(String)).slice(0, 700)}\n${this.log().slice(-1500)}`, seconds);
-  says = (text, seconds = 30) =>
-    until(() => this.js((s) => document.body.innerText.includes(s), text).catch(() => false), async () => `it does not say “${text}” but: ${(await this.text().catch(String)).slice(0, 900)}\n${this.log().slice(-1500)}`, seconds);
+  /** The first of these that one can see, with this text in it: where it lies, and where it ends. */
+  place = (selector, text = '') =>
+    this.js((s, text) => {
+      for (const el of document.querySelectorAll(s)) {
+        if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || !el.textContent.includes(text) || el.disabled) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width && r.height && r.bottom > 0 && r.top < innerHeight) return { x: r.x + r.width / 2, y: r.y + r.height / 2, top: r.top, bottom: r.bottom };
+      }
+      return null;
+    }, selector, text);
+  /** What stands in it, as one reads it. */
+  words = (selector) => this.js((s) => [...document.querySelectorAll(s)].find((el) => el.checkVisibility({ visibilityProperty: true }))?.innerText.trim(), selector);
+  shows = async (what) => `${what}; the page says: ${(await this.text().catch(String)).slice(0, 900)}\n${this.log().slice(-1500)}`;
+  /** Waits until one sees something, and says what the page shows if it does not come. */
+  sees = (selector, text = '', seconds = 30) => until(() => this.place(selector, text).catch(() => null), () => this.shows(`no ${selector} “${text}”`), seconds);
+  gone = (selector, text = '', seconds = 10) => until(async () => !(await this.place(selector, text)), () => this.shows(`${selector} “${text}” is still there`), seconds);
+  says = (text, seconds = 30) => until(() => this.js((s) => document.body.innerText.includes(s), text).catch(() => false), () => this.shows(`it does not say “${text}”`), seconds);
+
+  /** Presses something with the mouse as soon as it is there and lies still. */
+  async tap(selector, text = '', seconds = 15) {
+    let last = '';
+    const at = await until(async () => {
+      const now = await this.place(selector, text).catch(() => null);
+      const still = now && last === JSON.stringify(now);
+      last = JSON.stringify(now);
+      return still && now;
+    }, () => this.shows(`no ${selector} “${text}”`), seconds);
+    await this.drag(at);
+  }
 
   /** Presses the button that says this. */
-  async press(text, seconds = 15) {
-    await until(
-      () =>
-        this.js((text) => {
-          const all = [...document.querySelectorAll('button, a, [role="tab"]')];
-          const one = all.filter((b) => !b.disabled && b.offsetParent !== null && (b.innerText.trim() === text || b.getAttribute('aria-label') === text)).at(-1);
-          one?.click();
-          return !!one;
-        }, text),
-      async () => `no button “${text}”; the page says: ${(await this.text()).slice(0, 700)}`,
-      seconds,
-    );
-  }
+  press = (text, seconds) => this.tap('button, a, [role="tab"]', text, seconds);
 
-  /** Closes the page to add an account. */
-  async closePage() {
-    await this.sees('.screen .icon-btn');
-    await this.js(() => document.querySelector('.screen .icon-btn').click());
-    await sleep(300);
-  }
-
-  /** Opens a page of the settings. */
-  async settings(page) {
-    await this.press(texts['sidebar.settings']);
-    // A page that was just being loaded anew forgets that they were opened.
-    await this.press(texts[page], 5).catch(async () => {
-      console.log('     the settings had to be opened again');
-      await this.press(texts['sidebar.settings']);
-      await this.press(texts[page]);
+  /** Keys that are held down together, like `Control+,`. */
+  async key(combo) {
+    const names = { Enter: '\uE007', Escape: '\uE00C', Shift: '\uE008', Control: '\uE009', Tab: '\uE004', End: '\uE010', Home: '\uE011' };
+    const keys = combo.split('+').map((k) => names[k] ?? k);
+    await this.wire('POST', `${this.session}/actions`, {
+      actions: [{ type: 'key', id: 'keys', actions: [...keys.map((value) => ({ type: 'keyDown', value })), ...keys.toReversed().map((value) => ({ type: 'keyUp', value }))] }],
     });
   }
 
-  /** Types into a field, as a keyboard does. */
-  async type(selector, text) {
-    await this.sees(selector, 10);
-    const found = await this.wire('POST', `${this.session}/element`, { using: 'css selector', value: selector });
-    const id = Object.values(found)[0];
-    await this.wire('POST', `${this.session}/element/${id}/click`, {});
+  /** Types where one is, as a keyboard does. */
+  async type(text) {
+    const id = Object.values(await this.wire('GET', `${this.session}/element/active`))[0];
     await this.wire('POST', `${this.session}/element/${id}/value`, { text });
   }
 
-  /** Where something is in the page, and where it ends. */
-  place = (selector) =>
-    this.js((s) => {
-      const r = document.querySelector(s).getBoundingClientRect();
-      return { x: r.x + r.width / 2, y: r.y + r.height / 2, bottom: r.bottom };
-    }, selector);
+  /** Opens a page of the settings. `title`: what stands above it, where that is something else. */
+  async settings(name, title = name) {
+    await this.key('Control+,');
+    await this.sees('.row.set .who');
+    // The last ones lie further down.
+    await this.tap('.row.set .who, .row.set b', name, 3).catch(async () => {
+      await this.key('End');
+      await this.tap('.row.set .who, .row.set b', name);
+    });
+    await this.sees('.page.sets h1', title);
+    await sleep(400);
+  }
+
+  /** Opens a conversation. */
+  async read(subject) {
+    await this.tap('.row.letter .sub', subject);
+    await this.sees('.page:not(.writer) h1', subject);
+    await sleep(500);
+  }
+
+  /** Begins a letter, and writes it. */
+  async write(to, about, words) {
+    await this.tap('.head .write');
+    await this.sees('.writer .about');
+    await until(() => this.js(() => document.activeElement?.closest('.writer .to') !== null), 'one is not asked for whom it is', 5);
+    await sleep(400);
+    if (to) {
+      await this.type(to);
+      await this.key('Enter');
+      // Whom one knows is there by name.
+      await this.sees('.writer .to .chip');
+    }
+    await this.tap('.writer .about');
+    await this.type(about);
+    if (words) {
+      await this.tap('.writer .words');
+      await this.type(words);
+    }
+  }
+  /** What the letter that is being written says, as its page shows it. */
+  written = async () => [await this.words('.writer .about'), (await this.words('.writer .own-words'))?.split('\n')[0]];
+  /** Throws the letter away that is being written. */
+  async discard() {
+    await this.tap('.writer .trash');
+    await this.gone('.writer .about');
+  }
 
   /** Presses the mouse at one place, and lets go at another or right there. */
   async drag(from, to = from) {
@@ -410,8 +450,13 @@ function same(actual, expected, what) {
 function truth(value, what) {
   if (!value) throw new Error(what);
 }
-/** The subjects in the list, as the page shows them. */
-const listed = (app) => app.js(() => [...document.querySelectorAll('.list .row')].map((r) => r.innerText));
+/** The conversations in the list, as the page shows them. */
+const listed = (app) => app.js(() => [...document.querySelectorAll('.row.letter')].map((r) => r.innerText).filter(Boolean));
+/** Whether the rows of the list lie closer together. */
+const dense = (app) => app.js(() => {
+  const all = [...document.querySelectorAll('.row.letter .sub')].filter((el) => el.checkVisibility({ visibilityProperty: true })).map((el) => el.getBoundingClientRect().y).filter((y) => y > 0 && y < innerHeight).sort((a, b) => a - b);
+  return Math.min(...all.slice(1).map((y, i) => y - all[i])) < 43;
+});
 
 const inbox = { mailbox: { kind: 'unified', role: 'inbox' }, offset: 0, limit: 50 };
 const everything = { ...inbox, mailbox: { kind: 'everything' } };
@@ -463,17 +508,19 @@ async function live() {
       await alex.allow(url);
       await until(async () => (await app.invoke('account_state')).signedIn, 'the app is not signed in');
       truth(!existsSync(app.file('data/envelope.db')), 'an engine was started');
-      await app.closePage();
+      await app.sees('.first input[type="email"]');
+      await app.press(texts['cloud.newPasskey.later']);
+      await app.gone('.first');
       await app.shot('live-1-signed-in');
     });
 
     await step('each hears at once what the other does', async () => {
       await until(async () => (await app.invoke('account_state')).live, 'nothing is heard of the server', 30);
-      const dense = () => app.js(() => document.documentElement.dataset.density);
-      const other = (await dense()) === 'compact' ? 'comfortable' : 'compact';
+      const theme = () => app.js(() => document.documentElement.dataset.theme);
+      const other = (await theme()) === 'dark' ? 'light' : 'dark';
       const began = performance.now();
-      await alex.call('settings_set', { key: 'density', value: other });
-      await until(async () => (await dense()) === other, 'the setting did not arrive', 10);
+      await alex.call('settings_set', { key: 'theme', value: other });
+      await until(async () => (await theme()) === other, 'the setting did not arrive', 10);
       times['a setting made in the browser shows in the app'] = performance.now() - began;
       await app.call('settings_set', { key: 'theme', value: 'dark' });
       same((await alex.call('settings_get')).theme, 'dark', 'the theme');
@@ -482,9 +529,8 @@ async function live() {
     await step('tasks and the calendar are the same', async () => {
       const [list] = await alex.call('task_lists');
       await alex.call('task_create', { input: { listId: list.id, title: 'Water the plants', important: true } });
-      await app.press(texts['tasks.sidebar.mode']);
-      await app.js((text) => [...document.querySelectorAll('.sidebar button, .sidebar a')].find((b) => b.innerText.startsWith(text)).click(), texts['tasks.view.all']);
-      await app.says('Water the plants', 10);
+      await app.tap('.way[data-way="todo"]');
+      await app.sees('.row.task .who', 'Water the plants', 10);
       await app.shot('live-2-tasks');
       const calendar = (await app.call('calendars')).find((c) => c.kind === 'local');
       const start = Date.now() + 90_000;
@@ -496,7 +542,7 @@ async function live() {
 
     if (elsewhere) {
       await step('a mail account elsewhere is added in the app, and its mail shows', async () => {
-        await app.press(texts['sidebar.modeMail']);
+        await app.tap('.way[data-way="inbox"]');
         const config = {
           auth: 'password',
           imap: { host: elsewhere.imap.host, port: elsewhere.imap.port, security: 'tls', username: '' },
@@ -510,19 +556,16 @@ async function live() {
 
       await step('a message written in its window is sent, and arrives', async () => {
         const subject = `Written in the app ${Date.now()}`;
-        await app.press(texts['sidebar.newMessage']);
-        await app.type('.composer .chips input', `${elsewhere.user},`);
-        await app.type('.composer .subject input', subject);
-        await app.type('.composer .prose, .composer [contenteditable="true"]', 'A line from the app, ü ş ğ.');
+        await app.write(elsewhere.user, subject, 'A line from the app, ü ş ğ.');
         await app.shot('live-4-written');
         const began = performance.now();
-        await app.press(texts['common.send']);
+        await app.tap('.writer .send');
         await until(async () => (await listed(app)).some((row) => row.includes(subject)), async () => `it did not arrive; outbox: ${JSON.stringify((await app.call('outbox')).map((m) => [m.subject, m.state, m.error]))}`, 90);
         times['a message is sent (after 5 s to undo it) and back in the list'] = performance.now() - began;
         // Opened at once, before the server has fetched its text.
         const opened = performance.now();
-        await app.js((subject) => [...document.querySelectorAll('.list .row')].find((r) => r.innerText.includes(subject)).click(), subject);
-        await until(() => app.js(() => [...document.querySelectorAll('.reader iframe')].some((f) => f.contentDocument?.body?.innerText.includes('A line from the app'))), 'the message is empty', 20);
+        await app.tap('.row.letter .sub', subject);
+        await app.sees('.page:not(.writer) .said .what', 'A line from the app, ü ş ğ.', 20);
         times['its text, opened as it arrived'] = performance.now() - opened;
         await sleep(500);
         await app.shot('live-5-arrived');
@@ -567,12 +610,12 @@ async function live() {
       const agents = await app.invoke('account_request', { method: 'GET', path: '/api/agents', body: null });
       const script = agents.find((a) => a.name === 'Script');
       truth(script, `the app sees ${JSON.stringify(agents)}`);
-      await app.settings('cloud.agents.title');
-      await app.says('Script', 10);
+      await app.settings(texts['look.set.assistant']);
+      await app.sees('.page.sets .fold-head', 'Script', 10);
       await app.shot('live-3-agents');
       await app.invoke('account_request', { method: 'DELETE', path: `/api/agents/${script.id}`, body: null });
       same((await mcp('tools/list')).status, 401, 'the agent after that');
-      await app.js(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      await app.key('Escape');
     });
 
     await step('it starts again, signed in', async () => {
@@ -584,8 +627,8 @@ async function live() {
     });
 
     await step('signing out leaves nothing', async () => {
-      await app.settings('cloud.account.title');
-      await app.press(texts['cloud.account.signOut']);
+      await app.settings(texts['cloud.account.title']);
+      await app.tap('.page.sets .opt button', texts['cloud.account.signOut']);
       await app.says(texts['cloud.signIn.title'], 20);
       same((await alex.ask('GET', '/api/devices')).json.length, 1, 'devices');
       await app.close();
@@ -623,7 +666,7 @@ async function withAnAccount() {
     same([url.origin, url.searchParams.get('client_id'), url.searchParams.get('code_challenge_method')], [base, 'envelope-desktop', 'S256'], 'the page');
     await alex.allow(url.href);
     await until(async () => (await app.invoke('account_state')).signedIn, 'the app is not signed in');
-    await app.sees('.sidebar, .shell, .overlay, .onboarding');
+    await app.sees('.first input[type="email"]');
     await sleep(500);
     await app.shot('3-signed-in');
   });
@@ -631,10 +674,10 @@ async function withAnAccount() {
   await step('mail of the account shows as it arrives there', async () => {
     const began = performance.now();
     await alex.call('account_add_password', { input: mailbox('alex@envelope.test') });
-    await app.sees('.list .row', 60);
+    // What asked for an account goes by itself, also when that was added somewhere else.
+    await app.sees('.row.letter .sub', '', 60);
     times['first mail in the app after the account was added'] = performance.now() - began;
-    // The page to add an account is still there.
-    await app.closePage();
+    await app.gone('.first');
     await sleep(1500);
     await app.shot('4-mailbox');
   });
@@ -653,11 +696,12 @@ async function withAnAccount() {
     same(got.status, 200, `the file ${JSON.stringify(got)}`);
     truth(got.size > 0, 'the file is empty');
     // Maya's has a picture in it.
-    await app.js(() => [...document.querySelectorAll('.list .row')].find((r) => r.innerText.includes('New onboarding flow')).click());
-    await app.sees('.reader iframe');
+    await app.read('New onboarding flow');
+    /** In the message itself, and in one that brought its own layout. */
+    const pictures = () => app.js(() => [document, ...[...document.querySelectorAll('.page:not(.writer) iframe')].map((f) => f.contentDocument)].flatMap((d) => [...(d?.images ?? [])].map((i) => [i.src.slice(0, 60), i.naturalWidth])));
     await until(
-      () => app.js(() => [...document.querySelectorAll('.reader iframe')].some((f) => [...(f.contentDocument?.images ?? [])].some((i) => i.src.startsWith('att:') && i.naturalWidth > 100))),
-      async () => `no picture in the message: ${JSON.stringify(await app.js(() => [...document.querySelectorAll('.reader iframe')].map((f) => [...(f.contentDocument?.images ?? [])].map((i) => [i.src, i.naturalWidth]))))}`,
+      async () => (await pictures()).some(([src, width]) => src.startsWith('att:') && width > 100),
+      async () => `no picture in the message: ${JSON.stringify(await pictures())}`,
       15,
     );
     await app.shot('5-message');
@@ -700,20 +744,21 @@ async function withAnAccount() {
     const again = start(APP, ['mailto:sam@envelope.test?subject=Dinner%20on%20Friday'], app.env);
     same(await again.ended, 0, `the second start ended with\n${again.output.slice(-800)}\n`);
     await until(
-      () => app.js(() => document.querySelector('.composer .subject input')?.value === 'Dinner on Friday' && document.querySelector('.composer').innerText.includes('sam@envelope.test')),
+      // Whom one knows is there by name.
+      async () => (await app.words('.writer .about')) === 'Dinner on Friday' && !!(await app.place('.writer .to .chip', 'Sam Lee')),
       async () => `no message was begun: ${(await app.text()).slice(0, 600)}`,
       10,
     );
+    await sleep(400);
     await app.shot('5b-mailto');
-    await app.press(texts['composer.discardDraft'], 5);
-    await until(async () => !(await app.js(() => !!document.querySelector('.composer'))), 'the message stays open', 10);
+    await app.discard();
   });
 
   await step('a conversation opens in a window of its own', async () => {
     const subject = 'New onboarding flow';
-    await app.js((subject) => [...document.querySelectorAll('.list .row')].find((r) => r.innerText.includes(subject)).click(), subject);
-    await app.sees('.reader iframe');
-    await app.js((name) => [...document.querySelectorAll('.reader button')].find((b) => (b.getAttribute('aria-label') || b.title).startsWith(name)).click(), texts['view.openInWindow']);
+    if (!(await app.place('.page:not(.writer) h1', subject))) await app.read(subject);
+    await app.tap('.page:not(.writer) .bar .more');
+    await app.tap('.card .item', texts['view.openInWindow']);
     const there = async () => (await windowsOf(subject)).some((line) => line.includes(subject));
     await until(there, async () => `no such window:\n${(await windowsOf(subject)).join('\n')}`, 10);
     await sleep(500);
@@ -722,32 +767,32 @@ async function withAnAccount() {
 
   if (onSession)
     await step('it scrolls smoothly', async () => {
-      // As tall as somebody has them who has a lot of mail.
       const measured = await app.js(async () => {
         const frame = () => new Promise(requestAnimationFrame);
-        const scroll = async (el) => {
+        const during = async (go) => {
           const start = performance.now();
           let frames = 0;
-          for (let at = 0; performance.now() - start < 1500; frames++) {
-            at = (at + 31) % Math.max(1, el.scrollHeight - el.clientHeight);
-            el.scrollTop = at;
+          for (; performance.now() - start < 1500; frames++) {
+            go(frames);
             await frame();
           }
           return Math.round((frames / (performance.now() - start)) * 1000);
         };
-        const row = document.querySelector('.list .row');
-        let list = row;
-        while (list && !/auto|scroll/.test(getComputedStyle(list).overflowY)) list = list.parentElement;
-        const more = document.createElement('div');
-        for (let i = 0; i < 150; i++) more.append(row.cloneNode(true));
-        list.append(more);
-        const inList = await scroll(list);
-        more.remove();
-        const message = document.querySelector('.reader .scroll');
+        // The list goes where the wheel says, down and up again.
+        const list = document.querySelector('.list');
+        const inList = await during((n) => list.dispatchEvent(new WheelEvent('wheel', { deltaY: n % 80 < 40 ? 31 : -31, bubbles: true, cancelable: true })));
+        // As tall as somebody has them who gets newsletters.
+        const message = document.querySelector('.page:not(.writer) .body');
         const long = document.createElement('div');
-        long.innerHTML = Array.from({ length: 40 }, (_, i) => `<div style="height:110px;margin:12px;border-radius:8px;background:linear-gradient(90deg,hsl(${i * 31} 70% 75%),hsl(${i * 61} 70% 55%))"></div><p style="margin:12px">${'The numbers look better than last year. '.repeat(18)}</p>`).join('');
+        for (let i = 0; i < 40; i++) {
+          const picture = document.createElement('div');
+          picture.style.cssText = `height:110px;margin:12px;border-radius:8px;background:linear-gradient(90deg,hsl(${i * 31} 70% 75%),hsl(${i * 61} 70% 55%))`;
+          const words = document.createElement('p');
+          words.textContent = 'What stands in a long message, line after line, and goes on for a while. '.repeat(6);
+          long.append(picture, words);
+        }
         message.append(long);
-        const inMessage = await scroll(message);
+        const inMessage = await during((n) => (message.scrollTop = (n * 31) % Math.max(1, message.scrollHeight - message.clientHeight)));
         long.remove();
         return { inList, inMessage, size: `${innerWidth}x${innerHeight} at ${devicePixelRatio}` };
       });
@@ -760,8 +805,11 @@ async function withAnAccount() {
     const id = items.find((t) => !t.flagged).id;
     await app.call('set_flags', { threadIds: [id], messageIds: [], change: { flagged: true } });
     same((await alex.call('thread', { id })).thread.flagged, true, 'star');
+    await app.key('Escape');
+    await app.gone('.page:not(.writer) h1');
+    truth(!(await dense(app)), 'the rows are close together already');
     await alex.call('settings_set', { key: 'density', value: 'compact' });
-    await until(() => app.js(() => document.documentElement.dataset.density === 'compact' || document.documentElement.className.includes('compact')), 'the setting did not arrive', 8);
+    await until(() => dense(app), 'the setting did not arrive', 8);
   });
 
   await step('a task goes to an hour by dragging, gets longer, and opens with a click', async () => {
@@ -769,62 +817,68 @@ async function withAnAccount() {
     const day = await app.js(() => new Date().toLocaleDateString('sv'));
     const { id } = await alex.call('task_create', { input: { listId: list.id, title: 'Water the plants', dueDate: day } });
     const due = async () => (await alex.call('tasks_due', { from: Date.now() - 2 * 86_400_000, to: Date.now() + 2 * 86_400_000 })).find((t) => t.id === id);
-    await app.press(texts['sidebar.modeCalendar']);
-    await app.press(texts['calendar.view.day']);
-    await app.sees('.lane-task .tchip .open', 10);
-    const hours = await app.place('.grid-wrap .scroll');
-    await app.drag(await app.place('.lane-task .tchip .open'), hours);
-    await app.sees('.ev .tchip.grid .open', 10);
+    await app.tap('.two-ways button', texts['sidebar.modeCalendar']);
+    await app.sees('.cal .seg button', texts['calendar.view.week']);
+    await sleep(900);
+    const task = () => app.place('.cal .ev', 'Water the plants');
+    const lies = await app.sees('.cal .ev', 'Water the plants', 10);
+    await app.drag(lies, { x: lies.x, y: lies.y + 330 });
     await until(async () => (await due()).dueAt != null, 'the server has no time for it', 10);
     const { dueAt } = await due();
     same(await app.js((at) => new Date(at).getMinutes() % 15, dueAt), 0, 'a quarter of an hour');
-    // Pulled down by the height of an hour, from the half hour that a task without an end is drawn with.
-    const tile = await app.place('.ev .tchip.grid');
-    await app.drag({ x: tile.x, y: tile.bottom - 1 }, { x: tile.x, y: tile.bottom + 51 });
-    await until(async () => (await due()).minutes === 90, async () => `it takes ${(await due()).minutes} minutes`, 10);
-    same((await due()).dueAt, dueAt, 'when it begins');
+    await until(async () => (await task()).y > lies.y + 150, 'it does not lie in the day', 5);
+    await sleep(700);
+    // Pulled down by its lower edge it takes longer, in steps of a quarter of an hour.
+    const tile = await task();
+    await app.drag({ x: tile.x, y: tile.bottom - 3 }, { x: tile.x, y: tile.bottom + 48 });
+    await until(async () => (await due()).minutes > 45, async () => `it takes ${(await due()).minutes} minutes`, 10);
+    same([(await due()).minutes % 15, (await due()).dueAt], [0, dueAt], 'how long it takes, and when it begins');
+    await sleep(500);
     await app.shot('5c-task');
-    await app.drag(await app.place('.ev .tchip.grid .title'));
-    await app.sees('.detail .times', 10);
-    await app.press(texts['sidebar.modeMail']);
+    const now = await task();
+    await app.drag({ x: now.x, y: now.top + 10 });
+    await app.sees('.card .note', '', 10);
+    await app.key('Escape');
+    await app.gone('.card .note');
+    await app.tap('.two-ways button', texts['sidebar.modeMail']);
+    await app.sees('.row.letter .sub');
   });
 
   await step('what this version brought is there to read', async () => {
-    await app.settings('settings.tab.about');
-    await app.press(texts['updates.news']);
-    await app.sees('.dialog article li', 10);
+    await app.settings(texts['settings.tab.about'], 'Envelope');
+    await app.tap('.page.sets .fold-head', texts['updates.news']);
+    await app.sees('.page.sets .of-version li', '', 10);
     const { version } = await app.invoke('app_info');
-    same(await app.js(() => document.querySelector('.dialog article h3').innerText), `Envelope ${version}`, 'the newest version');
+    await app.sees('.page.sets .of-app', version, 10);
     await app.shot('5d-news');
-    await app.js(() => document.querySelector('.dialog header button').click());
+    await app.key('Escape');
+    await app.tap('.way[data-way="inbox"]');
+    await app.sees('.row.letter .sub');
   });
 
   await step('without the server everything is still there, and what is done waits', async () => {
+    await app.tap('.way[data-way="inbox"]');
     await stop(cloud);
     await until(async () => !(await app.invoke('account_state')).online, 'the app does not notice', 60);
+    await app.sees('.lens', texts['look.lens.noNet'], 10);
     await sleep(500);
     await app.shot('6-offline');
     truth((await listed(app)).length > 3, 'the list is empty');
   });
 
   const offline = `Written without the server ${Date.now()}`;
-  /** What the message that is being written says, as its window shows it. */
-  const written = () => app.js(() => [document.querySelector('.composer .subject input')?.value, document.querySelector('.composer .prose, .composer [contenteditable="true"]')?.innerText.trim()]);
   await step('what is written and sent then is kept, and it says why it did not go', async () => {
-    await app.press(texts['sidebar.newMessage']);
-    await app.type('.composer .chips input', 'sam@envelope.test,');
-    await app.type('.composer .subject input', offline);
-    await app.type('.composer .prose, .composer [contenteditable="true"]', 'Nobody shall lose this.');
-    await app.press(texts['common.send']);
+    await app.write('sam@envelope.test', offline, 'Nobody shall lose this.');
+    await app.tap('.writer .send');
     await app.says(texts['cloud.needsNetwork'], 30);
-    await until(async () => JSON.stringify(await written()) === JSON.stringify([offline, 'Nobody shall lose this.']), async () => `it shows ${JSON.stringify(await written())}`, 10);
+    await until(async () => JSON.stringify(await app.written()) === JSON.stringify([offline, 'Nobody shall lose this.']), async () => `it shows ${JSON.stringify(await app.written())}`, 10);
     await app.shot('6b-not-sent');
   });
 
   await step('it starts without the server, and at once', async () => {
     await app.close();
     await app.open();
-    await app.sees('.list .row');
+    await app.sees('.row.letter .sub');
     times['the list after a start without the server'] = performance.now() - app.began;
     await app.shot('7-start-offline');
     cloud = startCloud();
@@ -847,7 +901,7 @@ async function withAnAccount() {
   await step('it starts fast with the server', async () => {
     await app.close();
     await app.open();
-    await app.sees('.list .row');
+    await app.sees('.row.letter .sub');
     times['the list after a start'] = performance.now() - app.began;
     if (process.env.REST) {
       await sleep(3_000);
@@ -857,17 +911,23 @@ async function withAnAccount() {
 
   await step('it starts anew where it was, with what was being written', async () => {
     const [subject, title] = ['New onboarding flow', 'Written before the update'];
-    await app.js((subject) => [...document.querySelectorAll('.list .row')].find((r) => r.innerText.includes(subject)).click(), subject);
-    await app.sees('.reader iframe');
-    await app.press(texts['sidebar.newMessage']);
-    await app.type('.composer .subject input', title);
+    await app.read(subject);
+    await app.write(null, title);
     // As if a newer version had come: a click is all that is left.
     const release = { version: '9.0.0', url: base, installs: true, installed: true, fetching: false, refused: false };
     await app.invoke('plugin:event|emit', { event: 'newer-release', payload: release });
     const [old] = app.processes();
-    await app.js((name) => [...document.querySelectorAll('.sidebar .banner button')].find((b) => b.innerText.includes(name)).click(), texts['updates.restart']);
-    // The one that comes takes it from there at once.
-    const left = await until(() => existsSync(app.file('data/again.json')) && readFileSync(app.file('data/again.json'), 'utf8'), () => `it does not end\n${app.log().slice(-1500)}`, 15);
+    await app.tap('.side .anew .way', texts['updates.restart']);
+    // The one that comes takes it from there at once: so it is looked for all the time.
+    const read = () => {
+      try {
+        const text = readFileSync(app.file('data/again.json'), 'utf8');
+        return JSON.parse(text) && text;
+      } catch {
+        return null; // Not there yet, or not whole.
+      }
+    };
+    const left = await until(read, () => `it does not end\n${app.log().slice(-1500)}`, 15, 1);
     await until(() => app.processes().some((pid) => pid !== old) && !existsSync(app.file('data/again.json')), () => `it did not start again\n${app.log().slice(-1500)}`, 15);
     await sleep(3000);
     await app.shot('7b-started-anew');
@@ -878,11 +938,11 @@ async function withAnAccount() {
     // Nobody can look into that one. This one takes the same from there.
     writeFileSync(app.file('data/again.json'), left);
     await app.open();
-    await app.sees('.reader iframe');
-    truth((await app.js(() => document.querySelector('.reader .subject-block h2').innerText)).includes(subject), 'another conversation is open');
-    await until(() => app.js((title) => document.querySelector('.composer .subject input')?.value === title, title), () => `what was written is not open: ${left}`, 10);
-    await app.press(texts['composer.discardDraft'], 5);
-    await until(async () => !(await app.js(() => !!document.querySelector('.composer'))), 'the message stays open', 10);
+    await until(async () => (await app.words('.writer .about')) === title, () => `what was written is not open: ${left}`, 20);
+    await sleep(500);
+    await app.discard();
+    // Below it lies what one was reading.
+    await app.sees('.page:not(.writer) h1', subject, 10);
   });
 
   if (process.env.KEEP) {
@@ -892,10 +952,10 @@ async function withAnAccount() {
   }
 
   await step('signing out leaves nothing of the person', async () => {
-    await app.settings('cloud.account.title');
+    await app.settings(texts['cloud.account.title']);
     await sleep(500);
     await app.shot('8-account');
-    await app.press(texts['cloud.account.signOut']);
+    await app.tap('.page.sets .opt button', texts['cloud.account.signOut']);
     await until(async () => !(await app.invoke('account_state')).signedIn, 'still signed in');
     await app.says(texts['cloud.signIn.title'], 20);
     await app.shot('9-signed-out');
