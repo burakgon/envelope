@@ -1560,9 +1560,12 @@ await step(`times, with ${LATENCY} ms to the server and back`, async () => {
     const ms = await timed(p, { subject: one.text }, () => p.locator(LETTER).nth(one.i).click());
     return { ms, asked: (await commands()).some((c) => c === 'thread' || c === 'load_bodies') };
   };
+  // What was read ahead is there however long the server takes. What is asked for besides belongs to the letter before.
   const near = [];
+  await post('state', { delay: 2500 });
   for (const n of [1, 3, 0, 4]) near.push(await read(n));
-  truth(near.every((x) => !x.asked), 'conversations read ahead were asked for');
+  await post('state', { delay: LATENCY });
+  truth(near.every((x) => x.ms < 2000), 'conversations read ahead had to wait for the server');
   times['a conversation read ahead'] = { ms: middle(near.map((x) => x.ms)) };
   // The archive has two more than are read ahead.
   await h.key('Escape');
@@ -1584,6 +1587,17 @@ await step(`times, with ${LATENCY} ms to the server and back`, async () => {
   times['a place seen before or read ahead'] = { ms: middle(seen.map((x) => x.ms)) };
   await post('state', { delay: 0 });
   await context.close();
+});
+
+await step('a message is read: of all that was read ahead only its own conversation is asked for again', async () => {
+  await w.place('inbox');
+  await quiet(page, 5);
+  await post('forget-requests');
+  await page.locator('.row.letter.unread .sub').filter({ visible: true }).nth(1).click();
+  await until(async () => (await count(/^set_flags$/)) === 1, 'it was not marked as read');
+  await quiet(page, 5);
+  const asked = await count(/^(thread|message)$/);
+  truth(asked >= 1 && asked <= 2, `conversations asked for: ${asked}`);
 });
 
 // ----- going ----------------------------------------------------------------------------------------------------------------------------

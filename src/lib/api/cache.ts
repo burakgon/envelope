@@ -234,6 +234,18 @@ function changedBy(command: string): string[] | null {
   return null;
 }
 
+/**
+ * Whether a conversation is one of those a change is about, if it says which. The others stay as they are: else everything read
+ * ahead would be asked for again with every message that is opened. Should one of them change after all, an event says so.
+ */
+function namedBy(command: string, args: Args): ((d: T.ThreadDetail) => boolean) | null {
+  const answered: number | null | undefined = command === 'save_draft' ? args.data?.replyToMessageId : undefined;
+  if (command !== 'save_draft' && !args.threadIds && !args.messageIds) return null;
+  const threads = new Set<number>(args.threadIds);
+  const messages = new Set<number>(args.messageIds ?? (answered ? [answered] : []));
+  return ({ thread, messages: all }) => threads.has(conversationOf(thread)) || all.some((m) => messages.has(m.id));
+}
+
 /** Changes that lie over the answers while they are under way. */
 const OVER = new Set([
   'set_flags', 'mark_read', 'move_threads', 'move_messages', 'archive_from_inbox', 'snooze', 'mute_threads', 'set_follow_up',
@@ -701,18 +713,18 @@ export function createCache(o: CacheOptions): Cache {
 
     const c: Change | null = OVER.has(command) ? { id: tick(), command, args, key, end: null, waiting: false } : null;
     if (c) changes.push(c);
-    makeOld(command);
+    makeOld(command, args);
     try {
       // Known only by the id it has here, the server has refused it before: now it may become a draft there.
       const refused = command === 'save_draft' && args.id >= NEW_DRAFTS;
       const result = await o.ask(command, refused ? { ...args, id: null } : args, false, key);
       if (refused) realIds.set(args.id, result as number);
       if (c) made(c, result);
-      makeOld(command);
+      makeOld(command, args);
       return result;
     } catch (error) {
       if (c) changes = changes.filter((x) => x !== c);
-      makeOld(command);
+      makeOld(command, args);
       if (isNetwork(error)) {
         if (WAITS.has(command)) return madeUp(await wait(command, args, key, !(error as { unsent?: boolean }).unsent));
         // Only what surely did not happen is said to need a network.
@@ -861,7 +873,7 @@ export function createCache(o: CacheOptions): Cache {
           let args = withRealIds(c.command, c.args);
           if (c.noted && !(await wanted(c, args))) {
             forget(c);
-            makeOld(c.command);
+            makeOld(c.command, c.args);
             continue;
           }
           if (c.command === 'save_draft' && args.id >= NEW_DRAFTS) {
@@ -892,7 +904,7 @@ export function createCache(o: CacheOptions): Cache {
         } finally {
           going.delete(c.id);
         }
-        makeOld(c.command);
+        makeOld(c.command, c.args);
       }
       waitingChanged();
       refreshShown();
@@ -918,10 +930,14 @@ export function createCache(o: CacheOptions): Cache {
 
   // ----- what became old ----------------------------------------------------------------------------
 
-  function makeOld(command: string) {
+  function makeOld(command: string, args: Args) {
     const parts = changedBy(command);
     const hit = (rule: Rule) => !parts || parts.includes(rule.of);
-    for (const e of memory.values()) if (hit(RULES[e.command])) e.current = false;
+    const about = namedBy(command, args);
+    for (const e of memory.values()) {
+      const rule = RULES[e.command];
+      if (hit(rule) && !(about && rule === detail && !about(e.value as T.ThreadDetail))) e.current = false;
+    }
     for (const run of asking.values()) if (hit(run.rule)) run.old = true;
   }
 

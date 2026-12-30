@@ -2,7 +2,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::TryStreamExt;
@@ -1161,14 +1161,19 @@ fn what_others_write_meanwhile_is_not_cut_off() {
     let path = folder.join("mail.db");
     let db = TestDb::simple(&path);
     table(&db);
+    // They go on until it was cut a few times between their rows, however busy the computer is.
+    let enough = Arc::new(AtomicBool::new(false));
     let others = std::thread::spawn({
-        let path = path.clone();
+        let (path, enough) = (path.clone(), enough.clone());
         move || {
             let conn = connect(&path, &Setup::default());
-            for _ in 0..3000 {
+            let mut written = 0;
+            while written < 3000 || (written < 20_000 && !enough.load(Ordering::Relaxed)) {
                 conn.execute("INSERT INTO t (x) VALUES (randomblob(9000))", [])
                     .unwrap();
+                written += 1;
             }
+            written
         }
     });
     let conn = db.conn.lock().unwrap();
@@ -1180,10 +1185,11 @@ fn what_others_write_meanwhile_is_not_cut_off() {
     while !others.is_finished() {
         crate::raw::only_what_counts(&conn, &path).unwrap();
         times += 1;
+        enough.store(times > 1, Ordering::Relaxed);
     }
-    others.join().unwrap();
+    let written = others.join().unwrap();
     assert!(times > 1);
-    assert!(count() >= 3000, "only {} are there", count());
+    assert!(count() >= written, "only {} are there", count());
     let sound: String = conn
         .query_row("PRAGMA integrity_check", [], |r| r.get(0))
         .unwrap();
