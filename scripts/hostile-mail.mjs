@@ -225,7 +225,9 @@ async function spread(browser, options, work, all, broke) {
   const queue = [...all];
   await Promise.all(
     Array.from({ length: Math.min(PAGES, queue.length) }, async (_, i) => {
-      const enter = () => within(60_000, open(browser, options, i), 'opening a page');
+      // That a page doesn't open says nothing about a message: on a computer with much to do it may take a second try.
+      const once = () => within(45_000, open(browser, options, i), 'opening a page');
+      const enter = () => once().catch(once);
       let tab = await enter();
       for (let batch = queue.shift(); batch; batch = queue.shift()) {
         try {

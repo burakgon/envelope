@@ -59,12 +59,33 @@ export class Thumb extends Hand {
     for (let i = 1; i <= n; i++) await this.touch('touchMove', ...two(from + ((to - from) * i) / n)), await this.wait(12);
     await this.up();
   }
-  /** Where something is, once it lies still and nothing lies above it. */
+  /**
+   * Where something is, once it lies still and nothing lies above it. Playwright's own way to find out (`trial`) is to
+   * tap and to keep that from the page, but whoever listened before it hears it all the same, and that is the app.
+   */
   async middle(selector, text) {
     const el = this.$(selector, text);
-    await el.tap({ trial: true });
-    const b = await el.boundingBox();
-    return [b.x + b.width / 2, b.y + b.height / 2];
+    await el.scrollIntoViewIfNeeded();
+    let why = 'it was not there';
+    for (const end = performance.now() + 12_000; performance.now() < end; ) {
+      const at = await el.evaluate((el) => new Promise((done) => {
+        const first = el.getBoundingClientRect();
+        // Pictures stop in a page that nobody sees.
+        const next = (f) => { const late = setTimeout(f, 200); requestAnimationFrame(() => (clearTimeout(late), f())); };
+        next(() => next(() => {
+          const b = el.getBoundingClientRect();
+          const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+          if (!b.width || !b.height || Math.abs(b.x - first.x) + Math.abs(b.y - first.y) + Math.abs(b.width - first.width) + Math.abs(b.height - first.height) > 0.5) return done('it moves');
+          const goal = el.matches('input, textarea') || el.isContentEditable ? el : el.closest('button, [role=button], a') ?? el;
+          const top = document.elementFromPoint(x, y);
+          done(goal.matches(':disabled') ? 'it can not be pressed' : goal.contains(top) ? [x, y] : `above it lies ${top?.tagName.toLowerCase()}.${top?.getAttribute('class')}`);
+        }));
+      }), null, { timeout: 5000 }).catch((e) => String(e.message).split('\n')[0]);
+      if (Array.isArray(at)) return at;
+      why = at;
+      await this.wait(30);
+    }
+    throw new Error(`${selector}${text ? ` “${text}”` : ''} can not be tapped: ${why}`);
   }
   /** A tap. (Two of them at once would be a double tap.) */
   async click(selector, text) {

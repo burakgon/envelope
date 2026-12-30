@@ -51,6 +51,8 @@ const soon = () => {
 document.addEventListener('selectionchange', soon);
 document.addEventListener('input', soon);
 document.addEventListener('focusin', soon);
+// Some browsers make the page lower for the keyboard instead of laying it on top.
+addEventListener('resize', soon);
 let high = 0;
 onkeys(() => {
   if (!at.phone) return;
