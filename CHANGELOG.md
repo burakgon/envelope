@@ -29,6 +29,7 @@ Envelope has a new interface, from the first page to the last setting, and it is
 - A letter opens beside the list, always. The reading pane below the list and the work week of the calendar are gone; weekends can be left out of every view instead.
 
 ### Fixed
+- With every message you opened, some twenty others were fetched again. Now it is only what has changed, which saves data on a phone.
 - What you did on a device whose sign-in had ended is sent once you are signed in again.
 - A draft that the server refuses comes up again, with a word on why, and is no longer lost when you close it.
 - A place says that there is nothing in it only once that is certain, and not while the first mail of an account is on its way.
