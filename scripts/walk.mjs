@@ -162,11 +162,14 @@ export class Hand {
     await this.still('.cal');
     await this.wait(250);
   }
-  /** One of the settings' pages. */
-  async settings(name) {
+  /** One of the settings' pages. `title`: what stands above it, where that is something else. */
+  async settings(name, title = name) {
     await this.key('Control+,');
+    await this.sees('.row.set .who');
+    await this.wait(150);
+    await this.rests();
     await this.click('.row.set .who, .row.set b', name);
-    await this.sees('.page h1', name);
+    await this.sees('.page h1', title);
     await this.wait(350);
   }
   async item(text) {

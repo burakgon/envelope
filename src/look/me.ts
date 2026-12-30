@@ -14,7 +14,7 @@ import { sight } from './kit/sight';
 import { List, Row } from './mail/list';
 import { glyph, others } from './mail/leads';
 import { around } from './phone/around';
-import { about, keys, leaves as nobody } from './me/about';
+import { about, keys, leaves as nobody, reads } from './me/about';
 import * as mine from './me/accounts';
 import { assistant } from './me/assistant';
 import { carry } from './me/carry';
@@ -116,13 +116,15 @@ export function subscribe(url: string) {
   after(calm() ? 0 : 360, () => sight(sheet.el.querySelector('.subscribes'), 'middle'));
 }
 onsubscribe(subscribe);
+/** What the newest version has brought. */
+export const news_ = () => (reads(), open('app'));
 /** What the rest of the app calls them. */
 const OLD: Record<string, string> = { general: 'reading', appearance: 'looks', devices: 'cloud', agents: 'assistant', ai: 'assistant', signatures: 'writing', templates: 'writing', rules: 'senders', notifications: 'notices', shortcuts: 'keys', about: 'app' };
 export function settings(tab = 'general') {
   open(OLD[tab] ?? tab);
   if (tab === 'signatures' || tab === 'templates') after(calm() ? 0 : 320, () => at(tab));
 }
-others.push(() => pages().map((p) => ({ id: `set ${p.id}`, name: p.name, sub: t('settings.title'), look: glyph(p.icon), words: `settings ${p.words} ${p.finds.map((k) => t(k)).join(' ')}`, go: () => open(p.id) })), () => [{ id: 'whats-new', name: t('updates.news'), sub: t('settings.tab.about'), look: glyph(I.spark), words: 'news updates version changes', go: () => open('app') }]);
+others.push(() => pages().map((p) => ({ id: `set ${p.id}`, name: p.name, sub: t('settings.title'), look: glyph(p.icon), words: `settings ${p.words} ${p.finds.map((k) => t(k)).join(' ')}`, go: () => open(p.id) })), () => [{ id: 'whats-new', name: t('updates.news'), sub: t('settings.tab.about'), look: glyph(I.spark), words: 'news updates version changes', go: news_ }]);
 
 // ---------- The menu at the bottom ----------
 

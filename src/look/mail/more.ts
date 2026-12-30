@@ -208,7 +208,7 @@ export function shelfMenu(s: Shelf, from: HTMLElement) {
       { label: t('folders.importMessages'), icon: I.fetch, line: own || here, does: () => void store.importInto(fixed) },
       { label: t('folders.exportMessages'), icon: I.save, does: () => void store.exportFolder(fixed) },
     ] : []),
-    ...(fixed && (b === 'trash' || b === 'spam') ? [{ label: t(b === 'trash' ? 'folders.emptyTrash' : 'folders.emptySpam'), icon: I.trash, line: true, does: () => void empty(b) }] : []),
+    ...(b === 'trash' || b === 'spam' ? [{ label: t(b === 'trash' ? 'folders.emptyTrash' : 'folders.emptySpam'), icon: I.trash, line: true, does: () => void empty(b) }] : []),
     ...(own ? [{ label: t(f!.kind === 'label' ? 'folders.deleteLabelItem' : 'folders.deleteFolderItem'), icon: I.trash, line: true, does: () => void store.deleteFolder(f!) }] : []),
   ], { w: 232, way: ['down', 'right'], align: 'start', above: hues });
   return it;

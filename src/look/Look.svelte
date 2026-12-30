@@ -29,12 +29,12 @@
   $effect(() => {
     const { asked } = ui;
     if (!look || !asked) return;
-    const { settings, adds, goes } = look;
+    const { settings, adds, goes, news_ } = look;
     untrack(() => {
       ui.asked = null;
       const { what, tab } = asked;
       if (what === 'settings') settings(tab);
-      else if (what === 'news') settings('app');
+      else if (what === 'news') news_();
       else if (what === 'addAccount') adds({});
       else goes(what);
     });

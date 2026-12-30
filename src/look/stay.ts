@@ -36,9 +36,11 @@ interface Here {
   month: boolean;
 }
 
-const read = () => app.open.to > 0 && !(writer.on && app.other);
 export const here = (): Here => {
   const box = app.box();
+  // What one is writing lies over what one was reading.
+  const writes = writer.on && !!app.other;
+  const read = writes ? writer.over : app.open.to && !app.other ? app.page.letter : null;
   const { shelf, sieve } = boxes;
   return {
     look: 1, place: at.place, box, lens: app.lens,
@@ -47,8 +49,8 @@ export const here = (): Here => {
     only: { ...sieve, who: [...sieve.who].map((id) => [id, people[id].name]) },
     part: app.wheres.get(box)?.stays?.() ?? null,
     row: list.cur && !list.cur.gone ? list.cur.key : null,
-    open: read(),
-    thread: read() && !app.other ? (app.page.letter?.row.threadId ?? app.page.letter?.row.id ?? null) : null,
+    open: writes ? !!read : app.open.to > 0,
+    thread: read?.row.threadId ?? read?.row.id ?? null,
     y: list.sy.to,
     day: dateOf(time.day).getTime(), month: time.month,
   };

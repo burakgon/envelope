@@ -136,7 +136,8 @@ const nobody = new Row('free', 'nobody', undefined, '', [], none, 44);
 /** What there is to say about a group: one writes to everybody in it at once. */
 const all = h('button.soft', { type: 'button', onclick: () => group() && store.writeTo(group()!) }, h('i', { html: I.pen }), t('groups.write'));
 const fixed = h('small');
-const together = new Row('free', 'group', undefined, '', [], h('div.on-group', null, all, fixed), 46);
+const other = h<HTMLButtonElement>('button.icon', { type: 'button', title: t('common.more'), 'aria-label': t('common.more'), html: I.more, onclick: () => group() && groupMenu(other, group()!, true) });
+const together = new Row('free', 'group', undefined, '', [], h('div.on-group', null, all, other, fixed), 46);
 
 /** Somebody has more than one card. It says so once, and can be put away. */
 const says = h('span');
@@ -155,7 +156,7 @@ function row(id: Id, next: Map<Id, Note>, last: Map<Id, Letter>): Row {
   const goes = !!g && !!q;
   const at = h('span.at-in', null,
     ...(goes ? [h('i.has', { html: I.plus }), t('onboarding.foundAdd')] : e ? [h('i.has', { html: I.days, title: e.title }), at_(e)] : []),
-    ...(g && !q && !g.readOnly ? [h('button.icon.takes-out', { type: 'button', title: t('groups.remove'), 'aria-label': t('groups.removeName', { name: p.name }), html: I.close, onclick: (ev: Event) => (ev.stopPropagation(), leaves(g, id)) })] : []));
+    ...(g && !q && !g.readOnly ? [h('button.icon.takes-out', { type: 'button', title: t('groups.remove'), 'aria-label': t('groups.removeName', { name: p.name }), html: I.close, onclick: (ev: Event) => (ev.stopPropagation(), leaves(id)) })] : []));
   const look = { who: p.name, sub: p.role || (p.name === p.mail ? '' : p.mail), pre: last.get(id)?.subject ?? '', at };
   const sig = [look.who, look.sub, look.pre, at.innerHTML].join('\n');
   // A new picture is a new face.
@@ -184,7 +185,7 @@ function rows(): Row[] {
   hint(some);
   if (g && !q) {
     all.toggleAttribute('disabled', !g.members.some((m) => m.email));
-    fixed.textContent = g.readOnly ? t('groups.readOnly') : '';
+    fixed.textContent = (other.hidden = g.readOnly) ? t('groups.readOnly') : '';
     out.push(together);
   } else if (!q && twice.length && !sieve.vip && !isLeft()) {
     says.textContent = twice.length === 1 ? t('look.who.twice', { name: twice[0][0].name }) : t('look.who.twiceMany', { count: twice.length });
@@ -365,9 +366,10 @@ async function joins(g: ContactGroup, id: Id) {
     fails(e);
   }
 }
-function leaves(g: ContactGroup, id: Id) {
-  const m = g.members.find((x) => memberId(x) === id);
-  if (m) void store.removeFromGroup(g, m);
+function leaves(id: Id) {
+  const g = group();
+  const m = g?.members.find((x) => memberId(x) === id);
+  if (m) void store.removeFromGroup(g!, m);
 }
 async function makes(b: ContactBook, name: string) {
   try {
@@ -380,14 +382,15 @@ async function makes(b: ContactBook, name: string) {
     fails(e);
   }
 }
-function groupMenu(from: HTMLElement, g: ContactGroup) {
+/** `here`: writing to it is offered beside it already. */
+function groupMenu(from: HTMLElement, g: ContactGroup, here = false) {
   menu(from, [
-    { label: t('groups.write'), icon: I.pen, does: () => store.writeTo(g) },
+    ...(here ? [] : [{ label: t('groups.write'), icon: I.pen, does: () => store.writeTo(g) }]),
     ...(g.readOnly ? [] : [
       { label: t('groups.renameItem'), icon: I.pen, does: () => void store.renameGroup(g).then(chosen) },
       { label: t('groups.deleteItem'), icon: I.trash, line: true, does: () => void store.deleteGroup(g).then(() => (store.groups.some((x) => x.id === sieve.group) || (sieve.group = null), chosen())) },
     ]),
-  ], { w: 220, align: 'end', way: ['down'] });
+  ], { w: 220, align: here ? 'start' : 'end', way: ['down'] });
 }
 
 // ---------- Only some of them ----------

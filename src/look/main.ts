@@ -72,7 +72,7 @@ does.write = answers.to;
 a.time.onday = (d) => a.time.show(d);
 /** A page of the settings, by the name the rest of the app has for it. */
 export const settings = me.settings;
-export const { absent, adds, subscribe } = me;
+export const { absent, adds, news_, subscribe } = me;
 export const { came } = start;
 export { returns } from './stay';
 export const goes = (what: 'mail' | 'calendar' | 'contacts' | 'tasks') => a.go(({ mail: 'inbox', calendar: 'calendar', contacts: 'people', tasks: 'todo' } as const)[what]);

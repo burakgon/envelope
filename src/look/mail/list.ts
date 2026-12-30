@@ -497,6 +497,8 @@ export class List {
     }
     this.rows = rows;
     this.over = null;
+    // What one was at is in another place.
+    if (this.cur && !rows.includes(this.cur)) this.leave();
     this.tools.classList.remove('on');
     for (const r of rows) r.k.jump(this.small ? 1 : 0), r.measure();
     this.sy.jump(0);

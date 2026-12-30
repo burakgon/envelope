@@ -120,7 +120,8 @@ function connection(a: Real) {
   const first = servers(c);
   let [password, dav] = ['', ''];
   const failed = h('p.says-no', { role: 'alert' });
-  const does = given(() => servers(c) !== first || !!password || !!dav, failed, h('div.two', null,
+  const changed = () => servers(c) !== first || !!password || !!dav;
+  const does = given(changed, failed, h('div.two', null,
     press(t('common.cancel'), () => renew(a.id)),
     press(t('look.set.tryIt'), (el) => void waits(el, () => save(false)), '.push')));
   const anyway = press(t('accountSettings.saveAnyway'), (el) => void waits(el, () => save(true)));
@@ -142,8 +143,11 @@ function connection(a: Real) {
   }
   const text = (says: string, value: string, holder: string, put: (s: string) => void, kind: Parameters<typeof words>[4] = {}) => {
     const el = words(says, value, holder, (s) => (put(s), tell()), { empty: true, ...kind });
-    // What it says is known before one leaves it: whoever presses the button right away means this.
-    el.addEventListener('input', () => put(el.value.trim()));
+    // What it says is known before one leaves it: whoever presses the button right away means this. And there it is, as soon as there is something to try.
+    el.addEventListener('input', () => {
+      put(el.value.trim());
+      if (changed() === does.inert) tell();
+    });
     return el;
   };
   const server = (s: ServerConfig, says: string, holder: string, ports: [number[], number, number]) => {

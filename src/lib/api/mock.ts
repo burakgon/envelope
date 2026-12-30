@@ -538,7 +538,16 @@ export function createMockApi(): Api {
       emit({ type: 'accountsChanged' });
       return structuredClone(a);
     },
-    removeAccount: async () => {},
+    removeAccount: async (id) => {
+      const less = <X>(all: X[], of: (x: X) => number | null) => void all.splice(0, all.length, ...all.filter((x) => of(x) !== id));
+      less(data.accounts, (a) => a.id);
+      less(data.folders, (f) => f.accountId);
+      less(threads, (t) => t.accountId);
+      less(messages, (m) => m.accountId);
+      less(identities, (i) => i.accountId);
+      less(cal.calendars, (c) => c.accountId);
+      emit({ type: 'accountsChanged' });
+    },
     reorderAccounts: async () => {},
     syncNow: async (accountId) => {
       for (const a of data.accounts.filter((x) => !accountId || x.id === accountId)) {

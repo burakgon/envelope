@@ -70,6 +70,10 @@ export class Writer extends Desk {
   on = false;
   /** The letter that was open before. */
   private before: Letter | null = null;
+  /** The letter that is there again when one puts the writing away. */
+  get over() {
+    return this.on ? this.before : null;
+  }
   private seen = { focus: 0, anew: 0 };
   /** One that is on its way back here. */
   private flying = 0;

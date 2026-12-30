@@ -45,7 +45,13 @@ function say() {
   ]);
   for (const el of [...chips.children] as HTMLElement[]) if (el !== seen && !want.has(el.dataset.id!)) el.remove();
   for (const [id, [name, off]] of want) {
-    if ([...chips.children].some((x) => (x as HTMLElement).dataset.id === id)) continue;
+    const there = ([...chips.children] as HTMLElement[]).find((x) => x.dataset.id === id);
+    if (there) {
+      // The same has another name by now: another order, a group that was renamed.
+      const says = there.querySelector(':scope > span:not(.face)')!;
+      if (says.textContent !== name) (says.textContent = name), there.setAttribute('aria-label', t('look.sieve.without', { name }));
+      continue;
+    }
     const el = h('button.sieved-one', { type: 'button', 'data-id': id, 'aria-label': t('look.sieve.without', { name }), onclick: () => (off(), apply()) }, asked?.find((x) => x.id === id)?.look ?? (people[id] ? face(id, 18) : null), h('span', null, name), h('i', { html: I.close }));
     chips.append(el);
     if (!calm()) el.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'scale(1.05)', opacity: 1, offset: 0.6 }, { transform: 'none' }], { duration: 260, easing: 'ease-out' });
