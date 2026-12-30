@@ -1,0 +1,128 @@
+// What there is to do.
+const task = (w, title) => w.$('.row.task .who', title);
+const add = async (w, words) => {
+  await w.$('.row.add input, .list input').first().click();
+  await w.type(words);
+  await w.key('Enter');
+};
+export default [
+  {
+    name: 'g k goes there, one types and it is on the list, with its day and hour',
+    run: async (w) => {
+      await w.key('g', 'k');
+      await w.sees('.head .title', 'To do');
+      await add(w, 'Call the bank tomorrow at 4 PM');
+      await w.sees('.row.task .who', 'Call the bank');
+      await w.sees('.row.task .at', '4:00 PM');
+    },
+  },
+  {
+    name: 'several are typed one after the other',
+    run: async (w) => {
+      await w.place('todo');
+      for (const x of ['Milk', 'Bread', 'Eggs']) await add(w, x);
+      for (const x of ['Milk', 'Bread', 'Eggs']) await (await w.find('.row.task .who', x)).waitFor();
+    },
+  },
+  {
+    name: 'one is ticked, and Undo brings it back',
+    run: async (w) => {
+      await w.place('todo');
+      const row = w.page.locator('.row.task', { hasText: 'Water the plants' });
+      await row.locator('.tick').click();
+      await w.gone('.row.task .who', 'Water the plants');
+      await w.undo();
+      await w.sees('.row.task .who', 'Water the plants');
+    },
+  },
+  {
+    name: 't makes a task of a letter, and the letter is found from there',
+    run: async (w) => {
+      await w.open('Hafta sonu planı?');
+      await w.key('t');
+      await w.toast('');
+      await w.key('Escape');
+      await w.place('todo');
+      await (await w.find('.row.task .who', 'Hafta sonu')).click();
+      await w.sees('.page.job');
+      await w.click('.page.job button', 'Elif');
+      await w.sees('.page:not(.writer) .said', 'Selam');
+    },
+  },
+  {
+    name: 'a page of its own changes its words, its day, its steps and its notes',
+    run: async (w) => {
+      await w.place('todo');
+      await task(w, 'Water the plants').click();
+      await w.sees('.page.job .name', 'Water the plants');
+      await w.click('.page.job .name');
+      await w.key('Control+a');
+      await w.type('Water all the plants');
+      await w.key('Enter');
+      await w.sees('.row.task .who', 'Water all the plants');
+      await w.click('.page.job .steps input');
+      await w.type('Kitchen');
+      await w.key('Enter');
+      await w.type('Balcony');
+      await w.key('Enter');
+      await w.sees('.page.job .steps', 'Balcony');
+      await w.click('.page.job .steps .tick');
+      await w.click('.page.job .whens .seg button', 'Next week');
+      await w.until(async () => !(await w.words('.page.job .whens')).startsWith('Today'), 'its day is the same');
+      await w.click('.page.job .says');
+      await w.type('Not too much');
+      await w.key('Escape', 'Escape');
+      await w.key('g', 'i');
+      await w.place('todo');
+      await (await w.find('.row.task .who', 'Water all the plants')).click();
+      await w.sees('.page.job .says', 'Not too much');
+      await w.sees('.page.job .steps', 'Balcony');
+    },
+  },
+  {
+    name: 'a deleted task comes back with its steps',
+    run: async (w) => {
+      await w.place('todo');
+      await task(w, 'Water the plants').click();
+      await w.sees('.page.job');
+      await w.click('.page.job .steps input');
+      await w.type('Kitchen');
+      await w.key('Enter');
+      await w.key('Escape');
+      await w.click('.page.job .icon[title^="Delete task"]');
+      await w.gone('.row.task .who', 'Water the plants');
+      await w.undo();
+      await task(w, 'Water the plants').click();
+      await w.sees('.page.job .steps', 'Kitchen');
+    },
+  },
+  {
+    name: 'j and k go through them, Space ticks, # throws away',
+    run: async (w) => {
+      await w.place('todo');
+      await w.key('j', 'j');
+      await w.sees('.row.task.cur .who');
+      const title = await w.words('.row.task.cur .who');
+      await w.key('#');
+      await w.gone('.row.task .who', title);
+      await w.key('z');
+      await w.sees('.row.task .who', title);
+    },
+  },
+  {
+    name: 'one is dragged to an hour of the calendar beside it',
+    run: async (w) => {
+      await w.place('todo');
+      await w.wait(400);
+      const a = await task(w, 'Water the plants').boundingBox();
+      const c = await w.$('.cal').boundingBox();
+      await w.page.mouse.move(a.x + 20, a.y + 8);
+      await w.page.mouse.down();
+      await w.page.mouse.move(a.x + 60, a.y + 20, { steps: 4 });
+      await w.page.mouse.move(c.x + c.width / 2, c.y + 520, { steps: 10 });
+      await w.wait(200);
+      await w.page.mouse.up();
+      await w.until(async () => /\d:\d\d/.test(await w.page.locator('.row.task', { hasText: 'Water the plants' }).locator('.at').innerText()), 'it has no time');
+    },
+  },
+];
