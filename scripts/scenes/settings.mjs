@@ -27,6 +27,24 @@ export default [
     },
   },
   {
+    name: 'a page found by the search shows its row, too, also where the list has no room for it',
+    with: { size: [1280, 720] },
+    run: async (w) => {
+      await w.key('/');
+      await w.type('about');
+      await w.sees('.row.goes-to .who', 'About');
+      await w.key('Enter');
+      await w.sees('.page.sets h1', 'Envelope');
+      await w.rests();
+      await w.sees('.row.set .who', 'About');
+      const [row, list] = await w.page.evaluate(() => {
+        const about = [...document.querySelectorAll('.row.set .who')].find((x) => x.textContent === 'About');
+        return [about, document.querySelector('.list')].map((x) => { const b = x.getBoundingClientRect(); return [b.top, b.bottom]; });
+      });
+      w.yes(row[0] >= list[0] && row[1] <= Math.min(list[1], 720) - 10, `About lies at ${row}, the list at ${list}`);
+    },
+  },
+  {
     name: 'another language is there at once, and the same page is open',
     run: async (w) => {
       await page(w, 'Appearance');

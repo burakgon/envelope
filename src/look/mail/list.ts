@@ -625,7 +625,8 @@ export class List {
       if (r.there.to > 0.5) tops.push(y - 4);
       y += (r.words ? r.at(k, faces.to) : r.full) * r.there.to;
     }
-    const at = row.y - this.sy.x;
+    // What was opened from somewhere else may lie beyond the edge: then it comes into sight.
+    const at = clamp(row.y - this.sy.x, 4, Math.max(4, this.view - (row.words ? row.at(k, faces.to) : row.full) - 40));
     const top = clamp(own - at, 0, Math.max(0, y + 20 - this.view));
     const near = tops.reduce((a, b) => (Math.abs(b - top) < Math.abs(a - top) ? b : a), 0);
     return { to: own - near, from: row.k.x };
