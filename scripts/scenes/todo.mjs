@@ -178,6 +178,50 @@ export default [
     },
   },
   {
+    name: 'nothing left to do has a picture of its own, and there one can switch off the Moon',
+    run: async (w) => {
+      await w.place('todo');
+      await w.click('.head .sieve');
+      await w.click('.card button[title="New list"]');
+      await w.wait(300);
+      await w.type('Garden');
+      await w.key('Enter', 'Escape');
+      await w.sees('.empty b', 'Nothing left to do');
+      await w.sees('.empty .alive[aria-label="Last one out."]');
+      // Without a graphics card it holds still, and then there is nothing to press either.
+      if (await w.page.evaluate(() => !!document.querySelector('.empty .alive.still'))) return w.is(await w.count('.empty .lit'), 0, 'places to press on a still picture');
+      const lit = async (much) => {
+        let is = 0;
+        await w.until(async () => {
+          const png = (await w.$('.empty .alive').screenshot()).toString('base64');
+          is = await w.page.evaluate(async (s) => {
+            const img = Object.assign(new Image(), { src: `data:image/png;base64,${s}` });
+            await img.decode();
+            const on = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
+            // The middle of the Moon.
+            on.drawImage(img, img.width * 0.42, img.height * 0.2, img.width * 0.15, img.height * 0.3, 0, 0, 1, 1);
+            return on.getImageData(0, 0, 1, 1).data[0];
+          }, png);
+          return much ? is > 120 : is < 50;
+        }, () => `the Moon is ${is} bright`);
+      };
+      await lit(true);
+      const { x, y, width, height } = await w.box('.empty .lit i');
+      const at = [x + width / 2, y + height * 0.8];
+      // Whoever goes elsewhere before letting go has not pulled.
+      await w.page.mouse.move(...at);
+      await w.page.mouse.down();
+      await w.page.mouse.move(x + width / 2, y + height + 60);
+      await w.page.mouse.up();
+      await w.wait(300);
+      await lit(true);
+      await w.page.mouse.click(...at);
+      await lit(false);
+      await w.page.mouse.click(...at);
+      await lit(true);
+    },
+  },
+  {
     name: 'a list is made, gets another name and is deleted',
     run: async (w) => {
       await w.place('todo');
