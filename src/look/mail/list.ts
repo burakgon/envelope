@@ -53,6 +53,8 @@ export class Row {
   readonly k = new Spring(0, MORPH);
   /** 0: takes no room. */
   readonly there = new Spring(1, ROOM);
+  /** Its face is in the hand, and there it begins whatever comes next. */
+  held: { x: number; y: number; s: number } | null = null;
   /** How far it is pulled to the side. */
   readonly dx = new Spring(0, [30, 0.72]);
   /** Out of a bundle: its face comes from the small one in there. */

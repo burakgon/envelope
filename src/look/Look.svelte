@@ -186,6 +186,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<!-- Before anything else hears it: also while one writes. -->
+<svelte:window onkeydowncapture={onKey} />
 
 <div bind:this={host}></div>

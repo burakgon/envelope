@@ -1,9 +1,9 @@
 // Not now. A row can be pulled to the right like a tape measure, and what it measures is time: the further, the later.
 // The calendar beside it goes along and shows where the letter would lie. Whoever pulls on into the calendar puts it down
-// exactly where they want it. To the left it goes into the archive.
+// exactly where they want it. To the left it goes into the archive, and out of there back into the inbox.
 import * as app from '../app';
 import * as boxes from './boxes';
-import { h, own, thumb } from '../kit/dom';
+import { draw, h, own, thumb, type Own } from '../kit/dom';
 import { I } from '../kit/icons';
 import { menu } from '../kit/card';
 import { run } from '../kit/clock';
@@ -73,6 +73,13 @@ app.page.state = (l) => {
   return h('div.rests', null, h('i', { html: l.goes ? I.send : I.later }), h('span', null, woven(l.goes ? 'look.done.goes' : 'look.done.back', { when: time })), l.goes ? soft(t('common.edit'), () => app.ondraft(l)) : null, l.goes ? soft(t('outbox.sendNow'), () => void boxes.sendNow(l)) : soft(t('look.later.now'), () => app.archive(row(), 'inbox')));
 };
 
+/** What lies left of the list and may take a letter as well (carry.ts). */
+interface Takes { over(r: Row, x: number, y: number): boolean; drop(): boolean; away(): void }
+let takes: Takes | null = null;
+export const taken = (it: Takes) => void (takes = it);
+
+const large = (icon: Own) => own(icon.replace(/width="18" height="18"/, 'width="22" height="22"'));
+const [BOX, IN] = [large(I.box), large(I.inbox)];
 const FIRST = 58;
 const EACH = 40;
 const OPEN = 172;
@@ -91,7 +98,7 @@ class Pull {
   private last: number[] = [];
   private idle = 0;
   private hand = h('i.hand', { html: own('<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10" cy="10" r="7.6"/><path class="m" d="M10 10V5.4"/><path class="h" d="M10 10h3.1"/></svg>') });
-  private box = h('i.lids', { html: own(I.box.replace(/width="18" height="18"/, 'width="22" height="22"')) });
+  private box = h('i.lids');
   private words = h('b');
   private small = h('small');
   private said = h('div.said-when', null, this.words, this.small);
@@ -99,6 +106,8 @@ class Pull {
   private left = h('div.tape.left', null, this.box);
   private show = new Spring(0, [34, 1]);
   private armed = false;
+  /** To the left it is put away, or it comes back from there. What isn't sent yet does neither. */
+  private goes: 'archive' | 'inbox' | null = null;
   /** The day that lay open before, and whether the hand is over it now. */
   private lay = 0;
   private there = false;
@@ -148,6 +157,9 @@ class Pull {
     this.armed = this.there = false;
     this.lay = time.day;
     this.words.textContent = this.small.textContent = '';
+    const l = this.row!.letter!;
+    this.goes = l.outbox || l.row.id < 0 || l.box === 'drafts' ? null : l.box === 'archive' ? 'inbox' : 'archive';
+    draw(this.box, this.goes === 'inbox' ? IN : BOX);
     list.busy = true;
     // While one reads, the letter that lies open keeps its flap.
     if (!app.open.to || app.other) list.take(this.row!);
@@ -183,9 +195,11 @@ class Pull {
       if (next?.day !== this.stop?.day || next?.min !== this.stop?.min) this.at(next);
     } else {
       if (this.stop) this.at(null);
-      const most = Math.min(150, w * 0.5);
+      const most = this.goes ? Math.min(150, w * 0.5) : 0;
       r.dx.go(-d < most ? d : -most + (d + most) * 0.12, [60, 1]);
-      const armed = -d > 70;
+      const held = !!takes?.over(r, px, py);
+      this.left.classList.toggle('out', held);
+      const armed = -d > 70 && !!this.goes && !held;
       if (armed !== this.armed) {
         this.armed = armed;
         this.left.classList.toggle('armed', armed);
@@ -206,16 +220,18 @@ class Pull {
     this.said.animate([{ transform: `translateY(${later ? 9 : -9}px)`, opacity: 0.15 }, { transform: 'none', opacity: 1 }], { duration: 190, easing: 'cubic-bezier(.2,1.2,.4,1)' });
   }
   private end() {
-    const [r, w, armed] = [this.row!, this.stop, this.armed && this.d < 0];
+    const [r, w, armed, goes] = [this.row!, this.stop, this.armed && this.d < 0, this.goes];
     this.over();
     if (w) app.later(r, w);
-    else if (armed) app.archive(r);
+    else if (takes?.drop()) r.gone || r.dx.go(0, [27, 0.62]);
+    else if (armed) app.archive(r, goes!);
     else r.dx.go(0, [27, 0.62]);
     app.wake();
   }
   private cancel() {
     const r = this.row!;
     if (this.stop) look(r.letter!, null);
+    takes?.away();
     this.over();
     r.dx.go(0, [27, 0.62]);
     app.wake();
@@ -284,8 +300,8 @@ class Pull {
       hr.style.transform = `rotate(${(turn / 12).toFixed(1)}deg)`;
     } else {
       const k = smooth(16, 74, -x);
-      const lid = this.box.querySelector<SVGElement>('.lid')!;
-      lid.style.transform = `translate(${(-1.5 * k).toFixed(2)}px,${(-3.4 * k).toFixed(2)}px) rotate(${(-24 * k).toFixed(1)}deg)`;
+      const lid = this.box.querySelector<SVGElement>('.lid');
+      if (lid) lid.style.transform = `translate(${(-1.5 * k).toFixed(2)}px,${(-3.4 * k).toFixed(2)}px) rotate(${(-24 * k).toFixed(1)}deg)`;
       this.box.style.transform = `scale(${mix(0.86, this.armed ? 1.12 : 1, k).toFixed(3)})`;
     }
     if (this.row) return true;

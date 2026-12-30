@@ -693,6 +693,7 @@ export function undo() {
 toast.onundo = undo;
 
 export const faceAt = (r: Row): Spot => {
+  if (r.held) return r.held;
   const b = list.box(r);
   // Pulled out of the picture it is still seen at its edge.
   return { x: Math.max(at.phone ? 28 : -1e4, list.x + r.dx.x + geo.fx + geo.f / 2), y: b.y + mix((r.full - geo.f) / 2, geo.fy, r.k.x) + geo.f / 2, s: geo.f / 32 };
@@ -864,8 +865,8 @@ export function sweep(b: Row) {
 /** Something that says how many wait has to say it anew. */
 export const onquiet: (() => void)[] = [];
 /** Nothing waits any more: of these, or of everything in the place one looks at. */
-export async function quiet(all?: Letter[]) {
-  const back = all ? boxes.readThese(all) : await boxes.readAll(kind(mailed));
+export async function quiet(all?: Letter[], of = kind(mailed)) {
+  const back = all ? boxes.readThese(all) : await boxes.readAll(of);
   if (!back) return;
   renewed();
   if (boxes.sifts()) for (const f of onquiet) f();

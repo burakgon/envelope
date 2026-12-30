@@ -9,7 +9,7 @@
 import { fileURLToPath } from 'node:url';
 import { serve, walk } from './walk.mjs';
 
-const parts = ['mail', 'reading', 'writing', 'calendar', 'todo', 'people', 'search', 'settings', 'accounts', 'updates', 'carry'];
+const parts = ['mail', 'reading', 'writing', 'calendar', 'todo', 'people', 'search', 'settings', 'accounts', 'updates', 'carry', 'window'];
 const wanted = process.env.PARTS?.split(',') ?? parts;
 const scenes = (await Promise.all(wanted.map((p) => import(`./scenes/${p}.mjs`)))).flatMap((m) => m.default);
 const site = process.env.URL ? null : await serve(process.env.DIST ?? fileURLToPath(new URL('../dist-demo', import.meta.url)));

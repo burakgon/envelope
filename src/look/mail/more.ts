@@ -16,7 +16,7 @@ import * as app from '../app';
 import { draw, h } from '../kit/dom';
 import { hear } from '../kit/ears';
 import { I } from '../kit/icons';
-import { Card, menu, walk, type Item } from '../kit/card';
+import { Card, card, menu, walk, type Item } from '../kit/card';
 import { after, calm } from '../kit/clock';
 import { face } from '../kit/face';
 import { Folds } from '../kit/folds';
@@ -87,7 +87,7 @@ export function folders(from: HTMLElement, pick: (s: Shelf) => void, letters?: L
 }
 app.foldered((el) => folders(el, app.goShelf));
 /** Puts a letter where one has said. */
-const puts = (r: Row, s: Shelf) => app.archive(r, s.folder ? 'folder' : (s.key as 'inbox'), s.folder ? s : undefined);
+export const puts = (r: Row, s: Shelf) => app.archive(r, s.folder ? 'folder' : (s.key as 'inbox'), s.folder ? s : undefined);
 
 /** Labels can lie on a letter several at a time: one ticks them, and it stays open. */
 export function labels(from: HTMLElement, letters: Letter[]) {
@@ -183,7 +183,7 @@ function nest(f: Folder, from: HTMLElement) {
   ], { w: 236, way: ['down', 'right'], align: 'start', find: all.length > 8 ? { holder: t('look.folder.find') } : undefined });
 }
 /** What one can do with a place itself. */
-export function shelfMenu(s: Shelf, from: HTMLElement) {
+export function shelfItems(s: Shelf, from: HTMLElement): { items: Item[]; above?: HTMLElement } {
   const f = s.folder ? (mail.folderById.get(s.folder.id) ?? s.folder) : null;
   const b = s.key as boxes.Box;
   const role = b === 'spam' ? 'junk' : b;
@@ -193,25 +193,29 @@ export function shelfMenu(s: Shelf, from: HTMLElement) {
   const category = !!f && store.isCategory(f);
   const here = app.isMail(app.box()) && (f ? boxes.shelf.key === s.key : app.kind(app.mailbox()) === b);
   const open = () => here || app.goShelf(s);
-  const hue = f?.kind === 'label' || (f && mail.byLabel(account(String(f.accountId)).real));
+  const whose = fixed ? account(String(fixed.accountId)).real : null;
+  const hue = f?.kind === 'label' || (!!f && mail.byLabel(whose!));
+  // Folders lie in others, in the inbox and in the archive. Labels lie only in labels.
+  const holds = !category && (own || (!!whose && !mail.byLabel(whose) && (b === 'inbox' || b === 'archive')));
   const hues = own && hue ? h('div.hues', { role: 'group', 'aria-label': t('folders.color') }, [null, ...store.labelColors].map((c) => h(`button.hue${(c?.hex ?? null) === (f!.color ?? null) ? '.on' : ''}`, {
-    type: 'button', style: { '--c': c?.hex ?? 'rgb(var(--ink) / .3)' }, title: c ? t('folders.colorName', { color: c.name }) : t('folders.noColor'), 'aria-label': c ? t('folders.colorName', { color: c.name }) : t('folders.noColor'), onclick: () => (it.shut(), void store.setFolderColor(f!, c?.hex ?? null)),
+    type: 'button', style: { '--c': c?.hex ?? 'rgb(var(--ink) / .3)' }, title: c ? t('folders.colorName', { color: c.name }) : t('folders.noColor'), 'aria-label': c ? t('folders.colorName', { color: c.name }) : t('folders.noColor'), onclick: () => (card?.shut(), void store.setFolderColor(f!, c?.hex ?? null)),
   }))) : undefined;
-  const it = menu(from, [
-    ...(here && b !== 'drafts' ? [{ label: t('threadList.markAllRead'), icon: I.dot, does: () => void app.quiet() }] : []),
-    ...(own && !category ? [
-      { label: t('folders.renameItem'), icon: I.pen, does: () => (open(), rename(s)) },
-      { label: t(hue ? 'folders.newSublabel' : 'folders.newSubfolder'), icon: I.plus, does: () => void store.newFolder(account(String(f!.accountId)).real, f!) },
-      { label: t('look.folder.into'), icon: I.shelf, does: () => nest(f!, from) },
-    ] : []),
-    ...(fixed && !category ? [
-      { label: t('folders.importMessages'), icon: I.fetch, line: own || here, does: () => void store.importInto(fixed) },
-      { label: t('folders.exportMessages'), icon: I.save, does: () => void store.exportFolder(fixed) },
-    ] : []),
+  const items: Item[] = [
+    ...((here && b !== 'drafts') || (b === 'inbox' && boxes.unread(b)) ? [{ label: t('threadList.markAllRead'), icon: I.dot, does: () => void app.quiet(undefined, here ? undefined : b) }] : []),
+    ...(own && !category ? [{ label: t('folders.renameItem'), icon: I.pen, does: () => (open(), rename(s)) }] : []),
+    ...(holds ? [{ label: t(hue ? 'folders.newSublabel' : 'folders.newSubfolder'), icon: I.plus, does: () => void store.newFolder(whose!, fixed!) }] : []),
+    ...(own && !category ? [{ label: t('look.folder.into'), icon: I.shelf, does: () => nest(f!, from) }] : []),
+    // Microsoft 365 takes no messages from apps.
+    ...(fixed?.selectable && !category && whose!.kind !== 'microsoft' ? [{ label: t('folders.importMessages'), icon: I.fetch, line: own || here, does: () => void store.importInto(fixed) }] : []),
+    ...(fixed?.selectable ? [{ label: t('folders.exportMessages'), icon: I.save, does: () => void store.exportFolder(fixed) }] : []),
     ...(b === 'trash' || b === 'spam' ? [{ label: t(b === 'trash' ? 'folders.emptyTrash' : 'folders.emptySpam'), icon: I.trash, line: true, does: () => void empty(b) }] : []),
     ...(own ? [{ label: t(f!.kind === 'label' ? 'folders.deleteLabelItem' : 'folders.deleteFolderItem'), icon: I.trash, line: true, does: () => void store.deleteFolder(f!) }] : []),
-  ], { w: 232, way: ['down', 'right'], align: 'start', above: hues });
-  return it;
+  ];
+  return { items, above: hues };
+}
+function shelfMenu(s: Shelf, from: HTMLElement) {
+  const { items, above } = shelfItems(s, from);
+  return menu(from, items, { w: 232, way: ['down', 'right'], align: 'start', above });
 }
 /** The trash or the spam of all accounts one looks at. */
 async function empty(b: 'trash' | 'spam') {

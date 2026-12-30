@@ -31,6 +31,12 @@ export class Hand {
   constructor(page) {
     this.page = page;
   }
+  /** What opens in a window of its own while `f` is done. */
+  async window(f) {
+    const [page] = await Promise.all([this.page.waitForEvent('popup'), f()]);
+    page.setDefaultTimeout(5000);
+    return new this.constructor(page);
+  }
   $(selector, text) {
     return this.page.locator(selector, text === undefined ? undefined : { hasText: text }).filter({ visible: true }).first();
   }

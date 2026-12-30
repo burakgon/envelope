@@ -109,11 +109,12 @@ export function archive(to: 'archive' | 'trash' | 'spam' = 'archive') {
 }
 export const later = (el: HTMLElement, align?: 'start' | 'end') => ask(el, picked()[0], (w) => each((r) => app.later(r, w)), align);
 export const waits = () => picked().some((r) => r.letter!.unread);
-export const move = (el: HTMLElement) => folders(el, (s) => {
+export function put(s: boxes.Shelf) {
   const to = s.folder ? 'folder' : (s.key as 'inbox');
   if (whole) return void wholly(to, s.folder ? s : undefined);
   each((r) => app.archive(r, to, s.folder ? s : undefined));
-}, written());
+}
+export const move = (el: HTMLElement) => folders(el, put, written());
 const label_ = (el: HTMLElement) => labels(el, written());
 export async function unread() {
   const some: Letter[] = written();

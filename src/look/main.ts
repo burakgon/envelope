@@ -10,6 +10,7 @@ import './empty';
 import { settle, propose } from './mail/bridge';
 import { answers } from './mail/desks';
 import { ask as later } from './mail/later';
+import './mail/carry';
 import { more } from './mail/more';
 import './mail/pick';
 import { glaze } from './kit/glass';

@@ -13,6 +13,7 @@ import { I } from './kit/icons';
 import { ring } from './kit/liquid';
 import { clamp, smooth } from './kit/spring';
 import * as boxes from './mail/boxes';
+import { writer } from './mail/desks';
 import { List } from './mail/list';
 import { roof } from './roof';
 import { t, type Letter } from './world';
@@ -61,7 +62,14 @@ export async function alone(id: number | null) {
   for (const k of ['title', 'aria-label']) time.grow.setAttribute(k, t('common.close'));
   time.ongrow = () => app.peek(false);
   app.onfold.push(ends);
-  if (ui.window === 'compose') return id === null ? compose.new() : void (await compose.openDraft(id));
+  if (ui.window === 'compose') {
+    const { about } = writer;
+    const names = () => void api.window.setTitle(about.textContent?.trim() || t('composer.titleNewMessage')).catch(() => {});
+    about.addEventListener('input', names);
+    if (id === null) compose.new();
+    else await compose.openDraft(id);
+    return void setTimeout(names);
+  }
   const l = id === null ? null : await boxes.fetch(id);
   if (!l) return;
   it = l;

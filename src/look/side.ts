@@ -135,4 +135,9 @@ export class Side {
     this.lid?.cancel();
     this.lid = this.icon(p).querySelector('.lid')?.animate([{ transform: 'none' }, { transform: 'rotate(-26deg) translate(-1px,-2.5px)' }], { duration: 110, easing: 'ease-out', fill: 'forwards' });
   }
+  /** It went past. */
+  shut() {
+    this.lid?.reverse();
+    this.lid = undefined;
+  }
 }

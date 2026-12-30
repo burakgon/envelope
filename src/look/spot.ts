@@ -9,7 +9,7 @@ import { drops, spot } from './kit/drop';
 import * as boxes from './mail/boxes';
 import { answers } from './mail/desks';
 import type { Row } from './mail/list';
-import { more, person, shelfMenu } from './mail/more';
+import { more, person, shelfItems } from './mail/more';
 import * as pick from './mail/pick';
 import { meet } from './people';
 import { mine, usual, type Note } from './time/book';
@@ -103,7 +103,9 @@ addEventListener('contextmenu', (e) => {
     const s = page.of(said);
     return void (s && !s.m.flags.draft && s.m.id > 0 && own(() => page.onmore(s, dot, page.letter!)));
   }
-  if (way && way === app.side.ways.get('inbox') && boxes.unread('inbox')) return void items([{ label: t('palette.markAllRead'), icon: I.tick, does: () => void app.quiet() }]);
-  // The folder one is in lies on that button.
-  if (way && way === app.side.ways.get('folder') && app.box() === 'folder' && boxes.shelf.folder) return void own(() => shelfMenu(boxes.shelf, dot));
+  // The same as beside the name of the place, once one is there. The folder one is in lies on the button for all of them.
+  const place = way && [...app.side.ways].find(([, el]) => el === way)?.[0];
+  if (!place || !app.isMail(place) || (place === 'folder' && (app.box() !== 'folder' || !boxes.shelf.folder))) return;
+  const asks = shelfItems(place === 'folder' ? { ...boxes.shelf } : { key: app.kind(place), name: app.nameOf(place) }, way as HTMLElement);
+  if (asks.items.length) own(() => void menu(dot, asks.items, { w: 232, align: 'start', bare: true, above: asks.above }));
 }, true);

@@ -354,7 +354,7 @@ export class Writer extends Desk {
   }
   protected more_(): Item[] {
     // A page can't have a second window; the app can.
-    return api.platform === 'web' || (at.alone && !this.before) ? [] : [{ label: t('composer.popOut'), icon: I.grow, line: true, does: () => this.c && void compose.popOut(this.c.key) }];
+    return api.platform === 'web' || (at.alone && !this.before) ? [] : [{ label: t('composer.popOut'), icon: I.grow, line: true, does: () => this.c && (this.ends(), this.writes(this.c.data), void compose.popOut(this.c.key)) }];
   }
   /** Its lines come in, one after the other. */
   private comes(still = false) {
@@ -368,11 +368,15 @@ export class Writer extends Desk {
   goesHome = (_: ComposerState) => false;
   /** It is there now, or it isn't any more. */
   onturn = () => {};
+  /** What still stands in the lines above belongs to it, too. */
+  private ends() {
+    for (const x of [this.to, this.cc, this.bcc]) x.flush();
+  }
   /** Puts it away as it is: the button then says that something is waiting there. If nothing is written, nothing waits. */
   puts() {
     const { c } = this;
     if (!c) return this.hide();
-    for (const x of [this.to, this.cc, this.bcc]) x.flush();
+    this.ends();
     // A window of its own shuts. What was written is a draft then, and that is said in the main window.
     if (at.alone && !this.before) return void (this.writes(c.data), compose.close(c.key));
     const some = this.says || this.to.all.length + this.cc.all.length + this.bcc.all.length > 0;
