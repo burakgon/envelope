@@ -155,4 +155,24 @@ export default [
       await w.until(async () => (await w.page.locator('.writer .to .chip').count()) === 5, 'the letter does not go to all five');
     },
   },
+  {
+    name: 'people from a file are looked at first, and only who is new is added',
+    run: async (w) => {
+      await w.settings('Import and export');
+      await w.page.locator('.page.sets .opt', { hasText: 'Appointments and people' }).getByRole('button').click();
+      await w.sees('.page.outside h1', '3 contacts');
+      await w.sees('.page.outside .one-of', 'Already in your contacts');
+      await w.click('.page.outside .one-of', 'Jonas Lindqvist');
+      await w.click('.page.outside button', 'Add 1 contact');
+      await w.toast('contact');
+      await w.place('people');
+      await w.click('.list input');
+      await w.type('Amara');
+      await w.sees('.row.person .who', 'Amara Nwosu');
+      await w.key('Control+a');
+      await w.type('Jonas');
+      await w.wait(300);
+      w.is(await w.count('.row.person .who', 'Jonas Lindqvist'), 0, 'people one has left out');
+    },
+  },
 ];

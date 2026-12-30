@@ -282,4 +282,38 @@ export default [
       await w.gone('.writer .marks', 'High');
     },
   },
+  {
+    name: 'what is quoted is introduced in the language of the interface',
+    with: { set: { language: 'de' } },
+    run: async (w) => {
+      await w.open('Hafta sonu planı?');
+      await w.key('Shift+F');
+      await w.sees('.writer .along');
+      await w.type('ada@analytical.example');
+      await w.key('Enter');
+      await w.click('.writer .send');
+      await w.gone('.writer');
+      await w.place('sent');
+      await w.open('Hafta sonu planı?');
+      await w.sees('.page:not(.writer) .said', 'Weitergeleitete Nachricht');
+      await w.sees('.page:not(.writer) .said', 'Betreff:');
+    },
+  },
+  {
+    name: 'who writes already keeps the caret, however busy the computer is',
+    run: async (w) => {
+      await w.open('Hafta sonu planı?');
+      // What was to happen a moment later happens in the middle of a word.
+      await w.page.evaluate(() => {
+        const later = window.setTimeout.bind(window);
+        window.setTimeout = (run, ms = 0, ...rest) => later(run, ms + 1000, ...rest);
+      });
+      await w.key('r');
+      await w.sees('.reply.on');
+      await w.type('Cu');
+      await w.wait(1300);
+      await w.type('martesi uyar.');
+      await w.until(async () => (await body(w, '.reply')).trim() === 'Cumartesi uyar.', async () => `it says “${await body(w, '.reply')}”`);
+    },
+  },
 ];

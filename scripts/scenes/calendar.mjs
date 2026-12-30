@@ -256,4 +256,67 @@ export default [
       w.yes(b.x < a.x - 100 && b.width > a.width, `it lies at ${b.x}, ${b.width} wide, and lay at ${a.x}, ${a.width} wide`);
     },
   },
+  {
+    name: 'a birthday stands in the calendar, leads to who it is, and can be hidden',
+    with: { clock: '2026-11-02T09:00:00+03:00' },
+    run: async (w) => {
+      await w.calendar();
+      await w.key('m');
+      await w.click('.cal .ev.birthday', 'Linda Morgan');
+      await w.sees('.card .note.born', 'in 9 days');
+      await w.click('.card .note.born button', 'Open contact');
+      await w.sees('.page.somebody h1', 'Linda Morgan');
+      await w.calendar();
+      await w.key('m');
+      await w.sees('.cal .ev.birthday', 'Linda Morgan');
+      await w.click('.cal .which');
+      await w.click('.card .onoff', 'Birthdays');
+      await w.gone('.cal .ev.birthday', 'Linda Morgan');
+      await w.click('.card .onoff', 'Birthdays');
+      await w.sees('.cal .ev.birthday', 'Linda Morgan');
+    },
+  },
+  {
+    name: 'the day goes on while something is held at its edge',
+    run: async (w) => {
+      await w.calendar();
+      const a = await box(w, 'Focus time');
+      const hours = await w.$('.cal').boundingBox();
+      const top = () => w.page.evaluate(() => document.querySelector('.cal .there')?.innerText);
+      await w.page.mouse.move(a.x + a.width / 2, a.y + 8);
+      await w.page.mouse.down();
+      await w.page.mouse.move(a.x + a.width / 2, a.y + 60, { steps: 5 });
+      await w.page.mouse.move(a.x + a.width / 2, hours.y + hours.height - 8, { steps: 8 });
+      await w.until(async () => /1[01]:\d\d PM|12:\d\d AM/.test(await w.words('.cal .ev', 'Focus time')), async () => `it says ${await w.words('.cal .ev', 'Focus time')} ${await top()}`);
+      await w.page.mouse.up();
+      await w.undo();
+      await w.until(async () => (await w.words('.cal .ev', 'Focus time')).includes('1:00 PM'), 'it did not go back');
+    },
+  },
+  {
+    name: 'the list begins with the day one was at, also when what was before it comes later',
+    with: { size: [900, 560] },
+    run: async (w) => {
+      // The date that stands on top beside the list.
+      const top = () => w.page.evaluate(() => {
+        const y0 = document.querySelector('.cal .field').getBoundingClientRect().top;
+        const all = [...document.querySelectorAll('.cal .list-day')].map((el) => ({ y: el.getBoundingClientRect().top - y0, day: el.querySelector('b').innerText }));
+        return all.sort((a, b) => Math.abs(a.y) - Math.abs(b.y))[0]?.day;
+      });
+      const begins = async (day) => {
+        await w.wait(900);
+        await w.until(async () => (await top()) === day, async () => `it begins with the ${await top()}`);
+      };
+      await w.key('0', 'a');
+      await begins('14');
+      await w.key('w');
+      await w.click('.cal .next');
+      await w.key('a');
+      await begins('21');
+      await w.key('m');
+      await w.click('.cal .next');
+      await w.key('a');
+      await w.sees('.cal header .title', 'November');
+    },
+  },
 ];

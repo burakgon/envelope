@@ -136,6 +136,7 @@ export function read(l: Letter, then: (() => void) | null = () => {}): Promise<v
       const d = await (l.row.threadId == null ? api.thread(l.row.id) : api.message(l.row.id));
       const old = new Map(l.messages?.map((m) => [m.id, m]));
       l.messages = d.messages.map((m) => (m.body ? m : { ...m, body: old.get(m.id)?.body ?? null }));
+      l.whole = d.conversation && d.conversation.messageCount > 1 ? d.conversation : undefined;
       tell();
       // A long conversation comes in parts, the newest first: a server gives out only so much at once.
       const missing = l.messages.filter((m) => !m.body && !m.tooLarge).map((m) => m.id);

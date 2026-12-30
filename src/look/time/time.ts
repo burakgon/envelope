@@ -500,7 +500,6 @@ export class Time {
     }
     this.wake();
   }
-  /** Lets only some of them stand out, as long as one points at what they have in common. */
   /** Midnight has gone by, and every day has another number. One goes on looking at the same ones. */
   turnDay(by: number) {
     const first = (day: number) => day - ((weekday(day) - set.starts + 7) % 7);
@@ -513,9 +512,12 @@ export class Time {
     for (const m of [this.over, this.nums, this.rest]) for (const [d, el] of m) el.remove(), m.delete(d);
     for (const [d, c] of this.creases) c.el.remove(), this.creases.delete(d);
     this.agenda.clear();
+    this.cells = [];
+    this.week(this.day);
     this.stale = true;
     this.wake();
   }
+  /** Lets only some of them stand out, as long as one points at what they have in common. */
   among(f: ((e: Note) => boolean) | null) {
     Slip.only = f;
     for (const s of this.slips.values()) s.veil();
@@ -561,10 +563,25 @@ export class Time {
     const high = this.room();
     return !day && blocks.some((b) => !b.d) && now - y > high * 0.5 ? now - high * 0.3 : y;
   }
-  /** The list, as things are now. */
+  /** The list, as things are now. More of it comes in above what one is looking at, and that stays where it is. */
   private get lines_() {
-    if (this.stale || this.min !== NOW) this.agenda.plan(this.book), (this.stale = false), (this.min = NOW);
-    return this.agenda;
+    const { agenda } = this;
+    if (!this.stale && this.min === NOW) return agenda;
+    // The day one is on the way to, or the first one sees.
+    const d = this.aims ? this.day : agenda.day(this.ly.x + 12);
+    const was = this.listed && agenda.blocks.length ? agenda.top(d) : null;
+    agenda.plan(this.book);
+    this.stale = false;
+    this.min = NOW;
+    if (was === null) return agenda;
+    const by = agenda.top(d) - was;
+    if (by) {
+      for (const s of [this.ly, ...[...this.slips.values()].map((x) => x.line).filter((x) => x.x >= 0)]) (s.x += by), (s.to += by);
+      agenda.shift(by);
+    }
+    const to = clamp(this.aims ? this.goal(d) : this.ly.to, 0, this.max);
+    if (to !== this.ly.to) this.ly.go(to);
+    return agenda;
   }
   private min = -1;
   /** The first day one sees, so that this one is among them. */
@@ -702,7 +719,12 @@ export class Time {
     const to = into ?? this.steps.indexOf(this.views);
     set.list = on;
     keep();
-    if (on && this.month) this.z.go(0);
+    if (on && this.month) {
+      this.z.go(0);
+      // It goes on with the month one was looking at.
+      const w = weekOf(this.day) - this.top.to;
+      if (w < 0 || w > this.rowsN - 1) (this.day = this.one(dateOf(monday(0) + (Math.round(this.top.to) + 2) * 7 + 3))), this.week(this.day);
+    }
     // To the month everything goes from its line right away.
     if (!on && to === this.steps.length) this.turns(false), this.n.go(this.many), this.col.go(1), this.at.jump(this.begin(this.day)), this.el.classList.add('wide');
     else this.wide(this.views, true);
@@ -913,6 +935,7 @@ export class Time {
     say(this.top_el, 'width', `${w.toFixed(1)}px`);
     this.el.classList.toggle('few', w < 390);
     this.el.classList.toggle('some', w < 1080);
+    this.el.classList.toggle('tight', w < 800);
     this.near_();
     const z = this.z.x;
     const p = smooth(0, 1, this.p);

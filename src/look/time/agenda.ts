@@ -134,6 +134,10 @@ export class Agenda {
     for (const [d, t] of this.dates) if (!dates.has(d)) t.el.remove(), this.dates.delete(d);
     for (const [d, el] of this.names) if (!names.has(d)) el.remove(), this.names.delete(d);
   }
+  /** What is above has grown. */
+  shift(by: number) {
+    for (const { y } of this.dates.values()) (y.x += by), (y.to += by);
+  }
   /** Every day has another number now. */
   clear() {
     for (const t of this.dates.values()) t.el.remove();

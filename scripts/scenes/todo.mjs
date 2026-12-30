@@ -125,4 +125,42 @@ export default [
       await w.until(async () => /\d:\d\d/.test(await w.page.locator('.row.task', { hasText: 'Water the plants' }).locator('.at').innerText()), 'it has no time');
     },
   },
+  {
+    name: 'what is done lies below all of them, and of one list it is cleared',
+    run: async (w) => {
+      await w.place('todo');
+      await w.click('.head .sieve');
+      await w.item('Show completed tasks');
+      await w.item('Reminders');
+      await w.key('Escape');
+      await w.find('.list .label', 'completed');
+      await w.sees('.row.task .who', 'Pay the October credit card bill');
+      await w.click('.list .label button', 'Clear completed');
+      await w.sees('.question', 'completed task');
+      await w.click('.question button', 'Delete');
+      await w.gone('.list .label', 'completed');
+      await w.gone('.row.task .who', 'Pay the October');
+      await w.sees('.row.task .who', 'Pick up the frame');
+    },
+  },
+  {
+    name: 'at midnight tomorrow becomes today',
+    with: { clock: '2026-10-14T23:59:56+03:00' },
+    run: async (w) => {
+      await w.place('todo');
+      const day = () => w.page.evaluate(() => {
+        // The heading the task stands below.
+        const all = [...document.querySelectorAll('.list .row, .list .label')].map((r) => ({ y: new DOMMatrix(getComputedStyle(r).transform).m42, el: r })).sort((a, b) => a.y - b.y);
+        let head = '';
+        for (const { el } of all) {
+          if (el.classList.contains('label')) head = el.innerText.trim();
+          else if (el.innerText.includes('Prepare for the Q4 roadmap review')) return head;
+        }
+      });
+      await w.until(async () => (await day()) === 'Today', async () => `it is below ${await day()}`);
+      await w.sees('.cal .title', 'Today');
+      await w.sees('.cal .date', 'Oct 15');
+      await w.sees('.cal .cell.today', '15');
+    },
+  },
 ];

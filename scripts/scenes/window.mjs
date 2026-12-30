@@ -270,4 +270,49 @@ export default [
       await w.sees('.row.letter .sub');
     },
   },
+  {
+    name: 'in the smallest window everything one can press is in it',
+    with: { size: [780, 520], at: '?roof=1', session: { 'envelope.demo.release': 'any' } },
+    run: async (w) => {
+      const out = async (where) => {
+        await w.wait(500);
+        const all = await w.page.evaluate(() => [...document.querySelectorAll('button:not(.ev), input, [role="switch"]')].filter((el) => {
+          if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+          const r = el.getBoundingClientRect();
+          // What lies further down in something one can move is no harm.
+          return r.width > 0 && r.height > 0 && (r.right > innerWidth + 1 || r.left < -1 || (el.closest('.side') && r.bottom > innerHeight + 1));
+        }).map((el) => el.getAttribute('aria-label') || el.title || el.innerText || el.className));
+        w.is(all, [], `${where}: out of the window`);
+      };
+      await w.sees('.side .anew');
+      await out('mail');
+      await w.open('Q4 roadmap');
+      await out('a letter');
+      await w.key('r');
+      await out('an answer');
+      await w.key('Escape', 'Escape');
+      await w.key('c');
+      await w.sees('.writer .about');
+      await out('writing');
+      await w.key('Escape');
+      await w.key('0');
+      for (const k of ['w', 'm', 'a', 'd']) {
+        await w.key(k);
+        await out(`the calendar's ${k}`);
+        for (let i = 0; i < 2; i++) await w.click('.cal .next');
+        await out(`the calendar's ${k}, further on`);
+        await w.key('t');
+      }
+      for (const [k, sel] of [['k', '.row.task .who'], ['p', '.row.person .who']]) {
+        await w.key('g', k);
+        await w.sees(sel);
+        await out(sel);
+        await w.click(sel);
+        await w.sees('.page.job, .page.somebody');
+        await out(`one of ${sel}`);
+      }
+      await w.settings('Reading');
+      await out('settings');
+    },
+  },
 ];

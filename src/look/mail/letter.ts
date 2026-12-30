@@ -1,6 +1,6 @@
 // The open letter: it lies on the sheet whose flap is on its row. If it asks for a time, the calendar beside it already
 // shows that day, so here one only has to answer.
-import type { MessageView } from '../../lib/api/types';
+import type { MessageView, ThreadSummary } from '../../lib/api/types';
 import { lies } from '../kit/bed';
 import { h, draw } from '../kit/dom';
 import { I } from '../kit/icons';
@@ -47,6 +47,8 @@ export class Page {
   /** One presses an answer to an invitation; `from` is the time it is about. */
   onreply = (_: number, __: Letter, ___: HTMLElement) => {};
   onwhen = (_: Letter, __: HTMLElement) => {};
+  /** The whole conversation, please, and not only this message of it. */
+  onwhole = (_: ThreadSummary) => {};
   /** What it asks one for is known now. */
   onasks = (_: Letter) => {};
   ondraft = (_: MessageView, __: Letter) => {};
@@ -278,7 +280,9 @@ export class Page {
     }
     for (const s of this.mine) s.end(), s.el.remove();
     this.mine = this.sending(l).map((m) => new Said(m, l, false, this.around));
-    this.inner.append(...els, ...(l.asks ? [this.ask(l)] : []), ...this.mine.map((s) => s.el));
+    const { whole } = l;
+    const rest = whole ? h('button.more-said', { type: 'button', onclick: () => this.onwhole(whole) }, h('i.rule'), h('span', null, t('look.letter.whole', { count: whole.messageCount - 1 }))) : '';
+    this.inner.append(...els, ...(l.asks ? [this.ask(l)] : []), ...this.mine.map((s) => s.el), rest);
     this.squeeze.take();
     const first = this.said.find((s) => !s.shut && !s.m.flags.seen) ?? this.said.find((s) => s.m === last)!;
     if (first.el.offsetTop > this.body.clientHeight * 0.5) this.body.scrollTop = first.el.offsetTop - 60;

@@ -217,6 +217,8 @@ export interface Letter {
   outbox?: OutboxItem;
   /** What is in it, as soon as it is here. */
   messages?: MessageView[];
+  /** All of what it belongs to, when messages are listed one by one. */
+  whole?: ThreadSummary;
   about?: About;
   /** The time it asks one for. It says so itself (an invitation), and one can answer. */
   asks?: Ask;

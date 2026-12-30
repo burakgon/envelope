@@ -321,6 +321,7 @@ export function more(el: HTMLElement, r: Row, all = false) {
     ]),
   ], { w: 240, align: beside ? 'start' : 'end', above: phone && often.length ? h('div.tops', null, often.map((x) => h('button.top', { type: 'button', 'data-slide': '', onclick: () => (c.shut(), x.does!()) }, h('i', { html: x.icon! }), h('span', null, x.label)))) : undefined });
 }
+page.onwhole = (row) => (app.at.alone ? mail.openWindow(row) : void opens(boxes.letterOf(row)));
 /** What one can do with one message of several. */
 page.onmore = (s, from, l) => {
   const { m } = s;

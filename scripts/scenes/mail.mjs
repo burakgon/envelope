@@ -377,4 +377,28 @@ export default [
       await w.until(async () => (await w.words('.tally')) === '8', 'they are still read');
     },
   },
+  {
+    name: 'one by one, a letter leads to the conversation it belongs to',
+    with: { set: { conversationView: false } },
+    run: async (w) => {
+      const all = async () => (await w.subjects()).filter((s) => s.includes('Q4 roadmap')).length;
+      const top = async () => {
+        await w.click('.row.letter .at', '8:03 AM');
+        await w.sees('.page:not(.writer) h1', 'Q4 roadmap');
+        await w.still('.page:not(.writer) h1');
+      };
+      await top();
+      w.is(await w.count('.page:not(.writer) .said'), 1, 'messages of a single letter');
+      await w.click('.page .more-said', '3 more messages in this conversation');
+      await w.until(async () => (await w.count('.page:not(.writer) .said')) === 4, 'the whole conversation does not open');
+      await w.key('Escape');
+      await w.wait(400);
+      // Only this one of them is archived.
+      const before = await all();
+      await top();
+      await w.key('e');
+      await w.toast('Archived');
+      await w.until(async () => (await all()) < before, 'it is still in the list');
+    },
+  },
 ];

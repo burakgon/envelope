@@ -79,7 +79,7 @@ export class Side {
     if (was === !!it) return;
     if (it && !calm()) this.news.animate([{ transform: 'translateY(14px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 420, easing: 'cubic-bezier(.2,1.2,.35,1)' });
     // One's own button may have moved, and the flap that lies on it.
-    if (this.on === 'settings') this.go('settings', true);
+    this.go(this.on, true);
   }
   /** Midnight has gone by. */
   turnDay() {
