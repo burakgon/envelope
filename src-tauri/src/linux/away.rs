@@ -247,9 +247,12 @@ mod tests {
             }
             list.extend(event(LISTED, 0, Words::new().word(0)));
             list.extend(event(DISPLAY, 1, Words::new().word(LISTED)));
-            // In pieces, as they may come.
+            // In pieces, as they may come. Who has heard enough may be gone
+            // before the last one.
             for piece in list.chunks(7) {
-                stream.write_all(piece).unwrap();
+                if stream.write_all(piece).is_err() {
+                    break;
+                }
             }
             asked.clear();
             if idles {
