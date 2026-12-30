@@ -1356,6 +1356,66 @@ await step('Settings: name, passkeys, devices and notifications', async () => {
   await w.key('Escape', 'Escape');
 });
 
+await step('Settings: whoever may invite makes a link for one person, sees who comes with it, and takes one back', async () => {
+  // Most people may not, and see nothing of it.
+  await w.settings('Envelope account');
+  same(await w.count('.row.set', 'Invite someone'), 0, 'inviting without leave');
+  await w.key('Escape', 'Escape');
+  await post('may-invite');
+  await w.settings('Invite someone');
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url });
+  // Nothing comes of it: the button is there again.
+  expected = /500/;
+  await page.route('**/api/invites', (r) => (r.request().method() === 'POST' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"kind":"internal","message":"Not now."}' }) : r.continue()));
+  await w.click('.makes');
+  await said('Not now.');
+  await w.gone('.invitation');
+  await page.unroute('**/api/invites');
+  await w.click('.makes', 'Make a link');
+  await w.sees('.invites', 'For one person, until');
+  await picture(page, 'invite');
+  const code = await w.words('.invites code');
+  truth(/^[0-9a-z]{4}(-[0-9a-z]{4}){2}$/.test(code), `the code: ${code}`);
+  await w.click('.invites .push', 'Copy link');
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  same(link, `${url}/?invite=${code}`, 'what is copied');
+  // Somebody opens it in a browser of their own, and has an account.
+  const comes = async (name) => {
+    const p = await person();
+    await p.page.goto(link);
+    same(await p.page.getByLabel('Invite code').inputValue(), code, 'the code of the link');
+    await p.page.getByLabel('Your name').fill(name);
+    await button('Create account with a passkey', p.page).click();
+    return p;
+  };
+  const ben = await comes('Ben Carter');
+  await ben.page.getByRole('heading', { name: 'Write down your recovery code' }).waitFor();
+  await ben.context.close();
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await w.sees('.opt', 'Ben Carter');
+  await w.gone('.invitation');
+  // It was for one person.
+  expected = /403/;
+  const late = await comes('Kim Late');
+  await late.page.getByRole('alert').filter({ hasText: 'already been used' }).waitFor();
+  await late.context.close();
+  // One more, and another: the first now waits below, without its link.
+  await w.click('.makes', 'Make a link');
+  await w.sees('.invites', 'For one person, until');
+  await w.click('.adds .link', 'Another link');
+  await w.sees('.opt', 'Good for 14 more days');
+  await until(async () => /^[0-9a-z]{4}-/.test(await w.words('.invites code')), 'no second link');
+  await w.click('.opt button', 'Take back');
+  await w.click('.question .push', 'Take back');
+  await w.gone('.opt', 'Good for 14 more days');
+  await w.click('.takes-back');
+  await w.click('.question .push', 'Take back');
+  await w.sees('.makes', 'Make a link');
+  same((await page.evaluate(() => fetch('/api/invites').then((r) => r.json()))).map((i) => i.joined?.name), ['Ben Carter'], 'what is left of them');
+  await picture(page, 'invited');
+  await w.key('Escape', 'Escape');
+});
+
 group = 7;
 await step('notifications: the browser is asked for nothing before a yes; on, on for the next session as well, off, and gone with signing out', async () => {
   const { page: p, w: h, context } = await person();

@@ -420,6 +420,8 @@ export interface Api {
 export interface CloudApi {
   /** Who is signed in; null when nobody is (the sign-in page shows). */
   session(): Promise<T.CloudSession | null>;
+  /** The same as this device knows it, without asking. */
+  known(): T.CloudSession;
   /** The ways to sign in that this server offers. */
   methods(): Promise<T.SignInMethods>;
   signOut(): Promise<void>;
@@ -437,6 +439,13 @@ export interface CloudApi {
   rename(name: string): Promise<void>;
   /** Deletes the Envelope account with everything kept for it, once `confirm` is typed. Mail stays with its providers. */
   removeAccount(confirm: string): Promise<void>;
+
+  /** The invitations one has made, for whoever may invite others: first those that wait. */
+  invites(): Promise<T.CloudInvite[]>;
+  /** A new one. Its link is told this once. */
+  invite(): Promise<{ invite: T.CloudInvite; link: string }>;
+  /** Its link lets nobody in any more. */
+  takeBack(id: string): Promise<void>;
 
   devices(): Promise<T.CloudDevice[]>;
   signOutDevice(id: string): Promise<void>;

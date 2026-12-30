@@ -17,6 +17,8 @@
   --glint: rgb(255 255 255 / .42); --glow: rgb(255 255 255 / .09);
   /* People: tinted glass */
   --body: 30%; --body-past: 11%; --say: 46%; --pale: 22%;
+  /* The front of an envelope, as in the app's sign. */
+  --front: linear-gradient(rgb(255 255 255 / .16), rgb(255 255 255 / .05)); --front-edge: rgb(255 255 255 / .38);
   --out: cubic-bezier(.2, .8, .2, 1);
   --through: .7;
 }
@@ -35,6 +37,7 @@
   --shade: .07 .06 .12 .4; --edge-light: .5 .2 .3 1; --lining: 0 0 0 0; --frame: 0 .13;
   --glint: rgb(0 0 0 / .22); --glow: rgb(255 255 255 / .7);
   --body: 46%; --body-past: 18%; --say: 34%; --pale: 46%;
+  --front: linear-gradient(rgb(255 255 255 / .72), rgb(255 255 255 / .42)); --front-edge: #fff;
 }
 :where(.look) *, :where(.look) *::before, :where(.look) *::after { box-sizing: border-box; }
 :where(.look) * { margin: 0; padding: 0; } :where(.look) input { text-overflow: ellipsis; }
@@ -600,7 +603,9 @@ small.hour { display: none !important; } .listed .ev .hour { display: block !imp
 /* ---------- Writing in the app's own editor ---------- */
 /* What the editor needs to work at all. It would bring these rules itself (see pen.ts). */
 .ProseMirror { position: relative; word-wrap: break-word; white-space: pre-wrap; white-space: break-spaces; font-variant-ligatures: none; font-feature-settings: 'liga' 0; } .ProseMirror [contenteditable="false"] { white-space: normal; } .ProseMirror [contenteditable="false"] [contenteditable="true"], .ProseMirror pre { white-space: pre-wrap; } img.ProseMirror-separator { display: inline !important; border: none !important; margin: 0 !important; width: 0 !important; height: 0 !important; }
-.ProseMirror-gapcursor { display: none; position: absolute; margin: 0; pointer-events: none; } .ProseMirror-gapcursor::after { content: ''; display: block; position: absolute; top: -2px; width: 20px; border-top: 1px solid var(--t1); animation: gap-blinks 1.1s steps(2, start) infinite; } .ProseMirror-focused .ProseMirror-gapcursor { display: block; } @keyframes gap-blinks { to { visibility: hidden; } }
+.ProseMirror-gapcursor { display: none; position: absolute; margin: 0; pointer-events: none; } .ProseMirror-gapcursor::after { content: ''; display: block; position: absolute; top: -2px; width: 20px; border-top: 1px solid var(--t1); animation: gap-blinks 1.1s steps(2, start) infinite; } .ProseMirror-focused .ProseMirror-gapcursor { display: block; } @keyframes fills { from { clip-path: circle(0 at 100% 50%); } to { clip-path: circle(125% at 100% 50%); } }
+@keyframes lies-down { 0%, 45% { background: var(--card); box-shadow: 0 0 0 10px var(--card), 0 10px 34px 10px rgb(0 0 0 / .22); } }
+@keyframes gap-blinks { to { visibility: hidden; } }
 .ProseMirror-hideselection *::selection { background: transparent; } .ProseMirror-hideselection * { caret-color: transparent; }
 .own-words { min-height: 100%; outline: 0; } .words .envelope-signature { margin-top: 16px; color: var(--t3); } .words .envelope-signature p { margin: 0; }
 .words img, .text .own-picture { max-width: 100%; height: auto; border-radius: 8px; } .words img.ProseMirror-selectednode { outline: 2px solid rgb(var(--ink) / .5); outline-offset: 2px; } .words .ProseMirror-separator, .words .ProseMirror-trailingBreak { display: revert; width: 0; border-radius: 0; }
@@ -655,6 +660,14 @@ small.hour { display: none !important; } .listed .ev .hour { display: block !imp
 .picks-one { max-width: min(300px, 100%); padding: 0 11px 0 15px; } .picks-one span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .picks-one i { flex: none; color: var(--t3); }
 .busy { pointer-events: none; opacity: .62; } button.busy > *, .soft.busy { animation: thinks 1.1s ease-in-out infinite; } i.waits { display: block; width: 100%; height: 58px; border-radius: 12px; background: rgb(var(--ink) / .05); animation: thinks 1.1s ease-in-out infinite; }
 .is-so { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; color: var(--t2); } .is-so i { color: var(--t3); } .is-mark { flex: none; padding: 0 9px; border-radius: 10px; font-size: 12px; line-height: 20px !important; color: var(--t2); background: rgb(var(--ink) / .07); } .is-mark.bad { color: #ffb36b; } [data-theme="light"] .is-mark.bad { color: #a4540a; }
+/* An invitation: the envelope of the app's sign, as wide as the page. Its glass goes down when it opens. */
+.soft.makes { height: 40px; padding: 0 20px; border-radius: 20px; }
+.invitation { position: relative; border-radius: 18px; background: rgb(var(--ink) / .055); overflow: hidden; } .invites { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 18px 15px; padding: 18px; } .invites > div:not(.two) { display: grid; } .invites code { font: inherit; font-size: 20px; line-height: 26px; font-weight: 620; letter-spacing: .005em; color: var(--strong); overflow-wrap: anywhere; } .invites .two { grid-column: 1 / -1; flex-wrap: wrap; align-items: center; gap: 8px; } .takes-back { grid-area: 1 / 3; margin-right: -4px; padding: 6px; color: var(--t2); font-weight: 520; } .takes-back:hover { color: var(--t1); }
+.moon-of { display: block; color: var(--strong); } .moon-of svg { width: 100%; height: 100%; } .look .moon-of .behind { opacity: .16; } .invites > .moon-of { width: 30px; height: 30px; } .leads.of-invite { width: 24px; } .of-invite .moon-of, .in-place { width: 24px; height: 24px; } .in-place { position: relative; display: block; } .in-place > * { position: absolute; inset: 0; } .goes-over .in-place .face { animation: fills .5s .12s cubic-bezier(.3, .7, .2, 1) backwards; }
+/* It goes over to where it belongs as a card of its own, above what lies in between. */
+.goes-over { position: relative; z-index: 3; border-radius: 8px; animation: lies-down .46s backwards; }
+.invites > .moon-up { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
+.env-front, .env-front b, .env-seen, .env-notch, .env-pill { position: absolute; inset: 0; pointer-events: none; } .env-seen { filter: blur(8px); } .env-front b { background: var(--front); } .env-notch path { stroke: var(--front-edge); } .env-pill { background: var(--push); } .env-pill b { position: absolute; left: 0; top: 0; text-align: center; white-space: nowrap; font-weight: 540; color: var(--push-text); }
 .to-copy { display: flex; align-items: center; gap: 6px; margin: 10px 0; padding: 4px 4px 4px 14px; border-radius: 12px; background: rgb(var(--ink) / .06); } .to-copy code { flex: 1; min-width: 0; padding: 5px 0; font: 12.5px/18px ui-monospace, 'SF Mono', Menlo, monospace; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--t1); } .to-copy .icon { flex: none; } .to-copy.big code { font-size: 15px; line-height: 23px; letter-spacing: .02em; } .once { padding: 4px 0 10px; } .once > b { display: block; margin-top: 8px; font-weight: 540; }
 .adds, .acc-ends { display: flex; flex-wrap: wrap; gap: 2px 18px; padding: 8px 0 4px; } .adds .link, .acc-ends .link { display: inline-flex; align-items: center; gap: 8px; min-height: 30px; font-weight: 520; color: var(--t2); text-align: left; } .adds .link:hover, .acc-ends .link:hover { color: var(--t1); } .adds .link i, .acc-ends .link i { color: var(--t3); } .part > .link { display: inline-flex; align-items: center; gap: 9px; min-height: 32px; margin-top: 8px; }
 .fold { margin: 0 -14px; border-radius: 14px; transition: background-color .2s; } .fold.on { background: var(--hover); } .fold-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 7px 14px; border-radius: 14px; text-align: left; transition: background-color .15s; } .fold:not(.on) > .fold-head:hover { background: var(--hover); } .fold-head > span { flex: 1; min-width: 0; display: grid; } .fold-head b { font-weight: 540; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fold-head span small { line-height: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fold-head .turn { flex: none; color: var(--t3); transition: rotate .3s var(--out); } .fold.on > .fold-head .turn { rotate: 180deg; } .fold-in { padding: 0 14px 12px 44px; } .tight .fold-in { padding-left: 14px; } .fold-in .hint { margin: 8px 0; }

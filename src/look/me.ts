@@ -20,6 +20,7 @@ import { assistant } from './me/assistant';
 import { carry } from './me/carry';
 import * as gone from './me/away';
 import { cloud } from './me/cloud';
+import { invite } from './me/invite';
 import { sheet, stayed, type Piece } from './me/kit';
 import { locks } from './me/locks';
 import { looks, themes } from './me/looks';
@@ -44,9 +45,13 @@ interface Page {
   /** What one finds it by: the names of what is in there, and words of English for every language. */ finds: MessageKey[]; words: string;
   /** Which part of the settings begins with it. */ begins?: string;
 }
+/** Whether one may invite others, as the server has said it last. It is asked when the settings open: it may say something else by now. */
+let invites: boolean | undefined;
+const may = () => invites ?? !!api.cloud?.known().user.mayInvite;
 const pages = (): Page[] => [
   { id: 'accounts', name: t('settings.tab.accounts'), icon: I.letter, sub: t('look.set.accountsText'), fill: mine.all, begins: t('look.set.you'), finds: ['look.set.addresses', 'look.set.icon', 'look.set.lining', 'accountSettings.newPassword', 'onboarding.incomingServer', 'settings.accounts.remove'], words: 'accounts mailbox address alias icon pattern password server imap smtp' },
   ...(api.cloud ? [{ id: 'cloud', name: t('cloud.account.title'), icon: I.globe, sub: t('look.set.cloudText'), fill: cloud, finds: ['cloud.account.signIn', 'cloud.recovery.settings', 'cloud.devices.title', 'cloud.account.delete'], words: 'envelope account sign in passkey recovery code devices sessions sign out delete' } satisfies Page] : []),
+  ...(may() ? [{ id: 'invite', name: t('look.invite.title'), icon: I.invite, sub: t('look.invite.text'), fill: invite, finds: [] as MessageKey[], words: 'invite invitation link friend somebody new account code' }] : []),
   { id: 'away', name: t('look.away.title'), icon: I.sun, sub: t('look.away.text'), fill: gone.away, finds: ['autoReply.title'], words: 'away vacation holiday out of office automatic reply autoresponder' },
   { id: 'senders', name: t('look.set.senders'), icon: I.about, sub: t('look.set.sendersText'), fill: () => said.senders(() => open('news')), begins: t('look.set.mailAndCalendar'), finds: ['settings.tab.rules', 'blocking.settingsTitle', 'settings.privacy.trustedSenders', 'vip.settingsTitle'], words: 'senders rules filters block vip trusted' },
   { id: 'news', name: t('look.news.title'), icon: I.paper, sub: t('look.news.text'), fill: news, finds: ['subscriptions.title', 'message.unsubscribe'], words: 'newsletters subscriptions unsubscribe mailing lists' },
@@ -93,6 +98,11 @@ function leaves() {
   page = '';
 }
 app.onplaces.push((_, was) => was === 'settings' && page && leaves());
+app.onplaces.push((p) => p === 'settings' && void api.cloud?.session().then((s) => {
+  if (!s || !!s.user.mayInvite === may()) return;
+  invites = !!s.user.mayInvite;
+  if (app.box() === 'settings') app.again();
+}, () => {}));
 
 /** One of the pages, wherever one is right now. */
 export function open(id: string) {

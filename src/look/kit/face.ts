@@ -2,7 +2,7 @@
 // you, pale when it doesn't. Machines are grey, and have a sign.
 import { h, mark, type Own } from './dom';
 import { I } from './icons';
-import { people, type Id, type Person } from '../world';
+import { colourOf, people, type Id, type Person } from '../world';
 import { initials } from '../../lib/utils/format';
 
 /** What a machine writes about most of the time, by what it is called and where it is. */
@@ -25,5 +25,7 @@ export function face(id: Id, size = 34, cls = '') {
   if (p.photo) el.append(h('img', { src: p.photo, alt: '', draggable: false, onerror: (e: Event) => (e.target as Element).remove() }), h('i'));
   return el;
 }
+/** Somebody of whom one only knows what they are called. */
+export const called = (name: string, size = 34) => h('span.face', { style: { '--s': `${size}px`, '--who': colourOf(name.toLowerCase()) } }, [...initials({ name, email: '' })][0] ?? '?');
 const letter = (p: Person) => [...initials({ name: p.name, email: p.mail })][0] ?? '?';
 export const faces = (ids: Id[], size = 20, most = 4) => h('span.faces', null, ids.slice(0, most).map((x) => face(x, size)));
