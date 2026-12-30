@@ -2,7 +2,7 @@ import { hears } from './ears';
 import { calm, run, stop } from './clock';
 import { h } from './dom';
 import { Liquid } from './liquid';
-import { Spring, clamp } from './spring';
+import { Spring, clamp, smooth } from './spring';
 
 // The paintings are not still. There is wind in the hair and in the coats, the strands in the beard glow, and the line of
 // light in the dark face looks at whoever is looking. Where all of that is, is written down here, in parts of the picture.
@@ -13,11 +13,20 @@ export interface Scene {
   file: string; w: number; h: number; wind: Blob[]; glow: Blob[]; eyes: [number, number, number, number]; near: Blob[]; trail?: [number, number]; storm?: number; text: string; says?: string;
   /** Where its light comes from, if it isn't the face. */
   from?: [number, number];
-  /** A net full of small lights, and the hand it hangs on. */
-  net?: Place; hold?: [number, number];
-  /** The hand on the cord of a lamp. A pull, and it is out. */
-  cord?: Place;
+  /** What hangs heavy on a hand, how much it swings, and that hand. */
+  hangs?: [x: number, y: number, rx: number, ry: number, much: number]; hold?: [number, number];
+  /** A net full of small lights. */
+  net?: Place;
+  /** Where the wet ground begins, with the lights of the city along it. */
+  wet?: number;
+  /** It is as round as the box in front of a task, and is ticked off like one. */
+  round?: [x: number, y: number, r: number]; mark?: Mark;
+  /** How much of its upper edge fades. */
+  top?: number;
 }
+/** What is painted on something: a picture of the paint alone and where that lies, the way of the brush (it begins, it turns, it ends), how
+    wide that is to each side, and where the paint runs down afterwards. */
+interface Mark { file: string; box: Place; way: [number, number][]; wide: number; runs: [x: number, from: number, to: number][] }
 const W = 1672;
 const H = 941;
 const s = (o: Partial<Scene> & { file: string; text: string }, w: number, h2: number): Scene => {
@@ -25,7 +34,12 @@ const s = (o: Partial<Scene> & { file: string; text: string }, w: number, h2: nu
   const e = o.eyes ?? [0, 0, 0, 0];
   const at = (p?: [number, number]): [number, number] | undefined => p && [p[0] / w, p[1] / h2];
   const place = (p?: Place): Place | undefined => p && [p[0] / w, p[1] / h2, p[2] / w, p[3] / h2];
-  return { w: W, h: H, says: '', ...o, wind: (o.wind ?? []).map(f), glow: (o.glow ?? []).map(f), near: (o.near ?? []).map(f), eyes: [e[0] / w, e[1] / h2, e[2] / w, e[3] / h2], trail: at(o.trail), from: at(o.from), hold: at(o.hold), net: place(o.net), cord: place(o.cord) };
+  const { hangs, wet, round, mark } = o;
+  return {
+    w: W, h: H, says: '', ...o, wind: (o.wind ?? []).map(f), glow: (o.glow ?? []).map(f), near: (o.near ?? []).map(f), eyes: [e[0] / w, e[1] / h2, e[2] / w, e[3] / h2], trail: at(o.trail), from: at(o.from), hold: at(o.hold), net: place(o.net),
+    hangs: hangs && [...place(hangs.slice(0, 4) as Place)!, hangs[4]], wet: wet && wet / h2, round: round && [round[0] / w, round[1] / h2, round[2] / w],
+    mark: mark && { file: mark.file, box: place(mark.box)!, way: mark.way.map((p) => at(p)!), wide: mark.wide / h2, runs: mark.runs.map(([x, a, b]) => [x / w, a / h2, b / h2]) },
+  };
 };
 export const scenes = {
   pushing: s({ file: 'pushing', text: 'Pushing the envelope.', eyes: [502, 70, 519, 70], wind: [[492, 62, 20, 14, 1.1, -1, -0.2], [418, 116, 60, 26, 2.6, -1, 0.1]], near: [[510, 120, 90, 80, 0.6]], glow: [[996, 123, 60, 60, 0.35]] }, 1100, 619),
@@ -33,8 +47,12 @@ export const scenes = {
   wait: s({ file: 'wait', text: 'They can wait.', eyes: [924, 279, 973, 281], wind: [[985, 250, 48, 26, 1.3, 1, -0.2], [862, 505, 62, 46, 1.8, -1, 0.1]], glow: [[428, 188, 14, 24, 1]], near: [[430, 320, 130, 220, 0.5], [860, 420, 240, 190, 0.9]] }, 1100, 619),
   nowhere: s({ file: 'nowhere', text: 'Not here either.', eyes: [440, 342, 470, 343], wind: [[402, 312, 40, 20, 1.3, -1, -0.2], [215, 440, 70, 36, 1.5, -1, 0], [930, 200, 180, 60, 0.4]], glow: [[187, 104, 14, 24, 1], [560, 350, 160, 34, 0.55]], near: [[180, 260, 130, 240, 0.6], [340, 400, 200, 110, 0.9]] }, 1100, 619),
   nobody: s({ file: 'nobody', text: 'Nobody gets past.', eyes: [215, 207, 256, 210], wind: [[258, 178, 38, 20, 1.1, 1, -0.2], [110, 440, 60, 60, 1, -1, 0]], glow: [[554, 122, 15, 24, 1]], near: [[550, 280, 130, 270, 0.7], [230, 340, 180, 200, 0.4]], storm: 735 / 1100 }, 1100, 619),
-  stars: s({ file: 'net', text: 'It was a clear night.', eyes: [328, 134, 361, 133.5], from: [770, 347], wind: [[352, 105, 44, 23, 1.4, 1, -0.2], [198, 417, 70, 64, 2.2, -1, 0.1], [396, 430, 24, 60, 0.9, 1, 0.2]], near: [[335, 330, 110, 260, 0.8], [545, 320, 110, 260, 0.8]], glow: [[545, 157, 13, 30, 1], [447, 470, 26, 26, 0.8], [753, 511, 100, 16, 0.4]], net: [770, 347, 165, 150], hold: [603, 150] }, 1100, 619),
-  lamp: s({ file: 'lamp', text: 'Last one out.', eyes: [308, 240.8, 365, 240.2], from: [547, 215], wind: [[312, 208, 64, 32, 1.7, -1, -0.2], [180, 535, 84, 62, 2.2, -1, 0.1]], near: [[325, 430, 130, 260, 0.8], [800, 400, 160, 280, 0.8]], glow: [[780, 272, 24, 42, 1], [547, 215, 170, 170, 0.05]], cord: [532, 494, 75, 85] }, 1100, 619),
+  stars: s({ file: 'net', text: 'It was a clear night.', eyes: [328, 134, 361, 133.5], from: [770, 347], wind: [[352, 105, 44, 23, 1.4, 1, -0.2], [198, 417, 70, 64, 2.2, -1, 0.1], [396, 430, 24, 60, 0.9, 1, 0.2]], near: [[335, 330, 110, 260, 0.8], [545, 320, 110, 260, 0.8]], glow: [[545, 157, 13, 30, 1], [447, 470, 26, 26, 0.8], [753, 511, 100, 16, 0.4]], net: [770, 347, 165, 150], hangs: [770, 347, 165, 150, 1], hold: [603, 150] }, 1100, 619),
+  done: s({
+    file: 'done', text: 'Consider it done.', eyes: [594, 351.3, 636, 351.3], from: [836, 330], top: 0.03, wind: [[640, 322, 52, 34, 1.4, 1, -0.15], [450, 690, 110, 80, 2.2, -1, 0.1], [714, 690, 50, 70, 1.2, 1, 0.1]], near: [[610, 560, 150, 300, 0.8], [1060, 560, 150, 300, 0.8]],
+    glow: [[1052, 395, 26, 48, 1], [848, 740, 70, 110, 0.3], [836, 330, 300, 300, 0.05]], hangs: [1175, 668, 66, 66, 3.4], hold: [1171, 588], wet: 656, round: [836, 330.3, 288.2],
+    mark: { file: 'done-ink', box: [684, 113, 356, 390], way: [[717, 296], [797, 378], [1006, 145]], wide: 45, runs: [[813.5, 443, 494], [951.3, 253, 353]] },
+  }, W, H),
   office: s({ file: 'office', text: 'Out of office.', eyes: [625, 77, 690, 78], wind: [[690, 40, 44, 28, 1.6, 1, -0.2], [850, 430, 90, 90, 2.4, 1, 0.1], [470, 430, 70, 90, 2.4, -1, 0.1]], glow: [[310, 370, 80, 150, 0.35]], near: [[670, 300, 260, 300, 1]] }, 1100, 619),
   dayoff: { ...s({ file: 'dayoff', text: 'Took the day off.', eyes: [134, 272, 184, 272], wind: [[190, 238, 40, 22, 1.4, 1, -0.2], [60, 640, 60, 70, 2, -1, 0.1], [215, 640, 50, 70, 1.6, 1, 0.1]], glow: [[325, 312, 18, 30, 1]], near: [[150, 480, 150, 320, 1], [340, 420, 160, 360, 0.6]] }, 505, 900), w: 941, h: 1672 },
 } satisfies Record<string, Scene>;
@@ -45,20 +63,27 @@ in vec2 p; out vec2 v; void main(){ v = p; gl_Position = vec4(p * 2. - 1., 0, 1)
 const FRAG = `#version 300 es
 precision highp float;
 in vec2 v; out vec4 o;
-uniform sampler2D pic; uniform float t, dawn, trail, storm, wild, lamp, tug, stars; uniform vec2 look, size, from, hold; uniform vec4 crop, eyes, net, cord;
+uniform sampler2D pic, mark; uniform float t, dawn, trail, storm, wild, much, wet, wide, ink, press, top; uniform vec2 look, size, from, hold, way[3]; uniform vec3 round_, runs[2]; uniform vec4 crop, eyes, net, hangs, box;
 uniform vec4 wa[4], wb[4], ga[3], na[3]; uniform vec2 gb[3]; uniform float nb[3]; uniform vec2 tr;
 float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
 float blob(vec2 q, vec4 b){ vec2 d = (q - b.xy) / b.zw; return exp(-dot(d, d) * 1.4); }
+// When the brush comes by here, on its way from 0 to 1: down, a turn, and up in one go. Each of its hairs is a little ahead or behind.
+float when(vec2 p, vec2 a){
+  vec2 one = (way[1] - way[0]) * a, two = (way[2] - way[1]) * a; float l1 = length(one), l2 = length(two); one /= l1; two /= l2;
+  vec2 b = (p - way[0]) * a, e = (p - way[1]) * a; float off = dot(b, vec2(one.y, -one.x)); bool first = abs(off) < wide;
+  float far = first ? dot(b, one) / l1 : dot(e, two) / l2; float hair = noise(vec2((first ? off : dot(e, vec2(two.y, -two.x))) * 230. + 40., far * 5. + (first ? 0. : 9.)));
+  return max(0., .04 + .89 * (first ? .34 * (far + .13) / 1.63 : .34 + .66 * (far - .03) / .97) + (hair - .5) * .08);
+}
 void main(){
   vec2 q = crop.xy + vec2(v.x, 1. - v.y) * crop.zw; vec2 a = vec2(size.x / size.y, 1.);
   // It is heavy, and it hangs on one hand.
-  if (net.z > 0.) { vec2 d = (q - hold) * a; q += vec2(-d.y, d.x) * (sin(t * .9) * .012 + sin(t * 1.43 + 1.) * .005) * wild * blob(q, net * vec4(1., 1., 1.5, 1.5)) / a; }
-  // The cord goes down when it is pulled, and so does the hand on it.
-  if (cord.z > 0.) q.y -= tug * .017 * blob(q, cord);
+  if (hangs.z > 0.) { vec2 d = (q - hold) * a; q += vec2(-d.y, d.x) * (sin(t * .9) * .012 + sin(t * 1.43 + 1.) * .005) * much * wild * blob(q, hangs * vec4(1., 1., 1.5, 1.5)) / a; }
   vec2 u = q;
   float near = 0.; for (int i = 0; i < 3; i++) near += blob(q, na[i]) * nb[i];
-  u -= look * (.0035 + .0085 * min(near, 1.));
+  // It gives a little when it is pressed, as every round box does.
+  if (press != 0.) u += (q - round_.xy) * press * .03 * smoothstep(1.02, .9, length((q - round_.xy) * a) / (round_.z * a.x)) * (1. - min(near * 1.3, 1.));
+  u -= look * (.0035 + .0085 * min(near, 1.)); vec2 paint = u;
   for (int i = 0; i < 4; i++) {
     float b = blob(q, wa[i]); if (b < .004) continue;
     vec2 dir = wb[i].yz; float along = dot((q - wa[i].xy) / wa[i].zw, dir);
@@ -75,17 +100,19 @@ void main(){
     vec2 g = u * a * 13., f = fract(g) - .5; float own = hash(floor(g) + 3.1), when = fract(t * (.06 + own * .08) + own * 7.), pop = smoothstep(0., .05, when) * smoothstep(.3, .05, when) * exp(-dot(f, f) * 7.);
     c *= 1. + smoothstep(1.2, .95, length((q - net.xy) / net.zw)) * ((noise(u * a * 5. + vec2(t * .4, -t * .25)) - .5) * .5 + pop * .75 * smoothstep(.3, .8, c));
   }
-  // Somebody has switched off the Moon. What glows by itself goes on, and now one sees the stars, though none before the two or it.
-  if (cord.z > 0.) {
-    c *= mix(.05, 1., max(lamp, .85 * min(1., blob(q, ga[0] * vec4(1., 1., 1.7, 1.7)) * 1.6) * smoothstep(.22, .75, c)));
-    if (stars > .002) {
-      float sky = smoothstep(.03, .004, textureLod(pic, q, 5.).r) * smoothstep(.95, .7, q.y);
-      for (int i = 0; i < 3; i++) {
-        float n = i == 0 ? 6. : i == 1 ? 13. : 29.; vec2 g = q * a * n + float(i) * 7.3, id = floor(g); float big = hash(id + 31.3), d = length(fract(g) - .07 - .86 * vec2(hash(id + 7.), hash(id + 19.7))) / n * 1000.;
-        float r = (i == 0 ? 2.1 : i == 1 ? 1.5 : 1.05) * (.7 + .5 * big);
-        c += sky * stars * step(.35, hash(id + 53.9)) * (i == 0 ? 1. : i == 1 ? .75 : .34) * (.45 + .55 * big) * (.7 + .3 * sin(t * (1.1 + big * 2.3) + big * 40.)) * (exp(-d * d / (r * r)) + (i == 0 ? .1 * exp(-d * .32) : 0.));
-      }
+  // Where the brush has been there is paint, and then that runs: the drop goes ahead, and draws its thread behind it.
+  if (box.z > 0. && ink > 0.) {
+    vec2 m = (paint - box.xy) / box.zw, dx = dFdx(m), dy = dFdy(m);
+    if (m == clamp(m, 0., 1.)) {
+      float on = smoothstep(0., .04, ink - when(paint, a));
+      for (int i = 0; i < 2; i++) if (abs(paint.x - runs[i].x) < .0045 && paint.y > runs[i].y) { on = 1.; m.y += (runs[i].z - runs[i].y) / box.w * (1. - clamp((ink - 1.) * 1.3 - float(i) * .3, 0., 1.)); }
+      c *= mix(1., textureGrad(mark, m, dx, dy).r, on);
     }
+  }
+  // Wet stones, and the lights of a city.
+  if (wet > 0. && q.y > wet - .03) {
+    float low = smoothstep(wet, wet + .05, q.y); c *= 1. + low * (noise(vec2(q.x * 44. + t * .5, q.y * 170.)) * noise(vec2(q.x * 37. - t * .43, q.y * 150. + 9.)) - .25) * 1.3;
+    c *= 1. + smoothstep(.014, .006, abs(q.y - wet + .008)) * (noise(vec2(q.x * 190., t * 1.1)) - .45) * .9;
   }
   // The line of light in the face. It looks about, but it stays in there.
   if (eyes.z > 0.) {
@@ -97,10 +124,10 @@ void main(){
   if (tr.x > 0.) { float onLine = smoothstep(.012, .0, abs(q.y - tr.y)) * step(q.x, tr.x + .005); float seen = smoothstep(trail + .001, trail - .02, q.x); c = mix(c, c * seen, onLine); c += onLine * smoothstep(.0035, 0., abs(q.y - tr.y)) * seen * .55 * smoothstep(1.6, .0, dawn); c += exp(-length((q - vec2(trail, tr.y)) * a) * 34.) * step(.001, trail) * step(trail, tr.x) * 1.1; }
   vec2 begins = tr.x > 0. ? tr : from.x > 0. ? from : eyes.z > 0. ? (eyes.xy + eyes.zw) * .5 : vec2(.5); float far = length((q - begins) * a);
   float lit = smoothstep(far * .8 - .02, far * .8 + .42, dawn * 1.9); c *= lit; c += lit * (1. - lit) * c * 3.;
-  c = pow(max(c, 0.), .94) * 1.06; c += (hash(q * size + fract(t)) - .5) * .016 * lit;
+  c = pow(max(c, 0.), .94) * 1.06; c += (hash(q * size + fract(t)) - .5) * .016 * lit * min(1., c * 24.);
   vec3 col = mix(vec3(0.), vec3(.945, .953, .965), c);
   // It is light, and what it falls on stays: so there is no edge and no box, whatever it lies on.
-  float edge = smoothstep(0., .09, v.x) * smoothstep(1., .91, v.x) * smoothstep(0., .12, v.y) * smoothstep(1., .9, v.y);
+  float edge = smoothstep(0., .09, v.x) * smoothstep(1., .91, v.x) * smoothstep(0., .12, v.y) * smoothstep(1., 1. - top, v.y);
   o = vec4(col, max(col.r, max(col.g, col.b))) * edge;
 }`;
 
@@ -117,6 +144,8 @@ export const load = (file: string) => {
   }
   return pics.get(file)!;
 };
+/** Everything a scene is made of. */
+export const parts = (s: Scene) => [s.file, ...(s.mark ? [s.mark.file] : [])].map(load);
 
 export class Alive {
   readonly el: HTMLCanvasElement;
@@ -128,9 +157,10 @@ export class Alive {
   private look = [new Spring(0, [4, 1]), new Spring(0, [4, 1])];
   private t = 40;
   private wild = new Spring(0, [1.6, 1]);
-  private lamp = new Spring(1, [26, 1]);
-  private stars = new Spring(0, [1.5, 1]);
-  private tug = new Spring(0, [60, 0.9]);
+  private press = new Spring(0, [60, 0.9]);
+  /** How far the brush is: at 1 it is through, and at 2 its paint has run down as far as it goes. */
+  private ink = 0;
+  private inked = false;
   private ready = false;
   private seen = true;
   /** `crop`: which part of the picture (x, y, width, height). */
@@ -180,13 +210,24 @@ export class Alive {
     gl.uniform2f(u('tr'), scene.trail?.[0] ?? 0, scene.trail?.[1] ?? 0);
     gl.uniform1f(u('storm'), scene.storm ?? 0);
     for (const n of ['from', 'hold'] as const) gl.uniform2fv(u(n), scene[n] ?? [0, 0]);
-    for (const n of ['net', 'cord'] as const) gl.uniform4fv(u(n), scene[n] ?? [0, 0, 0, 0]);
+    gl.uniform4fv(u('net'), scene.net ?? [0, 0, 0, 0]);
+    gl.uniform4fv(u('hangs'), scene.hangs?.slice(0, 4) ?? [0, 0, 0, 0]);
+    gl.uniform1f(u('much'), scene.hangs?.[4] ?? 0);
+    gl.uniform1f(u('wet'), scene.wet ?? 0);
+    gl.uniform1f(u('top'), scene.top ?? 0.1);
+    gl.uniform3fv(u('round_'), scene.round ?? [0, 0, 1]);
+    const { mark } = scene;
+    gl.uniform4fv(u('box'), mark?.box ?? [0, 0, 0, 0]);
+    if (mark) gl.uniform2fv(u('way'), mark.way.flat()), gl.uniform3fv(u('runs'), mark.runs.flat()), gl.uniform1f(u('wide'), mark.wide), gl.uniform1i(u('mark'), 1);
     gl.uniform2f(u('size'), scene.w, scene.h);
-    void load(scene.file).then((img) => {
-      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, gl.RED, gl.UNSIGNED_BYTE, img);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]] as const) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    void Promise.all(parts(scene)).then((imgs) => {
+      imgs.forEach((img, i) => {
+        gl.activeTexture(gl.TEXTURE0 + i);
+        gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, gl.RED, gl.UNSIGNED_BYTE, img);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]] as const) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      });
       this.ready = true;
       this.start();
     });
@@ -198,17 +239,22 @@ export class Alive {
   /** Without a graphics card it holds still. It is light all the same, and has no edge. */
   private async flat([x, y, w, hh]: [number, number, number, number]) {
     const on = this.el.getContext('2d');
-    const img = await load(this.scene.file);
+    const [img, paint] = await Promise.all(parts(this.scene));
     if (!on) return;
     const W = (this.el.width = Math.round(Math.min(1120, img.width * w)));
     const H = (this.el.height = Math.round((W * img.height * hh) / (img.width * w)));
     on.drawImage(img, x * img.width, y * img.height, w * img.width, hh * img.height, 0, 0, W, H);
+    if (paint) {
+      const [bx, by, bw, bh] = this.scene.mark!.box;
+      on.globalCompositeOperation = 'multiply';
+      on.drawImage(paint, ((bx - x) / w) * W, ((by - y) / hh) * H, (bw / w) * W, (bh / hh) * H);
+    }
     const all = on.getImageData(0, 0, W, H);
     const edge = (k: number, a: number, b: number) => Math.min(1, k / a, (1 - k) / b);
     for (let i = 0; i < all.data.length; i += 4) {
       const [px, py] = [((i / 4) % W) / W, Math.floor(i / 4 / W) / H];
       const light = all.data[i];
-      all.data.set([241, 243, 246, light * edge(px, 0.09, 0.09) * edge(py, 0.12, 0.1)], i);
+      all.data.set([241, 243, 246, light * edge(px, 0.09, 0.09) * edge(py, this.scene.top ?? 0.1, 0.12)], i);
     }
     on.putImageData(all, 0, 0);
     this.el.classList.add('still');
@@ -242,17 +288,21 @@ export class Alive {
   get lives() {
     return !!this.gl;
   }
-  /** Somebody takes the cord of the lamp and draws it down, or lets go of it. */
-  draws(down: boolean) {
-    if (!calm()) this.tug.go(down ? 1 : 0, down ? [60, 0.9] : [26, 0.42]);
+  /** Somebody has a finger on what is round in it, or lets go of it. */
+  presses(down: boolean) {
+    if (!calm()) this.press.go(down ? 1 : 0, down ? [60, 0.9] : [30, 0.42]);
     this.start();
   }
-  /** It is out, or on again. */
-  switches() {
-    const on = !this.lamp.to;
-    this.lamp.go(on ? 1 : 0, on ? [34, 0.8] : [24, 1]);
-    this.stars.go(on ? 0 : 1, on ? [14, 1] : [1.5, 1]);
+  /** It is ticked off, or that is taken back. */
+  ticks(on = !this.inked) {
+    this.inked = on;
+    if (calm()) this.ink = on ? 2 : 0;
     this.start();
+  }
+  /** Nobody has painted anything on it yet. */
+  clean() {
+    this.inked = false;
+    this.ink = 0;
   }
   end() {
     stop(this.step);
@@ -264,21 +314,30 @@ export class Alive {
     if (!this.gl || !this.seen || !this.el.isConnected) return false;
     this.wild.step(dt);
     if (!calm()) this.t += dt * (1 + this.wild.x * 1.5);
-    const all = [this.dawn, this.lamp, this.stars, this.tug, ...this.look];
+    this.paint(dt);
+    const all = [this.dawn, this.press, ...this.look];
     for (const s of all) s.step(dt);
     this.fit();
     this.draw();
     return !(calm() && all.every((s) => s.still(0.001)));
   };
+  /** Quick on its way down, slow where it turns, and quicker still on its way up: that is how everybody does it. Back it goes the same way. */
+  private paint(dt: number) {
+    const was = this.ink;
+    if (!this.inked) this.ink = Math.max(0, was - dt * (was > 1 ? 12 : 4.6));
+    else if (was < 1) this.ink = Math.min(1, was + dt * (was < 0.34 ? 2.8 - 1.6 * smooth(0.2, 0.34, was) : 1.2 + 2.9 * smooth(0.36, 0.6, was)));
+    else this.ink = was + (2 - was) * (1 - Math.exp(-dt * 0.7));
+    // It has gone through their coats.
+    if (was < 1 && this.ink >= 1 && !calm()) this.gust();
+  }
   private draw() {
     const { gl, u } = this;
     if (!gl || !this.ready) return;
     gl.uniform1f(u('t'), this.t);
     gl.uniform1f(u('dawn'), this.dawn.x);
     gl.uniform1f(u('trail'), this.trail);
-    gl.uniform1f(u('lamp'), this.lamp.x);
-    gl.uniform1f(u('stars'), this.stars.x);
-    gl.uniform1f(u('tug'), this.tug.x);
+    gl.uniform1f(u('ink'), this.ink);
+    gl.uniform1f(u('press'), this.press.x);
     gl.uniform1f(u('wild'), 1 + this.wild.x * 2.2);
     gl.uniform2f(u('look'), this.look[0].x, this.look[1].x);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
