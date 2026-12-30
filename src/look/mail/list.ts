@@ -674,6 +674,14 @@ export class List {
     });
     this.wake();
   }
+  /** It stands where it stood: with all of its rows, as high as they were then. None of them is on its way. */
+  stand(y: number) {
+    for (const r of this.rows) r.k.jump(this.small ? 1 : 0), r.gone || r.there.jump(1);
+    this.hold = null;
+    this.places();
+    this.sy.jump(clamp(y, 0, this.max));
+    this.wake();
+  }
   /** The faces of a bundle go to their own rows, and back. */
   fan(b: Row) {
     b.opened = !b.opened;

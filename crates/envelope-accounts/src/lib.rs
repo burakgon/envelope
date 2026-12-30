@@ -6,6 +6,7 @@ mod agents;
 mod devices;
 mod directory;
 mod ended;
+mod invites;
 mod keys;
 mod limit;
 mod oauth;
@@ -56,7 +57,8 @@ pub struct ProviderClient {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignUps {
     Open,
-    /// With one of these codes.
+    /// With one of these codes, any number of people each, or with the
+    /// invitation of somebody who may invite.
     Invite(Vec<String>),
     Closed,
 }
@@ -123,13 +125,14 @@ impl Accounts {
 
     /// Every route of docs/CLOUD.md about people: `/api/session`, `/auth`,
     /// `/api/passkeys`, `/api/recovery`, `/api/identities`, `/api/devices`,
-    /// `/api/agents` (not its log, and not `DELETE`, see
+    /// `/api/invites`, `/api/agents` (not its log, and not `DELETE`, see
     /// [`Accounts::remove_agent`]), `PATCH /api/account`, `/oauth` (not the
     /// page, see [`Accounts::authorize`]), `/api/oauth`, `/.well-known`.
     pub fn router(&self) -> axum::Router {
         let ours = people::routes()
             .merge(passkeys::routes())
             .merge(devices::routes())
+            .merge(invites::routes())
             .merge(agents::routes())
             .merge(oauth::our_routes())
             .layer(SameOrigin::new(&self.config.public_url))
@@ -173,6 +176,8 @@ impl Accounts {
                 "DELETE FROM identities WHERE person = $1",
                 "DELETE FROM push_targets WHERE person = $1",
                 "DELETE FROM ended_agents WHERE person = $1",
+                // Also the one they came with: it has their name.
+                "DELETE FROM invites WHERE person = $1 OR used_by = $1",
                 // The others have an end of their own.
                 "DELETE FROM tokens WHERE kind = 'token' AND grant_id IN \
                  (SELECT id FROM grants WHERE person = $1)",

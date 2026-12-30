@@ -233,6 +233,7 @@ export async function createTauriApi(): Promise<Api> {
 
   const cloud = createCloudApi({
     request,
+    known: () => session,
     online: () => online,
     onOnline: (cb) => {
       onOnline.add(cb);

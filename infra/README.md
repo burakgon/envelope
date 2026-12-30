@@ -289,6 +289,7 @@ Who has an account, and how to end one, in a shell on the machine ("Logs, number
 ```sh
 sudo /opt/envelope/current/machine/envelope-admin people          # a line for each: id, name, last seen, …
 sudo /opt/envelope/current/machine/envelope-admin remove <id>     # asks for the word "delete"
+sudo /opt/envelope/current/machine/envelope-admin may-invite <id> yes   # or no
 ```
 
 Not by Run Command: AWS keeps what that prints for 30 days.
@@ -296,6 +297,9 @@ Not by Run Command: AWS keeps what that prints for 30 days.
 `remove` ends the account and deletes the key of its mailbox in the database at once. The service looks for such accounts
 every five minutes and when it starts. Until then somebody who is signed in can go on. Then it ends their sessions, apps
 and agents, and deletes the mailbox's files on the disk and in S3, which keeps deleted files for another 7 days.
+
+With `may-invite <id> yes` somebody finds "Invite someone" in their settings, from the next time they open them. It makes
+links that let one person in each. The codes in `ENVELOPE_INVITES` are for anybody, and need no person here.
 
 ## Logs, numbers and alarms
 

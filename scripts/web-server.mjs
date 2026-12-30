@@ -160,8 +160,13 @@ const newUser = (name, email = null) => {
 /** The demo's own person, for `/stand-in/enter`. */
 const alex = newUser('Alex Morgan', 'alex@example.com');
 alex.mail = true;
+alex.mayInvite = true;
+/** Links for one person each, by their code. */
+const invites = new Map();
+const publicInvite = ({ id, createdAt, expiresAt, joined }) => ({ id, createdAt, expiresAt, joined: joined && { name: joined.user.name, at: joined.at } });
+const isGood = (invite) => invite && !invite.joined && invite.expiresAt > Date.now();
 
-const publicUser = ({ id, name, email, createdAt }) => ({ id, name, email, createdAt });
+const publicUser = ({ id, name, email, createdAt, mayInvite = false }) => ({ id, name, email, createdAt, mayInvite });
 const sessionOf = (s) => ({
   user: publicUser(s.user),
   device: s.device,
@@ -307,16 +312,18 @@ const routes = {
   },
   'POST /api/passkeys/sign-up/start': async (req) => {
     const { name, invite } = await req.json();
-    if (invite !== INVITE) return error(403, 'forbidden', 'This invite code is not valid.');
+    if (invite !== INVITE && !isGood(invites.get(invite))) return error(403, 'forbidden', 'This invite code is not valid.');
     const user = newUser(name);
     const [id, options] = creation(user);
-    ceremonies.set(id, { user });
+    ceremonies.set(id, { user, invite: invites.get(invite) });
     return json({ id, options });
   },
   'POST /api/passkeys/sign-up/finish': async (req) => {
     const { id, credential, remember } = await req.json();
-    const { user } = ceremonies.get(id) ?? {};
+    const { user, invite } = ceremonies.get(id) ?? {};
     if (!user) return error(400, 'invalid', 'This took too long. Please try again.');
+    if (invite && !isGood(invite)) return error(403, 'forbidden', 'This invite code is not valid.');
+    if (invite) invite.joined = { user, at: Date.now() };
     addPasskey(user, credential);
     const [s, headers] = signedIn(user, req, remember);
     return json(sessionOf(s), 200, headers);
@@ -365,6 +372,15 @@ const own = {
   },
   'GET /api/passkeys': (_, me) => json([...passkeys.values()].filter((k) => k.user === me.user).map(publicKey)),
   'POST /api/recovery': (_, me) => json({ code: (me.user.recovery = code()) }),
+  'GET /api/invites': (_, me) =>
+    me.user.mayInvite ? json([...invites.values()].filter((i) => i.by === me.user && (i.joined || isGood(i))).reverse().sort((a, b) => !!a.joined - !!b.joined).map(publicInvite)) : error(403, 'forbidden', 'You cannot invite others here.'),
+  'POST /api/invites': (req, me) => {
+    if (!me.user.mayInvite) return error(403, 'forbidden', 'You cannot invite others here.');
+    const code = Array.from({ length: 3 }, () => Array.from(randomBytes(4), (b) => '0123456789abcdefghjkmnpqrstvwxyz'[b % 32]).join('')).join('-');
+    const invite = { id: randomUUID(), by: me.user, createdAt: Date.now(), expiresAt: Date.now() + 14 * 864e5, joined: null };
+    invites.set(code, invite);
+    return json({ invite: publicInvite(invite), link: `${new URL(req.url).origin}/?invite=${code}` });
+  },
   'GET /api/identities': (_, me) => json(me.user.identities),
   'GET /api/devices': (_, me) =>
     json([...sessions.values()].filter((s) => s.user === me.user).map((s) => ({ id: s.device, name: s.name, kind: 'browser', current: s === me, createdAt: s.createdAt, lastSeenAt: s.lastSeenAt }))),
@@ -591,6 +607,12 @@ async function other(req, url, me) {
     else passkeys.delete(credential);
     return none();
   }
+  if ((m = /^\/api\/invites\/([\w-]+)$/.exec(path)) && req.method === 'DELETE') {
+    const [code] = [...invites].find(([, i]) => i.id === m[1] && i.by === me.user && !i.joined) ?? [];
+    if (!code) return error(404, 'notFound', 'This invitation is no longer there.');
+    invites.delete(code);
+    return none();
+  }
   if ((m = /^\/api\/identities\/([\w-]+)$/.exec(path)) && req.method === 'DELETE') {
     me.user.identities = me.user.identities.filter((i) => i.id !== m[1]);
     return none();
@@ -635,7 +657,13 @@ async function test(req, url) {
     alex.mail = body.mail !== false;
     const [s, headers] = signedIn(alex, req);
     return json(sessionOf(s), 200, headers);
-  } else if (what === 'expire') sessions.clear();
+  } else if (what === 'comes') {
+    // Somebody makes an account with the newest invitation; `days` later than it was made.
+    const invite = [...invites.values()].findLast((i) => isGood(i));
+    if (body.name) invite.joined = { user: newUser(body.name), at: Date.now() };
+    if (body.days) (invite.createdAt -= body.days * 864e5), (invite.expiresAt -= body.days * 864e5);
+  } else if (what === 'may-invite') for (const user of users.values()) user.mayInvite = body.yes !== false;
+  else if (what === 'expire') sessions.clear();
   else if (what === 'no-mail') for (const user of users.values()) user.mail = false;
   else if (what === 'no-mailbox') {
     for (const user of users.values()) user.gone = true;

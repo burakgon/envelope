@@ -32,7 +32,7 @@ fn decoded(text: &Value) -> Vec<u8> {
 }
 
 impl Authenticator {
-    fn new() -> Authenticator {
+    pub fn new() -> Authenticator {
         let algorithm = &ECDSA_P256_SHA256_ASN1_SIGNING;
         let key = EcdsaKeyPair::generate_pkcs8(algorithm, &SystemRandom::new()).unwrap();
         Authenticator {
@@ -66,7 +66,7 @@ impl Authenticator {
     }
 
     /// `navigator.credentials.create`.
-    fn create(&mut self, options: &Value) -> Value {
+    pub fn create(&mut self, options: &Value) -> Value {
         let options = &options["options"];
         let public = &options["publicKey"];
         assert_eq!(public["rp"]["id"], "envelope.example");
@@ -142,7 +142,7 @@ impl Authenticator {
     }
 }
 
-async fn finish(browser: &Browser<'_>, what: &str, id: &Value, credential: Value) -> Answer {
+pub async fn finish(browser: &Browser<'_>, what: &str, id: &Value, credential: Value) -> Answer {
     let body = json!({"id": id, "credential": credential});
     browser
         .post(&format!("/api/passkeys/{what}/finish"), body)

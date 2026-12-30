@@ -336,9 +336,10 @@ impl Cloud {
 
     /// Something about the account itself, on the server's routes for it.
     pub async fn request(&self, method: &str, path: &str, body: Option<&str>) -> Result<String> {
-        const ROUTES: [&str; 8] = [
+        const ROUTES: [&str; 9] = [
             "/api/session",
             "/api/account",
+            "/api/invites",
             "/api/devices",
             "/api/passkeys",
             "/api/identities",

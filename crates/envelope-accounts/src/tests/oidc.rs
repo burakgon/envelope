@@ -472,6 +472,33 @@ async fn somebody_new_needs_an_invitation_and_somebody_known_does_not() {
 }
 
 #[tokio::test]
+async fn an_invitation_lets_somebody_in_through_a_provider_once() {
+    let world = world!(SignUps::Invite(Vec::new()));
+    publish_keys(&world).await;
+    let owner = world.person("Grace").await;
+    let id = owner.id().await;
+    world.accounts.let_invite(id, true).await.unwrap();
+    let made = owner.post("/api/invites", json!({})).await.ok();
+    let link: url::Url = made["link"].as_str().unwrap().parse().unwrap();
+    let with = link.query().unwrap();
+
+    let ada = world.browser();
+    let visit = Visit::start(&ada, "google", with).await;
+    // Somebody else is on their way with the same link.
+    let eve = world.browser();
+    let late = Visit::start(&eve, "google", with).await;
+    assert_eq!(why_not_or_in(&visit.sign_in(&ada, "1").await), "");
+    assert_eq!(why_not(&late.sign_in(&eve, "2").await), "invite");
+    assert_eq!(world.count("people").await, 2);
+    let joined = owner.get("/api/invites").await.ok();
+    assert_eq!(joined[0]["joined"]["name"], "Ada Lovelace");
+    // Ada comes back by the same link, and is known.
+    let again = Visit::start(&ada, "google", with).await;
+    assert_eq!(why_not_or_in(&again.sign_in(&ada, "1").await), "");
+    assert_eq!(world.count("people").await, 2);
+}
+
+#[tokio::test]
 async fn who_is_signed_in_can_add_another_way() {
     let world = world!();
     publish_keys(&world).await;

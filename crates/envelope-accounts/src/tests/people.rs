@@ -28,7 +28,7 @@ async fn a_session_says_who_it_is_and_what_there_is() {
     assert_eq!(
         session,
         json!({
-            "user": {"id": id, "name": "Ada", "email": null, "createdAt": created},
+            "user": {"id": id, "name": "Ada", "email": null, "createdAt": created, "mayInvite": false},
             "device": session["device"],
             "connect": {"google": true, "microsoft": true},
             "recoverable": false,
@@ -1222,17 +1222,24 @@ async fn servers_that_start_together_make_one_schema() {
     // A database from before the last steps gets them, and keeps its people.
     world.sql("DROP TABLE leaving").await;
     world.sql("DROP TABLE ended_agents").await;
+    world.sql("DROP TABLE invites").await;
     world
         .sql("ALTER TABLE people RENAME COLUMN recovery_at TO before")
         .await;
     world
-        .sql("UPDATE envelope_schema SET version = version - 3")
+        .sql("ALTER TABLE people RENAME COLUMN may_invite TO before_that")
+        .await;
+    world
+        .sql("UPDATE envelope_schema SET version = version - 7")
         .await;
     assert!(world.accounts.leaving().await.is_err());
     connect().await.unwrap();
     assert!(world.accounts.leaving().await.unwrap().is_empty());
     ada.recovery_code().await;
     assert_eq!(world.count("people WHERE recovery_at > 0").await, 1);
+    let id = ada.id().await;
+    assert!(world.accounts.let_invite(id, true).await.unwrap());
+    assert_eq!(world.count("invites").await, 0);
     assert_eq!(world.count("people").await, 1);
     // The indexes are built by and by.
     let ready = "pg_index i JOIN pg_class c ON c.oid = i.indexrelid \

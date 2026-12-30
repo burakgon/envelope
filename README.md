@@ -219,7 +219,7 @@ A mailbox on the server can take up to 2 GB; attachments you only read don't cou
 
 > Envelope is young — expect rough edges, and please [report them](https://github.com/burakgon/envelope/issues).
 
-- **In the browser and on your phone:** open [envelope.bgnresearch.com](https://envelope.bgnresearch.com). To create an account you need an invite code for now.
+- **In the browser and on your phone:** open [envelope.bgnresearch.com](https://envelope.bgnresearch.com). To create an account you need an invitation for now.
 - **On Linux:** the app is one file for every distribution (glibc 2.35 or newer, so from Ubuntu 22.04, Debian 12 and Fedora 36 on). Put it where it can stay:
 
   ```sh

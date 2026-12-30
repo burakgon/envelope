@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::limit::{Client, Kind};
 use crate::session::{self, Browser, Fresh, Person, SignedIn};
 use crate::store::{Failed, Store, ask, transaction};
-use crate::{Accounts, Json, SignUps, ended, now, secret};
+use crate::{Accounts, Json, SignUps, ended, invites, now, secret};
 
 pub fn routes() -> Router<Accounts> {
     Router::new()
@@ -50,6 +50,8 @@ pub struct User {
     name: String,
     email: Option<String>,
     created_at: i64,
+    /// Whether they can make invitations (`/api/invites`).
+    may_invite: bool,
 }
 
 #[derive(Serialize)]
@@ -67,7 +69,8 @@ pub struct Ways {
     recovery_at: Option<i64>,
 }
 
-const WAYS: &str = "SELECT p.name, p.email, p.created_at, p.recovery IS NOT NULL AS recovery, \
+const WAYS: &str = "SELECT p.name, p.email, p.created_at, \
+     COALESCE(p.may_invite, false) AS may_invite, p.recovery IS NOT NULL AS recovery, \
      p.recovery_at, (SELECT count(*) FROM passkeys k WHERE k.person = p.id) AS passkeys, \
      (SELECT count(*) FROM identities i WHERE i.person = p.id) AS identities \
      FROM people p WHERE p.id = $1";
@@ -113,6 +116,7 @@ impl Accounts {
                 name: row.try_get("name")?,
                 email: row.try_get("email")?,
                 created_at: row.try_get("created_at")?,
+                may_invite: self.can_invite(row.try_get("may_invite")?),
             };
             Ok((user, Ways::read(&row)?))
         };
@@ -146,21 +150,34 @@ impl Accounts {
             .into_response())
     }
 
-    /// Whether somebody new may come in, with the code they brought.
-    pub(crate) fn may_sign_up(&self, invite: Option<&str>) -> Result<(), NoSignUp> {
-        match &self.config.sign_ups {
-            SignUps::Open => Ok(()),
-            SignUps::Closed => Err(NoSignUp::Closed),
-            SignUps::Invite(codes) => {
-                // Hashes have one length, and every code is compared: the time
-                // it takes says nothing about any of them.
-                let brought = secret::digest(invite.unwrap_or_default().trim().as_bytes());
-                let good = codes.iter().fold(false, |good, code| {
-                    good | secret::same(&secret::digest(code.trim().as_bytes()), &brought)
-                });
-                if good { Ok(()) } else { Err(NoSignUp::Invite) }
-            }
+    /// Whether somebody new may come in, with the code they brought. When that
+    /// is an invitation it is for them alone, and [`Admitted::come_in`] uses it
+    /// up.
+    pub(crate) async fn may_sign_up(
+        &self,
+        invite: Option<&str>,
+    ) -> Result<Result<Admitted, NoSignUp>> {
+        let codes = match &self.config.sign_ups {
+            SignUps::Open => return Ok(Ok(Admitted::default())),
+            SignUps::Closed => return Ok(Err(NoSignUp::Closed)),
+            SignUps::Invite(codes) => codes,
+        };
+        let invite = invite.unwrap_or_default().trim();
+        // Hashes have one length, and every code is compared: the time it
+        // takes says nothing about any of them.
+        let brought = secret::digest(invite.as_bytes());
+        let good = codes.iter().fold(false, |good, code| {
+            good | secret::same(&secret::digest(code.trim().as_bytes()), &brought)
+        });
+        if good {
+            return Ok(Ok(Admitted::default()));
         }
+        Ok(match self.invitation(invite).await? {
+            Some(code) => Ok(Admitted {
+                invitation: Some(code),
+            }),
+            None => Err(NoSignUp::Invite),
+        })
     }
 
     /// Ends a session or a grant of this person's, with its notifications.
@@ -280,6 +297,26 @@ impl From<NoSignUp> for Error {
             }
             .into(),
         )
+    }
+}
+
+/// Somebody new may come in ([`Accounts::may_sign_up`]).
+#[derive(Default, Serialize, Deserialize)]
+pub struct Admitted {
+    /// The hash of the invitation they brought, unless they needed none.
+    invitation: Option<String>,
+}
+
+impl Admitted {
+    /// In the transaction that adds them. Fails when somebody else has come
+    /// with the same invitation meanwhile, or it was taken back.
+    pub async fn come_in(&self, tx: &mut PgConnection, person: Uuid) -> Result<(), Failed> {
+        if let Some(code) = &self.invitation
+            && !invites::use_up(tx, code, person).await?
+        {
+            return Err(Error::from(NoSignUp::Invite).into());
+        }
+        Ok(())
     }
 }
 

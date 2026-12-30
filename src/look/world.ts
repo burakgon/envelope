@@ -122,7 +122,7 @@ export interface Person {
 /** Colour is only for people. They keep theirs, on every device: it comes out of the address. */
 const COLOURS = '#fe9b8d #ffd16a #d393e8 #ff8f9f #e58ba8 #d8b592 #f78bb8 #b49ac0 #f3a27a #ffb08a #f1e4c3 #f2b04e #c9a2f0 #ffbe5c #e6c39a #e9a48f #f0c15a #c99be6 #e0b0c8 #d9a6d9 #f1c48a'.split(' ');
 const GREY = '#aeb2b8';
-const colourOf = (id: string) => {
+export const colourOf = (id: string) => {
   let n = 2166136261;
   for (const c of id) n = Math.imul(n ^ c.codePointAt(0)!, 16777619) >>> 0;
   return COLOURS[n % COLOURS.length];

@@ -1275,7 +1275,8 @@ export interface OpenedMessage {
 
 /** Who is signed in to Envelope. */
 export interface CloudSession {
-  user: { id: string; name: string; email: string | null; createdAt: number };
+  /** `mayInvite`: they can let others in, one by one (`CloudApi.invite`). */
+  user: { id: string; name: string; email: string | null; createdAt: number; mayInvite?: boolean };
   /** This browser or app in the list of devices. */
   device: string;
   /** Providers whose mailboxes can be connected by signing in (else with an app password). */
@@ -1292,6 +1293,15 @@ export interface SignInMethods {
   google: boolean;
   microsoft: boolean;
   signUps: 'open' | 'invite' | 'closed';
+}
+
+/** A link that lets one person make an account. */
+export interface CloudInvite {
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  /** Who has come with it, by the name they go by now. */
+  joined: { name: string; at: number } | null;
 }
 
 /** A browser or an app that is signed in. */

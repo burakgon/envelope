@@ -3,12 +3,12 @@
 // shell's (`CloudShell`).
 
 import type { CloudApi } from '../api';
-import type { Agent, AgentEntry, CloudDevice, CloudIdentity, CloudSession, Passkey, SignInMethods } from '../api/types';
+import type { Agent, AgentEntry, CloudDevice, CloudIdentity, CloudInvite, CloudSession, Passkey, SignInMethods } from '../api/types';
 
 export type Request = <T>(path: string, options?: { method?: string; body?: unknown }) => Promise<T>;
 
 /** What a shell adds: windows, what the device can do, and leaving. */
-export type CloudShell = Pick<CloudApi, 'signOut' | 'connect' | 'returned' | 'addSignIn' | 'online' | 'onOnline' | 'waiting' | 'onWaiting' | 'addPasskey' | 'canAddPasskey' | 'inBrowser' | 'agentsUrl' | 'push'> & {
+export type CloudShell = Pick<CloudApi, 'known' | 'signOut' | 'connect' | 'returned' | 'addSignIn' | 'online' | 'onOnline' | 'waiting' | 'onWaiting' | 'addPasskey' | 'canAddPasskey' | 'inBrowser' | 'agentsUrl' | 'push'> & {
   request: Request;
   /**
    * Runs what ends the account and, once that is done, leaves nothing of it on this device. That the
@@ -25,6 +25,9 @@ export function createCloudApi({ request, leaving, ...shell }: CloudShell): Clou
     methods: () => request<SignInMethods>('/api/session/methods'),
     rename: (name) => change('PATCH', '/api/account', { name }),
     removeAccount: (confirm) => leaving(() => change('DELETE', '/api/account', { confirm })),
+    invites: () => request<CloudInvite[]>('/api/invites'),
+    invite: () => request('/api/invites', { method: 'POST', body: {} }),
+    takeBack: (id) => change('DELETE', `/api/invites/${encodeURIComponent(id)}`),
     devices: () => request<CloudDevice[]>('/api/devices'),
     signOutDevice: (id) => change('DELETE', `/api/devices/${encodeURIComponent(id)}`),
     passkeys: () => request<Passkey[]>('/api/passkeys'),

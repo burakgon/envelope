@@ -4,6 +4,20 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-31
+
+Envelope accounts are by invitation for now, and you can be the one who invites.
+
+### Added
+- Whoever runs the server can let people invite others. They find “Invite someone” in the settings: it makes a link that lets one person in within 14 days, and shows who has come with it. A link that nobody has used yet can be taken back.
+
+### Changed
+- A code that is not valid says that it may have been used already.
+- On macOS before 26 the icon is the one by day everywhere.
+
+### Fixed
+- After a reload, or a restart for an update, the list is where it was. It had moved by a few rows, more so the further down one was.
+
 ## [0.12.0] — 2026-12-30
 
 Envelope has a new icon: an envelope of glass with the Moon in it. By night the Moon is full, by day it is a new one.
@@ -428,7 +442,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/burakgon/envelope/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/burakgon/envelope/compare/v0.11.4...v0.12.0
 [0.11.4]: https://github.com/burakgon/envelope/compare/v0.11.3...v0.11.4
 [0.11.3]: https://github.com/burakgon/envelope/compare/v0.11.2...v0.11.3

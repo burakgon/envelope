@@ -134,6 +134,21 @@ and `finish` takes `{ id: string, credential: PublicKeyCredentialJSON }`: what `
 Whoever runs the server can do the same beside it, with its environment: `envelope-server people` lists the accounts and
 `envelope-server remove <id>` ends one. There is no route for that.
 
+## Invitations
+
+For whoever may invite others: `CloudSession.user.mayInvite` says so, and everybody else gets 403. Whoever runs the server
+gives that and takes it away again, with `envelope-server may-invite <id> yes|no`. It only counts where people come in by
+invitation (`ENVELOPE_SIGN_UPS=invite`).
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/invites` | `CloudInvite[]`: those that wait for somebody, then those that somebody came with, each with the newest first |
+| `POST /api/invites` | `{ invite: CloudInvite, link: string }`; the link is not shown again. 400 while fifty of them wait |
+| `DELETE /api/invites/{id}` | 204: its link lets nobody in any more. 404 once somebody has come with it |
+
+The link carries an invite code (`/?invite=7k3q-9xh2-m0vw`), which goes where any other invite code goes. It lets one person
+in, within 14 days. The last one, `CloudInvite.expiresAt`, counts in full: the link works for a day longer.
+
 ## Devices
 
 | Route | Answer |

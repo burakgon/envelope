@@ -188,6 +188,7 @@ export async function createWebApi(): Promise<Api> {
     platform: 'web',
     cloud: createCloudApi({
       request: (path, options) => confirmed(() => json(path, options)),
+      known: () => session,
       online: () => reach.online,
       onOnline: (cb) => reach.on(cb),
       waiting: cache.waiting,
