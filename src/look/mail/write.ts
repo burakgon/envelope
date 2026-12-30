@@ -418,8 +418,8 @@ export class Writer extends Desk {
     time.point(null);
     // Something else lies there already.
     if (app.other?.el !== this.el) return;
-    const r = this.before && list.rows.find((x) => x.letter === this.before);
-    if (r && !r.gone) app.put(null), app.show(r);
+    const r = this.before && list.rows.find((x) => x.letter === this.before && !x.gone);
+    if (r) app.put(null), app.show(r);
     else app.fold(flies);
   }
 

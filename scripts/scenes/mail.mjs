@@ -48,6 +48,26 @@ export default [
     },
   },
   {
+    name: 'the letter one presses is the one that opens, also when another comes in above it before one lets go',
+    run: async (w) => {
+      await w.open(FIRST);
+      await w.key('e');
+      await w.toast('Archived');
+      await w.key('Escape');
+      await w.rowGone(FIRST);
+      await w.wait(500);
+      const subject = (await w.subjects())[1];
+      const b = await w.$('.row.letter .sub', subject).boundingBox();
+      await w.page.mouse.move(b.x + 30, b.y + b.height / 2);
+      await w.page.mouse.down();
+      await w.key('z');
+      await w.rowSees(FIRST);
+      await w.wait(500);
+      await w.page.mouse.up();
+      await w.sees('.page h1', subject);
+    },
+  },
+  {
     name: 'an archived letter lies in Archive and goes back from there',
     run: async (w) => {
       await w.open(FIRST);

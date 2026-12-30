@@ -396,6 +396,8 @@ export class List {
   private hold: { row: Row; at: number; to?: number; from?: number } | null = null;
   private px = -1;
   private py = -1;
+  /** What one has pressed, and at which height. */
+  private down: { row: Row; y: number } | null = null;
   /** Whoever works with the keys doesn't mean what the pointer happens to lie on. */
   private keys = false;
   onopen = (_: Row) => {};
@@ -416,10 +418,17 @@ export class List {
     this.el.addEventListener('pointermove', (e) => this.fingers || ((this.keys = false), (this.px = e.clientX), (this.py = e.clientY), this.point()));
     addEventListener('keydown', (e) => !/^(Shift|Control|Alt|Meta)$/.test(e.key) && !this.keys && ((this.keys = true), this.point()), true);
     this.el.addEventListener('pointerleave', () => ((this.px = -1), this.point()));
+    this.el.addEventListener('pointerdown', (e) => {
+      const row = this.find(e.clientY);
+      this.down = row && { row, y: e.clientY };
+    });
     this.el.addEventListener('click', (e) => {
+      const { down } = this;
+      this.down = null;
       if ((e.target as Element).closest('.tools, .tick, input') || this.busy || e.shiftKey || e.ctrlKey || e.metaKey) return;
       this.py = e.clientY;
-      const r = this.find();
+      // A letter can come in above it before one has let go. One means the one that lay there.
+      const r = down && !down.row.gone && Math.abs(down.y - e.clientY) < 6 ? down.row : this.find();
       if (r) this.onopen(r);
     });
   }
@@ -708,7 +717,8 @@ export class List {
   /** The same place, but something else is in it: what stays closes up, what goes shuts, and what comes opens where it
       belongs. `keep`: whoever is reading further down stays where they are. */
   turn(what: () => Row[], keep = false) {
-    const had = new Map(this.rows.filter((r) => !r.gone).map((r) => [r.key, r]));
+    // The one that is open has its row, also when it wasn't in here for a moment.
+    const had = new Map([...this.rows.filter((r) => r === this.cur), ...this.rows.filter((r) => !r.gone)].map((r) => [r.key, r]));
     const was = new Map(this.rows.map((r) => [r, r.y]));
     if (keep) this.keep();
     List.had = had;
@@ -738,7 +748,7 @@ export class List {
     for (const r of want) {
       const i = at.get(r) ?? -1;
       // It was on its way out, and is wanted again.
-      if (r.gone) (r.gone = false), r.there.go(1, ROOM);
+      if (r.gone) (r.gone = false), r.there.go(1, ROOM), r.dx.go(0);
       if (i >= 0) {
         for (; n < i; n++) if (!stay.has(old[n])) leave(old[n]);
         n = Math.max(n, i + 1);
