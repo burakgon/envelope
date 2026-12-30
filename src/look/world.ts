@@ -132,11 +132,14 @@ people.you = { id: 'you', name: '', mail: '', colour: '#eef1f4', by: '' };
 people.us = { id: 'us', name: 'Envelope', mail: '', colour: '#dfe6ee', by: '' };
 people.nobody = { id: 'nobody', name: '', mail: '', colour: GREY, machine: true, by: '' };
 export const you = people.you;
+/** These are ours. An address can be spelled like one of them, and must not pass for it. */
+const OURS = new Set(Object.keys(people));
 /** Who that is. Whoever is new is known from here on. */
 export function person(a: Address | null | undefined, category?: string | null, by: Id = ''): Id {
-  const id = a?.email.trim().toLowerCase() ?? '';
+  let id = a?.email.trim().toLowerCase() ?? '';
   if (!id) return a?.name ? person({ name: a.name, email: a.name }, category, by) : 'nobody';
   if (mail.meEmails.has(id)) return 'you';
+  if (OURS.has(id)) id += '@';
   const p = (people[id] ??= { id, name: displayName(a), mail: a!.email.trim(), colour: colourOf(id), by });
   // Some write their name only now and then.
   if (a?.name?.trim() && p.name === p.mail) p.name = displayName(a);

@@ -87,6 +87,25 @@ export default [
     },
   },
   {
+    name: 'what is no address stands there as it was typed, and nothing goes to it',
+    run: async (w) => {
+      // The app has these words for somebody itself.
+      for (const s of ['nobody', 'you']) {
+        await w.key('c');
+        await w.sees('.writer .about');
+        await w.type(s);
+        await w.key('Tab');
+        await w.click('.writer .about');
+        await w.type('Hello');
+        await w.click('.writer .send');
+        await w.sees('.writer .chip.wrong', s);
+        await w.toast(`${s} is not an e-mail address`);
+        await w.key('Escape');
+        await w.gone('.writer');
+      }
+    },
+  },
+  {
     name: 'a draft is kept, lies in Drafts and opens there again',
     run: async (w) => {
       await w.write('Maya', 'Not finished', 'Some words');
