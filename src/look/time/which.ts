@@ -12,7 +12,7 @@ import { sign } from '../kit/lens';
 import { Card, menu, walk } from '../kit/card';
 import { toggle } from '../kit/sheet';
 import { keep, set } from '../set';
-import { account, accounts, t, type Account, type Id } from '../world';
+import { account, accounts, beside, t, type Account, type Id } from '../world';
 import { BIRTHDAYS, calendars, tone, type Calendar, type Note } from './book';
 
 const { time } = app;
@@ -106,7 +106,7 @@ function clocks() {
     fill();
     time.zoned();
   };
-  const one = (z: ZoneChoice | null, on: boolean) => h(`button.zone${on ? '.on' : ''}`, { type: 'button', 'data-z': z?.id ?? '', title: z ? `${z.name}, ${z.offset}` : null, onclick: () => pick(z?.id ?? '') }, z?.city ?? t('common.none'));
+  const one = (z: ZoneChoice | null, on: boolean) => h(`button.zone${on ? '.on' : ''}`, { type: 'button', 'data-z': z?.id ?? '', title: z ? beside(z.name, z.offset) : null, onclick: () => pick(z?.id ?? '') }, z?.city ?? t('common.none'));
   function fill() {
     const words = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const { zone } = set;

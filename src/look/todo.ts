@@ -36,7 +36,7 @@ import { set } from './set';
 import { choose } from './time/choose';
 import { jobs, letter as opens } from './time/note';
 import { TICK } from './time/time';
-import { NOW, account, accounts, big, clock, dateOf, dayOf as numberOf, dated, dayName, fullDate, moment, onDay, people, span, t, weekday, when, type Id, type Task } from './world';
+import { NOW, account, accounts, big, clock, dateOf, dayOf as numberOf, dated, dayName, fullDate, moment, onDay, people, span, t, weekday, when, beside, timed, type Id, type Task } from './world';
 
 const { list, time } = app;
 const SOME = 1e6;
@@ -85,7 +85,7 @@ function signs(x: Task) {
   const { real } = x;
   const l = listOf(x);
   const own_ = group(x);
-  const says = own_ >= SOME && x.day !== null ? `${dated(x.day)}${x.min === undefined ? '' : `, ${clock(x.min)}`}` : x.min === undefined ? '' : own_ < 0 ? `${dated(x.day!)}, ${clock(x.min)}` : clock(x.min);
+  const says = own_ >= SOME && x.day !== null ? (x.min === undefined ? dated(x.day) : timed(dated(x.day), clock(x.min))) : x.min === undefined ? '' : own_ < 0 ? timed(dated(x.day!), clock(x.min)) : clock(x.min);
   const some = sieve.list === null && lists().length > 1 && l;
   return h('span.at-in', null, [
     real.error ? h('i.has.wrong', { html: I.bang, title: t('tasks.row.notSaved', { error: real.error }) }) : null,
@@ -93,7 +93,7 @@ function signs(x: Task) {
     real.repeats ? h('i.has', { html: I.again, title: t('tasks.row.repeats') }) : null,
     real.source ? h('i.has', { html: I.letter, title: t('tasks.detail.fromMessage') }) : null,
     real.subtaskCount ? h('small.of', { title: t('tasks.row.subtasks', { done: real.subtasksDone, count: real.subtaskCount }) }, `${real.subtasksDone}/${real.subtaskCount}`) : null,
-    some ? h('small.in-list', { title: `${listName(l)}${l.accountId === null ? '' : `, ${account(String(l.accountId)).name}`}` }, l.accountId === null ? null : sign(String(l.accountId), 13), l.isDefault ? null : listName(l)) : null,
+    some ? h('small.in-list', { title: beside(listName(l), l.accountId !== null && account(String(l.accountId)).name) }, l.accountId === null ? null : sign(String(l.accountId), 13), l.isDefault ? null : listName(l)) : null,
     own_ < 0 && x.min === undefined ? dated(x.day!) : says,
   ].filter(Boolean) as (HTMLElement | string)[]);
 }
@@ -495,7 +495,7 @@ function details(x: Task, tiny: boolean, root: () => HTMLElement, fit = () => {}
     ] },
     ...(x.real.parentId === null && store.writable.length > 1 ? [{
       id: 'list', icon: () => (x.to ? drawn(account(x.to).sign) : I.todo), says: () => listName(listOf(x)),
-      of: () => store.writable.map((y) => ({ name: `${listName(y)}${y.accountId === null || store.writable.filter((z) => listName(z) === listName(y)).length < 2 ? '' : `, ${account(String(y.accountId)).name}`}`, on: y.id === x.real.listId, does: () => void put(x, { listId: y.id }) })),
+      of: () => store.writable.map((y) => ({ name: beside(listName(y), y.accountId !== null && store.writable.filter((z) => listName(z) === listName(y)).length > 1 && account(String(y.accountId)).name), on: y.id === x.real.listId, does: () => void put(x, { listId: y.id }) })),
     }] : []),
   ], () => (folds ??= new Folds(root(), fit)));
   let folds: Folds | null = null;
@@ -503,7 +503,8 @@ function details(x: Task, tiny: boolean, root: () => HTMLElement, fit = () => {}
   const whens_ = h('div.whens', { 'data-parts': '' }, h('p', null, word), no || bare ? null : seg.el, extras.row, about);
   const tell = () => {
     if (document.activeElement !== title && typed() !== x.title) title.replaceChildren(h('span', null, x.title));
-    word.textContent = x.day === null ? t('look.todo.some') : `${x.day > -7 && x.day < 7 ? dayName(x.day) : fullDate(x.day)}${x.min === undefined ? '' : `, ${x.real.minutes ? span(x.min, x.min + x.real.minutes) : clock(x.min)}`}`;
+    const day_ = x.day === null ? '' : x.day > -7 && x.day < 7 ? dayName(x.day) : fullDate(x.day);
+    word.textContent = !day_ ? t('look.todo.some') : x.min === undefined ? day_ : timed(day_, x.real.minutes ? span(x.min, x.min + x.real.minutes) : clock(x.min));
     seg.go(days.findIndex((w) => w[1] === x.day));
     extras.renew();
     const says = [
@@ -691,7 +692,7 @@ export function carry(r: Row, x0: number, y0: number) {
   const tell = (n: typeof to) => {
     if (n?.day === to?.day && n?.min === to?.min) return;
     to = n;
-    word.textContent = n ? (n.min === undefined ? dated(n.day) : time.slip('later') || !app.at.phone ? clock(n.min) : `${dated(n.day)}, ${clock(n.min)}`) : '';
+    word.textContent = n ? (n.min === undefined ? dated(n.day) : time.slip('later') || !app.at.phone ? clock(n.min) : timed(dated(n.day), clock(n.min))) : '';
     const long = x.real.minutes ?? 30;
     time.book.haunt(n ? { id: 'later', day: n.day, from: n.min ?? 0, to: (n.min ?? 0) + long, allDay: n.min === undefined, title: x.title, who: ['you'], task: x, ghost: true } : null);
     app.wake();

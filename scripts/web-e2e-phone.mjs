@@ -252,10 +252,12 @@ await step('it opens again, and without a network too', async () => {
   await look('offline-conversation');
   await w.back();
   await w.gone(`${PAGE} h1`);
-  await w.sees('.head', new RegExp(say('look.lens.offline'), 'i'));
+  // Where the phone is narrow, it only says this.
+  const off = new RegExp(`${say('look.lens.offline')}|${say('look.lens.noNet')}`, 'i');
+  await w.sees('.head', off);
   await look('offline');
   await context.setOffline(false);
-  await w.gone('.head', new RegExp(say('look.lens.offline'), 'i'));
+  await w.gone('.head', off);
 }, 'rest');
 
 /** The menu of what is one's own, at the foot of the places. */

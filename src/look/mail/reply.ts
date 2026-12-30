@@ -22,7 +22,7 @@ import { Spring } from '../kit/spring';
 import { sight } from '../kit/sight';
 import { net } from '../net';
 import { set } from '../set';
-import { brief, listed, people, person, t, type Id, type Letter } from '../world';
+import { beside, brief, listed, people, person, t, type Id, type Letter } from '../world';
 import * as boxes from './boxes';
 import { Desk, leaves, returned, tripOf, type Mark, type Trip } from './desk';
 import { Files, lets } from './files';
@@ -419,7 +419,7 @@ class Reply extends Desk {
   protected extra(): Mark[] {
     const { m } = this;
     if (!m) return [];
-    return [{ id: 'at', icon: I.reply, says: `${m.from && !own(m.from) ? brief(person(m.from)) : t('message.senderMe')}, ${messageDate(m.date)}`, does: () => sight(page.inner.querySelector(`.said[data-message="${m.id}"]`), 'middle'), off: () => void this.answersTo(null) }];
+    return [{ id: 'at', icon: I.reply, says: beside(m.from && !own(m.from) ? brief(person(m.from)) : t('message.senderMe'), messageDate(m.date)), does: () => sight(page.inner.querySelector(`.said[data-message="${m.id}"]`), 'middle'), off: () => void this.answersTo(null) }];
   }
   protected focused(on: boolean) {
     if (on) {

@@ -43,6 +43,8 @@ export const set = {
   get lining() { return all().lining; }, set lining(v) { put('lining', v); },
   get bundles() { return all().splitInbox; }, set bundles(v) { put('splitInbox', v); },
   get after() { return all().afterMove; }, set after(v) { put('afterMove', v); },
+  /** What becomes of a letter one pulls to the left. */
+  get left() { return all().swipeLeft === 'trash' ? 'trash' : 'archive'; }, set left(v) { put('swipeLeft', v); },
   get weeks() { return all().calendarWeekNumbers; }, set weeks(v) { put('calendarWeekNumbers', v); },
   /** With which day a week begins, Monday is 0. */
   get starts() { return (all().weekStart + 6) % 7; }, set starts(v) { put('weekStart', (v + 1) % 7); },

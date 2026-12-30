@@ -2,7 +2,7 @@
 // of its own, and each thing it says leads to the letter it comes from.
 import type { AiRun, AiSource } from '../../lib/api/types';
 import { ai } from '../../lib/stores/ai.svelte';
-import { errorMessage } from '../../lib/stores/toasts.svelte';
+import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
 import * as app from '../app';
 import { h } from '../kit/dom';
 import { I } from '../kit/icons';
@@ -74,5 +74,7 @@ function open(question: string, row: Row) {
   };
   mine.promise.then((all) => done(all), (e) => done(text || errorMessage(e), !text));
 }
+/** The words the search knows for what somebody has said in their own. */
+const words = (question: string) => ai.run({ kind: 'searchQuery', question }).promise.then((s) => s.trim(), (e) => (toasts.error(errorMessage(e)), ''));
 /** Whether there is anybody to ask. */
-export const asked = { can: () => ai.ready, open, icon: I.spark };
+export const asked = { can: () => ai.ready, open, words, icon: I.spark };

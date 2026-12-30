@@ -37,6 +37,18 @@ export default [
     },
   },
   {
+    name: 'who wants it so deletes a letter by pulling it to the left',
+    with: { set: { swipeLeft: 'trash' } },
+    async run(w) {
+      const [first] = await w.subjects();
+      await w.swipe(first, -190);
+      await w.rowGone(first);
+      await w.toast('Deleted');
+      await w.undo();
+      await w.rowSees(first);
+    },
+  },
+  {
     name: 'pulled to the right it comes back later, and how far says when',
     async run(w) {
       const [first] = await w.subjects();

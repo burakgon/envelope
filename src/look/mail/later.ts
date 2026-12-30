@@ -8,7 +8,8 @@ import { I } from '../kit/icons';
 import { menu } from '../kit/card';
 import { run } from '../kit/clock';
 import { Spring, clamp, mix, smooth } from '../kit/spring';
-import { DAYS, NOW, big, clock, date3, dayName, t, weekday, when, type Letter } from '../world';
+import { set } from '../set';
+import { DAYS, NOW, big, clock, date3, dayName, t, timed, weekday, when, type Letter } from '../world';
 import { intlLocale } from '../../lib/i18n';
 import { choose } from '../time/choose';
 import type { When } from './boxes';
@@ -79,10 +80,12 @@ let takes: Takes | null = null;
 export const taken = (it: Takes) => void (takes = it);
 
 const large = (icon: Own) => own(icon.replace(/width="18" height="18"/, 'width="22" height="22"'));
-const [BOX, IN] = [large(I.box), large(I.inbox)];
+const LEFT = { archive: large(I.box), inbox: large(I.inbox), trash: large(I.bin) };
 const FIRST = 58;
 const EACH = 40;
 const OPEN = 172;
+/** To the left. */
+type Goes = 'archive' | 'inbox' | 'trash';
 class Pull {
   private row: Row | null = null;
   private x0 = 0;
@@ -107,12 +110,12 @@ class Pull {
   private show = new Spring(0, [34, 1]);
   private armed = false;
   /** To the left it is put away, or it comes back from there. What isn't sent yet does neither. */
-  private goes: 'archive' | 'inbox' | null = null;
+  private goes: Goes | null = null;
   /** The day that lay open before, and whether the hand is over it now. */
   private lay = 0;
   private there = false;
   /** Whoever has hold of one of several that were picked has hold of all of them (pick.ts). */
-  group: (r: Row) => { later(w: When): void; goes(to: 'archive' | 'inbox'): void } | null = () => null;
+  group: (r: Row) => { later(w: When): void; goes(to: Goes): void } | null = () => null;
 
   constructor() {
     list.el.prepend(this.tape, this.left);
@@ -160,8 +163,8 @@ class Pull {
     this.lay = time.day;
     this.words.textContent = this.small.textContent = '';
     const l = this.row!.letter!;
-    this.goes = l.outbox || l.row.id < 0 || l.box === 'drafts' ? null : l.box === 'archive' ? 'inbox' : 'archive';
-    draw(this.box, this.goes === 'inbox' ? IN : BOX);
+    this.goes = l.outbox || l.row.id < 0 || l.box === 'drafts' ? null : l.box === 'archive' ? 'inbox' : l.box === 'trash' ? 'archive' : set.left;
+    if (this.goes) draw(this.box, LEFT[this.goes]);
     list.busy = true;
     // While one reads, the letter that lies open keeps its flap.
     if (!app.open.to || app.other) list.take(this.row!);
@@ -218,7 +221,7 @@ class Pull {
     if (!w) return;
     const later = !was || w.day * 1440 + w.min > was.day * 1440 + was.min;
     this.words.textContent = w.name;
-    this.small.textContent = w.day < 2 || w.name === DAYS[weekday(w.day)] ? clock(w.min) : `${date3(w.day)}, ${clock(w.min)}`;
+    this.small.textContent = w.day < 2 || w.name === DAYS[weekday(w.day)] ? clock(w.min) : timed(date3(w.day), clock(w.min));
     this.said.animate([{ transform: `translateY(${later ? 9 : -9}px)`, opacity: 0.15 }, { transform: 'none', opacity: 1 }], { duration: 190, easing: 'cubic-bezier(.2,1.2,.4,1)' });
   }
   private end() {

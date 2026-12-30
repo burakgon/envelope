@@ -23,7 +23,7 @@ import type { Box } from '../kit/liquid';
 import { clamp } from '../kit/spring';
 import { net } from '../net';
 import { frame } from '../real/borrow.svelte';
-import { person, people, t, type Id, type Letter } from '../world';
+import { person, people, t, beside, type Id, type Letter } from '../world';
 import type { When } from './boxes';
 import { Desk, big, leaves, returned, split, type Trip } from './desk';
 import { Files, lets } from './files';
@@ -82,7 +82,7 @@ export class Writer extends Desk {
   readonly cc = new To(() => this.whose(), () => this.bcc.input.focus(), t('composer.cc'));
   readonly bcc = new To(() => this.whose(), () => this.about.focus(), t('composer.bcc'));
   /** Others may know of it. That is asked for seldom, so there is only a word for it. */
-  private others = h('button.copies', { type: 'button', title: `${t('composer.cc')}, ${t('composer.bcc')}`, onpointerdown: (e: Event) => e.preventDefault(), onclick: (e: Event) => (e.stopPropagation(), this.copies()) }, t('composer.cc'));
+  private others = h('button.copies', { type: 'button', title: beside(t('composer.cc'), t('composer.bcc')), onpointerdown: (e: Event) => e.preventDefault(), onclick: (e: Event) => (e.stopPropagation(), this.copies()) }, t('composer.cc'));
   private lines = [h('div.whose', { 'data-id': 'cc' }, this.cc.el), h('div.whose', { 'data-id': 'bcc' }, this.bcc.el)];
   /** What one says again and again. It is offered so long as nothing is written yet. */
   private given = h('div.texts');

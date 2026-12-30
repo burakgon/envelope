@@ -14,7 +14,7 @@ import type { Place } from '../side';
 import type { Note } from '../time/book';
 import { named } from '../time/hand';
 import { net } from '../net';
-import { NOW, brief, dated, dayOf as dayAt, people, span, t, type Id, type Letter } from '../world';
+import { NOW, brief, dated, dayOf as dayAt, people, span, t, timed, type Id, type Letter } from '../world';
 import { asked } from './asked';
 import * as boxes from './boxes';
 import { keep } from './bridge';
@@ -311,7 +311,7 @@ class Finder {
   /** What is new, and when: that is a row of its own. */
   private tells(p: Plan) {
     const clash = time.book.clash(p.d, p.from, p.to)[0];
-    this.more.tell(p.title, `${dated(p.d)}, ${span(p.from, p.to)}`, clash ? t('invite.conflictsWith', { events: clash.title }) : '', p.who.length ? face(p.who[0], 32) : h('i', { html: I.plus }));
+    this.more.tell(p.title, timed(dated(p.d), span(p.from, p.to)), clash ? t('invite.conflictsWith', { events: clash.title }) : '', p.who.length ? face(p.who[0], 32) : h('i', { html: I.plus }));
   }
   private near(): Lead[] {
     const { q, words } = this;
@@ -340,6 +340,20 @@ class Finder {
       if (l.id === 'ask') r.say({ who: l.name });
       return r;
     });
+  }
+  /** Nobody has said it like this. Whoever helps with the mail may know how one asks for what is meant. */
+  get helps() {
+    return asked.can() && net.on && !!this.q && this.q !== this.helped && /\s/.test(this.q) && !parts(this.q).says.length;
+  }
+  private helped = '';
+  async help() {
+    const { q } = this;
+    const says = await asked.words(q);
+    if (this.q !== q) return;
+    // It is only asked once.
+    this.helped = says || q;
+    if (says && says !== q) return this.set(says);
+    app.count();
   }
   private lead(r: Row) {
     const l = r.item as Lead;

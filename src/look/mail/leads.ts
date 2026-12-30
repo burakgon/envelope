@@ -15,7 +15,7 @@ import { face } from '../kit/face';
 import { badge, sign } from '../kit/lens';
 import { theme } from '../me/looks';
 import type { Place } from '../side';
-import { NOW, account, accounts, brief, dated, listed, people, span, t, type Id, type Letter } from '../world';
+import { NOW, account, accounts, beside, brief, dated, listed, people, span, t, timed, type Id, type Letter } from '../world';
 import { show as open } from '../time/note';
 import type { Note } from '../time/book';
 import * as boxes from './boxes';
@@ -118,8 +118,8 @@ const answer = (e: Note): Lead => {
   const with_ = e.who.filter((x) => x !== 'you' && x !== 'us');
   const names = with_.slice(0, 3).map(brief);
   return {
-    id: `at ${e.id}`, name: e.title, sub: e.allDay ? dated(e.day) : `${dated(e.day)}, ${span(e.from, e.to)}`,
-    pre: [e.place, names.length && !e.title.includes(names[0]) ? t('look.ask.with', { names: listed(names) }) : ''].filter(Boolean).join(', '),
+    id: `at ${e.id}`, name: e.title, sub: e.allDay ? dated(e.day) : timed(dated(e.day), span(e.from, e.to)),
+    pre: beside(e.place, names.length > 0 && !e.title.includes(names[0]) && t('look.ask.with', { names: listed(names) })),
     look: () => (with_.length ? face(with_[0], 32) : glyph(I.days)()), key: near(e), words: '',
     go: () => {
       const there = time.it === e.id && app.at.strip > 0;

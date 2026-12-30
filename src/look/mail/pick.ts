@@ -131,7 +131,7 @@ export async function unread() {
 pull.group = (r) => {
   const some = picked();
   if (some.length < 2 || !some.includes(r)) return null;
-  return { later: (w) => each((x) => app.later(x, w)), goes: (to) => (to === 'inbox' ? put({ key: 'inbox', name: '' }) : archive()) };
+  return { later: (w) => each((x) => app.later(x, w)), goes: (to) => (to === 'inbox' ? put({ key: 'inbox', name: '' }) : archive(to)) };
 };
 
 let from: Row | null = null;

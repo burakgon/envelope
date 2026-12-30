@@ -23,7 +23,7 @@ import { Folds } from '../kit/folds';
 import { sign } from '../kit/lens';
 import { toggle } from '../kit/sheet';
 import { formatCount } from '../../lib/i18n';
-import { NOW, account, accounts, clock, date3, dayName, dateOf, dayOf, minOf, people, t, type Id, type Letter, type Person } from '../world';
+import { NOW, account, accounts, clock, date3, dayName, dateOf, dayOf, minOf, people, t, timed, type Id, type Letter, type Person } from '../world';
 import * as boxes from './boxes';
 import { keep } from './bridge';
 import { answers } from './desks';
@@ -364,7 +364,7 @@ async function looks(m: MessageView, l: Letter, from: HTMLElement) {
   const lies = (n: Note) => { const real = keep(n, l.who, l.to); if (real) app.time.point(real); };
   if (!notes.length) app.toast.say('looks', () => t('message.noEventsFound'), false, 2600);
   else if (notes.length === 1) lies(notes[0]);
-  else menu(from.isConnected ? from : page.star, notes.map((n) => ({ label: n.title, hint: `${date3(n.day)}${n.allDay ? '' : `, ${clock(n.from)}`}`, icon: I.days, does: () => lies(n), enter: () => app.time.point({ ...n, ghost: true }) })), { w: 320, way: ['down', 'left', 'up'], align: 'end', onshut: (taken) => taken || app.about(l) });
+  else menu(from.isConnected ? from : page.star, notes.map((n) => ({ label: n.title, hint: n.allDay ? date3(n.day) : timed(date3(n.day), clock(n.from)), icon: I.days, does: () => lies(n), enter: () => app.time.point({ ...n, ghost: true }) })), { w: 320, way: ['down', 'left', 'up'], align: 'end', onshut: (taken) => taken || app.about(l) });
 }
 function found(e: ExtractedEvent, l: Letter): Note | null {
   const [a, b] = [e.start, e.end ?? ''].map((x) => new Date(e.all_day && x ? `${x.slice(0, 10)}T00:00:00` : x).getTime());
@@ -452,7 +452,7 @@ export function person(id: Id, el: HTMLElement, l: Letter | null = page.letter) 
         const from = ev.currentTarget as HTMLElement;
         const here = app.time.book.get(e.id) ?? app.time.book.get(whole(e.id)) ?? e;
         see(here, from, () => el);
-      } }, h('i', { html: I.days }), h('span', null, h('b', null, e.title), h('small', null, `${dayName(e.day)}${e.allDay ? '' : `, ${clock(e.from)}`}`)))),
+      } }, h('i', { html: I.days }), h('span', null, h('b', null, e.title), h('small', null, e.allDay ? dayName(e.day) : timed(dayName(e.day), clock(e.from)))))),
       some.length ? h('div.wrote', null, h('small', null, t('look.about.last')), some.map((x) => h('button', { type: 'button', onclick: go(() => opens(x)) }, h('i', { html: x.mine ? I.reply : I.letter }), h('span', null, h('b', null, x.subject), h('small', null, x.first))))) : null,
     ].filter((x): x is HTMLElement => !!x)));
   });

@@ -26,7 +26,7 @@ import { Said } from './mail/said';
 import { picks } from './me/kit';
 import * as real from './real/people';
 import { calendarFor, calendars, type Note } from './time/book';
-import { accounts, clock, dated, dayOf, fullDate, minOf, people, person, span, t, type Id, type Letter, type Piece } from './world';
+import { accounts, clock, dated, dayOf, fullDate, minOf, people, person, span, t, timed, type Id, type Letter, type Piece } from './world';
 
 const { time } = app;
 const sheet = new Sheet('outside', app.pane);
@@ -222,7 +222,7 @@ function note(e: FileEvent): Note {
   };
 }
 function when(n: Note, again: boolean) {
-  const s = n.until ? t('calendar.popover.dateRange', { start: n.hours ? `${dated(n.day)}, ${clock(n.from)}` : dated(n.day), end: dated(n.until) }) : n.allDay ? dated(n.day) : `${dated(n.day)}, ${span(n.from, n.to)}`;
+  const s = n.until ? t('calendar.popover.dateRange', { start: n.hours ? timed(dated(n.day), clock(n.from)) : dated(n.day), end: dated(n.until) }) : n.allDay ? dated(n.day) : timed(dated(n.day), span(n.from, n.to));
   return again ? t('fileViewer.whenRepeats', { when: s }) : s;
 }
 function calendar(f: OpenedFile & { kind: 'calendar' }, path: string): (Node | null)[] {

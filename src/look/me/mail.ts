@@ -29,6 +29,7 @@ export function reading() {
       [-1, t('settings.general.markReadNever')],
     ], s.markReadDelayMs, (v) => ui.set('markReadDelayMs', v)),
     one<'next' | 'list'>(t('look.set.after'), t('look.set.afterText'), [['next', t('look.set.afterNext')], ['list', t('look.set.afterList')]], s.afterMove, (v) => ui.set('afterMove', v)),
+    one<'archive' | 'trash'>(t('look.set.left'), t('look.set.leftText'), [['archive', t('mailbox.archive')], ['trash', t('common.delete')]], set.left, (v) => (set.left = v)),
     bool(t('settings.appearance.darkEmails'), t('settings.appearance.darkEmailsDesc'), s.darkEmails, (v) => ui.set('darkEmails', v)),
   ];
 }

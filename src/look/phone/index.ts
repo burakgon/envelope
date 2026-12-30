@@ -71,6 +71,21 @@ const aslist = h('button.round.as-list', { type: 'button', 'aria-label': t('look
 time.room = () => (at.phone ? at.H - safe.top - 210 : time.view);
 time.onlist = (on) => aslist.setAttribute('aria-pressed', String(on));
 const titled = h('div.titled');
+/** The longest names of places ("Boîte de réception") are said a little smaller, and without the number if that isn't enough. */
+const suits = () => {
+  const [name, many] = [...titled.children] as HTMLElement[];
+  if (!name || !titled.clientWidth) return;
+  titled.classList.remove('no-number');
+  const now = +titled.style.getPropertyValue('--fits') || 1;
+  const need = name.scrollWidth / now;
+  const beside = many?.textContent ? many.scrollWidth + 8 : 0;
+  const less = (titled.clientWidth - beside) / need;
+  if (less < 0.84) titled.classList.add('no-number');
+  const fits = Math.max(0.78, Math.min(1, less < 0.84 ? titled.clientWidth / need : less));
+  if (Math.abs(fits - now) > 0.004) titled.style.setProperty('--fits', fits > 0.996 ? '1' : fits.toFixed(3));
+};
+new MutationObserver(suits).observe(titled, { childList: true, subtree: true, characterData: true });
+new ResizeObserver(suits).observe(titled);
 const several = h('div.several-acts');
 deck.right.add('archive', archive);
 deck.right.add('adds', adds);

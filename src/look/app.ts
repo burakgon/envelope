@@ -20,7 +20,7 @@ import { Time } from './time/time';
 import { keep as remember, set } from './set';
 import type { Note } from './time/book';
 import { lay as linings } from './kit/lining';
-import { account, accounts, clock, dateOf, dated, onDay, people, t, type Id, type Letter } from './world';
+import { account, accounts, clock, dateOf, dated, onDay, people, t, when, type Id, type Letter } from './world';
 import { formatCount, type MessageKey } from '../lib/i18n';
 import { api } from '../lib/api';
 import type { ToastStep } from '../lib/api/types';
@@ -49,6 +49,19 @@ export const name = h('b.title', { id: 'place' });
 export const tally = h('span.tally');
 export const write = h('button.write', { type: 'button', title: `${t('aiCompose.write')}  C` }, h('i', { html: I.pen }), h('span', null, t('aiCompose.write')));
 export const head = h('header.head', null, h('div.names', null, name, tally), write);
+/** How wide the list has to be for all the words above it. Next to a page the buttons have only their signs where it isn't. */
+let said_ = 0;
+const worded = () => {
+  if (said_) return said_;
+  const was = head.className;
+  head.classList.remove('slim', 'thin');
+  const [names, ...others] = [...head.children] as HTMLElement[];
+  for (const el of [...names.children, ...others.filter((x) => !x.matches('.sieved'))] as HTMLElement[]) if (el.offsetWidth) said_ += el.offsetWidth + 9;
+  head.className = was;
+  // Its margins are 22 and 16, and the list is 16 narrower.
+  return (said_ += 14);
+};
+new MutationObserver(() => (said_ = 0)).observe(head, { childList: true, characterData: true, subtree: true });
 export const empty = h('div.empty');
 /** Everything in the pane of the mail. When the pane gets narrow, it is cut off there. */
 export const pane = h('main.mail', null, head, list.el, empty, page.el);
@@ -125,7 +138,7 @@ export function size() {
   at.roof = high, room.top = 10 + high, room.low = 10 + innerHeight - at.H, liquid.round = round;
   app.style.setProperty('--roof', `${high}px`), app.style.setProperty('--round', `${Math.max(0, round)}px`);
   const rail = !at.phone && at.W < 1180;
-  at.side = at.phone ? 0 : at.alone ? EDGE : rail ? 70 : at.W > 1900 ? 236 : 220;
+  at.side = at.phone ? 0 : at.alone ? EDGE : rail ? 70 : at.W > 1900 ? 236 : 220 + side.lens.wants();
   small.size();
   side.size(rail, at.side);
   liquid.size(at.W, at.H);
@@ -295,7 +308,7 @@ function draw() {
   head.style.transform = `translate3d(${L}px,${top}px,0)`;
   head.style.width = `${(lw + inset * 2).toFixed(1)}px`;
   // What one looks for needs room to be read.
-  head.classList.toggle('slim', !thin && slim < (lies === 'find' ? 460 : 330) && open.to > 0.5);
+  head.classList.toggle('slim', !thin && open.to > 0.5 && slim < (lies === 'find' ? 460 : Math.max(330, worded())));
   head.classList.toggle('thin', thin && open.to > 0.5);
   head.style.opacity = list.el.style.opacity = empty.style.opacity = String(there);
   head.style.visibility = list.el.style.visibility = p.w > 60 ? 'visible' : 'hidden';
@@ -911,7 +924,7 @@ export function later(r: Row | null, w: When, at_?: Spot, only: Letter | null = 
   const id = `r${l.id}`;
   const note: Note = { id, day: w.day, from: w.min, to: w.min + 25, title: people[l.who].name, who: [l.who], rest: l };
   const seen = at.phone ? small.seen() : at.strip > 0;
-  const words = (many: number) => (many > 1 ? t('look.done.later', { count: many }) : t(l.goes ? 'look.done.goes' : 'look.done.back', { when: `${onDay(w.day)}, ${clock(w.min)}` }));
+  const words = (many: number) => (many > 1 ? t('look.done.later', { count: many }) : t(l.goes ? 'look.done.goes' : 'look.done.back', { when: when(w.day, w.min) }));
   time.book.haunt(null);
   time.it = null;
   // It lies there already, and only gets another hour.
@@ -959,7 +972,7 @@ export function waits(r: Row | null, w: When | null) {
   };
   const back = boxes.remind(l, w);
   again();
-  did('waits', () => (w ? t('mail.followUpLater', { when: `${onDay(w.day)}, ${clock(w.min)}` }) : t('mail.followUpDone', { count: 1 })), () => (back(), again()));
+  did('waits', () => (w ? t('mail.followUpLater', { when: when(w.day, w.min) }) : t('mail.followUpDone', { count: 1 })), () => (back(), again()));
 }
 export function star(r: Row | null = list.cur) {
   if (!r?.letter) return;

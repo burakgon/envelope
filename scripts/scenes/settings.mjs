@@ -125,4 +125,28 @@ export default [
       await w.sees('.page.sets kbd');
     },
   },
+  {
+    name: 'without an assistant there is nothing of it anywhere',
+    run: async (w) => {
+      await w.settings('Assistant');
+      await w.click('.page.sets .opt', 'Enable AI features');
+      await w.until(async () => (await w.page.locator('.page.sets .opt', { hasText: 'Enable AI features' }).locator('.switch').getAttribute('aria-checked')) === 'false', 'it is still on');
+      await w.key('Escape');
+      await w.place('inbox');
+      await w.open('Q4 roadmap');
+      await w.sees('.page:not(.writer) .foot .reply .words');
+      await w.wait(400);
+      w.is(await w.count('.page:not(.writer) .ideas:not([hidden])'), 0, 'suggested answers');
+      w.is(await w.count('.page:not(.writer) .ask .seg'), 0, 'what is asked in it');
+      await w.click('.page:not(.writer) .said:last-of-type .of-said');
+      await w.sees('.card .item', 'Mark as unread');
+      w.is(await w.count('.card .item', 'Add to calendar'), 0, 'dates out of a message');
+      await w.key('Escape', 'Escape');
+      await w.key('/');
+      await w.type('whatever attachment Kenji promised');
+      await w.sees('.empty b', 'Not here either');
+      w.is(await w.count('.empty button'), 0, 'offers to search');
+      w.is(await w.count('.row.goes-to .who', 'Ask:'), 0, 'offers to answer');
+    },
+  },
 ];

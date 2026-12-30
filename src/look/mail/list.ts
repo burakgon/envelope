@@ -10,7 +10,7 @@ import type { Box } from '../kit/liquid';
 import { after, calm, run } from '../kit/clock';
 import { Spring, clamp, mix, smooth, type Feel } from '../kit/spring';
 import { notched } from '../kit/wheel';
-import { DAY3, accounts, brief, dayName, form, monthOf, people, t, weekday, you, type Id, type Letter } from '../world';
+import { DAY3, accounts, beside, brief, dayName, form, monthOf, people, t, weekday, you, type Id, type Letter } from '../world';
 import { formatCount } from '../../lib/i18n';
 import type { Own } from '../kit/dom';
 import { BUNDLES, ahead, bundle, flag, looks, waiters } from './boxes';
@@ -38,7 +38,7 @@ export interface Look { face: HTMLElement; who: string; sub?: string; pre?: stri
 /** Who a letter is from, or who it goes to. */
 export const named = (l: Letter) => {
   const all = [l.who, ...(l.also ?? [])].filter((x) => x !== 'you');
-  const some = all.length ? all.slice(0, 4).map((x) => (all.length > 1 ? brief(x) : people[x].name)).join(', ') : you.name;
+  const some = all.length ? beside(...all.slice(0, 4).map((x) => (all.length > 1 ? brief(x) : people[x].name))) : you.name;
   return l.mine ? t('look.list.to', { names: some }) : some;
 };
 /** What a word is made of. */
@@ -151,7 +151,7 @@ export class Row {
   private names(l: Letter) {
     return [h('span', null, named(l)), l.many > 1 ? h('em', null, l.many) : null, h('i.st', { html: I.starred })];
   }
-  private inner = () => [...new Set(this.inside.map((x) => people[x.who].name))].slice(0, 8).join(', ');
+  private inner = () => beside(...[...new Set(this.inside.map((x) => people[x.who].name))].slice(0, 8));
   /** The letter says something else than it did: that is written anew, and nothing else is touched. */
   fresh() {
     const { letter: l, made } = this;

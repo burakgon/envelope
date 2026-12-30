@@ -13,7 +13,7 @@ import { badge } from '../kit/lens';
 import { toggle } from '../kit/sheet';
 import { field, fill } from '../mail/text';
 import { month } from '../time/days';
-import { DAY3, accounts, date, dateOf, dayOf, fullDate, onDay, t, weekday, you, type Account } from '../world';
+import { DAY3, accounts, date, dateOf, dayOf, fullDate, onDate, onDay, t, weekday, you, type Account } from '../world';
 import { folds, given, one, part, row, title, words } from './kit';
 
 /** What is known about each account. */
@@ -35,7 +35,7 @@ function back(until: number) {
 /** What it says as long as one hasn't written something oneself. */
 const usual = (r: Pick<AutoReply, 'end'>) => {
   const until = toDay(r.end);
-  return until === null ? t('look.away.open') : t('look.away.words', { back: fullDate(back(until)) });
+  return until === null ? t('look.away.open') : t('look.away.words', { back: onDate(back(until)) });
 };
 const isUsual = (r: AutoReply) => !r.message.trim() || r.message.trim() === usual(r);
 

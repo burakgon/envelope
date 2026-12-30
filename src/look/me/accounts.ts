@@ -17,7 +17,7 @@ import { sight } from '../kit/sight';
 import { relook, unnamed } from '../real/accounts';
 import { anew, fromTile, strip } from '../signs';
 import { came } from '../start';
-import { accounts, t, type Account } from '../world';
+import { accounts, beside, t, type Account } from '../world';
 import { davFields, join, type Asked, type Join } from './join';
 import { bool, folds, given, hint, link, one, own, picks, press, row, sheet, small, title, waits, words } from './kit';
 
@@ -248,7 +248,7 @@ function section(a: Account) {
     const now = accounts.find((x) => x.id === a.id) ?? a;
     name.textContent = now.name;
     const s = now.real.sync.state;
-    doing.textContent = [now.name === now.mail ? now.by : now.mail, !now.real.enabled ? t('common.off') : s === 'syncing' || s === 'connecting' ? health.doing(now.real) : ''].filter(Boolean).join(', ');
+    doing.textContent = beside(now.name === now.mail ? now.by : now.mail, !now.real.enabled ? t('common.off') : s === 'syncing' || s === 'connecting' ? health.doing(now.real) : '');
     const all = ails(now.real);
     const sig = all.map((x) => x.textContent).join('|');
     if (sig === was) return;

@@ -23,7 +23,7 @@ import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
 import { ageIn } from '../../lib/utils/birthdays';
 import { describeRule, firstDay, followStart, monthlyChoices, untilFor } from '../../lib/utils/rrule';
 import { fromWallClock, localZone, sameZone, wallClock, zoneCity } from '../../lib/utils/timezone';
-import { NOW, account, brief, clock, date, date3, dateOf, dayName, dayOf, fullDate, fullDate3, intlLocale, listed, minOf, moment, people, person, stamp, t, weekday, DAYS, DAY3, type Id, type Letter, type Task } from '../world';
+import { NOW, account, beside, brief, clock, date, date3, dateOf, dayName, dayOf, fullDate, fullDate3, intlLocale, listed, minOf, moment, people, person, stamp, t, weekday, DAYS, DAY3, type Id, type Letter, type Task } from '../world';
 import { AWAY, BIRTHDAYS, calendar, calendars, usual, whole, type Note } from './book';
 import { cities } from './city';
 import { month } from './days';
@@ -442,7 +442,7 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
   const said = (icon: typeof I.place, words_: string) => h('div.fact.fact-said', null, h('i', { html: icon }), h('span.selectable', null, words_));
 
   /** An account may have several calendars, and two of them a calendar with the same name. */
-  const calls_ = (c: (typeof calendars)[number]) => (calendars.some((x) => x !== c && x.name === c.name) && c.to ? `${c.name}, ${account(c.to).name}` : c.name);
+  const calls_ = (c: (typeof calendars)[number]) => (calendars.some((x) => x !== c && x.name === c.name) && c.to ? beside(c.name, account(c.to).name) : c.name);
   const signOf = (c?: (typeof calendars)[number]) => (c?.to ? drawn(account(c.to).sign) : I.calendar(dateOf(now.day).getDate()));
   const some = () => calendars.filter((c) => !c.fixed && c.real);
   const start = () => ymd(dateOf(now.day));
@@ -624,7 +624,7 @@ function born(ev: Note, el: HTMLElement, home: () => HTMLElement | null) {
   const who = ev.who[0];
   const p = people[who];
   const content = h('div.note.born', null,
-    h('header', null, face(who, 44), h('div', null, h('div.name', null, ev.title), h('small', null, age === null ? fullDate(ev.day) : t('birthdays.turns', { age })), h('small', null, `${age === null ? '' : `${date3(ev.day)}, `}${far(ev.day, 'day')}`))),
+    h('header', null, face(who, 44), h('div', null, h('div.name', null, ev.title), h('small', null, age === null ? fullDate(ev.day) : t('birthdays.turns', { age })), h('small', null, beside(age !== null && date3(ev.day), far(ev.day, 'day'))))),
     h('div.two', null,
       p.mail && does.write ? h('button.soft.push', { type: 'button', onclick: () => (card.shut(), does.write!([who], '')) }, h('i', { html: I.pen }), h('span', null, t('look.guest.write'))) : null,
       h('button.soft', { type: 'button', onclick: () => (card.shut(), does.born(contact)) }, h('i', { html: I.person }), h('span', null, t('birthdays.openContact')))));

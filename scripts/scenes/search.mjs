@@ -93,6 +93,20 @@ export default [
       await w.type('xyzzyplugh');
       await w.sees('b, h2, p', 'Not here either');
       await w.until(async () => !(await w.subjects()).length, 'there are still letters');
+      // One word is no question to anybody.
+      w.is(await w.count('.empty button'), 0, 'offers of help');
     },
+  },
+  {
+    name: 'what nobody has said like that the assistant puts into the words of the search',
+    run: async (w) => {
+      await w.key('/');
+      await w.type('whatever attachment Kenji promised');
+      await w.sees('.empty b', 'Not here either');
+      await w.click('.empty button', 'Let the assistant search');
+      await w.until(async () => (await says(w)) === 'has:attachment', 'the search says something else');
+      await w.until(async () => (await w.subjects()).length > 0, 'nothing is found');
+    },
+  },
   },
 ];

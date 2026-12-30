@@ -12,7 +12,7 @@ import { fly, middle, type Spot } from '../kit/fly';
 import { I } from '../kit/icons';
 import { DAWN, set } from '../set';
 import type { Note } from '../time/book';
-import { brief, dayOf, fullDate, minOf, moment, people, span, t, weekday, type Id } from '../world';
+import { brief, dayOf, fullDate, minOf, moment, people, span, t, timed, weekday, type Id } from '../world';
 import type { Pen } from './pen';
 import { atHome } from './to';
 
@@ -64,8 +64,8 @@ export class Offers {
       atom: true,
       addAttributes: () => ({ slots: { default: [] as Slot[], rendered: false, parseHTML: (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('li')].map((li) => born(Number(li.dataset.from), Number(li.dataset.to))).filter((s) => s.from > 0 && s.to > s.from) } }),
       parseHTML: () => [{ tag: 'ul.envelope-times', priority: 60 }],
-      renderHTML: ({ node }) => ['ul', { class: 'envelope-times' }, ...(node.attrs.slots as Slot[]).map((s) => ['li', { 'data-from': String(s.from), 'data-to': String(s.to) }, `${day(s)}, ${hours(s)}`])],
-      renderText: ({ node }) => (node.attrs.slots as Slot[]).map((s) => `- ${day(s)}, ${hours(s)}`).join('\n'),
+      renderHTML: ({ node }) => ['ul', { class: 'envelope-times' }, ...(node.attrs.slots as Slot[]).map((s) => ['li', { 'data-from': String(s.from), 'data-to': String(s.to) }, timed(day(s), hours(s))])],
+      renderText: ({ node }) => (node.attrs.slots as Slot[]).map((s) => `- ${timed(day(s), hours(s))}`).join('\n'),
       addNodeView: () => ({ node, getPos }) => this.view(node, getPos),
     });
   }
@@ -106,7 +106,7 @@ export class Offers {
   }
   private line(s: Slot) {
     const el = h('span.slot', { 'data-id': s.id, onpointerenter: () => time.point(time.book.get(s.id)) }, h('i', { html: I.days }), h('span', null, h('em', null, `${day(s)},`), ' ', h('em', null, hours(s))),
-      h('button.icon', { type: 'button', title: t('common.remove'), 'aria-label': `${t('common.remove')}: ${day(s)}, ${hours(s)}`, html: I.close, onpointerdown: (e: Event) => e.preventDefault(), onclick: () => this.out(s.id) }));
+      h('button.icon', { type: 'button', title: t('common.remove'), 'aria-label': `${t('common.remove')}: ${timed(day(s), hours(s))}`, html: I.close, onpointerdown: (e: Event) => e.preventDefault(), onclick: () => this.out(s.id) }));
     if (this.flying.delete(s.id)) this.comes(s, el);
     return el;
   }

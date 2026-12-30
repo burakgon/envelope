@@ -14,7 +14,7 @@ import { h, takes } from '../kit/dom';
 import { I } from '../kit/icons';
 import { sign } from '../kit/lens';
 import { field, fill } from '../mail/text';
-import { accounts, t } from '../world';
+import { accounts, beside, t } from '../world';
 import { bool, code, comes, folds, given, hint, lead, link, one, opens, part, picks, press, row, title, waits, words, type Piece } from './kit';
 
 const LANGUAGES = ['English', 'Türkçe', 'Deutsch', 'Español', 'Français', 'Italiano', 'Português', 'Nederlands', 'Polski', '日本語', '中文', '한국어', 'Русский'];
@@ -144,7 +144,7 @@ function programs(): (Piece | Piece[])[] {
     return all.length ? all.map(program) : [hint(t('cloud.agents.none'))];
   }, fresh);
   setTimeout(() => void load(true));
-  const boxes = (a: Agent) => (a.accounts === null ? t('cloud.scope.allAccounts') : a.accounts.map((id) => accounts.find((x) => x.real.id === id)?.name).filter(Boolean).join(', ') || t('cloud.agents.noAccounts'));
+  const boxes = (a: Agent) => (a.accounts === null ? t('cloud.scope.allAccounts') : beside(...a.accounts.map((id) => accounts.find((x) => x.real.id === id)?.name)) || t('cloud.agents.noAccounts'));
   const program = (a: Agent) => opens(I.spark, a.name, [a.lastUsedAt ? t('cloud.agents.used', { when: relative(a.lastUsedAt) }) : t('cloud.agents.unused'), a.expiresAt ? t('cloud.agents.expires', { date: dateFormat({ dateStyle: 'medium' }).format(a.expiresAt) }) : ''].filter(Boolean).join(', '), () => {
     const log = h('div.of-log', { 'data-parts': '' });
     setTimeout(() => void comes(log, async () => {

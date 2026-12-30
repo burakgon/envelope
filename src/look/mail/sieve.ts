@@ -5,7 +5,7 @@ import type { SortOrder } from '../../lib/api/types';
 import { formatCount, type MessageKey } from '../../lib/i18n';
 import { h, type Own } from '../kit/dom';
 import { I } from '../kit/icons';
-import { calm } from '../kit/clock';
+import { after, calm } from '../kit/clock';
 import { Card, walk } from '../kit/card';
 import { Seg } from '../kit/seg';
 import { face } from '../kit/face';
@@ -80,6 +80,8 @@ let card: Card | null = null;
 export function ask() {
   if (card) return card.shut();
   if (button.hidden || !app.mail()) return;
+  // Beside a page there may be only the faces left of the list, and nothing that this could come out of: then the page goes.
+  if (app.head.classList.contains('thin')) return app.shut(), after(calm() ? 60 : 260, () => app.head.classList.contains('thin') || ask());
   const asks = own()?.ask;
   if (asks) {
     const c = (card = asks(button));

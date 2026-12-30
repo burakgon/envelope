@@ -6,7 +6,7 @@ import { drawn } from './signs';
 import { after, calm, run } from './clock';
 import { menu, type Card } from './card';
 import { Spring, clamp, mix, smooth } from './spring';
-import { accounts, t, type Account, type Id } from '../world';
+import { accounts, beside, t, type Account, type Id } from '../world';
 import { formatCount } from '../../lib/i18n';
 import { health } from '../../lib/stores/accountHealth.svelte';
 import { net, noNet, onnet } from '../net';
@@ -34,7 +34,7 @@ const says = (a: Account | null) => {
   const one = a ?? (accounts.length === 1 ? accounts[0] : null);
   const ill = one ? null : accounts.find(ails);
   const s = one ? state(one) : ill ? `${ill.name}: ${state(ill)}` : '';
-  return h('span.says-who', null, h('b', null, a?.name ?? all_()), h(`small${(one && ails(one)) || ill ? '.ails' : ''}`, null, s || (one ? one.mail : accounts.map((x) => x.name).join(', '))));
+  return h('span.says-who', null, h('b', null, a?.name ?? all_()), h(`small${(one && ails(one)) || ill ? '.ails' : ''}`, null, s || (one ? one.mail : beside(...accounts.map((x) => x.name)))));
 };
 
 export class Lens {
@@ -69,9 +69,20 @@ export class Lens {
     this.pile.replaceChildren(badge(a));
     this.pile.classList.toggle('some', accounts.length > 1);
     const words = says(a);
-    if (this.titled) return this.words.replaceChildren(this.titled, h('small.whose-is', null, h('span', null, a?.name ?? all_(), net.away ? h('em', null, `, ${net.waits ? t('look.lens.changesToo', { count: net.waits }) : t('look.lens.offline')}`) : null), h('i', { html: I.down })));
+    if (this.titled) {
+      const off = net.away ? h('em', null, beside(' ', net.waits ? t('look.lens.changesToo', { count: net.waits }) : t('look.lens.offline')).slice(1)) : null;
+      this.words.replaceChildren(this.titled, h('small.whose-is', null, h('span', null, a?.name ?? all_(), off), h('i', { html: I.down })));
+      return off ? this.fits() : undefined;
+    }
     if (net.away) words.lastElementChild!.replaceChildren(h('em', null, net.waits ? t('look.lens.changes', { count: net.waits }) : t('look.lens.noNet')));
     this.words.replaceChildren(words, h('small.short', null, net.away ? t('look.lens.noNet') : (a?.name ?? (accounts.length > 1 ? t('threadList.tabAll') : all_()))));
+  }
+  /** Where there isn't room for both, it only says what is the matter: whose mail it is shows the sign beside it. */
+  private fits(again = true) {
+    const line = this.words.querySelector('.whose-is > span');
+    if (!line || !net.away) return;
+    if (!line.clientWidth) return void (again && requestAnimationFrame(() => this.fits(false)));
+    if (line.scrollWidth > line.clientWidth) line.replaceChildren(h('em', null, net.waits ? t('look.lens.changes', { count: net.waits }) : t('look.lens.noNet')));
   }
   /** On a phone the place stands on it, too. */
   dress(el: HTMLElement | null) {
@@ -88,6 +99,13 @@ export class Lens {
   }
   size(rail: boolean) {
     this.el.classList.toggle('up', rail);
+  }
+  /** In some languages "All accounts" is longer than there is room for. The sidebar gets as much wider as that takes. */
+  wants() {
+    if (accounts.length < 2) return 0;
+    const c = document.createElement('canvas').getContext('2d')!;
+    c.font = "580 13.5px 'Inter Variable', system-ui, sans-serif";
+    return Math.min(16, Math.max(0, Math.ceil(c.measureText(all_()).width) - 105));
   }
   go(id: Id | null, now = false) {
     const was = this.on;

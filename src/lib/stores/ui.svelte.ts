@@ -126,6 +126,8 @@ export interface Settings {
   lining: boolean;
   /** After a conversation left the list: the next one, or the list. */
   afterMove: 'next' | 'list';
+  /** What becomes of a conversation one pulls to the left: `trash`, or else the archive. */
+  swipeLeft: string;
 }
 
 /** The icon of an account (see look/kit/signs.ts), and its pattern. */
@@ -180,6 +182,7 @@ export const defaultSettings: Settings = {
   accountPictures: [],
   lining: true,
   afterMove: 'next',
+  swipeLeft: 'archive',
 };
 
 /** What another part of the app may want to have on screen. */

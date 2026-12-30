@@ -21,7 +21,7 @@ import { I } from './kit/icons';
 import { Sheet } from './kit/sheet';
 import { sign } from './kit/lens';
 import { drawn, square } from './kit/signs';
-import { NOW, account, brief, clock, dated, listed, people, person, t, type Id, type Letter, type Person } from './world';
+import { NOW, account, beside, brief, clock, dated, listed, people, person, t, type Id, type Letter, type Person } from './world';
 import * as boxes from './mail/boxes';
 import { keep } from './mail/bridge';
 import { answers } from './mail/desks';
@@ -648,7 +648,7 @@ function open(r: Row, way = 0) {
       const tell = () => {
         const b = now().birthday ? birthday(now().birthday!) : null;
         fill(f, b?.says ?? '');
-        age.textContent = !b ? '' : b.next < 31 ? (b.age === null ? dated(b.next) : `${dated(b.next)}, ${b.next ? b.age + 1 : b.age}`) : b.age === null ? '' : String(b.age);
+        age.textContent = !b ? '' : b.next < 31 ? beside(dated(b.next), b.age !== null && String(b.next ? b.age + 1 : b.age)) : b.age === null ? '' : String(b.age);
       };
       tell();
       if (!can) f.contentEditable = 'false';
@@ -712,7 +712,7 @@ function open(r: Row, way = 0) {
       // Whoever is in several address books has a card in each. Else one can put them into another one.
       if (cards.length > 1) some.push({ id: 'book', icon, says: () => (book() ? bookName(book()!) : ''), of: () => cards.map((x) => ({ name: bookName(real.bookOf(x)!), on: x.id === n, does: () => ((n = x.id), (c = real.got(n) ?? null), void own.anew()) })) });
       else if (n !== null && can && store.writable.length > 1) some.push({ id: 'book', icon, says: () => bookName(book()!), of: () => store.writable.map((b) => ({ name: bookName(b), on: b.id === book()?.id, does: () => b.id !== book()?.id && save({ bookId: b.id }) })) });
-      else if (n !== null && !can && book()) some.push({ id: 'book', icon: I.lock, says: '', has: () => true, fixed: true, line: () => plain(I.lock, `${t('contacts.inBook', { book: bookName(book()!) })}, ${t('groups.readOnly')}`) });
+      else if (n !== null && !can && book()) some.push({ id: 'book', icon: I.lock, says: '', has: () => true, fixed: true, line: () => plain(I.lock, beside(t('contacts.inBook', { book: bookName(book()!) }), t('groups.readOnly'))) });
     };
     arrange();
     extras = new Extras(some, () => folds);

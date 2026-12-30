@@ -16,7 +16,7 @@ import type { Box } from '../kit/liquid';
 import { I } from '../kit/icons';
 import { choose } from '../time/choose';
 import type { Note } from '../time/book';
-import { brief, clock, date3, dated, moment, t, type Id, type Letter } from '../world';
+import { brief, clock, date3, dated, moment, t, timed, type Id, type Letter } from '../world';
 import type { When } from './boxes';
 import { keep } from './bridge';
 import { Crypt } from './crypt';
@@ -55,7 +55,7 @@ export class Ear {
     const title = this.desk.title() || (who.length ? brief(who[0]) : t('fileViewer.noTitle'));
     const clash = time.book.clash(p.d, p.from, p.to);
     time.point({ id: 'heard', day: p.d, from: p.from, to: p.to, title, who: who.length ? who : ['you'], ghost: true });
-    const says = `${dated(p.d)}, ${clock(p.from)}`;
+    const says = timed(dated(p.d), clock(p.from));
     this.el.replaceChildren(h('i', { html: I.days }), h('span', null, h('em', null, `${says} `), h('b', null, clash.length ? t('look.ear.taken', { event: clash[0].title }) : t('look.ear.free'))),
       h('button', { type: 'button', onpointerdown: prevents, onclick: () => this.keep({ id: '', day: p.d, from: p.from, to: p.to, title, who: ['you'] }) }, t('onboarding.foundAdd')));
     this.el.classList.add('on');

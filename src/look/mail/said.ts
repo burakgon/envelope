@@ -17,7 +17,7 @@ import { show } from '../kit/photo';
 import { woven } from '../kit/words';
 import { frame, watch, type Frame } from '../real/borrow.svelte';
 import { lock } from './lock';
-import { accounts, ownName, people, person, t, type Id, type Letter } from '../world';
+import { accounts, beside, ownName, people, person, t, type Id, type Letter } from '../world';
 import { dates } from './dates';
 import { pieceOf, pieces } from './files';
 import { rebuild } from './plain';
@@ -27,7 +27,7 @@ const called = (a: Address) => (mail.meEmails.has(a.email.toLowerCase()) ? t('me
 /** "to Maya, me +2" */
 const goesTo = (m: MessageView) => {
   const all = [...m.to, ...m.cc];
-  const names = all.slice(0, 3).map(called).join(', ');
+  const names = beside(...all.slice(0, 3).map(called));
   return !all.length ? '' : all.length > 3 ? t('message.recipientsMore', { names, count: all.length - 3 }) : t('message.recipients', { names });
 };
 /** A question mark doesn't begin a line of its own below the date it belongs to. */

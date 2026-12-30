@@ -11,6 +11,7 @@ import { mail } from '../lib/stores/mail.svelte';
 import { net } from './net';
 import { account, accounts, t } from './world';
 import * as boxes from './mail/boxes';
+import { finder } from './mail/find';
 import { clear } from './mail/sieve';
 
 const { empty, side, time } = app;
@@ -86,7 +87,8 @@ app.onEmpty((n) => {
   const its = none && (app.isMail(lies) || lies === 'find') ? (missing(lies as app.Mails) ?? (sifted || lies === 'find' ? null : why())) : null;
   // What one adds something with, or what else one could do, stays where it is.
   if (none) empty.classList.toggle('below', app.wheres.has(lies) || (lies === 'find' && app.list.rows.some((r) => !r.gone)));
-  const id = none ? `${lies} ${lies === 'folder' ? boxes.shelf.key : ''} ${app.lens} ${sifted} ${its?.title ?? ''}` : '';
+  const helps = none && !its && lies === 'find' && finder.helps;
+  const id = none ? `${lies} ${lies === 'folder' ? boxes.shelf.key : ''} ${app.lens} ${sifted} ${helps} ${its?.title ?? ''}` : '';
   if (id === shown) return void (its?.part && tells(its));
   shown = id;
   if (!none) {
@@ -99,7 +101,7 @@ app.onEmpty((n) => {
   if (its) return void (says(its.name, its.title, its.text, its.does), tells(its));
   const [name, title, words] = sifted ? (boxes.sifts() === 1 && boxes.sieve.unread ? (['caught', 'look.none.unread', ''] as const) : (['nowhere', 'look.none.sifted', ''] as const)) : WHAT[kind] ?? WHAT.else;
   const more = (app.at.phone && HAND[kind]) || words;
-  const art = says(name, app.lens && lies === 'inbox' ? t('look.none.inboxOf', { name: account(app.lens).name }) : t(title), more ? t(more) : '', sifted ? [t('look.sieve.all'), clear] : undefined);
+  const art = says(name, app.lens && lies === 'inbox' ? t('look.none.inboxOf', { name: account(app.lens).name }) : t(title), more ? t(more) : '', sifted ? [t('look.sieve.all'), clear] : helps ? [t('look.find.helper'), () => (empty.querySelector('button')!.classList.add('busy'), void finder.help())] : undefined);
   if (name !== 'caught') return;
   if (calm()) return void art.dawn.jump(1);
   // The letter comes in from the left, and only when it is caught there is light.

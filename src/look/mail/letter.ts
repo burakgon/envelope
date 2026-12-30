@@ -7,7 +7,7 @@ import { I } from '../kit/icons';
 import { Seg } from '../kit/seg';
 import { after, calm } from '../kit/clock';
 import { Folds } from '../kit/folds';
-import { brief, date, dayOf, fullDate, listed, minOf, span, t, type Letter } from '../world';
+import { brief, date, dayOf, fullDate, listed, minOf, onDate, span, t, timed, type Letter } from '../world';
 import * as boxes from './boxes';
 import { Said, type Around } from './said';
 import { Squeeze } from './squeeze';
@@ -130,7 +130,7 @@ export class Page {
   private ask(l: Letter) {
     const v = l.asks!;
     const times = (day: number, until: number | undefined, from: number, to: number) => (v.allDay ? (until && until > day ? `${date(day)} – ${date(until)}` : t('calendar.agenda.allDay')) : span(from, to));
-    const when = h('b', null, `${fullDate(v.day)}, `, h('span.keep', null, times(v.day, v.until, v.from, v.to)));
+    const when = h('b', null, timed(fullDate(v.day), ''), h('span.keep', null, times(v.day, v.until, v.from, v.to)));
     const soft = (id: string, says: string) => h('button.soft', { type: 'button', onclick: (e: Event) => this.onact(id, e.currentTarget as HTMLElement) }, says);
     if (v.counter) return this.offers(l, when);
     const others = v.who.slice(1).map(brief);
@@ -155,7 +155,7 @@ export class Page {
     const p = counter!;
     const why = { open: '', current: 'invite.proposalCurrent', outdated: 'invite.proposalOutdated', gone: 'invite.noLongerOnCalendar', readOnly: 'invite.proposalReadOnly' } as const;
     const day = p.currentStart === null ? 0 : dayOf(p.currentStart);
-    const now = p.currentStart === null || p.currentEnd === null ? '' : t('invite.currentTime', { when: `${fullDate(day)}${allDay ? '' : `, ${span(minOf(p.currentStart), minOf(p.currentStart) + Math.round((p.currentEnd - p.currentStart) / 6e4))}`}` });
+    const now = p.currentStart === null || p.currentEnd === null ? '' : t('invite.currentTime', { when: allDay ? onDate(day) : timed(onDate(day), span(minOf(p.currentStart), minOf(p.currentStart) + Math.round((p.currentEnd - p.currentStart) / 6e4))) });
     const says = p.state === 'open' ? [now, this.clash(l)].filter(Boolean).join(' · ') : why[p.state] && t(why[p.state] as 'invite.proposalCurrent');
     const act = (id: string, name: string, cls = '') => h(`button.soft${cls}`, { type: 'button', onclick: (e: Event) => this.onact(id, e.currentTarget as HTMLElement) }, name);
     return h('div.ask', null, h('div', null, when, h('small', null, says), info.description ? h('p.selectable', null, info.description) : null), this.piece(l),

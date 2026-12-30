@@ -10,6 +10,8 @@ const AS = [
   ['usual', 'dark', 'de-DE'],
   ['small', 'light', 'de-DE'],
   ['tiny', 'dark', 'en-US'],
+  // LANGS="pl-PL ja-JP": in these languages as well.
+  ...(process.env.LANGS ?? '').split(' ').filter(Boolean).flatMap((lang) => [['usual', 'dark', lang], ['small', 'light', lang]]),
 ];
 
 /** Shuts what lies above everything, as the button of the phone does. */

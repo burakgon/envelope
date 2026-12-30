@@ -74,7 +74,9 @@ export const date = (day: number) => dateFormat({ day: 'numeric', month: 'long',
 /** "29 Dec" */
 export const date3 = (day: number) => dateFormat({ day: 'numeric', month: 'short', ...(thisYear(day) || (day > 0 && day < 180) ? {} : { year: 'numeric' }) }).format(dateOf(day));
 /** "Tuesday, 29 December" */
-export const fullDate = (day: number) => big(dateFormat({ weekday: 'long', day: 'numeric', month: 'long' }).format(dateOf(day)));
+export const fullDate = (day: number) => big(onDate(day));
+/** The same within a sentence. */
+export const onDate = (day: number) => dateFormat({ weekday: 'long', day: 'numeric', month: 'long' }).format(dateOf(day));
 /** "Tue, 29 Dec" */
 export const fullDate3 = (day: number) => big(dateFormat({ weekday: 'short', day: 'numeric', month: 'short' }).format(dateOf(day)));
 export const monthOf = (day: number) => big(dateFormat({ month: 'long', ...(thisYear(day) ? {} : { year: 'numeric' }) }).format(dateOf(day)));
@@ -83,8 +85,14 @@ export const dayName = (day: number) => (Math.abs(day) < 2 ? big(near(day)) : DA
 export const dated = (day: number) => (day > -2 && day < 7 ? dayName(day) : date(day));
 /** The same within a sentence. */
 export const onDay = (day: number) => (Math.abs(day) < 2 ? near(day) : day > 0 && day < 7 ? dateFormat({ weekday: 'long' }).format(dateOf(day)) : date(day));
+/** What stands between two words. Chinese and Japanese have a comma of their own, and none in front of an hour. */
+const comma = () => ({ zh: '，', ja: '、' })[intlLocale().slice(0, 2)] ?? ', ';
+/** "Personal, offline" */
+export const beside = (...words: (string | false | null | undefined)[]) => words.filter(Boolean).join(comma());
+/** "Tuesday, 08:00" */
+export const timed = (day: string, time: string) => day + (comma() === ', ' ? ', ' : ' ') + time;
 /** "tomorrow, 08:00" */
-export const when = (day: number, min: number) => `${onDay(day)}, ${clock(min)}`;
+export const when = (day: number, min: number) => timed(onDay(day), clock(min));
 const unit = (n: number, of: 'hour' | 'minute') => new Intl.NumberFormat(intlLocale(), { style: 'unit', unit: of, unitDisplay: 'short' }).format(n);
 /** "45 min", "1 hr 30 min". */
 export const lasts = (min: number) => [min >= 60 ? unit(Math.floor(min / 60), 'hour') : '', min % 60 || min < 60 ? unit(min % 60, 'minute') : ''].filter(Boolean).join(' ');
