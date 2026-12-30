@@ -15,7 +15,7 @@ use tokio::sync::{oneshot, watch};
 
 use crate::cloud::Cloud;
 use crate::here::{Computer, Paths};
-use crate::{badge, signals, windows};
+use crate::{badge, system, windows};
 
 pub struct AppState {
     app: AppHandle,
@@ -42,7 +42,7 @@ impl AppState {
         let cloud = Cloud::open(&app, computer.server(), &paths, computer.clone())
             .map_err(|e| e.to_string())?;
         cloud.listen();
-        signals::watch(&app);
+        system::signals::watch(&app);
         Ok(AppState {
             app,
             paths,

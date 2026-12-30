@@ -1,6 +1,6 @@
 [package]
 name = "envelope"
-description = "A fast, beautiful mail and calendar client for Linux"
+description = "A fast, beautiful mail and calendar client for Linux and macOS"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -23,7 +23,6 @@ envelope-model = { path = "../crates/envelope-model" }
 envelope-net = { path = "../crates/envelope-net" }
 futures.workspace = true
 minisign-verify = "0.3.2"
-notify-rust = "4.18.2"
 parking_lot = "0.13.0"
 percent-encoding = "2.3.2"
 reqwest.workspace = true
@@ -36,11 +35,29 @@ tokio = { workspace = true, features = ["full"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url.workspace = true
-# The session bus: one Envelope per session, the file manager. Version 6, which
-# oo7 and ashpd already bring.
-zbus = { version = "6.9.0", default-features = false, features = ["tokio", "service"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19.0"
 libloading = "0.9"
+notify-rust = "4.18.2"
 webkit2gtk = "3.1"
+# The session bus: one Envelope per session, the file manager. Version 6, which
+# oo7 and ashpd already bring.
+zbus = { version = "6.9.0", default-features = false, features = ["tokio", "service"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
+flate2 = "1.1"
+libc = "0.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSApplication", "NSButton", "NSControl", "NSDockTile", "NSEvent", "NSGraphics", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "objc2", "CGEventSource", "CGEventTypes", "CGSession"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSBundle", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSNotification", "NSOperation", "NSProcessInfo", "NSSet", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
+objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "objc2", "objc2-foundation", "SMAppService"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+tar = { version = "0.4.47", default-features = false }
+
+[dev-dependencies]
+flate2 = "1.1"
+tar = { version = "0.4.47", default-features = false }

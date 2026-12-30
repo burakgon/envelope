@@ -3,11 +3,10 @@
 use std::sync::OnceLock;
 
 use tauri::AppHandle;
-use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::TrayIconBuilder;
 
-use crate::{state, strings};
+use crate::{state, strings, system};
 
 const TRAY_ID: &str = "main";
 
@@ -36,24 +35,10 @@ pub fn relabel(app: &AppHandle) {
     }
 }
 
-/// Whether a tray icon can be shown. On Linux it needs an AppIndicator
-/// library at run time; without one, creating the icon would abort the app.
+/// Whether a tray icon can be shown.
 pub fn available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
-    *AVAILABLE.get_or_init(|| {
-        #[cfg(target_os = "linux")]
-        {
-            ["libayatana-appindicator3.so.1", "libappindicator3.so.1"]
-                .into_iter()
-                // SAFETY: only probes whether the library can be loaded; it is
-                // unloaded again right away and no symbols are used.
-                .any(|lib| unsafe { libloading::Library::new(lib) }.is_ok())
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            true
-        }
-    })
+    *AVAILABLE.get_or_init(system::has_tray)
 }
 
 /// Adds the tray icon with its menu.
@@ -84,27 +69,13 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     ]);
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&open, &compose, &sync, &separator, &quit])?;
-    TrayIconBuilder::with_id(TRAY_ID)
-        .icon(Image::from_bytes(include_bytes!("../icons/64x64.png"))?)
-        .tooltip("Envelope")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
+    system::tray_icon(TrayIconBuilder::with_id(TRAY_ID), &menu)?
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => crate::main_window::show(app, None),
             "compose" => crate::main_window::deliver(app, "mailto", "mailto:"),
             "sync" => state::run(app, "sync_now", serde_json::json!({})),
             "quit" => crate::windows::quit(app),
             _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                crate::main_window::show(tray.app_handle(), None);
-            }
         })
         .build(app)?;
     Ok(())
@@ -141,5 +112,5 @@ pub fn close_to_tray(app: &AppHandle) -> bool {
     available()
         && state::setting(app, "closeToTray")
             .and_then(|v| v.as_bool())
-            .unwrap_or(false)
+            .unwrap_or(system::STAYS_WHEN_CLOSED)
 }

@@ -13,6 +13,7 @@ use serde::Deserialize;
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
 use crate::state::{self, setting};
+use crate::system;
 
 /// What a window of its own shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -109,22 +110,16 @@ pub fn open(app: &AppHandle, kind: Kind, id: Option<i64>, title: &str) -> tauri:
     let native = setting(app, "nativeTitlebar")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let window = WebviewWindowBuilder::new(app, label(kind, id), WebviewUrl::App(url.into()))
+    let window = WebviewWindowBuilder::new(app, label(kind, id), WebviewUrl::App(url.into()));
+    let window = system::frame(window, native)
         .title(title)
         .inner_size(width, height)
         .min_inner_size(480.0, 360.0)
-        .decorations(native)
-        // Where the frame is ours, the page draws its round corners.
-        .transparent(true)
         .visible(false)
         // Files dropped on a message being written are attached by the page.
         .disable_drag_drop_handler()
         .build()?;
-    #[cfg(target_os = "linux")]
-    {
-        crate::drawing::window_made(&window);
-        crate::enable_spell_checking(&window);
-    }
+    system::window_made(&window);
     Ok(())
 }
 

@@ -68,7 +68,7 @@ Remote content is blocked until the user allows it, and tracking pixels are remo
 
 ## Secrets
 
-Passwords, OAuth tokens, AI API keys, OpenPGP secret keys and S/MIME private keys are in the person's own database, each sealed with a key made from the person's (`secrets/sealed.rs`). The app for Linux has one secret, its sign-in at the server. It goes to the system keyring through [oo7](https://github.com/bilelmoussaoui/oo7), and only when there is none to a file readable by the user alone. Decrypted OpenPGP and S/MIME messages stay in memory unless the user asks for them to be kept for search (see [ENCRYPTION.md](ENCRYPTION.md)).
+Passwords, OAuth tokens, AI API keys, OpenPGP secret keys and S/MIME private keys are in the person's own database, each sealed with a key made from the person's (`secrets/sealed.rs`). The desktop app has one secret, its sign-in at the server. It goes to the system keyring, on Linux through [oo7](https://github.com/bilelmoussaoui/oo7), and only when there is none there to a file readable by the user alone. On a Mac it goes to the keychain, and nowhere else. Decrypted OpenPGP and S/MIME messages stay in memory unless the user asks for them to be kept for search (see [ENCRYPTION.md](ENCRYPTION.md)).
 
 ## The app for Linux
 
@@ -76,12 +76,26 @@ Passwords, OAuth tokens, AI API keys, OpenPGP secret keys and S/MIME private key
 
 It is released as one file, an AppImage, that nobody installs. What a package would do, it does itself:
 
-- **The menu** (`appimage.rs`): at each start it makes sure that its entry and icons are in the person's own data folder and point to where the file is now. Unless a package or another program has put Envelope there already.
+- **The menu** (`linux/appimage.rs`): at each start it makes sure that its entry and icons are in the person's own data folder and point to where the file is now. Unless a package or another program has put Envelope there already.
 - **Newer versions** (`updates.rs`): soon after the start and then every hour it reads `latest.json` of the latest release on GitHub, downloads the new file beside itself, checks it, has it say its version and renames it into its own place. A release is signed with [minisign](https://jedisct1.github.io/minisign/), and the version is part of what is signed, so neither a stranger's program nor an older Envelope is taken. In a folder it may not write to, Envelope only says that there is a newer version, and over a connection that is paid by what goes over it, it waits for a click.
-- **Changing over**: the new version starts by itself where nobody would notice: with Envelope in the tray, or in front of a person who has left (no key and no pointer for half an hour, or the screen is locked, `updates/away.rs`). With another window in front it waits, because on Wayland a window that comes takes the focus, and what the person types would go to it. A click changes over at once. What the window showed and what was being written goes to the next Envelope in `again.json`.
+- **Changing over**: the new version starts by itself where nobody would notice: with Envelope in the tray, or in front of a person who has left (no key and no pointer for half an hour, or the screen is locked, `linux/away.rs`). With another window in front it waits, because on Wayland a window that comes takes the focus, and what the person types would go to it. A click changes over at once. What the window showed and what was being written goes to the next Envelope in `again.json`.
 - **A version that does not run** (`updates/trial.rs`): the file of the one before stays beside the new one until that has been there for ten seconds with its interface. The process that starts it waits for this. If the new one ends before, it is started once more, and then the one before is back in its place. It does not take that version by itself again, only the next one, or this one when the person asks for it.
 
 `.github/workflows/release.yml` builds, signs and drafts a release, and `scripts/update-e2e.mjs` has an AppImage go through all of this.
+
+## The app for macOS
+
+It is the same program. What a system does in its own way is in `src-tauri/src/mac` and `src-tauri/src/linux`, and the rest calls either of them `system`. On a Mac:
+
+- **The sign-in** is in the keychain, where only an Envelope signed by the same people gets it without asking (`envelope-client`, `keyring/keychain.rs`).
+- **The window** has the three lights of the system over the interface, whose strip at the top leaves them their place (`window.rs`, `src/look/roof.ts`), and what can be done stands in the menu at the top as well, in the language of the interface (`menu.rs`). A key goes to the page first and only then to the menu.
+- **Files from mail** are marked as having come from outside, so that macOS looks at a program among them before it lets anybody open it (`envelope-client`, `origin.rs`).
+- **Its place**: opened in the disk image it came in, or from Downloads, where macOS runs a copy of it that nobody can replace, it offers to move to the Applications folder and goes on from there (`moving.rs`, `place.rs`).
+- **Newer versions** come as on Linux, by the same rules and signed with the same key. `latest.json` names the archive of the app under `macos`; at its top are size and signature of the AppImage, where Envelopes up to 0.10 look for them. The new `Envelope.app` and the one that runs change places at once, and the one before waits beside it, hidden, until the new one has shown that it runs. Whether it does is seen by the program of the one before, in a process that is no app (`updates.rs`, `watcher`): with an app, its icons would stay for as long, and a click in the Dock would go to it. In a folder that somebody else owns, Envelope only says that there is a newer version.
+
+The oldest macOS is 13.3 (`tauri.macos.conf.json`): the views of an app have the WebKit of the system, and an older one does not understand the regular expressions of the interface.
+
+A release is one app for both kinds of processors, signed with a Developer ID and looked at by Apple (`scripts/release-mac.sh`). `scripts/mac-e2e.mjs` and `scripts/mac-update-e2e.mjs` use the app as a person does. macOS has no WebDriver for the views of an app, so a debug build answers what its page looks like (`driver.rs`), and `scripts/mac/hand.swift` has the pointer and the keys.
 
 ## On a server
 

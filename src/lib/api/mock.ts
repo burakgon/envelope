@@ -454,6 +454,7 @@ export function createMockApi(): Api {
         autostart = enabled;
       },
     },
+    mailLinks: null,
 
     accounts: () => delay(data.accounts),
     discover: async (email) => {
@@ -1071,6 +1072,7 @@ export function createMockApi(): Api {
     onOpenThread: () => () => {},
     onOpenTask: () => () => {},
     onOpenEvent: () => () => {},
+    onAsked: () => () => {},
 
     autoReply: {
       get: async (accountId) => ({
@@ -1326,6 +1328,7 @@ export function createMockApi(): Api {
       setTitle: async (title) => {
         document.title = title;
       },
+      setTheme: async () => {},
       // A page cannot zoom itself the way the app's web view does (the browser's own zoom does);
       // the level asked for is kept on the page for the walkthrough to read.
       setZoom: async (level) => {

@@ -217,16 +217,20 @@ A mailbox on the server can take up to 2 GB; attachments you only read don't cou
   chmod +x Envelope-x86_64.AppImage && ./Envelope-x86_64.AppImage
   ```
 
-  From then on it is in your menu, and keeps itself up to date: newer versions come by themselves and take over while you are not using Envelope. It takes only versions signed by this project, and you can turn that off in Settings → About. To remove Envelope, delete the file.
+  From then on it is in your menu. To remove Envelope, delete the file.
 - **Arch Linux:** or build a package from the [PKGBUILD](packaging/aur/PKGBUILD) (`makepkg -si`), or from [the development one](packaging/aur/envelope-mail-git/PKGBUILD) for the newest commit on `main`; an AUR package is planned.
 
-Everywhere you sign in to the same account. The app for Linux opens your browser for it.
+- **On a Mac** (macOS 13.3 or newer, with Apple silicon or an Intel processor): open [Envelope-macOS.dmg](https://github.com/burakgon/envelope/releases/latest/download/Envelope-macOS.dmg) and drag Envelope to the Applications folder. To remove it, put it into the Trash.
+
+The apps keep themselves up to date: newer versions come by themselves and take over while you are not using Envelope. They take only versions signed by this project, and you can turn that off in Settings → About.
+
+Everywhere you sign in to the same account. The apps open your browser for it.
 
 [What each version brought](https://envelope.bgnresearch.com/changelog) is also in the app, under **Settings → About → What’s new**.
 
 ## Build from source
 
-You need a recent stable Rust toolchain, [Bun](https://bun.sh) 1.4 or newer and the WebKitGTK 4.1 development files.
+You need a recent stable Rust toolchain and [Bun](https://bun.sh) 1.4 or newer, on Linux the WebKitGTK 4.1 development files besides, and on a Mac Xcode or its command line tools (`xcode-select --install`).
 
 ```sh
 # Debian / Ubuntu
@@ -240,6 +244,7 @@ sudo pacman -S --needed webkit2gtk-4.1 gtk3 libappindicator-gtk3 librsvg base-de
 git clone https://github.com/burakgon/envelope && cd envelope
 bun install
 bun run tauri build      # an AppImage, in target/release/bundle/appimage/; the program alone is target/release/envelope
+                         # on a Mac Envelope.app, in target/release/bundle/macos/, which opens on that Mac only
 bun run tauri dev        # or run in development mode with hot reload
 ```
 
@@ -266,7 +271,7 @@ It is new: expect rough edges here too.
 | `t` (calendar) | Today | `d` / `x` / `w` / `m` / `a` | Day / work week / week / month / agenda |
 | `Space` / `Shift Space` | Read on (at the end: next unread) / back | `n` / `p`, `;` | Next / previous message, expand all |
 
-Press `?` in the app for the full list.
+On a Mac, `⌘` takes the place of `Ctrl`. Press `?` in the app for the full list.
 
 ## How it works
 
@@ -291,7 +296,7 @@ What runs on your devices:
 | | What it does |
 | --- | --- |
 | [`src`](src) | The Svelte 5 + TypeScript interface, for the desktop and the web |
-| [`src-tauri`](src-tauri) | The app for Linux: windows, the tray, files, notifications |
+| [`src-tauri`](src-tauri) | The app for Linux and macOS: windows, the tray, files, notifications |
 | [`envelope-client`](crates/envelope-client) | Its way to the server: sign-in through the browser, calls, events, attachments |
 | [`envelope-model`](crates/envelope-model) | What the server and the app say to each other: mail, events, errors |
 

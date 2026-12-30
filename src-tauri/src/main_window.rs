@@ -18,6 +18,8 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder};
 
+use crate::system;
+
 const LABEL: &str = "main";
 /// How long the window stays hidden before it is let go of. Coming back
 /// sooner finds it as it was, at once.
@@ -297,25 +299,13 @@ pub fn leave(app: &AppHandle, view: Option<serde_json::Value>) -> Next {
     if let Err(e) = kept.and_then(|text| crate::here::write(&Left::file(), &text)) {
         tracing::warn!("the next Envelope will not know where this one was: {e}");
     }
-    let token = crate::windows::in_front(app).then(token).flatten();
+    let token = crate::windows::in_front(app)
+        .then(system::focus_token)
+        .flatten();
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.hide();
     }
     Next { shown, token }
-}
-
-/// What the window with the focus can give away, for another to take it.
-#[cfg(target_os = "linux")]
-fn token() -> Option<String> {
-    use gtk::gio::prelude::AppLaunchContextExt;
-    let context = gtk::gdk::Display::default()?.app_launch_context()?;
-    let token = context.startup_notify_id(None::<&gtk::gio::AppInfo>, &[])?;
-    Some(token.into())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn token() -> Option<String> {
-    None
 }
 
 /// The main window was hidden: it is let go of if it stays so.
@@ -401,6 +391,7 @@ pub fn destroyed(app: &AppHandle) {
         };
         (released, main.show.is_some())
     };
+    tracing::debug!(released, wanted, "the main window has gone");
     if !released {
         crate::windows::close_all(app);
     } else if wanted {
@@ -450,20 +441,13 @@ fn make(app: &AppHandle) -> tauri::Result<()> {
         let native = crate::state::setting(app, "nativeTitlebar")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        WebviewWindowBuilder::from_config(app, &config)?
-            .decorations(native)
-            // Where the frame is ours, the page draws its round corners.
-            .transparent(true)
+        system::frame(WebviewWindowBuilder::from_config(app, &config)?, native)
             .visible(false)
             .build()
     })();
     match made {
-        Ok(_window) => {
-            #[cfg(target_os = "linux")]
-            {
-                crate::drawing::window_made(&_window);
-                crate::enable_spell_checking(&_window);
-            }
+        Ok(window) => {
+            system::window_made(&window);
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(LOAD_WAIT).await;
@@ -501,15 +485,7 @@ fn present(app: &AppHandle, token: Option<&str>) {
     let Some(w) = app.get_webview_window(LABEL) else {
         return;
     };
-    #[cfg(target_os = "linux")]
-    if let (Some(token), Ok(window)) = (token, w.gtk_window()) {
-        use gtk::prelude::GtkWindowExt;
-        window.set_startup_id(token);
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = token;
-    #[cfg(target_os = "linux")]
-    crate::drawing::window_shown();
+    system::window_shows(&w, token);
     let _ = w.unminimize();
     let _ = w.show();
     let _ = w.set_focus();

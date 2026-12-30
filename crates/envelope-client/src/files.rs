@@ -205,6 +205,7 @@ impl Client {
             options.mode(0o600);
         }
         let file = options.open(into).await.map_err(could_not_save)?;
+        crate::origin::mark(into);
         let arrived = tokio::sync::Mutex::new(Arrived {
             file,
             size: 0,

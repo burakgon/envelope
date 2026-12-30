@@ -3,6 +3,7 @@ import { api } from '../api';
 import type { SortOrder } from '../api';
 import { setLanguage, t, type LanguageSetting } from '../i18n';
 import { toasts } from './toasts.svelte';
+import { mac } from '../utils/keys';
 import { zoomPercent, zoomStep } from '../utils/zoom';
 
 export type Theme = 'system' | 'light' | 'dark';
@@ -114,7 +115,7 @@ export interface Settings {
   mailOnlyAccounts: number[];
   /** The last searches made, newest first. */
   recentSearches: string[];
-  /** Closing the window keeps Envelope running in the tray. */
+  /** Closing the window keeps Envelope running in the tray, or as every app does on a Mac. */
   closeToTray: boolean;
   aiEnabled: boolean;
   /** What one has chosen for how each account looks, by its address. */
@@ -173,7 +174,7 @@ export const defaultSettings: Settings = {
   mailOnlyAccounts: [],
   recentSearches: [],
   rules: [],
-  closeToTray: false,
+  closeToTray: __TARGET__ === 'desktop' && mac,
   aiEnabled: true,
   accountLooks: {},
   accountPictures: [],

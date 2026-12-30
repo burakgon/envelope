@@ -7,6 +7,7 @@ import { I } from '../kit/icons';
 import { Seg } from '../kit/seg';
 import { face, faces } from '../kit/face';
 import { Spring, clamp, mix, smooth } from '../kit/spring';
+import { notched } from '../kit/wheel';
 import { after, calm } from '../kit/clock';
 import { keep, set } from '../set';
 import { weekOfRow } from '../../lib/utils/weeks';
@@ -347,7 +348,7 @@ export class Time {
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       this.aims = false;
       const to = clamp(this.ly.to + e.deltaY * k, 0, this.max);
-      e.deltaMode === 1 || (Math.abs(e.deltaY) >= 80 && Number.isInteger(e.deltaY)) ? this.ly.go(to, [28, 1]) : this.ly.jump(to);
+      notched(e) ? this.ly.go(to, [28, 1]) : this.ly.jump(to);
       return this.wake();
     }
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && !this.month) {
@@ -360,8 +361,7 @@ export class Time {
     }
     if (this.month) {
       const by = (e.deltaY * k) / this.rowH(1);
-      const steps = e.deltaMode === 1 || (Math.abs(e.deltaY) >= 80 && Number.isInteger(e.deltaY));
-      if (steps) this.top.go(Math.round(this.top.to) + Math.sign(by));
+      if (notched(e)) this.top.go(Math.round(this.top.to) + Math.sign(by));
       else this.top.jump(this.top.x + by);
       clearTimeout(this.calm);
       this.calm = window.setTimeout(() => (this.top.go(Math.round(this.top.x)), this.wake()), 130);
@@ -369,7 +369,7 @@ export class Time {
       return this.wake();
     }
     const to = clamp(this.sy.to + e.deltaY * k, 0, this.max);
-    if (e.deltaMode === 1 || (Math.abs(e.deltaY) >= 80 && Number.isInteger(e.deltaY))) this.sy.go(to, [28, 1]);
+    if (notched(e)) this.sy.go(to, [28, 1]);
     else this.sy.jump(to);
     this.wake();
   }

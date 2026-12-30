@@ -2,7 +2,7 @@
   // The window. The stores of the app begin here, then the look draws itself on top of them.
   import { onMount, tick, untrack } from 'svelte';
   import { api } from '../lib/api';
-  import type { Pending } from '../lib/api';
+  import type { Asked, Pending } from '../lib/api';
   import { rawMessages, t } from '../lib/i18n';
   import { ai } from '../lib/stores/ai.svelte';
   import { autoReplies } from '../lib/stores/autoReplies.svelte';
@@ -57,6 +57,9 @@
     document.documentElement.dataset.theme = ui.isDark ? 'dark' : 'light';
   });
   $effect(() => {
+    api.window.setTheme(ui.settings.theme).catch(() => {});
+  });
+  $effect(() => {
     api.window.setZoom(ui.phone ? 1 : ui.settings.zoom).catch(() => {});
   });
   // The frame of the window is ours or the system's, and it has none when the window is as large as the screen.
@@ -77,7 +80,18 @@
       else if (event === 'open-thread') look?.openThread(payload as number | null);
       else if (event === 'open-event') look?.openEvent(payload as { id: number; start: number });
       else if (event === 'open-task') look?.openTask(payload as number);
+      else if (event === 'asked') asked(payload as Asked);
     }
+  }
+  /** The menu at the top of a Mac's screen: what is about a window comes to the one in front, the rest to the main one. */
+  function asked({ what, by }: Asked) {
+    if (what === 'zoom') ui.zoom(by ?? 0);
+    else if (what === 'print') look?.prints();
+    else if (what === 'settings' || what === 'keys') look?.settings(what === 'keys' ? what : undefined);
+    else if (what === 'news' || what === 'updates') {
+      look?.settings('app');
+      if (what === 'updates') void updates.check();
+    } else look?.goes(what);
   }
 
   /**
@@ -94,6 +108,7 @@
         while (windows.pending) await new Promise((r) => setTimeout(r, 50));
       }),
       api.cloud ? compose.watch() : () => {},
+      api.onAsked(asked),
       api.window.onResized(async () => (ui.maximized = await api.window.isMaximized())),
     ];
     (async () => {
@@ -136,6 +151,7 @@
       api.onOpenThread((id) => look?.openThread(id)),
       api.onOpenTask((id) => look?.openTask(id)),
       api.onOpenEvent((event) => look?.openEvent(event)),
+      api.onAsked(asked),
       api.window.onResized(async () => (ui.maximized = await api.window.isMaximized())),
     ];
     (async () => {

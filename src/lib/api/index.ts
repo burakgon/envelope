@@ -9,6 +9,12 @@ export interface Pending {
   payload: unknown;
 }
 
+/** What the menu at the top of a Mac's screen asks of a window. */
+export interface Asked {
+  what: 'mail' | 'calendar' | 'tasks' | 'contacts' | 'find' | 'settings' | 'keys' | 'news' | 'updates' | 'print' | 'zoom';
+  by?: 1 | -1 | 0;
+}
+
 /** Everything the UI can ask of the backend. */
 export interface Api {
   readonly isDemo: boolean;
@@ -56,6 +62,13 @@ export interface Api {
     get(): Promise<boolean>;
     set(enabled: boolean): Promise<void>;
   };
+  /** Which app `mailto:` links open in, where the system leaves it to the apps to ask for that (on a Mac). */
+  mailLinks: {
+    /** Whether that is Envelope, and else the name of the one it is. */
+    get(): Promise<{ ours: boolean; app: string | null }>;
+    /** The system asks the person, who may not want it. */
+    take(): Promise<void>;
+  } | null;
 
   accounts(): Promise<T.Account[]>;
   discover(email: string): Promise<T.Discovery>;
@@ -208,6 +221,8 @@ export interface Api {
   onOpenTask(cb: (taskId: number) => void): () => void;
   /** An event reminder was clicked. */
   onOpenEvent(cb: (event: { id: number; start: number }) => void): () => void;
+  /** Something was chosen in the menu at the top of the screen (src-tauri/src/mac/menu.rs). */
+  onAsked(cb: (asked: Asked) => void): () => void;
 
   calendar: {
     list(): Promise<T.CalendarInfo[]>;
@@ -371,9 +386,12 @@ export interface Api {
     minimize(): Promise<void>;
     toggleMaximize(): Promise<void>;
     close(): Promise<void>;
+    /** It takes the whole screen, and has no frame: maximized, or on a Mac in full screen. */
     isMaximized(): Promise<boolean>;
     onResized(cb: () => void): () => void;
     setTitle(title: string): Promise<void>;
+    /** What the system draws of the windows goes with the page: on a Mac the frame, the menus and the questions. */
+    setTheme(theme: 'system' | 'light' | 'dark'): Promise<void>;
     /** Draws this window's page at `level` times its size (1 = 100%), as a browser's zoom does. */
     setZoom(level: number): Promise<void>;
     /** Runs `cb` before this window closes, however it is closed (its button, Alt+F4, the window manager), and waits for it. */

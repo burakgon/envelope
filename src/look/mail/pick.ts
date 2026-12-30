@@ -2,6 +2,7 @@
 // them along, and below them the drops run together into one. What one then does happens to all of them, and Undo brings
 // all of them back.
 import { formatCount } from '../../lib/i18n';
+import { chord, ctrl, mac } from '../../lib/utils/keys';
 import * as app from '../app';
 import { h, own, thumb, type Own } from '../kit/dom';
 import { hears } from '../kit/ears';
@@ -21,7 +22,7 @@ const all = new Set<Row>();
 let whole = false;
 export const picked = () => [...list.rows].filter((r) => all.has(r) && !r.gone);
 const written = () => picked().map((r) => r.letter!);
-const words = h('button.how-many', { type: 'button', title: `${t('threadList.selectAll')}  Ctrl A`, onclick: () => everything() });
+const words = h('button.how-many', { type: 'button', title: `${t('threadList.selectAll')}  ${chord('Ctrl A')}`, onclick: () => everything() });
 const rest = h('button.how-many.rest', { type: 'button', hidden: true, onclick: () => ((whole = true), tell()) });
 const act = (id: string, icon: Own, name: string, key: string, f: (el: HTMLElement) => void) => h('button.icon', { type: 'button', 'data-act': id, title: `${name}  ${key}`, 'aria-label': name, html: icon, onclick: (e: Event) => f(e.currentTarget as HTMLElement) });
 const read = act('read', I.dot, t('threadList.markRead'), 'U', () => void unread());
@@ -142,7 +143,7 @@ list.el.addEventListener('pointerdown', (e) => {
   if (app.at.phone || thumb(e)) return;
   const face = (e.target as Element).closest('.face');
   const r = list.find(e.clientY);
-  if (e.button || !r?.letter || (!face && !(e.shiftKey || e.ctrlKey || e.metaKey))) return;
+  if (e.button || !r?.letter || (!face && !(e.shiftKey || ctrl(e)))) return;
   e.stopImmediatePropagation();
   list.busy = true;
   if (e.shiftKey && last && !last.gone) {
@@ -178,7 +179,7 @@ export function paint(r: Row) {
 }
 /** With the keys: X takes the one one is at, and with Shift one goes on. */
 export function key(e: KeyboardEvent): boolean {
-  const k = e.key.toLowerCase();
+  const k = mac && e.key === 'Backspace' ? 'delete' : e.key.toLowerCase();
   const r = list.cur && !list.cur.gone && list.flap.on.to ? list.cur : null;
   if (k === 'x' && r?.letter) return turn(r, !all.has(r)), (last = r), true;
   if (e.shiftKey && (k === 'j' || k === 'k' || k === 'arrowdown' || k === 'arrowup') && r?.letter) {

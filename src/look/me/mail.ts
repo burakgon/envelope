@@ -79,6 +79,15 @@ function template(x: Template): HTMLElement {
   }));
   return el;
 }
+/** On a Mac nobody but the apps themselves can say which one links to addresses open in. */
+function links() {
+  const holder = h('div', { 'data-parts': '' });
+  const fill = (change = (f: () => void) => f()) => api.mailLinks!.get().then(({ ours, app: other }) => change(() => holder.replaceChildren(
+    row(t('settings.mailLinks.title'), t(ours ? 'settings.mailLinks.ours' : other ? 'settings.mailLinks.other' : 'settings.mailLinks.none', { app: other ?? '' }), ours ? null : press(t('settings.mailLinks.take'), () => void api.mailLinks!.take().catch(() => {}).then(() => fill()))),
+  )), () => {});
+  void fill((f) => folds.change(f));
+  return holder;
+}
 export function writing() {
   const s = ui.settings;
   const own = [...mail.identities].sort((a, b) => a.accountId - b.accountId || +b.isDefault - +a.isDefault);
@@ -101,6 +110,7 @@ export function writing() {
           }
         }))
       : null,
+    api.mailLinks ? links() : null,
     part(t('settings.tab.signatures'), own.map(signature)),
     part(t('settings.tab.templates'), s.templates.map((x) => template({ ...x })), add),
   ];

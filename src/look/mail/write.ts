@@ -8,6 +8,7 @@ import { ui } from '../../lib/stores/ui.svelte';
 import { parseAddresses } from '../../lib/utils/compose';
 import { composing } from '../../lib/utils/format';
 import { written } from '../../lib/utils/html';
+import { chord } from '../../lib/utils/keys';
 import { quiet } from '../../lib/utils/trusted';
 import * as app from '../app';
 import { after, calm } from '../kit/clock';
@@ -90,7 +91,7 @@ export class Writer extends Desk {
   private remark = h('p.remark.whence');
   private peeks = h('button.tail', { type: 'button', title: t('composer.showQuotedText'), 'aria-label': t('composer.showQuotedText'), html: I.more, onpointerdown: (e: Event) => e.preventDefault(), onclick: () => this.quotes() });
   readonly about = field('about', t('composer.subject'), () => this.changed());
-  readonly go = h('button.send', { type: 'button', title: `${t('common.send')}  ${t('keys.ctrl')} Enter`, onclick: () => void this.send() }, h('span', null, t('common.send')), h('i', { html: I.up }));
+  readonly go = h('button.send', { type: 'button', title: `${t('common.send')}  ${chord('Ctrl Enter')}`, onclick: () => void this.send() }, h('span', null, t('common.send')), h('i', { html: I.up }));
   readonly from = new From(() => this.c?.data ?? null, (i) => this.as(i));
   private top = h('div.whose', null, this.to.el, this.others, this.from.el);
   readonly inner = h('div.inner', null, this.top, this.remark, this.about, this.marks, this.pen.el, this.peeks, this.given, this.below, this.files.el);

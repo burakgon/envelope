@@ -81,7 +81,19 @@ const special = {
     return null;
   },
   file_info: async ({ paths }) => paths.map((path) => files.get(path.replace(/^upload:/, ''))?.info ?? fail('notFound', 'No such file')),
+  file_open: async ({ path }) => inFile(path) ?? mock.files.open(path),
 };
+/** What a file says that somebody opens with an app: a little of what the server understands of them. */
+function inFile(path) {
+  const text = files.get(path.replace(/^upload:/, ''))?.bytes.toString() ?? '';
+  const of = (name) => new RegExp(`^${name}(?:;[^:\\r\\n]*)?:[ ]?(.*?)\\r?$`, 'm').exec(text)?.[1] ?? null;
+  const when = (name) => Date.parse((of(name) ?? '').replace(/^(....)(..)(..)T(..)(..)(..)Z$/, '$1-$2-$3T$4:$5:$6Z'));
+  const who = (name) => [...(of(name) ?? '').matchAll(/(?:"?([^"<]*?)"?\s*<)?([^\s<>,]+@[^\s<>,]+)>?/g)].map(([, name, email]) => ({ name: name || null, email }));
+  if (path.endsWith('.ics')) return { kind: 'calendar', path, name: of('X-WR-CALNAME'), events: [{ uid: of('UID'), summary: of('SUMMARY'), start: when('DTSTART'), end: when('DTEND'), allDay: false, location: of('LOCATION'), recurring: !!of('RRULE'), exists: false }] };
+  if (path.endsWith('.eml')) return { kind: 'message', path, subject: of('Subject') ?? '', from: who('From')[0] ?? null, to: who('To'), cc: who('Cc'), replyTo: [], date: Date.parse(of('Date')), html: null, text: text.split(/\r?\n\r?\n/).slice(1).join('\n\n'), attachments: [], encrypted: false };
+  if (path.endsWith('.vcf')) return { kind: 'contacts', path, contacts: [{ index: 0, name: of('FN'), email: of('EMAIL'), organization: of('ORG'), exists: false }] };
+  return null;
+}
 /** What was sent, by its key. */
 const sent = new Map();
 /** What people have who connected no mailbox yet. */

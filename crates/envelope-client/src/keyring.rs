@@ -1,27 +1,34 @@
-//! The keyring of the desktop (Secret Service or KWallet, over D-Bus), with a
-//! file that only its owner can read as a last resort where there is none.
+//! The keyring of the computer (Secret Service or KWallet, over D-Bus; the
+//! Keychain of macOS), with a file that only its owner can read as a last
+//! resort where there is none.
+
+#[cfg(target_os = "macos")]
+#[path = "keyring/keychain.rs"]
+mod ring;
+#[cfg(not(target_os = "macos"))]
+#[path = "keyring/secret_service.rs"]
+mod ring;
 
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::OnceCell;
 
+use self::ring::Ring;
 use crate::Keep;
 
 /// What the session is found by.
 const NAME: &str = "cloud:session";
-const ATTRIBUTES: [(&str, &str); 2] = [("application", "envelope"), ("key", NAME)];
 
 type Result<T> = std::result::Result<T, String>;
 
 /// Keeps the session with the server from one start to the next.
 pub struct Keyring {
-    keyring: OnceCell<Option<oo7::Keyring>>,
+    keyring: OnceCell<Option<Ring>>,
     file: PathBuf,
 }
 
@@ -35,28 +42,13 @@ impl Keyring {
         }
     }
 
-    async fn keyring(&self) -> Option<&oo7::Keyring> {
+    async fn keyring(&self) -> Option<&Ring> {
         let open = || async {
             // For tests, which leave the keyring of whoever runs them alone.
             if std::env::var("ENVELOPE_SECRETS").is_ok_and(|v| v == "file") {
                 return None;
             }
-            match tokio::time::timeout(Duration::from_secs(10), oo7::Keyring::new()).await {
-                Ok(Ok(keyring)) => {
-                    if let Err(e) = keyring.unlock().await {
-                        tracing::warn!("the keyring stays locked: {e}");
-                    }
-                    Some(keyring)
-                }
-                Ok(Err(e)) => {
-                    tracing::warn!("no keyring, so a file is used: {e}");
-                    None
-                }
-                Err(_) => {
-                    tracing::warn!("the keyring does not answer, so a file is used");
-                    None
-                }
-            }
+            Ring::open().await
         };
         self.keyring.get_or_init(open).await.as_ref()
     }
@@ -94,14 +86,10 @@ impl Keyring {
 #[async_trait]
 impl Keep for Keyring {
     async fn load(&self) -> Result<Option<String>> {
-        if let Some(keyring) = self.keyring().await {
-            let items = keyring.search_items(&ATTRIBUTES).await.map_err(refused)?;
-            if let Some(item) = items.first() {
-                let secret = item.secret().await.map_err(refused)?;
-                return Ok(Some(
-                    String::from_utf8_lossy(secret.as_bytes()).into_owned(),
-                ));
-            }
+        if let Some(keyring) = self.keyring().await
+            && let Some(session) = keyring.load().await?
+        {
+            return Ok(Some(session));
         }
         // From a time without a keyring, perhaps.
         Ok(self.read().map_err(broken)?.remove(NAME))
@@ -109,10 +97,7 @@ impl Keep for Keyring {
 
     async fn save(&self, session: &str) -> Result<()> {
         match self.keyring().await {
-            Some(keyring) => keyring
-                .create_item(&format!("Envelope: {NAME}"), &ATTRIBUTES, session, true)
-                .await
-                .map_err(refused),
+            Some(keyring) => keyring.save(session).await,
             None => {
                 let mut all = self.read().map_err(broken)?;
                 all.insert(NAME.into(), session.into());
@@ -123,7 +108,7 @@ impl Keep for Keyring {
 
     async fn clear(&self) -> Result<()> {
         if let Some(keyring) = self.keyring().await {
-            let _ = keyring.delete(&ATTRIBUTES).await;
+            let _ = keyring.clear().await;
         }
         let mut all = self.read().map_err(broken)?;
         match all.remove(NAME) {
@@ -131,10 +116,6 @@ impl Keep for Keyring {
             None => Ok(()),
         }
     }
-}
-
-fn refused(e: oo7::Error) -> String {
-    format!("keyring: {e}")
 }
 
 fn broken(e: io::Error) -> String {

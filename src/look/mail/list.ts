@@ -9,6 +9,7 @@ import { Flap } from '../kit/flap';
 import type { Box } from '../kit/liquid';
 import { after, calm, run } from '../kit/clock';
 import { Spring, clamp, mix, smooth, type Feel } from '../kit/spring';
+import { notched } from '../kit/wheel';
 import { DAY3, accounts, brief, dayName, form, monthOf, people, t, weekday, you, type Id, type Letter } from '../world';
 import { formatCount } from '../../lib/i18n';
 import type { Own } from '../kit/dom';
@@ -600,8 +601,7 @@ export class List {
     if (this.onside(e)) return;
     const by = e.deltaMode === 1 ? e.deltaY * 34 : e.deltaY;
     const to = clamp(this.sy.to + by, 0, this.max);
-    // A wheel goes in steps, and they are made round. A touchpad already is.
-    if (e.deltaMode === 1 || (Math.abs(by) >= 80 && Number.isInteger(by))) this.sy.go(to, [27, 1]);
+    if (notched(e)) this.sy.go(to, [27, 1]);
     else this.sy.jump(to);
     this.wake();
   }

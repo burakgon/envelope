@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["app"],
+    "icon": ["icons/icon.icns", "icons/icon.png"],
+    "macOS": {
+      "minimumSystemVersion": "13.3",
+      "hardenedRuntime": true,
+      "signingIdentity": "-",
+      "files": {
+        "Resources/en.lproj/InfoPlist.strings": "mac/languages/en.lproj/InfoPlist.strings",
+        "Resources/de.lproj/InfoPlist.strings": "mac/languages/de.lproj/InfoPlist.strings",
+        "Resources/es.lproj/InfoPlist.strings": "mac/languages/es.lproj/InfoPlist.strings",
+        "Resources/fr.lproj/InfoPlist.strings": "mac/languages/fr.lproj/InfoPlist.strings",
+        "Resources/it.lproj/InfoPlist.strings": "mac/languages/it.lproj/InfoPlist.strings",
+        "Resources/ja.lproj/InfoPlist.strings": "mac/languages/ja.lproj/InfoPlist.strings",
+        "Resources/pl.lproj/InfoPlist.strings": "mac/languages/pl.lproj/InfoPlist.strings",
+        "Resources/pt-BR.lproj/InfoPlist.strings": "mac/languages/pt-BR.lproj/InfoPlist.strings",
+        "Resources/tr.lproj/InfoPlist.strings": "mac/languages/tr.lproj/InfoPlist.strings",
+        "Resources/zh-Hans.lproj/InfoPlist.strings": "mac/languages/zh-Hans.lproj/InfoPlist.strings"
+      }
+    }
+  }
+}

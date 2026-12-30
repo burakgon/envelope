@@ -12,31 +12,11 @@ use std::sync::OnceLock;
 use tokio::sync::mpsc;
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 
+use crate::launch::{Instance, Launch};
+
 const NAME: &str = "io.github.burakgon.Envelope.SingleInstance";
 const PATH: &str = "/io/github/burakgon/Envelope/SingleInstance";
 const INTERFACE: &str = "org.SingleInstance.DBus";
-
-/// What a later launch hands over.
-pub struct Launch {
-    pub args: Vec<String>,
-    pub cwd: std::path::PathBuf,
-    /// The launcher's activation token (Wayland) or startup id (X11), with
-    /// which the window may take the focus.
-    pub token: Option<String>,
-}
-
-pub enum Instance {
-    /// This is the first Envelope, and later launches arrive here. The
-    /// connection holds the name for as long as it lives.
-    First {
-        bus: zbus::Connection,
-        launches: mpsc::UnboundedReceiver<Launch>,
-    },
-    /// A running Envelope took the arguments.
-    HandedOver,
-    /// No session bus to ask: run without the check.
-    Unchecked,
-}
 
 struct Listener(mpsc::UnboundedSender<Launch>);
 
@@ -63,8 +43,13 @@ impl Listener {
     }
 }
 
-/// The connection that has the name.
+/// The connection that has the name, for as long as Envelope runs.
 static HOLDS: OnceLock<zbus::Connection> = OnceLock::new();
+
+/// Envelope's own connection to the session bus.
+pub fn bus() -> Option<&'static zbus::Connection> {
+    HOLDS.get()
+}
 
 /// Gives the name away, for an Envelope that is about to start.
 pub async fn step_down() {
@@ -93,8 +78,8 @@ pub async fn claim() -> Result<Instance, String> {
         .await
     {
         Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => {
-            let _ = HOLDS.set(bus.clone());
-            Ok(Instance::First { bus, launches })
+            let _ = HOLDS.set(bus);
+            Ok(Instance::First(launches))
         }
         // zbus reports a name another process owns as the error NameTaken.
         Ok(RequestNameReply::Exists | RequestNameReply::InQueue) | Err(zbus::Error::NameTaken) => {
@@ -114,7 +99,7 @@ async fn hand_over(bus: &zbus::Connection) -> zbus::Result<()> {
     let args: Vec<String> = std::env::args_os()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    let cwd = crate::appimage::started_in();
+    let cwd = super::appimage::started_in();
     let cwd = cwd.to_string_lossy().into_owned();
     let token = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
         .iter()

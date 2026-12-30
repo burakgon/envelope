@@ -6,6 +6,7 @@ import { mail } from '../../lib/stores/mail.svelte';
 import { compose } from '../../lib/stores/compose.svelte';
 import { ui } from '../../lib/stores/ui.svelte';
 import { vips } from '../../lib/stores/vips.svelte';
+import { chord } from '../../lib/utils/keys';
 import * as app from '../app';
 import { h, type Own } from '../kit/dom';
 import { I } from '../kit/icons';
@@ -58,7 +59,7 @@ const things = (): Lead[] => [
   does('read', t('palette.markAllRead'), app.nameOf(app.mailbox()), I.tick, () => (app.go(app.mailbox()), void app.quiet()), 'mark all read seen'),
   does('sync', t('palette.syncAll'), t('look.lens.check'), I.fetch, () => void api.syncNow(null), 'sync refresh fetch check mail'),
   does('account', t('sidebar.addAccount'), t('look.lead.account'), I.plus, () => app.side.lens.onadd(), 'add account new mailbox'),
-  ...(api.platform === 'web' ? [] : ([['palette.zoomIn', 1, '+'], ['palette.zoomOut', -1, '−'], ['palette.zoomReset', 0, '0']] as const).filter(([, by]) => by || ui.settings.zoom !== 1).map(([name, by, key]) => does(`zoom${by}`, t(name), '', I.grow, () => ui.zoom(by), `${t('palette.kw.zoom')} zoom bigger smaller text font size scale`, `${t('keys.ctrl')} ${key}`))),
+  ...(api.platform === 'web' ? [] : ([['palette.zoomIn', 1, '+'], ['palette.zoomOut', -1, '−'], ['palette.zoomReset', 0, '0']] as const).filter(([, by]) => by || ui.settings.zoom !== 1).map(([name, by, key]) => does(`zoom${by}`, t(name), '', I.grow, () => ui.zoom(by), `${t('palette.kw.zoom')} zoom bigger smaller text font size scale`, chord(`Ctrl ${key}`)))),
   ...(accounts.length > 1 ? accounts.map((a): Lead => ({ id: `only ${a.id}`, name: t('look.lead.only', { name: a.name }), sub: a.mail, look: () => h('span.face.what', { style: { '--s': '32px' } }, badge(a)), words: `account ${a.name}`, go: () => (app.go('inbox'), app.through(a.id)) })) : []),
   ...folders().map(({ shelf: s, icon, sub, words }): Lead => ({ id: `shelf ${s.key}`, name: s.name, sub, look: glyph(icon), words, go: () => app.goShelf(s) })),
   ...ui.settings.savedSearches.map((s): Lead => ({ id: `kept ${s.id}`, name: s.name, sub: s.name === s.query ? t('search.savedTitle') : s.query, look: glyph(I.search), words: `search ${s.query}`, go: () => app.seek(s.query) })),

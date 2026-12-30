@@ -219,7 +219,8 @@ export class Liquid {
   private colour(v: string) {
     let c = this.colours.get(v);
     if (!c) {
-      const x = getComputedStyle(here()).getPropertyValue(v).trim();
+      // The build writes #ffffff as #fff.
+      const x = getComputedStyle(here()).getPropertyValue(v).trim().replace(/^#(.)(.)(.)$/, '#$1$1$2$2$3$3');
       const n = parseInt(x.slice(1), 16);
       this.colours.set(v, (c = [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]));
     }

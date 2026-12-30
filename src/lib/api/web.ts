@@ -244,6 +244,7 @@ export async function createWebApi(): Promise<Api> {
     busy: calls.busy,
     main: { restored: async () => null, onRelease: () => () => {}, release: async () => false },
     autostart: { get: async () => false, set: async () => {} },
+    mailLinks: null,
     addOAuthAccount: connect,
     accountsElsewhere: async () => [],
 
@@ -289,6 +290,7 @@ export async function createWebApi(): Promise<Api> {
     onOpenThread: () => () => {},
     onOpenTask: () => () => {},
     onOpenEvent: () => () => {},
+    onAsked: () => () => {},
 
     window: {
       minimize: async () => {},
@@ -304,6 +306,7 @@ export async function createWebApi(): Promise<Api> {
         return () => window.removeEventListener('resize', cb);
       },
       setTitle: async (title) => void (document.title = title),
+      setTheme: async () => {},
       // The browser has its own zoom.
       setZoom: async () => {},
       onCloseRequested: (cb) => {

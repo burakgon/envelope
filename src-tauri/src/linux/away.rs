@@ -35,6 +35,17 @@ async fn said_by_gnome(after: Duration) {
     }
 }
 
+/// Whether the person pays for what goes over the connection, as with a
+/// phone's.
+pub async fn is_metered() -> bool {
+    use gtk::gio::prelude::NetworkMonitorExt;
+    // Asking takes a word with the network's manager.
+    let ask = || gtk::gio::NetworkMonitor::default().is_network_metered();
+    tauri::async_runtime::spawn_blocking(ask)
+        .await
+        .unwrap_or(false)
+}
+
 /// Whether the screen is being locked. The lock takes the focus, and a moment
 /// later the desktop tells the session manager that it is there.
 pub async fn is_being_locked() -> bool {

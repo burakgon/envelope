@@ -117,9 +117,16 @@ KEY=/tmp/test.key dbus-run-session -- bun scripts/update-e2e.mjs      # needs mk
 # a draft before it is published: whether the version that people have takes it (on Ubuntu 22.04, for its WebKitWebDriver)
 gh release download v1.2.3 --dir /tmp/draft && gh release download v1.2.2 --dir /tmp/before
 RELEASE=/tmp/draft EARLIER=/tmp/before dbus-run-session -- bun scripts/update-e2e.mjs
+
+# the app on a Mac: signing in, menus, keys, windows, links and files, notifications, and its updates, in the same way
+bunx tauri build --debug --bundles app && bun scripts/mac-e2e.mjs
+ENVELOPE_UPDATE_KEY=$(base64 -d -i /tmp/test.key.pub | tail -1) bunx tauri build --debug --bundles app
+KEY=/tmp/test.key bun scripts/mac-update-e2e.mjs
 ```
 
-The last two need what the two development servers need, and the one of the desktop app WebKit's `WebKitWebDriver`, `Xvfb`, `xdotool`, `xwininfo`, `xwd`, ImageMagick and `dbus-monitor` besides. With `SCREEN=session` it is KWin, `kscreen-doctor` and Spectacle instead of those of X11. That one is worth it for whatever has to do with windows and drawing: without a graphics card everything is drawn in another way, and nobody notices what is wrong with this one. Everything it starts has directories, a screen and a session bus of its own, so it leaves your Envelope alone. The browser tests use Playwright's Chromium (`bunx playwright install chromium`, and `webkit` for `test:hostile`).
+The two on a Mac take over its screen, pointer and keys, and the Envelope in its Applications folder: they are for one that nobody works at. GitHub runs them for every pull request, and keeps a picture of every scene with the run.
+
+`cloud-e2e.mjs` and the ones of the app for Linux need what the two development servers need, and the latter WebKit's `WebKitWebDriver`, `Xvfb`, `xdotool`, `xwininfo`, `xwd`, ImageMagick and `dbus-monitor` besides. With `SCREEN=session` it is KWin, `kscreen-doctor` and Spectacle instead of those of X11. That one is worth it for whatever has to do with windows and drawing: without a graphics card everything is drawn in another way, and nobody notices what is wrong with this one. Everything it starts has directories, a screen and a session bus of its own, so it leaves your Envelope alone. The browser tests use Playwright's Chromium (`bunx playwright install chromium`, and `webkit` for `test:hostile`).
 
 Please make sure that `bun run check:all` passes before opening a pull request, and for a change of the desktop app its own tests. New protocol code should come with tests — the crates use recorded server responses and `wiremock` so they run offline.
 

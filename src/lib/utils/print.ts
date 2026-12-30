@@ -46,6 +46,8 @@ export function printMessage(message: MessageView, allowRemote: boolean) {
     await wait(100);
     frame.contentWindow?.focus();
     frame.contentWindow?.print();
+    // Else keys would go to the paper for as long as it is still there.
+    window.focus();
     await wait(1000);
     releaseDocument(doc);
     frame.remove();

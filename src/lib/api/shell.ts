@@ -4,9 +4,10 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { createEngineApi, type Call } from './engine';
-import type { Api } from './index';
+import type { Api, Asked } from './index';
 import type * as T from './types';
 import { t } from '../i18n';
+import { mac } from '../utils/keys';
 
 /** Calls not answered yet: the main window is not let go of while one is under way. */
 let calls = 0;
@@ -24,10 +25,11 @@ export function run<T>(command: string, args?: Record<string, unknown>, key?: st
   return invoke('call', { command, args: JSON.stringify(args ?? {}), key });
 }
 
-export function subscribe<P>(event: string, cb: (payload: P) => void): () => void {
+/** `target`: only what is meant for this window, by its label. */
+export function subscribe<P>(event: string, cb: (payload: P) => void, target?: string): () => void {
   let unlisten: (() => void) | null = null;
   let cancelled = false;
-  listen<P>(event, (e) => cb(e.payload)).then((u) => {
+  listen<P>(event, (e) => cb(e.payload), target ? { target } : undefined).then((u) => {
     if (cancelled) u();
     else unlisten = u;
   });
@@ -68,6 +70,7 @@ export function shellApi(command: Call): Shell {
       get: () => invoke('autostart_get'),
       set: (enabled) => invoke('autostart_set', { enabled }),
     },
+    mailLinks: mac ? { get: () => invoke('mail_links_get'), take: () => invoke('mail_links_take') } : null,
 
     accountsElsewhere: () => invoke('accounts_elsewhere'),
     stashFile: (filename, data) => invoke('stash_file', { filename, data: Array.from(data) }),
@@ -99,18 +102,22 @@ export function shellApi(command: Call): Shell {
     onOpenThread: (cb) => subscribe<number | null>('open-thread', cb),
     onOpenTask: (cb) => subscribe<number>('open-task', cb),
     onOpenEvent: (cb) => subscribe<{ id: number; start: number }>('open-event', cb),
+    onAsked: (cb) => subscribe<Asked>('asked', cb, win.label),
 
     window: {
       minimize: () => win.minimize(),
       toggleMaximize: () => win.toggleMaximize(),
       close: () => win.close(),
-      isMaximized: () => win.isMaximized(),
+      isMaximized: () => (mac ? win.isFullscreen() : win.isMaximized()),
       onResized: (cb) => {
         let un: (() => void) | null = null;
         win.onResized(() => cb()).then((u) => (un = u));
         return () => un?.();
       },
       setTitle: (title) => win.setTitle(title),
+      setTheme: async (theme) => {
+        if (mac) await win.setTheme(theme === 'system' ? null : theme);
+      },
       setZoom: (level) => getCurrentWebview().setZoom(level),
       onCloseRequested: (cb) => {
         let un: (() => void) | null = null;

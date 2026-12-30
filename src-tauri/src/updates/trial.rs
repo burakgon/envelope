@@ -6,7 +6,7 @@
 //! An Envelope that changes versions by itself needs this. One that does not
 //! start could not fetch the version that puts it right, either.
 
-use std::io;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,58 @@ struct Trial {
 /// What is known of the versions on this computer (`update.json`).
 pub struct Trials(PathBuf);
 
+/// A file or folder beside `file`, of the same name but hidden.
+pub fn beside(file: &Path, what: &str) -> PathBuf {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    file.with_file_name(format!(".{name}.{what}"))
+}
+
+/// Takes a file away, or a folder with all that is in it.
+pub fn remove(path: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(path)?.is_dir() {
+        true => std::fs::remove_dir_all(path),
+        false => std::fs::remove_file(path),
+    }
+}
+
+/// Puts `next` in the place of `file`, at once: until then the file stays as
+/// it is, also when the computer stops in the middle. Of a folder there is no
+/// second name to keep it by, so the one before goes to where it is kept only
+/// now. It goes there as it is: it may still run.
+pub fn replace(next: &Path, file: &Path) -> io::Result<()> {
+    if !file.is_dir() {
+        return std::fs::rename(next, file);
+    }
+    let before = beside(file, "before");
+    if before.exists() {
+        // The one that ran last is there. This one was never started.
+        exchange(next, file)?;
+        let _ = remove(next);
+        return Ok(());
+    }
+    std::fs::rename(next, &before)?;
+    exchange(&before, file).inspect_err(|_| {
+        let _ = std::fs::rename(&before, next);
+    })
+}
+
+/// Each of two folders gets the place of the other.
+fn exchange(one: &Path, other: &Path) -> io::Result<()> {
+    match crate::system::place::exchange(one, other) {
+        Err(e) if e.kind() == ErrorKind::Unsupported => {}
+        done => return done,
+    }
+    // Not at once, where the disk cannot do that.
+    let aside = beside(other, "aside");
+    let _ = remove(&aside);
+    std::fs::rename(other, &aside)?;
+    if let Err(e) = std::fs::rename(one, other) {
+        std::fs::rename(&aside, other)?;
+        return Err(e);
+    }
+    std::fs::rename(&aside, one)
+}
+
 impl Trials {
     pub fn standard() -> Trials {
         Trials::of(&crate::here::Paths::standard().data)
@@ -59,28 +111,30 @@ impl Trials {
     fn write(&self, kept: &Kept) -> io::Result<()> {
         if *kept == Kept::default() {
             return match std::fs::remove_file(&self.0) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
                 _ => Ok(()),
             };
         }
         crate::here::write(&self.0, &serde_json::to_vec(kept)?)
     }
 
-    /// `version` is about to take the place of `file`, which is kept beside
-    /// it. Without room for that, there is no way back.
+    /// `version` is about to take the place of `file` ([`replace`]), which is
+    /// kept beside it. Without room for that, there is no way back.
     pub fn begin(&self, file: &Path, version: &str) {
-        let name = file.file_name().unwrap_or_default().to_string_lossy();
-        let before = file.with_file_name(format!(".{name}.before"));
+        let before = beside(file, "before");
         // One that waits to be started was never tried: the one that runs is
         // still the one to go back to.
-        let waits = matches!(self.read().trial, Some(t) if t.starts == 0 && t.before == before && before.is_file());
+        let waits = matches!(self.read().trial, Some(t) if t.starts == 0 && t.before == before && before.exists());
         if !waits {
-            let _ = std::fs::remove_file(&before);
-            let kept = std::fs::hard_link(file, &before)
-                .or_else(|_| std::fs::copy(file, &before).map(|_| ()));
+            let _ = remove(&before);
+            let kept = match file.is_dir() {
+                true => Ok(()),
+                false => std::fs::hard_link(file, &before)
+                    .or_else(|_| std::fs::copy(file, &before).map(|_| ())),
+            };
             if let Err(e) = kept {
                 tracing::warn!("the version before cannot be kept: {e}");
-                let _ = std::fs::remove_file(&before);
+                let _ = remove(&before);
             }
         }
         let trial = Trial {
@@ -133,7 +187,7 @@ impl Trials {
 
     fn over(&self, mut kept: Kept) {
         if let Some(trial) = kept.trial.take() {
-            let _ = std::fs::remove_file(trial.before);
+            let _ = remove(&trial.before);
         }
         if let Err(e) = self.write(&kept) {
             tracing::warn!("the trial of a version does not end: {e}");
@@ -144,7 +198,13 @@ impl Trials {
     /// refused from now on. Gives the file, unless there is no way back.
     pub fn go_back(&self) -> Option<PathBuf> {
         let trial = self.read().trial?;
-        if let Err(e) = std::fs::rename(&trial.before, &trial.file) {
+        let back = match trial.before.is_dir() && trial.file.is_dir() {
+            true => exchange(&trial.before, &trial.file).map(|()| {
+                let _ = remove(&trial.before);
+            }),
+            false => std::fs::rename(&trial.before, &trial.file),
+        };
+        if let Err(e) = back {
             tracing::warn!("there is no version to go back to: {e}");
             self.over(self.read());
             return None;
@@ -170,100 +230,124 @@ impl Trials {
 mod tests {
     use super::*;
 
-    struct Place(PathBuf);
+    /// Where Envelope is one file, or one folder.
+    struct Place {
+        dir: PathBuf,
+        folder: bool,
+    }
 
-    impl Place {
-        fn new(name: &str) -> Place {
-            let dir =
-                std::env::temp_dir().join(format!("envelope-trial-{name}-{}", std::process::id()));
+    /// Everything is so for both.
+    fn both(name: &str, run: impl Fn(Place)) {
+        for folder in [false, true] {
+            let dir = format!("envelope-trial-{name}-{folder}-{}", std::process::id());
+            let dir = std::env::temp_dir().join(dir);
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("Envelope"), "one").unwrap();
-            Place(dir)
+            let place = Place { dir, folder };
+            place.write("Envelope", "one");
+            run(place);
         }
+    }
+
+    impl Place {
         fn trials(&self) -> Trials {
-            Trials::of(&self.0)
+            Trials::of(&self.dir)
         }
         fn file(&self) -> PathBuf {
-            self.0.join("Envelope")
+            self.dir.join("Envelope")
+        }
+        fn write(&self, name: &str, content: &str) -> PathBuf {
+            let at = self.dir.join(name);
+            if self.folder {
+                std::fs::create_dir(&at).unwrap();
+                std::fs::write(at.join("what"), content).unwrap();
+            } else {
+                std::fs::write(&at, content).unwrap();
+            }
+            at
         }
         /// As an update does it.
         fn take(&self, version: &str, content: &str) {
             self.trials().begin(&self.file(), version);
-            std::fs::write(self.0.join("next"), content).unwrap();
-            std::fs::rename(self.0.join("next"), self.file()).unwrap();
+            replace(&self.write("next", content), &self.file()).unwrap();
         }
         fn content(&self) -> String {
-            std::fs::read_to_string(self.file()).unwrap()
+            let file = self.file();
+            let what = if self.folder { file.join("what") } else { file };
+            std::fs::read_to_string(what).unwrap()
         }
         fn files(&self) -> usize {
-            std::fs::read_dir(&self.0).unwrap().count()
+            std::fs::read_dir(&self.dir).unwrap().count()
         }
     }
 
     impl Drop for Place {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 
     #[test]
     fn a_version_that_runs_stays() {
-        let place = Place::new("runs");
-        place.take("2.0.0", "two");
-        assert!(place.trials().is_on());
-        // It ends once, and runs the second time.
-        assert_eq!(place.trials().started("2.0.0"), None);
-        assert_eq!(place.trials().started("2.0.0"), None);
-        place.trials().works("2.0.0");
-        assert!(!place.trials().is_on());
-        assert_eq!(place.trials().started("2.0.0"), None);
-        assert_eq!((place.content().as_str(), place.files()), ("two", 1));
+        both("runs", |place| {
+            place.take("2.0.0", "two");
+            assert!(place.trials().is_on());
+            // It ends once, and runs the second time.
+            assert_eq!(place.trials().started("2.0.0"), None);
+            assert_eq!(place.trials().started("2.0.0"), None);
+            place.trials().works("2.0.0");
+            assert!(!place.trials().is_on());
+            assert_eq!(place.trials().started("2.0.0"), None);
+            assert_eq!((place.content().as_str(), place.files()), ("two", 1));
+        });
     }
 
     #[test]
     fn a_version_that_does_not_run_makes_place_for_the_one_before() {
-        let place = Place::new("does-not");
-        place.take("2.0.0", "two");
-        assert_eq!(place.trials().started("2.0.0"), None);
-        assert_eq!(place.trials().started("2.0.0"), None);
-        assert_eq!(place.trials().started("2.0.0"), Some(place.file()));
-        assert_eq!(place.content(), "one");
-        assert_eq!(place.trials().refused().as_deref(), Some("2.0.0"));
-        // The one before is not on trial, and the next version gets its own.
-        assert_eq!(place.trials().started("1.0.0"), None);
-        assert_eq!(place.trials().refused().as_deref(), Some("2.0.0"));
-        place.take("3.0.0", "three");
-        assert_eq!(place.trials().refused(), None);
-        place.trials().works("3.0.0");
-        assert_eq!((place.content().as_str(), place.files()), ("three", 1));
+        both("does-not", |place| {
+            place.take("2.0.0", "two");
+            assert_eq!(place.trials().started("2.0.0"), None);
+            assert_eq!(place.trials().started("2.0.0"), None);
+            assert_eq!(place.trials().started("2.0.0"), Some(place.file()));
+            assert_eq!(place.content(), "one");
+            assert_eq!(place.trials().refused().as_deref(), Some("2.0.0"));
+            // The one before is not on trial, and the next version gets its own.
+            assert_eq!(place.trials().started("1.0.0"), None);
+            assert_eq!(place.trials().refused().as_deref(), Some("2.0.0"));
+            place.take("3.0.0", "three");
+            assert_eq!(place.trials().refused(), None);
+            place.trials().works("3.0.0");
+            assert_eq!((place.content().as_str(), place.files()), ("three", 1));
+        });
     }
 
     #[test]
     fn the_way_back_leads_to_a_version_that_ran() {
-        let place = Place::new("two-at-once");
-        place.take("2.0.0", "two");
-        // Before anybody started it, there is another one.
-        place.take("3.0.0", "three");
-        assert_eq!(place.trials().go_back(), Some(place.file()));
-        assert_eq!(place.content(), "one");
-        // Asked for again, it gets another trial.
-        place.take("3.0.0", "three");
-        assert_eq!(place.trials().refused(), None);
-        place.trials().works("3.0.0");
-        assert_eq!((place.content().as_str(), place.files()), ("three", 1));
+        both("two-at-once", |place| {
+            place.take("2.0.0", "two");
+            // Before anybody started it, there is another one.
+            place.take("3.0.0", "three");
+            assert_eq!(place.trials().go_back(), Some(place.file()));
+            assert_eq!(place.content(), "one");
+            // Asked for again, it gets another trial.
+            place.take("3.0.0", "three");
+            assert_eq!(place.trials().refused(), None);
+            place.trials().works("3.0.0");
+            assert_eq!((place.content().as_str(), place.files()), ("three", 1));
+        });
     }
 
     #[test]
     fn a_version_that_never_came_is_forgotten() {
-        let place = Place::new("never-came");
-        place.trials().begin(&place.file(), "2.0.0");
-        // The computer stopped before it was there.
-        assert_eq!(place.trials().started("1.0.0"), None);
-        assert_eq!((place.content().as_str(), place.files()), ("one", 1));
-        // Another version was put there by hand, whatever the file says.
-        std::fs::write(place.0.join("update.json"), "{").unwrap();
-        assert_eq!(place.trials().started("1.0.0"), None);
-        assert!(!place.trials().is_on());
+        both("never-came", |place| {
+            place.trials().begin(&place.file(), "2.0.0");
+            // The computer stopped before it was there.
+            assert_eq!(place.trials().started("1.0.0"), None);
+            assert_eq!((place.content().as_str(), place.files()), ("one", 1));
+            // Another version was put there by hand, whatever the file says.
+            std::fs::write(place.dir.join("update.json"), "{").unwrap();
+            assert_eq!(place.trials().started("1.0.0"), None);
+            assert!(!place.trials().is_on());
+        });
     }
 }

@@ -7,6 +7,7 @@ import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
 import { ui } from '../../lib/stores/ui.svelte';
 import { vips } from '../../lib/stores/vips.svelte';
 import { composing } from '../../lib/utils/format';
+import { mac } from '../../lib/utils/keys';
 import * as app from '../app';
 import { after, calm } from '../kit/clock';
 import { h } from '../kit/dom';
@@ -152,8 +153,8 @@ export function notices() {
   const start = h('div');
   // What the computer it runs on can do.
   if (!web) void Promise.all([api.info(), api.autostart.get().catch(() => false)]).then(([info, auto]) => {
-    const tray = info.trayAvailable ? bool(t('settings.general.closeToTray'), t('settings.general.closeToTrayDesc'), ui.settings.closeToTray, (v) => ui.set('closeToTray', v)) : null;
-    folds.change(() => start.replaceChildren(...[tray, bool(t('settings.general.autostart'), t(info.trayAvailable ? 'settings.general.autostartTrayDesc' : 'settings.general.autostartDesc'), auto, (v) => {
+    const tray = info.trayAvailable ? bool(t('settings.general.closeToTray'), t(mac ? 'settings.general.closeToMenuBarDesc' : 'settings.general.closeToTrayDesc'), ui.settings.closeToTray, (v) => ui.set('closeToTray', v)) : null;
+    folds.change(() => start.replaceChildren(...[tray, bool(t('settings.general.autostart'), t(mac ? 'settings.general.autostartMenuBarDesc' : info.trayAvailable ? 'settings.general.autostartTrayDesc' : 'settings.general.autostartDesc'), auto, (v) => {
       api.autostart.set(v).then(() => {
         // Whoever wants it to be there from the beginning doesn't want it to end with its window.
         if (v && tray && !ui.settings.closeToTray) tray.querySelector<HTMLElement>('.switch')!.click();

@@ -1,11 +1,11 @@
 // What the keys and the fingers can do, and what this is.
 import { api } from '../../lib/api';
-import type { MessageKey } from '../../lib/i18n';
 import { toasts } from '../../lib/stores/toasts.svelte';
 import { ui } from '../../lib/stores/ui.svelte';
 import { updates } from '../../lib/stores/updates.svelte';
 import { versions } from '../../lib/utils/changelog';
 import { dateFormat } from '../../lib/utils/format';
+import { key } from '../../lib/utils/keys';
 import { at } from '../app';
 import { h } from '../kit/dom';
 import { I } from '../kit/icons';
@@ -15,7 +15,6 @@ import { prose, watch } from '../real/borrow.svelte';
 import { accounts, t } from '../world';
 import { bool, folds, hint, link, opens, part, press, row, title } from './kit';
 
-const KEYS: Record<string, MessageKey> = { Ctrl: 'keys.ctrl', Shift: 'keys.shift', Enter: 'keys.enter', Esc: 'keys.esc', Delete: 'keys.delete', Space: 'tasks.keySpace', PageUp: 'keys.pageUp', PageDown: 'keys.pageDown', Home: 'keys.home', End: 'keys.end' };
 /** Everything without the mouse. */
 export function keys() {
   const all: [string, [string, string][]][] = [
@@ -42,7 +41,7 @@ export function keys() {
     ]],
     ...(accounts.length > 1 ? [[t('settings.tab.accounts'), [['1', t('settings.rules.allAccounts')], ...accounts.slice(0, 8).map((a, i) => [String(i + 2), a.name] as [string, string])]] as [string, [string, string][]]] : []),
   ];
-  return [title(t('settings.tab.shortcuts')), ...all.map(([name, some]) => part(name, h('dl.keys', null, some.flatMap(([k, v]) => [h('dt', null, k.split(' ').map((x) => h('kbd', null, KEYS[x] ? t(KEYS[x]) : x))), h('dd', null, v)]))))];
+  return [title(t('settings.tab.shortcuts')), ...all.map(([name, some]) => part(name, h('dl.keys', null, some.flatMap(([k, v]) => [h('dt', null, k.split(' ').map((x) => h('kbd', null, key(x)))), h('dd', null, v)]))))];
 }
 
 let art: Sky | null = null;
