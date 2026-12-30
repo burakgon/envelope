@@ -172,6 +172,7 @@ export default [
   },
   {
     name: 'a link in a letter has a menu of its own, which copies where it goes',
+    chromium: true,
     run: async (w) => {
       await w.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
       await w.key('Control+k');

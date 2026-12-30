@@ -115,6 +115,7 @@ export default [
   },
   {
     name: 'what is typed right after a key is for what that opens, however busy the computer is',
+    chromium: true,
     run: async (w) => {
       const slow = await w.page.context().newCDPSession(w.page);
       await slow.send('Emulation.setCPUThrottlingRate', { rate: 6 });

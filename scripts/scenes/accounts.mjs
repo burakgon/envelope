@@ -116,6 +116,8 @@ export default [
       await w.type('hunter2');
       await w.key('Enter');
       await w.toast('Signed in again');
+      // The menu one came from folds away as well.
+      await w.gone('.card');
       await w.click('.lens');
       await w.sees('.card', 'Can’t reach its server');
       await w.gone('.card', 'Sign in again');

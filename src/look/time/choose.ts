@@ -53,7 +53,8 @@ export function choose(n: Note, then: (w: When) => void, not: () => void = () =>
   const key = (e: KeyboardEvent) => {
     const by = { ArrowUp: [0, -15], ArrowDown: [0, 15], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
     if (e.key === 'Escape') end();
-    else if (e.key === 'Enter') end(true);
+    // Not the one still held that has brought one here.
+    else if (e.key === 'Enter') e.repeat || end(true);
     else if (by) at(now.day + by[0], now.from + by[1] * (e.shiftKey ? 4 : 1)), time.point(now);
     else return;
     e.preventDefault();
@@ -78,10 +79,11 @@ export function choose(n: Note, then: (w: When) => void, not: () => void = () =>
   time.el.classList.add('chooses');
   time.point(now);
   time.book.haunt(now);
+  // Whoever gives it up at once means this, not the letter behind it.
+  addEventListener('keydown', key, true);
   // The press that has brought one here has nothing to do with the hour.
   after(calm() ? 0 : 30, () => {
     if (stop !== end) return;
     deaf = [hears('pointermove', over), hears('pointerdown', down)];
-    addEventListener('keydown', key, true);
   });
 }

@@ -311,7 +311,9 @@ export default [
       await w.page.mouse.down();
       await w.page.mouse.move(a.x + a.width / 2, a.y + 60, { steps: 5 });
       await w.page.mouse.move(a.x + a.width / 2, hours.y + hours.height - 8, { steps: 8 });
-      await w.until(async () => /1[01]:\d\d PM|12:\d\d AM/.test(await w.words('.cal .ev', 'Focus time')), async () => `it says ${await w.words('.cal .ev', 'Focus time')} ${await top()}`);
+      // Until when it lasts is there also where only its beginning has room.
+      const says = () => w.$('.cal .ev', 'Focus time').textContent();
+      await w.until(async () => /1[01]:\d\d PM|12:\d\d AM/.test(await says()), async () => `it says ${await says()} ${await top()}`);
       await w.page.mouse.up();
       await w.undo();
       await w.until(async () => (await w.words('.cal .ev', 'Focus time')).includes('1:00 PM'), 'it did not go back');

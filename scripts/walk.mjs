@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { extname, join, normalize } from 'node:path';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 /** Gives out a folder with a build, on a port of its own. */
@@ -244,18 +244,25 @@ export async function visit(browser, { size, lang = 'en-US', zone = 'Europe/Ista
   }, [Date.parse(clock ?? process.env.AT ?? '2026-10-14T08:50:00+03:00'), stands]);
   return { context, page };
 }
-/** Without a graphics card, as where the walks mostly run, the surfaces are plain ones. */
-export const launch = (gl) => chromium.launch({ executablePath: process.env.CHROMIUM || undefined, headless: !process.env.HEAD, args: gl ? ['--use-angle=gl-egl', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--disable-3d-apis'] });
+/**
+ * Without a graphics card, as where the walks mostly run, the surfaces are plain ones. `ENGINE=webkit` walks in the
+ * engine of Safari and of the apps for Linux and macOS instead, where a scene does without what only Chromium can do.
+ */
+export const launch = (gl) => process.env.ENGINE === 'webkit' ? webkit.launch({ headless: !process.env.HEAD }) : chromium.launch({ executablePath: process.env.CHROMIUM || undefined, headless: !process.env.HEAD, args: gl ? ['--use-angle=gl-egl', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--disable-3d-apis'] });
+
+/** What Safari's engine says of every page: a word for others in `viewport`, and that a mail may not run anything. */
+const USUAL = process.env.ENGINE === 'webkit' ? /"interactive-widget" not recognized|^Blocked script execution in 'about:blank'/ : /$^/;
 
 /**
  * Runs scenes against `url`. `ONLY="words"` runs those with these words in their name, `JOBS` says how many at once,
  * `SHOTS=folder` keeps a picture of the end of each, `SLOW=8` has the pages take eight times as long for everything,
  * `HEAD=1` shows them, `AT=2027-01-03T23:50` has them on another day.
+ * A scene that is `chromium: true` asks for something only that one can do.
  * What fails is tried once more at the end, when there is nothing beside it, and only counts if it fails again.
  * `GL=1` uses the graphics card.
  */
 export async function walk(url, scenes, { size = [1440, 900], lang = 'en-US', zone = 'Europe/Istanbul', session = {}, local = {}, touch = false, ready = '.row.letter .sub', hand = Hand } = {}) {
-  const wanted = scenes.filter((s) => !process.env.ONLY || process.env.ONLY.split('|').some((w) => s.name.includes(w)));
+  const wanted = scenes.filter((s) => (!process.env.ONLY || process.env.ONLY.split('|').some((w) => s.name.includes(w))) && !(s.chromium && process.env.ENGINE === 'webkit'));
   if (!wanted.length) throw new Error(`no scene is called ${process.env.ONLY}`);
   const jobs = Number(process.env.JOBS) || Math.max(2, Math.min(10, Math.floor(availableParallelism() / 2)));
   const shots = process.env.SHOTS;
@@ -269,7 +276,7 @@ export async function walk(url, scenes, { size = [1440, 900], lang = 'en-US', zo
     const { context, page } = await visit(browser, { ...o, session: { ...session, ...o.session }, local: { ...local, ...o.local } });
     const problems = [];
     page.on('pageerror', (e) => problems.push(`page error: ${(e.stack ?? e.message).split('\n').slice(0, 3).join(' < ')}`));
-    page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text().slice(0, 300)}`));
+    page.on('console', (m) => m.type() === 'error' && !USUAL.test(m.text()) && problems.push(`console: ${m.text().slice(0, 300)}`));
     page.on('dialog', (d) => (problems.push(`a dialog of the browser: ${d.message()}`), d.dismiss()));
     if (process.env.SLOW) await (await context.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.SLOW) });
     const w = new hand(page, context, { ...o, name: s.name, shots });
