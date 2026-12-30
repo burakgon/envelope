@@ -33,6 +33,7 @@ Envelope has a new interface, from the first page to the last setting, and it is
 - A draft that the server refuses comes up again, with a word on why, and is no longer lost when you close it.
 - A place says that there is nothing in it only once that is certain, and not while the first mail of an account is on its way.
 - The clock in Envelope’s own words follows your language everywhere, with 24 hours or with AM and PM.
+- A message that lies in two folders, such as one you sent to yourself, counts once in its conversation.
 
 ## [0.10.0] — 2026-12-27
 

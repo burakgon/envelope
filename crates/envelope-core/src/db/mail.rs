@@ -1533,10 +1533,11 @@ pub fn refresh_threads(tx: &Transaction<'_>, thread_ids: &BTreeSet<i64>) -> Resu
             bool,
             Option<String>,
             Option<String>,
+            Option<String>,
         )> = {
             let mut st = tx.prepare_cached(
                 "SELECT date, flags, subject, from_name, from_email, snippet, has_attachments, calendar_method,
-                        list_unsubscribe, is_auto, list_id, keywords
+                        list_unsubscribe, is_auto, list_id, keywords, message_id
                  FROM messages WHERE thread_id = ? ORDER BY date ASC",
             )?;
             st.query_map([tid], |r| {
@@ -1553,6 +1554,7 @@ pub fn refresh_threads(tx: &Transaction<'_>, thread_ids: &BTreeSet<i64>) -> Resu
                     r.get::<_, i64>(9)? != 0,
                     r.get(10)?,
                     r.get(11)?,
+                    r.get(12)?,
                 ))
             })?
             .collect::<rusqlite::Result<_>>()?
@@ -1582,6 +1584,16 @@ pub fn refresh_threads(tx: &Transaction<'_>, thread_ids: &BTreeSet<i64>) -> Resu
             .map(|r| r.0)
             .max()
             .unwrap_or(newest);
+        // A copy in another folder is the same message, as of one that somebody
+        // sent to themselves. It is shown once ([`get_thread`]) and counts once.
+        let mut copies = HashSet::new();
+        let messages = rows
+            .iter()
+            .filter(|r| match &r.12 {
+                Some(id) if r.1 & Flags::DRAFT == 0 => copies.insert(id.as_str()),
+                _ => true,
+            })
+            .count() as i64;
         let unread = rows
             .iter()
             .filter(|r| r.1 & Flags::SEEN == 0 && r.1 & Flags::DRAFT == 0)
@@ -1644,7 +1656,7 @@ pub fn refresh_threads(tx: &Transaction<'_>, thread_ids: &BTreeSet<i64>) -> Resu
                 subject,
                 snippet,
                 last_date,
-                rows.len() as i64,
+                messages,
                 unread,
                 flagged as i64,
                 has_att as i64,
@@ -1697,7 +1709,8 @@ pub fn threads_out_of_step(c: &Connection, after: i64) -> Result<(Option<i64>, V
     let mut st = c.prepare_cached(
         "SELECT t.account_id, t.id FROM threads t WHERE t.id > ? AND t.id <= ? AND (
            (t.message_count, t.last_date, t.unread_count, t.draft_count, t.flagged) IS NOT
-             (SELECT count(*), coalesce(max(CASE WHEN m.flags & 8 = 0 THEN m.date END), max(m.date)), sum(m.flags & 9 = 0), sum(m.flags & 8 <> 0), max(m.flags & 2 <> 0)
+             (SELECT count(DISTINCT CASE WHEN m.flags & 8 = 0 THEN m.message_id END) + sum(m.flags & 8 <> 0 OR m.message_id IS NULL),
+                coalesce(max(CASE WHEN m.flags & 8 = 0 THEN m.date END), max(m.date)), sum(m.flags & 9 = 0), sum(m.flags & 8 <> 0), max(m.flags & 2 <> 0)
               FROM messages m WHERE m.thread_id = t.id)
            OR (SELECT count(*) FROM thread_folders tf WHERE tf.thread_id = t.id) <>
              (SELECT count(DISTINCT mf.folder_id) FROM messages m CROSS JOIN message_folders mf ON mf.message_id = m.id

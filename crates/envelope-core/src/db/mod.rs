@@ -1755,6 +1755,91 @@ mod tests {
     }
 
     #[test]
+    fn a_message_in_two_folders_counts_once() {
+        use crate::db::mail;
+        use crate::model::{AccountConfig, AccountKind, Address, Flags, FolderRole};
+
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let folder = |name: &str, role| mail::FolderUpsert {
+            remote_id: name.into(),
+            name: name.into(),
+            path: name.into(),
+            parent_remote_id: None,
+            role: Some(role),
+            kind: "folder".into(),
+            delimiter: None,
+            selectable: true,
+            sort_order: 0,
+            color: None,
+        };
+        let (account, folders) = db
+            .write(|tx| {
+                let account = mail::insert_account(
+                    tx,
+                    AccountKind::Imap,
+                    "generic",
+                    "me@example.com",
+                    "Me",
+                    "#000",
+                    &AccountConfig::default(),
+                )?;
+                let folders = mail::sync_folders(
+                    tx,
+                    account,
+                    &[
+                        folder("INBOX", FolderRole::Inbox),
+                        folder("Sent", FolderRole::Sent),
+                        folder("Drafts", FolderRole::Drafts),
+                    ],
+                )?;
+                Ok((account, folders))
+            })
+            .unwrap();
+        let put = |folder: &str, uid: u32, id: Option<&str>, date: i64, flags| {
+            db.write(|tx| {
+                let meta = mail::MessageMeta {
+                    message_id: id.map(Into::into),
+                    references: vec!["a@x".into()],
+                    subject: "A note to myself".into(),
+                    from: Some(Address::new(None, "me@example.com")),
+                    date,
+                    flags,
+                    ..Default::default()
+                };
+                let stored = mail::upsert_message(tx, account, folders[folder], Some(uid), &meta)?;
+                mail::refresh_threads(tx, &[stored.thread_id].into())?;
+                Ok(stored.thread_id)
+            })
+            .unwrap()
+        };
+        let counts = |thread| {
+            let shown = db.read(|c| mail::get_thread(c, thread, 0)).unwrap();
+            assert_eq!(shown.thread.message_count, shown.messages.len() as i64);
+            let (_, wrong) = db.read(|c| mail::threads_out_of_step(c, 0)).unwrap();
+            assert!(wrong.is_empty());
+            shown.thread.message_count
+        };
+
+        let thread = put("Sent", 1, Some("a@x"), 1_000, Flags::SEEN);
+        assert_eq!(counts(thread), 1);
+        assert_eq!(put("INBOX", 1, Some("a@x"), 1_001, 0), thread);
+        assert_eq!(counts(thread), 1);
+        assert_eq!(put("INBOX", 2, Some("b@x"), 2_000, 0), thread);
+        assert_eq!(counts(thread), 2);
+        // Each time a draft is saved it is another one, whatever it calls itself.
+        let draft = Flags::SEEN | Flags::DRAFT;
+        assert_eq!(put("Drafts", 1, Some("c@x"), 3_000, draft), thread);
+        assert_eq!(put("Drafts", 2, Some("c@x"), 3_001, draft), thread);
+        assert_eq!(counts(thread), 4);
+
+        // Mailboxes from before counted every copy. They are found and mended.
+        db.write(|tx| Ok(tx.execute("UPDATE threads SET message_count = 5", [])?))
+            .unwrap();
+        let (_, wrong) = db.read(|c| mail::threads_out_of_step(c, 0)).unwrap();
+        assert_eq!(wrong, [(account, thread)]);
+    }
+
+    #[test]
     fn follow_ups_wait_for_a_reply() {
         use crate::db::{mail, misc};
         use crate::model::{AccountConfig, AccountKind, Address, FolderRole};
