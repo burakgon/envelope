@@ -47,8 +47,20 @@ jobs:
       # Repeat rules in words, the custom repeat editor and times in other zones.
       - run: bun run test:rrule
       - run: bunx --bun playwright install --with-deps chromium
-      # Walks through the main screens of the demo build, then on a phone.
+      # Walks through the main screens of the demo build.
       - run: JOBS=4 bun run e2e
+
+  phone:
+    name: Interface, on a phone
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run build:demo
+      - run: bunx --bun playwright install --with-deps chromium
       # Each of them is a finger: on a computer that is too busy it lets go too late.
       - run: JOBS=3 bun run e2e:phone
 
