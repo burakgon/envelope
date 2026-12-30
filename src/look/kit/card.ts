@@ -60,6 +60,13 @@ const stops = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('a[href]
 export const grown = (w: number, home?: () => HTMLElement | null) => ({ w, way: ['over'] as Way[], grows: true, pad: 0, r: 9, home });
 /** What of the window isn't there for a card. */
 export const room = { top: 10, low: 10, /** One has pressed beside it. */ beside: () => {} };
+/** Much of how something looks comes from where it stands. A copy that lies somewhere else has to be told. */
+const LOOKS = ['display', 'gap', 'alignItems', 'justifyContent', 'padding', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'textAlign'] as const;
+const alike = (it: Element, copy: HTMLElement | SVGElement) => {
+  const [a, b] = [getComputedStyle(it), getComputedStyle(copy)];
+  for (const k of LOOKS) if (a[k] !== b[k]) copy.style[k] = a[k];
+  if (it.localName === 'svg') for (const k of ['width', 'height'] as const) if (a[k] !== b[k]) copy.style[k] = a[k];
+};
 export class Card {
   readonly el: HTMLElement;
   private keep: HTMLElement | null = null;
@@ -119,6 +126,8 @@ export class Card {
       Object.assign(this.keep.style, { left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px`, transform: 'none' });
       // In the narrow sidebar it looks different, and up here it has to look the same.
       (from.closest('.rail') ? over.appendChild(h('div.rail.holds')) : over).append(this.keep);
+      alike(from, this.keep);
+      a.forEach((x, i) => b_[i].style.display === 'none' || alike(x, b_[i]));
       // The one below may look different by now: it is only seen again when this one is back on it.
       from.style.opacity = '0';
       if (opt.grows) {
