@@ -11,6 +11,7 @@
 use chrono::{Duration, NaiveDate, Utc};
 use chrono_tz::Tz;
 use rusqlite::types::Value;
+use unicode_normalization::{UnicodeNormalization as _, char::is_combining_mark};
 
 /// A parsed token.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -425,9 +426,177 @@ pub fn compile_in(query: &str, tz: Tz) -> Option<(String, Vec<Value>)> {
     Some((sql_parts.join(" AND "), ordered))
 }
 
+/// What a query looks for in the text itself: each a word or a phrase. What
+/// must not be there, and what is about the message, is left out.
+struct Wanted {
+    words: Vec<String>,
+    /// In quotes: the last word is meant as it stands, not as a beginning.
+    whole: bool,
+}
+
+/// A letter as the index compares it: small, and without its accent.
+fn plain(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
+    let base = std::iter::once(c).nfd().next().unwrap_or(c);
+    base.to_lowercase().next().unwrap_or(base)
+}
+
+/// The words of a text: where each begins and ends, and how it is compared.
+fn words_of(text: &str) -> Vec<(usize, usize, String)> {
+    let mut out: Vec<(usize, usize, String)> = Vec::new();
+    let mut open = false;
+    for (i, c) in text.char_indices() {
+        // An accent that follows its letter belongs to the word.
+        let mark = is_combining_mark(c);
+        if !c.is_alphanumeric() && !(mark && open) {
+            open = false;
+            continue;
+        }
+        if !open {
+            out.push((i, i, String::new()));
+            open = true;
+        }
+        let word = out.last_mut().expect("just begun");
+        word.1 = i + c.len_utf8();
+        if !mark {
+            word.2.push(plain(c));
+        }
+    }
+    out
+}
+
+/// How much of a text is looked through, and how much of it is shown around
+/// what was found.
+const MAX_TEXT: usize = 20_000;
+const BEFORE: usize = 56;
+const PASSAGE: usize = 200;
+
+/// Where the words of a query stand in a text: some of it from there on, in
+/// one line. What somebody wrote comes before what is only quoted (`false`).
+pub fn passage(text: &str, query: &str) -> Option<(String, bool)> {
+    let wanted: Vec<Wanted> = tokenize(query)
+        .into_iter()
+        .filter_map(|t| match t {
+            Token::Term {
+                text,
+                quoted,
+                negated: false,
+            } => {
+                let words: Vec<String> = words_of(&text).into_iter().map(|w| w.2).collect();
+                (!words.is_empty()).then_some(Wanted {
+                    words,
+                    whole: quoted,
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    if wanted.is_empty() {
+        return None;
+    }
+    let text = match text.char_indices().nth(MAX_TEXT) {
+        Some((end, _)) => &text[..end],
+        None => text,
+    };
+    let words = words_of(text);
+    let stands = |at: usize, w: &Wanted| {
+        let last = w.words.len() - 1;
+        words.len() > at + last
+            && w.words.iter().enumerate().all(|(i, x)| {
+                let word = &words[at + i].2;
+                word == x || (i == last && !w.whole && word.starts_with(x.as_str()))
+            })
+    };
+    let hits: Vec<(usize, usize)> = (0..words.len())
+        .filter_map(|at| wanted.iter().position(|w| stands(at, w)).map(|w| (at, w)))
+        .collect();
+    let quoted = |at: usize| {
+        let line = text[..words[at].0].rfind('\n').map_or(0, |i| i + 1);
+        text[line..].trim_start().starts_with('>')
+    };
+    // Where the most of them are together, the first such place.
+    let near = |i: usize| {
+        let from = hits[i].0;
+        let all: std::collections::BTreeSet<usize> = hits[i..]
+            .iter()
+            .take_while(|(at, _)| at - from < 24)
+            .map(|(_, w)| *w)
+            .collect();
+        all.len()
+    };
+    let best = (0..hits.len()).min_by_key(|&i| (quoted(hits[i].0), usize::MAX - near(i), i))?;
+    let at = hits[best].0;
+    let hit = words[at].0;
+
+    // From the beginning of its sentence, if that isn't far.
+    let part = text[..hit].rfind("\n\n").map_or(0, |i| i + 2);
+    let near = words[..at]
+        .iter()
+        .map(|w| w.0)
+        .find(|&from| from >= part && hit - from <= BEFORE)
+        .unwrap_or(hit);
+    let sentence = text[near..hit]
+        .rmatch_indices(['.', '!', '?', ':'])
+        .map(|(i, p)| near + i + p.len())
+        .find(|&i| text[i..].starts_with(char::is_whitespace));
+    let from = sentence.unwrap_or(near);
+    let whole = sentence.is_some() || text[part..from].trim().is_empty();
+    let mut out = String::from(if whole { "" } else { "… " });
+    for line in text[from..].lines() {
+        let line = line.trim_start_matches(['>', ' ', '\t']);
+        for word in line.split_whitespace() {
+            if out.chars().count() + word.chars().count() > PASSAGE {
+                return Some((out.trim_end().into(), !quoted(at)));
+            }
+            out.push_str(word);
+            out.push(' ');
+        }
+    }
+    Some((out.trim_end().into(), !quoted(at)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_passage_shows_where_the_words_stand() {
+        let text = "Hi Ann,\n\nthe week was long and there is much to tell.\nThe new projector for the room\nwill cost 480 euros, delivery included.\n\nBest, Bo\n\n> Did you find a projector?\n";
+        let at = |q: &str| passage(text, q);
+        // From the beginning of the sentence, in one line.
+        let (found, own) = at("projector").unwrap();
+        assert!(
+            found.starts_with(
+                "The new projector for the room will cost 480 euros, delivery included."
+            ),
+            "{found}"
+        );
+        assert!(own);
+        // The place that says the most of it, a word's beginning is enough.
+        assert!(at("euros deliv").unwrap().0.contains("480 euros, delivery"));
+        // Only as it stands, in quotes.
+        assert_eq!(at("\"project\""), None);
+        assert!(at("\"new projector\"").is_some());
+        // What is only quoted is said to be.
+        assert!(!at("find").unwrap().1);
+        // What is about the message, or must not be there, stands nowhere.
+        assert_eq!(at("from:bo -delivery"), None);
+        assert_eq!(at("nothing"), None);
+    }
+
+    #[test]
+    fn a_passage_doesnt_mind_accents() {
+        let (found, _) = passage("Yarın Café Zürich'te buluşalım.", "cafe zurich").unwrap();
+        assert_eq!(found, "Yarın Café Zürich'te buluşalım.");
+        // The same with the accents written after their letters.
+        assert!(passage("Cafe\u{301} Zu\u{308}rich", "café zür").is_some());
+        // Far from the beginning of its sentence it says that something is left out.
+        let long = format!("{} needle here", "word ".repeat(60).trim());
+        assert!(passage(&long, "needle").unwrap().0.starts_with("… word"));
+        assert!(passage(&"x ".repeat(30_000), "needle").is_none());
+    }
 
     #[test]
     fn plain_words_prefix_last() {

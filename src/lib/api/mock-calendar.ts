@@ -35,6 +35,9 @@ interface Series {
   attendees?: T.CalAttendee[];
   myStatus?: T.PartStat;
   description?: string;
+  /** Minutes before it begins. */
+  alarms?: number[];
+  free?: boolean;
   exdates: Set<number>;
   overrides: Map<number, { start: number; end: number }>;
 }
@@ -178,9 +181,10 @@ export function occurrences(from: number, to: number): T.Occurrence[] {
       out.push({
         key: `${s.id}:${start}`, eventId: s.id, calendarId: s.calendarId, uid: `demo-${s.id}`, title: s.title, start: st, end: en,
         allDay: !!s.allDay, startDate: s.allDay ? ymd(new Date(st)) : null, endDate: s.allDay ? ymd(new Date(en)) : null,
-        location: s.location ?? null, color: cal.color, status: 'confirmed', transparent: false, isRecurring,
+        location: s.location ?? null, color: cal.color, status: 'confirmed', transparent: !!s.free, isRecurring,
         recurrenceId: isRecurring ? { kind: 'utc', at: new Date(start).toISOString() } : null,
-        myStatus: s.myStatus ?? (s.attendees ? 'accepted' : null), hasAttendees: !!s.attendees, conferenceUrl: s.conference ?? null, readOnly: cal.readOnly,
+        myStatus: s.myStatus ?? (s.attendees ? 'accepted' : null), hasAttendees: !!s.attendees?.length, invited: !organizes(s) || undefined, conferenceUrl: s.conference ?? null, readOnly: cal.readOnly,
+        guests: s.attendees?.filter((a) => a.email !== me.email).slice(0, 6).map(({ email, name, partstat }) => ({ email, name, partstat })),
       });
     };
     if (!s.rrule) {
@@ -212,7 +216,7 @@ export function detail(eventId: number, recurrenceId: T.EventTime | null): T.Eve
   return {
     occurrence: occ,
     calendar: cal,
-    organizerIsMe: !s.attendees || s.attendees[0]?.email === 'alex@lumen.dev',
+    organizerIsMe: organizes(s),
     myEmail: 'alex@lumen.dev',
     timezone: s.allDay ? null : s.tz,
     event: {
@@ -220,11 +224,32 @@ export function detail(eventId: number, recurrenceId: T.EventTime | null): T.Eve
       // As the engine says it: a series starts where it began.
       start: eventTime(s.rrule ? s.start.getTime() : occ.start, s), end: eventTime(s.rrule ? s.start.getTime() + s.minutes * 60_000 : occ.end, s),
       rrule: s.rrule,
-      status: 'confirmed', transparency: 'opaque',
-      organizer: s.attendees ? { email: s.attendees[0].email, name: s.attendees[0].name } : null,
-      attendees: s.attendees ?? [], alarms: [{ action: 'display', minutesBefore: 10, description: null }], color: null, conferenceUrl: s.conference ?? null,
+      status: 'confirmed', transparency: s.free ? 'transparent' : 'opaque',
+      organizer: s.attendees?.length ? { email: s.attendees[0].email, name: s.attendees[0].name } : null,
+      attendees: s.attendees ?? [], alarms: (s.alarms ?? [10]).map((minutesBefore) => ({ action: 'display' as const, minutesBefore, description: null })), color: null, conferenceUrl: s.conference ?? null,
     },
   };
+}
+
+const me: T.CalAttendee = { email: 'alex@lumen.dev', name: 'Alex Morgan', partstat: 'accepted', role: 'chair', rsvp: false };
+/** Whoever is named first has planned it. */
+const organizes = (s: Series) => !s.attendees?.length || s.attendees[0].email === me.email;
+/** Somebody has answered an invitation of the user's. */
+export const onanswer = { tell: () => {} };
+
+/** Everything about an event that has nothing to do with its time. Whoever is asked to come says so a little later. */
+function describe(s: Series, input: T.EventInput) {
+  const had = new Map(s.attendees?.map((a) => [a.email, a]));
+  const guests = input.attendees.map((a) => had.get(a.email) ?? { email: a.email, name: a.name ?? null, partstat: 'needsAction' as const, role: 'required' as const, rsvp: true });
+  s.attendees = guests.length ? (had.size || guests.some((a) => a.email === me.email) ? guests : [me, ...guests]) : undefined;
+  guests.filter((a) => a.partstat === 'needsAction' && a.email !== me.email && !had.has(a.email)).forEach((a, i) => setTimeout(() => {
+    if (!s.attendees?.includes(a)) return;
+    s.attendees = s.attendees.map((x) => (x === a ? { ...a, partstat: 'accepted' } : x));
+    onanswer.tell();
+  }, 4200 + i * 1700));
+  s.alarms = input.alarms;
+  s.free = input.transparent;
+  if (input.addConference) s.conference ??= `https://meet.lumen.dev/${(input.summary || 'call').toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'call'}`;
 }
 
 export function create(input: T.EventInput): number {
@@ -234,6 +259,7 @@ export function create(input: T.EventInput): number {
     calendarId: input.calendarId, title: input.summary || '(No title)', start, minutes: Math.max(15, (end - start.getTime()) / 60_000), allDay: input.allDay,
     location: input.location ?? undefined, description: input.description ?? undefined, rrule: input.rrule || null, tz: input.allDay ? null : (input.timezone ?? null),
   });
+  describe(s, input);
   series.push(s);
   return s.id;
 }
@@ -245,6 +271,7 @@ export function update(eventId: number, recurrenceId: T.EventTime | null, scope:
   s.location = input.location ?? undefined;
   s.description = input.description ?? undefined;
   s.calendarId = input.calendarId;
+  describe(s, input);
   if (!(recurrenceId && scope === 'this' && s.rrule)) {
     s.rrule = input.rrule || null;
     s.tz = input.allDay ? null : (input.timezone ?? s.tz);

@@ -26,6 +26,8 @@ export interface PromptOptions {
   /** A password is not shown as it is typed. */
   type?: 'text' | 'password' | 'url';
   confirmLabel?: string;
+  /** What belongs in the field, while it is empty. */
+  placeholder?: string;
 }
 
 export type Ask =

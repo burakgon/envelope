@@ -85,7 +85,7 @@ export async function endedHere(person: string) {
   await json('/api/session/sign-out', { body: {}, headers: { 'x-envelope-person': person }, anybody: true }).catch(() => {});
 }
 
-/** In this tab's storage: whose visit it is, and where they were (`stores/release.svelte.ts`). */
+/** In this tab's storage: whose visit it is, and where they were (`stores/release.ts`). */
 const VISIT = 'envelope.person';
 const PLACE = 'envelope.place';
 

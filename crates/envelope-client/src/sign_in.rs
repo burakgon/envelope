@@ -299,12 +299,25 @@ h1{{font-size:20px;font-weight:600;margin:0 0 6px}}p{{margin:0;color:light-dark(
 
 /// What the person calls this computer.
 fn computer() -> Option<String> {
-    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
-    let name: String = name
+    let name: String = its_name()?
         .trim()
         .chars()
         .filter(|c| !c.is_control())
         .take(64)
         .collect();
     (!name.is_empty() && name != "localhost" && name != "(none)").then_some(name)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn its_name() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/hostname").ok()
+}
+
+/// As it is written in System Settings: "Ada's MacBook Air".
+#[cfg(target_os = "macos")]
+fn its_name() -> Option<String> {
+    use objc2_system_configuration::SCDynamicStore;
+    // SAFETY: both may be left out.
+    let name = unsafe { SCDynamicStore::computer_name(None, std::ptr::null_mut()) };
+    Some(name?.to_string())
 }

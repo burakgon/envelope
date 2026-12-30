@@ -1304,7 +1304,14 @@ async fn no_crash_and_no_slow_mailbox_lets_an_agents_mail_go_out() {
     // The person removes an agent, and whoever did that stops its mail: so
     // nobody else is told, but it is noted, should the server die now.
     let (first, _) = ada.token(&["mail.send"]).await;
-    let (task, told) = stopping(&world.accounts);
+    let (before, _) = ada.token(&["mail.send"]).await;
+    let (task, mut told) = stopping(&world.accounts);
+    // As it starts it looks for what is left. That is behind it once it has
+    // stopped the mail of this one.
+    assert!(world.accounts.end(person, before).await.unwrap());
+    assert_eq!(told.recv().await, Some((person, before)));
+    world.until("ended_agents", 0).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     ada.delete(&format!("/api/agents/{first}")).await.ok();
     assert_eq!(world.count("ended_agents").await, 1);
     assert!(told.is_empty());

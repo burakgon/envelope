@@ -284,11 +284,12 @@ pub(crate) fn until(at: i64) -> Duration {
 }
 
 /// In `kv`: the conversations were compared with their messages.
-const COMPARED_KEY: &str = "threads_compared";
+const COMPARED_KEY: &str = "threads_compared_2";
 
 /// Until 0.6.1 a sync that broke off left mail that no list showed, and
-/// conversations that counted messages long read or gone. This finds them,
-/// once in the life of a mailbox.
+/// conversations that counted messages long read or gone. Until 0.10.0 a
+/// message that lies in two folders counted twice. This finds them, once in
+/// the life of a mailbox.
 async fn mend_threads(engine: &Engine) -> Result<()> {
     if engine
         .db

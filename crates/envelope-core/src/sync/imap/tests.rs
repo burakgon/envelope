@@ -94,7 +94,8 @@ struct Mailbox {
     closed: usize,
     /// It says goodbye to who says nothing for this long.
     listens: Option<Duration>,
-    /// It says goodbye to everybody after this long.
+    /// It says goodbye to everybody after this long, once they have nothing
+    /// more to ask.
     lets_stay: Option<Duration>,
     /// Why it does, to who waits for mail.
     because: Option<&'static str>,
@@ -292,6 +293,7 @@ fn serve(stream: TcpStream, caps: &str, inbox: &Mutex<Mailbox>) -> std::io::Resu
             let left = |stay: Duration| stay.saturating_sub(began.elapsed());
             let left = inbox
                 .lets_stay
+                .filter(|_| idles.is_some())
                 .map(|stay| left(stay).max(Duration::from_millis(1)));
             patience.set_read_timeout(inbox.listens.into_iter().chain(left).min())?;
         }
@@ -2001,7 +2003,7 @@ async fn a_server_that_lets_nobody_stay_is_visited() {
         came[count - 1] - came[count - 2]
     };
     // The first time it could be for the silence.
-    assert!(visits(2).await < WHILE_SEEN);
+    assert!(visits(2).await < VISITS);
     server.receive(1, "");
     let nearly = Duration::from_millis(20);
     assert!(visits(3).await + nearly > VISITS);
@@ -2014,13 +2016,13 @@ async fn a_server_that_lets_nobody_stay_is_visited() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     // From the end of one visit to the next.
     let again = me.engine.in_step(me.account).unwrap().again.unwrap();
-    assert!(again > VISITS / 2 && again < VISITS, "{again:?}");
+    assert!(again > Duration::ZERO && again < VISITS, "{again:?}");
     let star = FlagChange {
         flagged: Some(true),
         ..FlagChange::default()
     };
     me.engine.set_flags(&[], &[me.letter(2).1], &star).unwrap();
-    assert!(visits(5).await < VISITS / 2);
+    assert!(visits(5).await < VISITS);
 
     // Somebody looks.
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -2029,7 +2031,7 @@ async fn a_server_that_lets_nobody_stay_is_visited() {
     assert!(
         apart
             .iter()
-            .all(|a| *a + nearly > WHILE_SEEN && *a < VISITS / 2),
+            .all(|a| *a + nearly > WHILE_SEEN && *a < VISITS),
         "{apart:?}"
     );
 

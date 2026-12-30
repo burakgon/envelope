@@ -1299,6 +1299,45 @@ async fn graph_delete(
 }
 
 /// Writes a changed series master / single event.
+/// Gives an event that is there already a video call: Google and Microsoft 365
+/// make one when they are asked to, other calendars have none.
+pub(crate) async fn write_conference(
+    engine: &Engine,
+    cal: &CalendarRow,
+    row: &EventRow,
+) -> Result<()> {
+    let id = |row: &EventRow| {
+        provider_id(row).ok_or_else(|| Error::Invalid("event has no server id".into()))
+    };
+    match cal.kind.as_str() {
+        "google" => {
+            let account = account_of(engine, cal)?;
+            let client = google_client(engine, account.id)?;
+            // Guests hear of it with the change that comes right after it.
+            let quiet = google_tells(false).with_google_meet();
+            client
+                .patch_event(&cal.remote_id, &id(row)?, &Default::default(), &quiet)
+                .await
+                .map_err(google_err)?;
+        }
+        "graph" => {
+            let account = account_of(engine, cal)?;
+            let client = graph_client(engine, account.id)?;
+            let id = match graph_series_master(row) {
+                Some(master) => master,
+                None => id(row)?,
+            };
+            let teams = envelope_graph::OnlineMeetingProvider::TeamsForBusiness;
+            let patch = envelope_graph::EventPatch::new()
+                .set("isOnlineMeeting", true.into())
+                .set("onlineMeetingProvider", teams.as_str().into());
+            client.update_event(&id, &patch).await.map_err(graph_err)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 async fn replace_master(
     engine: &Engine,
     cal: &CalendarRow,

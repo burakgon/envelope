@@ -240,9 +240,10 @@ fn numbered(name: &str, number: usize) -> String {
 async fn copy(from: &Path, to: &Path) -> Result<()> {
     let copied = async {
         let mut from = tokio::fs::File::open(from).await?;
-        let mut to = tokio::fs::File::create(to).await?;
-        tokio::io::copy(&mut from, &mut to).await?;
-        tokio::io::AsyncWriteExt::flush(&mut to).await
+        let mut file = tokio::fs::File::create(to).await?;
+        crate::origin::mark(to);
+        tokio::io::copy(&mut from, &mut file).await?;
+        tokio::io::AsyncWriteExt::flush(&mut file).await
     };
     copied.await.map_err(could_not_save)
 }

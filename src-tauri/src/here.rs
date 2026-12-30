@@ -9,6 +9,8 @@ use envelope_client::Server;
 use parking_lot::Mutex;
 use serde_json::{Map, Value};
 
+/// What the system knows Envelope by.
+pub const ID: &str = "io.github.burakgon.Envelope";
 /// Settings about this computer and its screen. They do not follow the person
 /// to other devices, which have others.
 const OF_THIS_COMPUTER: &[&str] = &[
@@ -40,14 +42,21 @@ pub struct Paths {
 }
 
 impl Paths {
-    /// Standard XDG locations (`~/.local/share/envelope`, `~/.cache/envelope`).
+    /// The standard locations: of XDG (`~/.local/share/envelope`,
+    /// `~/.cache/envelope`), or on macOS those in `~/Library` (`Application
+    /// Support`, `Caches`), where folders are called by an app's identifier.
     pub fn standard() -> Paths {
+        const NAME: &str = if cfg!(target_os = "macos") {
+            ID
+        } else {
+            "envelope"
+        };
         let given = |name| std::env::var_os(name).map(PathBuf::from);
         let data = given("ENVELOPE_DATA_DIR")
-            .or_else(|| dirs::data_dir().map(|d| d.join("envelope")))
+            .or_else(|| dirs::data_dir().map(|d| d.join(NAME)))
             .unwrap_or_else(|| PathBuf::from(".envelope"));
         let cache = given("ENVELOPE_CACHE_DIR")
-            .or_else(|| dirs::cache_dir().map(|d| d.join("envelope")))
+            .or_else(|| dirs::cache_dir().map(|d| d.join(NAME)))
             .unwrap_or_else(|| data.join("cache"));
         Paths { data, cache }
     }

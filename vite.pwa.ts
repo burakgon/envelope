@@ -9,8 +9,8 @@ const here = (path: string) => new URL(path, import.meta.url);
 const ICONS = here('./packaging/icons/web/');
 const LOCALES = here('./src/lib/i18n/locales/');
 
-/** `--bg` of src/app.css. The app sets the colour of the theme chosen in it as it starts (src/lib/utils/pwa.svelte.ts). */
-const BACKGROUND = { light: '#ffffff', dark: '#1b1b1b' };
+/** `--night` on a phone (src/look/style/phone.css). The app sets the colour of the theme chosen in it as it starts (src/lib/utils/pwa.svelte.ts). */
+const BACKGROUND = { light: '#f3f3f3', dark: '#050505' };
 
 /** What the worker says by itself: the keys it uses. */
 const WORDS = [
@@ -52,8 +52,9 @@ const manifestOf = (language: string, words: Catalog) => ({
   start_url: '/',
   scope: '/',
   display: 'standalone',
-  background_color: BACKGROUND.light,
-  theme_color: BACKGROUND.light,
+  // Seen while it starts, before anything knows which theme it has. Dark hurts nobody's eyes at night, and so is the page to sign in.
+  background_color: BACKGROUND.dark,
+  theme_color: BACKGROUND.dark,
   categories: ['productivity', 'utilities'],
   icons: [
     { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
@@ -88,10 +89,10 @@ export function pwa(mode: string): Plugin | false {
     transformIndexHtml: {
       order: 'pre',
       handler: (html) => ({
-        // Up to the edges of the screen (the layout keeps away from the notch by itself), and smaller while the keyboard is up.
+        // Up to the edges of the screen: the app keeps away from the camera by itself, and makes room for the keyboard (src/look/phone/safe.ts).
         html: html.replace(
           /<meta name="viewport"[^>]*>/,
-          '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />',
+          '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual" />',
         ),
         tags: [
           meta('theme-color', BACKGROUND.light, { media: '(prefers-color-scheme: light)' }),
@@ -129,7 +130,7 @@ export function pwa(mode: string): Plugin | false {
         if (language) languages[language] = path;
         if (file.type === 'chunk' && file.isEntry) entry = path;
         const notes = file.type === 'chunk' && !!file.facadeModuleId?.includes('/CHANGELOG.md');
-        // Pictures are on the page to sign in, which people who use the app do not see.
+        // Pictures are for places where there is nothing: the app fetches them once it has started (src/look/empty.ts).
         (language || notes || path.endsWith('.webp') || (path.endsWith('.woff2') && !LATIN.test(path)) ? later : files).push(path);
       }
       const page = bundle['index.html'];

@@ -55,6 +55,7 @@ export async function createWebApi(): Promise<Api> {
     online: () => reach.online,
     onOnline: (cb) => void reach.on(cb),
     offline: () => ({ kind: 'network', message: t('cloud.needsNetwork') }),
+    back: signedInAgain,
     refused: (change, e) => {
       toasts.error(t('cloud.changeRefused', { error: String((e as { message?: string })?.message ?? '') }));
       // What was written does not go with it.
@@ -244,6 +245,7 @@ export async function createWebApi(): Promise<Api> {
     busy: calls.busy,
     main: { restored: async () => null, onRelease: () => () => {}, release: async () => false },
     autostart: { get: async () => false, set: async () => {} },
+    mailLinks: null,
     addOAuthAccount: connect,
     accountsElsewhere: async () => [],
 
@@ -289,6 +291,7 @@ export async function createWebApi(): Promise<Api> {
     onOpenThread: () => () => {},
     onOpenTask: () => () => {},
     onOpenEvent: () => () => {},
+    onAsked: () => () => {},
 
     window: {
       minimize: async () => {},
@@ -304,6 +307,7 @@ export async function createWebApi(): Promise<Api> {
         return () => window.removeEventListener('resize', cb);
       },
       setTitle: async (title) => void (document.title = title),
+      setTheme: async () => {},
       // The browser has its own zoom.
       setZoom: async () => {},
       onCloseRequested: (cb) => {

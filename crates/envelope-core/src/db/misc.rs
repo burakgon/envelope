@@ -156,9 +156,52 @@ pub fn record_addresses(
     Ok(())
 }
 
+/// Whom the user writes with: those written to often and lately, the most
+/// first. Addresses that only ever wrote to the user are not among them, nor
+/// are the user's own.
+fn often_written(c: &Connection, limit: i64) -> Result<Vec<ContactSuggestion>> {
+    let now = now_ms();
+    let mut st = c.prepare_cached(
+        "SELECT email, name, sent_count, received_count, last_used FROM addresses
+         WHERE sent_count > 0
+           AND email NOT IN (SELECT email COLLATE NOCASE FROM accounts
+                             UNION SELECT email COLLATE NOCASE FROM identities)
+         ORDER BY last_used DESC LIMIT 400",
+    )?;
+    let rows = st.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, i64>(4)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (email, name, sent, received, last) = row?;
+        if automated(&email) {
+            continue;
+        }
+        let age_days = ((now - last).max(0) as f64) / 86_400_000.0;
+        let score = ((sent as f64).ln_1p() + (received as f64).ln_1p() * 0.5) * 100.0
+            / (1.0 + age_days / 45.0);
+        out.push(ContactSuggestion { name, email, score });
+    }
+    out.sort_by(|a, b| b.score.total_cmp(&a.score));
+    out.truncate(limit.max(0) as usize);
+    Ok(out)
+}
+
+/// Whether nobody reads what is sent there.
+fn automated(email: &str) -> bool {
+    email.contains("noreply") || email.contains("no-reply") || email.contains("notification")
+}
+
 /// Ranked address suggestions for a prefix (name or e-mail): address book
 /// contacts (every address, primary first) merged with the addresses seen in
-/// mail, ranked by how much the user writes to them.
+/// mail, ranked by how much the user writes to them. Without one: whom the user
+/// writes with the most.
 pub fn suggest_addresses(
     c: &Connection,
     query: &str,
@@ -166,7 +209,7 @@ pub fn suggest_addresses(
 ) -> Result<Vec<ContactSuggestion>> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
-        return Ok(Vec::new());
+        return often_written(c, limit);
     }
     let like = format!("{}%", q.replace(['%', '_'], ""));
     let word = format!("% {}%", q.replace(['%', '_'], ""));
@@ -215,11 +258,8 @@ pub fn suggest_addresses(
         let (email, name, sent, received, last) = row?;
         let age_days = ((now - last).max(0) as f64) / 86_400_000.0;
         let recency = 1.0 / (1.0 + age_days / 30.0);
-        let automated = email.contains("noreply")
-            || email.contains("no-reply")
-            || email.contains("notification");
         let mut score = (sent as f64) * 4.0 + (received as f64).sqrt() + recency * 10.0;
-        if automated {
+        if automated(&email) {
             score *= 0.1;
         }
         if let Some(existing) = out
@@ -588,7 +628,7 @@ pub fn outbox_next_time(c: &Connection, now: i64) -> Result<Option<i64>> {
 
 pub fn outbox_list(c: &Connection) -> Result<Vec<OutboxItem>> {
     let mut st = c.prepare_cached(
-        "SELECT id, account_id, meta, send_at, state, error FROM outbox ORDER BY send_at",
+        "SELECT id, account_id, draft_id, meta, send_at, state, error FROM outbox ORDER BY send_at",
     )?;
     super::gather(st.query([])?, |r| {
         let meta: String = r.get("meta")?;
@@ -601,6 +641,7 @@ pub fn outbox_list(c: &Connection) -> Result<Vec<OutboxItem>> {
             send_at: r.get("send_at")?,
             state: r.get("state")?,
             error: r.get("error")?,
+            draft_id: r.get("draft_id")?,
         })
     })
 }

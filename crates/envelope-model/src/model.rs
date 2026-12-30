@@ -434,6 +434,10 @@ pub struct ThreadSummary {
     /// A sender marked a message of it as important (high importance).
     #[serde(default)]
     pub important: bool,
+    /// Whom the user's newest message in it went to, the first few of them:
+    /// a list of sent mail says who it was for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<Address>,
 }
 
 /// A page of the message list.
@@ -443,6 +447,15 @@ pub struct ThreadPage {
     pub total: i64,
     pub offset: i64,
     pub items: Vec<ThreadSummary>,
+}
+
+/// Where the words of a search stand in what it found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Passage {
+    /// The conversation, or the message in a list of messages one by one.
+    pub id: i64,
+    pub text: String,
 }
 
 /// Which threads to list.
@@ -717,6 +730,9 @@ pub struct OutboxItem {
     /// or not.
     pub state: String,
     pub error: Option<String>,
+    /// The draft it was written as: it can be read while it waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_id: Option<i64>,
 }
 
 /// A contact suggestion for address autocomplete.

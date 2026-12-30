@@ -2,6 +2,7 @@
 // No DOM here, so that `bun run test:mail` can run it outside a web view.
 
 import type { Address } from '../api';
+import { pattern } from './pattern';
 
 /** What an e-mail address looks like: something@domain.tld. */
 export const EMAIL = /^[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+$/;
@@ -62,7 +63,7 @@ export function mentionedAttachment(html: string, words: string[]): string | nul
       if (text.includes(word)) return word;
       continue;
     }
-    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escape(word).replace(/\s+/g, '\\s+')}${prefix ? '' : '(?![\\p{L}\\p{N}])'}`, 'u');
+    const re = pattern(`(?<![\\p{L}\\p{N}])${escape(word).replace(/\s+/g, '\\s+')}${prefix ? '' : '(?![\\p{L}\\p{N}])'}`, 'u');
     if (re.test(text)) return word;
   }
   return null;

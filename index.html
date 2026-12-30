@@ -13,11 +13,13 @@
           var t = localStorage.getItem('envelope.theme') || 'system';
           var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
           document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-          var a = localStorage.getItem('envelope.accent');
-          if (a) document.documentElement.style.setProperty('--accent-h', a);
         } catch (e) {}
       })();
     </script>
+    <style>
+      html { background: #0a0a0a; }
+      html[data-theme='light'] { background: #d9d9d9; }
+    </style>
   </head>
   <body>
     <div id="app"></div>

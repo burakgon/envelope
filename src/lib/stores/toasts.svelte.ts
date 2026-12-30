@@ -1,3 +1,4 @@
+import type { ToastStep } from '../api';
 import { t } from '../i18n';
 import { kindInWords } from '../utils/refusals';
 
@@ -7,6 +8,8 @@ export interface Toast {
   kind: 'info' | 'success' | 'error' | 'progress';
   /** `undo` marks the action that the `z` shortcut repeats. */
   action?: { label: string; run: () => void; key?: string; undo?: boolean };
+  /** What its button does, for whoever shows more of it than words. */
+  step?: ToastStep;
   /** Milliseconds until the toast disappears (0 = sticky). */
   duration: number;
   createdAt: number;
@@ -25,6 +28,7 @@ class Toasts {
       message,
       kind: opts.kind ?? 'info',
       action: opts.action,
+      step: opts.step,
       duration: opts.duration ?? (opts.action ? 6000 : 3500),
       createdAt: Date.now(),
     };
@@ -40,7 +44,7 @@ class Toasts {
     return toast.id;
   }
 
-  undoable(message: string, undo: () => void, duration = 6000): number {
+  undoable(message: string, undo: () => void, duration = 6000, step?: ToastStep): number {
     let used = false;
     const run = () => {
       if (used) return;
@@ -48,7 +52,7 @@ class Toasts {
       this.dismiss(id);
       undo();
     };
-    const id = this.show(message, { action: { label: t('common.undo'), run, key: 'Z', undo: true }, duration });
+    const id = this.show(message, { action: { label: t('common.undo'), run, key: 'Z', undo: true }, duration, step });
     this.lastUndo = run;
     return id;
   }
@@ -67,12 +71,6 @@ class Toasts {
 
   dismiss(id: number) {
     this.items = this.items.filter((t) => t.id !== id);
-  }
-
-  undoLast() {
-    const u = this.lastUndo;
-    this.lastUndo = null;
-    u?.();
   }
 }
 

@@ -10,8 +10,8 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { small, wide } from './fingers.mjs';
 import { inParts } from './parts.mjs';
+import { Thumb } from './thumb.mjs';
 
 const PORT = Number(process.env.PORT ?? 18730);
 const real = process.env.BASE;
@@ -24,13 +24,14 @@ const base = real ?? `http://localhost:${PORT}`;
 const language = process.env.LANGUAGE ?? 'en';
 const theme = process.env.THEME ?? 'light';
 const [width, height] = (process.env.SIZE ?? '390x844').split('x').map(Number);
-const words = await Bun.file(new URL(`../src/lib/i18n/locales/${language}.json`, import.meta.url)).json();
+const catalog = (code) => Bun.file(new URL(`../src/lib/i18n/locales/${code}.json`, import.meta.url)).json();
+const words = { ...(await catalog('en')), ...(await catalog(language)) };
 const shots = process.env.SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 
 let server;
 if (!real) {
-  server = spawn('bun', [new URL('./web-server.mjs', import.meta.url).pathname], { env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'inherit'] });
+  server = spawn('bun', [new URL('./web-server.mjs', import.meta.url).pathname], { env: { ...process.env, PORT: String(PORT), FOR: String(process.pid) }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((ready, no) => {
     server.stdout.on('data', ready);
     server.on('exit', () => no(new Error('the stand-in server did not start')));
@@ -68,29 +69,26 @@ page.on('console', (m) => {
   problems.push(`console error: ${m.text()} (${m.location().url})`);
 });
 
-const $ = (selector, options) => page.locator(selector, options);
+const w = new Thumb(page, context, { size: [width, height], lang: language, shots, name: part ?? 'phone' });
 const say = (key) => words[key];
 const button = (key) => page.getByRole('button', { name: say(key), exact: true });
-const wait = (ms) => page.waitForTimeout(ms);
-const shown = (selector) => $(selector).first().waitFor({ state: 'visible' });
-const gone = (selector) => $(selector).first().waitFor({ state: 'hidden' });
-/** As soon as somebody can who has seen the screen: its entry in the history comes with the frame after it. */
-const back = async () => {
-  await wait(150);
-  await page.evaluate(() => history.back());
+const LETTER = '.row.letter .sub';
+const PAGE = '.page:not(.writer)';
+/** Which letter is so far down, by its subject. */
+const nth = async (n) => {
+  await w.until(async () => (await w.subjects()).length > n, async () => `there are too few letters${(await page.evaluate(() => navigator.onLine)) ? '' : ' without a network'}: ${JSON.stringify(await w.subjects())}, and it says “${await w.words('.head')}”`);
+  return (await w.subjects())[n];
 };
-const rows = $('.tab:not(.away) .row');
 async function until(check, failure, ms = 8000) {
-  for (const end = Date.now() + ms; Date.now() < end; await wait(80)) if (await check()) return;
+  for (const end = Date.now() + ms; Date.now() < end; await w.wait(80)) if (await check()) return;
   throw new Error(typeof failure === 'function' ? await failure() : failure);
 }
-let seen = 0;
+/** Nothing sticks out, and everything is large enough for a finger. */
 async function look(what) {
-  await wait(420);
-  const [out, missed] = [await page.evaluate(wide), await page.evaluate(small)];
-  if (shots) await page.screenshot({ path: `${shots}/${String(++seen).padStart(2, '0')}-${what}.png` });
-  if (out.length) problems.push(`${what}: wider than the screen: ${out.join(', ')}`);
-  if (missed.length) problems.push(`${what}: too small for a finger: ${missed.join(', ')}`);
+  await w.look(what);
+  const bad = [...w.bad.values()].map(([x]) => x);
+  w.bad.clear();
+  for (const x of bad) problems.push(`${what}: ${x}`);
 }
 let failed = 0;
 async function step(what, run, only) {
@@ -126,115 +124,105 @@ await step('an account with a passkey', async () => {
   await button('cloud.recovery.written').waitFor();
   await look('recovery');
   await button('cloud.recovery.written').tap();
-  await shown('.screen .welcome');
+  await w.sees('.first .from-whom button');
   await look('welcome');
 });
 
 await step('a mailbox', async () => {
-  await $('.welcome .btn.primary').tap();
-  await shown('.prov');
-  await look('providers');
   if (!real) {
-    await $('.prov').filter({ hasText: 'Google' }).tap();
-    await shown('.actions .btn.primary');
+    await w.click('.first .from-whom button', 'Google');
+    await w.sees('.first form .push', say('onboarding.oauthTitle').replace('{provider}', 'Google'));
     await look('google');
     // On a phone the provider's page comes in this tab: a second window would hide what waits for it.
-    await $('.actions .btn.primary').tap();
+    await w.click('.first form .push');
     await page.getByRole('link', { name: 'Allow' }).tap();
     await page.waitForURL(`${base}/`);
   } else {
     const { imap, smtp, caldav } = JSON.parse(process.env.MAIL);
-    await $('.prov').last().tap();
-    await shown('#pw-name');
-    await look('password');
-    await $('#pw-name').fill('Alex Morgan');
-    await $('#pw-email').fill('alex@envelope.test');
-    await $('#pw-pass').fill('password');
-    if (!(await $('.adv').count())) await $('.adv-toggle').tap();
-    await shown('.adv');
+    const field = (key) => page.getByLabel(say(key), { exact: true });
+    await w.click('.first .from-whom button', say('onboarding.providerOther'));
+    await page.locator('.first input[type=email]').fill('alex@envelope.test');
+    await field('onboarding.yourName').fill('Alex Morgan');
+    await field('onboarding.passwordLabel').fill('password');
     // The servers of an address are looked for as it is typed; ours are put in after that.
-    await wait(2500);
-    const srv = $('.srv');
+    await w.wait(2500);
+    if (!(await page.locator('.of-server').count())) await w.click('.adding-ends button', say('onboarding.serverSettings'));
+    await w.sees('.of-server');
     for (const [i, port] of [imap, smtp].entries()) {
-      await srv.nth(i).locator('.sec').selectOption(i ? 'none' : 'tls');
-      await srv.nth(i).locator('input').first().fill('127.0.0.1');
-      await srv.nth(i).locator('.port').fill(String(port));
+      const server = page.locator('.of-server').nth(i);
+      await server.locator('input').first().fill('127.0.0.1');
+      await server.locator('button').first().tap();
+      await w.item(i ? say('onboarding.securityNone') : 'SSL/TLS');
+      await server.locator('input').nth(1).fill(String(port));
     }
-    await $('#pw-caldav').fill(`http://127.0.0.1:${caldav}/`);
-    await $('.check input').last().check();
+    await field('onboarding.caldavLabel').fill(`http://127.0.0.1:${caldav}/`);
+    await page.getByRole('switch', { name: say('onboarding.acceptSelfSigned') }).tap();
     await look('servers');
-    await $('.actions .btn.primary').tap();
+    await w.click('.first form .push');
   }
-  await shown('.screen .success');
-  await look('done');
-  await $('.screen .actions .btn.primary, .screen .welcome .btn.primary').first().tap();
-  await gone('.screen .success');
-  await rows.nth(2).waitFor({ timeout: 25_000 });
+  await page.locator(LETTER).nth(2).waitFor({ timeout: 25_000 });
+  await w.gone('.first');
+  await w.rests();
   await look('inbox');
 });
 
 // ----- reading, answering, the calendar -----------------------------------------------------------
 
 await step('reading, and back', async () => {
-  await rows.nth(1).tap();
-  await shown('.screen .reader .card');
-  await $('.screen .reader iframe').first().waitFor();
+  await w.open(await nth(1));
+  await until(async () => (await w.words(`${PAGE} .said:last-of-type`)).length > 40, 'it does not show');
   await look('conversation');
-  await back();
-  await gone('.screen');
+  await w.back();
+  await w.gone(`${PAGE} h1`);
 }, 'rest');
 
 await step('answering', async () => {
-  await rows.nth(1).tap();
-  await shown('.screen .reader .quick .qr');
-  await $('.reader .quick .qr').first().tap();
-  await shown('.screen.writing .ProseMirror');
-  await $('.screen.writing .ProseMirror').tap();
-  await page.keyboard.type('Thank you, see you then.');
+  await w.open(await nth(1));
+  await w.click('.deck .reply .words');
+  await w.type('Thank you, see you then.');
   await look('answer');
-  await $('.screen.writing footer .send-main').tap();
-  await gone('.screen.writing');
-  await shown('.toast');
+  await w.click('.reply .send');
+  await w.sees('.toast.on button');
   // As long as it can still be taken back.
-  await until(async () => !(await $('.toast .action').count()), 'it was not sent', 20_000);
-  if (await $('.toast.error').count()) throw new Error(await $('.toast.error').innerText());
-  await back();
-  await gone('.screen');
+  await until(async () => !(await page.locator('.toast.on button').count()), 'it was not sent', 20_000);
+  if (!real) await until(async () => (await page.evaluate(() => fetch('/stand-in/state').then((r) => r.json()))).sent.length === 1, 'the server has not sent it');
+  await w.back();
+  await w.gone(`${PAGE} h1`);
 }, 'rest');
 
 await step('the calendar, with something new in it', async () => {
-  await $('.tabbar button').nth(1).tap();
-  await shown('.calendar');
+  await w.day();
   await look('calendar');
-  await $('.fab').tap();
-  await shown('.editor');
-  await $('.editor header input').first().fill('Dentist');
+  await w.click('.knob.right .new');
+  await w.sees('.cal .ev input');
+  await w.type('Dentist');
   await look('event');
-  await $('.editor footer .btn.primary').tap();
-  await gone('.editor');
-  await until(async () => (await page.locator('.calendar', { hasText: 'Dentist' }).count()) > 0, 'the event is not there');
+  await w.key('Enter');
+  await w.sees('.cal .ev b', 'Dentist');
   await look('calendar-after');
-  await back();
-  await shown('.tab:not(.away) .row');
+  await w.back();
+  await w.sees(LETTER);
+  await w.sees('.next-up');
 }, 'rest');
 
 await step('the settings of the account', async () => {
-  await $('.tab:not(.away) header .icon-btn').first().tap();
-  await shown('.drawer');
-  await $('.drawer footer .item').last().tap();
-  await shown('.window .tab');
-  const names = ['cloud.account.title', 'cloud.devices.title', 'cloud.agents.title', 'settings.tab.notifications'];
-  const tabs = await $('.window .tab').allInnerTexts();
-  for (const [i, tab] of tabs.entries()) {
-    await $('.window .tab').nth(i).tap();
-    await wait(500);
-    await look(`settings-${i + 1}`);
-    await back();
-    await until(async () => (await $('.window .tab').count()) === tabs.length, `${tab}: back did not lead to the list`);
+  await w.settings();
+  await w.rests();
+  const names = await page.locator('.row.set .who, .row.set b').evaluateAll((all) => [...new Set(all.map((x) => x.textContent.trim()))].filter(Boolean));
+  const all = [...new Set([...names, ...['cloud.account.title', 'look.set.assistant', 'settings.tab.notifications'].map(say)])];
+  for (const [i, name] of all.entries()) {
+    await (await w.find('.row.set .who, .row.set b', name)).waitFor();
+    await w.click('.row.set .who, .row.set b', name);
+    await w.sees('.page.sets h1');
+    await w.wait(500);
+    await look(`settings-${i + 1}-${name}`);
+    await w.back();
+    await w.gone('.page.sets h1');
+    await w.rests();
   }
-  if (tabs.length < names.length) throw new Error(`only ${tabs.join(', ')}`);
-  await back();
-  await gone('.window');
+  if (all.length < 10) throw new Error(`only ${all.join(', ')}`);
+  await w.back();
+  await w.sees(LETTER);
 }, 'settings');
 
 // ----- as an app of its own ---------------------------------------------------------------------------
@@ -252,85 +240,92 @@ await step('it can be installed', async () => {
 
 await step('it opens again, and without a network too', async () => {
   await page.reload();
-  await rows.nth(2).waitFor();
+  await nth(2);
   await until(() => page.evaluate(() => !!navigator.serviceWorker.controller), 'the worker does not have the page');
   // What is on the screen is kept a moment later.
-  await wait(2000);
+  await w.wait(2500);
   expected = /ERR_INTERNET_DISCONNECTED|ERR_FAILED|Failed to load|Failed to fetch/;
   await context.setOffline(true);
   await page.reload();
-  await rows.nth(2).waitFor();
-  await look('offline');
-  await rows.nth(1).tap();
-  await $('.screen .reader iframe').first().waitFor();
+  await w.open(await nth(1));
+  await until(async () => (await w.words(`${PAGE} .said:last-of-type`)).length > 40, 'it does not show');
   await look('offline-conversation');
-  await back();
-  await gone('.screen');
+  await w.back();
+  await w.gone(`${PAGE} h1`);
+  // Where the phone is narrow, it only says this.
+  const off = new RegExp(`${say('look.lens.offline')}|${say('look.lens.noNet')}`, 'i');
+  await w.sees('.head', off);
+  await look('offline');
   await context.setOffline(false);
-  await wait(600);
+  await w.gone('.head', off);
 }, 'rest');
 
-const drawer = async () => {
-  await $('.tab:not(.away) header .icon-btn').first().tap();
-  await shown('.drawer footer');
-  await wait(300);
+/** The menu of what is one's own, at the foot of the places. */
+const own = async () => {
+  await w.click('.knob.left .places');
+  await w.click('.places-menu .me-line');
+  await w.sees('.card .seg');
+  await w.wait(350);
 };
 await step('the keyboard does not cover the field it is for', async () => {
-  await drawer();
-  await $('.drawer footer .item').last().tap();
-  await page.locator('.window .tab', { hasText: say('cloud.account.title') }).first().tap();
-  await page.getByRole('button', { name: say('cloud.account.deleteOpen'), exact: true }).tap();
-  const field = $('.cloud-section form input.name').last();
+  await w.settings(say('cloud.account.title'));
+  const open = button('cloud.account.deleteOpen');
+  await open.scrollIntoViewIfNeeded();
+  await open.tap();
+  const field = page.locator('.page.sets .opt input').last();
   await field.waitFor();
   if (!(await field.evaluate((el) => el === document.activeElement))) throw new Error('the field does not have the focus');
   await page.setViewportSize({ width, height: height - 340 });
-  await until(() => page.evaluate(() => document.documentElement.hasAttribute('data-keyboard')), 'the keyboard was not noticed');
-  await wait(400);
+  await w.wait(700);
   await look('keyboard');
-  const { top, bottom } = await field.evaluate((el) => { const { top, bottom } = el.getBoundingClientRect(); return { top, bottom }; });
-  const seen = await field.evaluate((el) => { const { left, top, width, height } = el.getBoundingClientRect(); return el === document.elementFromPoint(left + width / 2, top + height / 2); });
+  const { top, bottom, seen } = await field.evaluate((el) => {
+    const { left, top, bottom, width, height } = el.getBoundingClientRect();
+    return { top, bottom, seen: el === document.elementFromPoint(left + width / 2, top + height / 2) };
+  });
   if (!seen || top < 0 || bottom > height - 340) throw new Error(`the field is at ${Math.round(top)} to ${Math.round(bottom)} of ${height - 340}`);
   await page.setViewportSize({ width, height });
-  await page.goto(base);
-  await rows.nth(2).waitFor();
+  await w.back();
+  await w.back();
+  await w.sees(LETTER);
 }, 'rest');
 
 await step('an address of another app opens a message to it', async () => {
   await page.goto(`${base}/?mailto=${encodeURIComponent('mailto:maya@example.com?subject=Hello')}`);
-  await shown('.screen.writing');
-  await until(async () => (await $('.screen.writing .subject input').inputValue()) === 'Hello', 'the subject is missing');
+  await until(async () => (await w.words('.writer .about').catch(() => '')) === 'Hello', 'the subject is missing');
+  await w.sees('.writer .to .chip', 'maya');
   await look('mailto');
-  await back();
-  await gone('.screen.writing');
+  await w.back();
+  await w.gone('.writer .about');
 }, 'rest');
 
-await step('the drawer offers to install it', async () => {
+await step('it offers to be installed', async () => {
   await page.evaluate(() => {
     const offer = new Event('beforeinstallprompt', { cancelable: true });
     offer.prompt = async () => void (window.asked = (window.asked ?? 0) + 1);
     dispatchEvent(offer);
     if (!offer.defaultPrevented) throw new Error('the browser would show it over the mail');
   });
-  await drawer();
-  await look('drawer');
-  await page.locator('.drawer footer .item', { hasText: say('phone.install') }).tap();
+  await own();
+  await look('own');
+  await w.item(say('phone.install'));
   await until(() => page.evaluate(() => window.asked === 1), 'the browser was not asked');
-  await drawer();
-  if (await page.locator('.drawer footer .item', { hasText: say('phone.install') }).count()) throw new Error('an offer that was taken is still there');
-  await back();
-  await gone('.drawer');
+  await w.gone('.card');
+  await own();
+  if (await page.locator('.card .item', { hasText: say('phone.install') }).count()) throw new Error('an offer that was taken is still there');
+  await w.back();
+  await w.gone('.card');
 }, 'rest');
 
 await step('on an iPhone it says how', async () => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: false }));
   await page.reload();
-  await rows.nth(2).waitFor();
-  await drawer();
-  await page.locator('.drawer footer .item', { hasText: say('phone.install') }).tap();
-  await page.getByText(say('phone.installAdd')).waitFor();
+  await nth(2);
+  await own();
+  await w.item(say('phone.install'));
+  await w.sees('.installs', say('phone.installAdd'));
   await look('install');
-  await back();
-  await gone('.sheet-layer');
+  await w.back();
+  await w.gone('.installs');
 }, 'rest');
 
 await step('an installed app stays when back would lead to the page of a provider', async () => {
@@ -342,23 +337,21 @@ await step('an installed app stays when back would lead to the page of a provide
   });
   await page.goto('data:text/html,<title>Provider</title>');
   await page.goto(base);
-  await rows.nth(2).waitFor();
+  await nth(2);
   await page.evaluate(() => (window.still = true));
-  await rows.nth(1).tap();
-  await shown('.screen .reader .card');
-  await back();
-  await gone('.screen');
+  await w.open(await nth(1));
+  await w.back();
+  await w.gone(`${PAGE} h1`);
   for (let i = 0; i < 2; i++) {
-    await back();
-    await wait(500);
+    await w.back();
+    await w.wait(500);
     if (!(await page.evaluate(() => window.still))) throw new Error('back left the app');
   }
-  await rows.nth(1).tap();
-  await shown('.screen .reader .card');
+  await w.open(await nth(1));
   await page.reload();
-  await shown('.screen .reader .card');
-  await back();
-  await gone('.screen');
+  await w.sees(`${PAGE} h1`);
+  await w.back();
+  await w.gone(`${PAGE} h1`);
 }, 'rest');
 
 await browser.close();

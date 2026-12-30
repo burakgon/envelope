@@ -794,6 +794,7 @@ async fn new_mail_notifies_as_its_account_says() {
         snoozed_until: None,
         thread_id: None,
         important: false,
+        to: Vec::new(),
     };
     let arrived = || {
         vec![

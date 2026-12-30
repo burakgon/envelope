@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import Logo from '../lib/components/Logo.svelte';
-  import ScopePicker from '../lib/components/cloud/ScopePicker.svelte';
+  import '../enter/enter.css';
+  import Icon from '../enter/Icon.svelte';
+  import Scopes from '../enter/Scopes.svelte';
   import type { Account, AgentScope, CloudSession } from '../lib/api/types';
   import { confirmed } from '../lib/cloud/confirm';
   import { json, type Failure } from '../lib/cloud/http';
   import { t } from '../lib/i18n';
-  import { ArrowRight, Check, Globe, Spinner } from '../lib/icons';
 
   /** Shows the page to sign in, in the place of this one, until somebody has. */
   let { signIn }: { signIn: () => Promise<unknown> } = $props();
@@ -114,54 +114,54 @@
 </script>
 
 {#if !signingIn}
-  <main class="page">
-    <div class="card">
-      <div class="logo"><Logo size={36} /></div>
+  <main class="enter">
+    <div class="e-asks">
+      <!-- The envelope, shut: this is about what is in it. -->
+      <svg class="e-shut" width="46" height="34" viewBox="0 0 46 34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1" y="1" width="44" height="32" rx="6" /><path d="m3.500 5 17 13.400a4 4 0 0 0 5 0L42.500 5" /></svg>
       {#if framed}
         <h1>{t('cloud.consent.framedTitle')}</h1>
-        <p class="lead">{t('cloud.consent.framed')}</p>
+        <p class="e-lead">{t('cloud.consent.framed')}</p>
       {:else if gone}
         <h1 tabindex="-1" use:begin>{t('cloud.consent.done')}</h1>
-        <p class="lead">{t('cloud.consent.close')}</p>
+        <p class="e-lead">{t('cloud.consent.close')}</p>
       {:else if !request}
         {#if error}
           <h1 tabindex="-1" use:begin>{t('cloud.consent.failed')}</h1>
-          <p class="lead" role="alert">{error}</p>
-          <button class="btn" onclick={load}>{t('cloud.tryAgain')}</button>
+          <p class="e-lead" role="alert">{error}</p>
+          <div class="e-acts"><button class="e-key" type="button" onclick={load}>{t('cloud.tryAgain')}</button></div>
         {:else}
-          <div class="wait" role="status" aria-label={t('cloud.loading')}><span class="spin"><Spinner size={20} /></span></div>
+          <div class="e-wait" role="status" aria-label={t('cloud.loading')}><span class="e-busy"></span></div>
         {/if}
       {:else}
         {#if request.client.firstParty}
           <h1 tabindex="-1" use:begin>{t('cloud.consent.desktopTitle')}</h1>
-          <p class="lead">{t('cloud.consent.desktopLead')}</p>
+          <p class="e-lead">{t('cloud.consent.desktopLead')}</p>
         {:else}
           <h1 tabindex="-1" use:begin>{t('cloud.consent.title', { name: request.client.name })}</h1>
-          <div class="who">
+          <div class="e-who">
             <div>
               <span>{t('cloud.consent.name')}</span>
               <b>{request.client.name}</b>
               <small>{request.client.host ? t('cloud.consent.nameKnown', { host: request.client.host }) : t('cloud.consent.nameUnknown')}</small>
             </div>
-            <div class="to">
+            <div class="e-to">
               <span>{t('cloud.consent.answerGoes')}</span>
-              <b><Globe size={15} /> {where}</b>
+              <b><Icon name="globe" size={15} />{where}</b>
               <small>{t('cloud.consent.answerGoesAbout')}</small>
             </div>
           </div>
           {#if uses}
-            <p class="note before">{t('cloud.consent.before', { mailboxes: uses })}{#if request.before?.scopes.includes('mail.send') && !scopes.includes('mail.send')}{' '}{t('cloud.consent.beforeSends')}{/if}</p>
+            <p class="e-hint e-before">{t('cloud.consent.before', { mailboxes: uses })}{#if request.before?.scopes.includes('mail.send') && !scopes.includes('mail.send')}{' '}{t('cloud.consent.beforeSends')}{/if}</p>
           {/if}
-          <ScopePicker bind:scopes bind:accounts offered={request.offered} {mailboxes} />
-          <p class="note">{t('cloud.consent.later')}</p>
+          <Scopes bind:scopes bind:accounts offered={request.offered} {mailboxes} />
+          <p class="e-hint e-after">{t('cloud.consent.later')}</p>
         {/if}
-        {#if request.user}<p class="as">{t('cloud.consent.signedInAs', { name: request.user.email ?? request.user.name })}</p>{/if}
-        {#if error}<p class="error" role="alert">{error}</p>{/if}
-        <div class="actions">
-          <button class="btn lg" onclick={() => decide(false)} disabled={!!busy}>{t('cloud.consent.deny')}</button>
-          <button class="btn primary lg" onclick={() => decide(true)} disabled={!!busy || !settled || (!request.client.firstParty && (!scopes.length || accounts?.length === 0))}>
-            {#if busy === 'allow'}<span class="spin"><Spinner size={16} /></span>{:else if request.client.firstParty}<ArrowRight size={16} />{:else}<Check size={16} />{/if}
-            {request.client.firstParty ? t('cloud.consent.signIn') : t('cloud.consent.allow')}
+        {#if request.user}<p class="e-hint e-after">{t('cloud.consent.signedInAs', { name: request.user.email ?? request.user.name })}</p>{/if}
+        {#if error}<p class="e-says e-bad" role="alert">{error}</p>{/if}
+        <div class="e-acts">
+          <button class="e-key" type="button" onclick={() => decide(false)} disabled={!!busy}>{t('cloud.consent.deny')}</button>
+          <button class="e-go" type="button" onclick={() => decide(true)} disabled={!!busy || !settled || (!request.client.firstParty && (!scopes.length || accounts?.length === 0))}>
+            {#if busy === 'allow'}<span class="e-busy"></span>{/if}{request.client.firstParty ? t('cloud.consent.signIn') : t('cloud.consent.allow')}
           </button>
         </div>
       {/if}
@@ -170,105 +170,81 @@
 {/if}
 
 <style>
-  .page {
-    min-height: 100dvh;
+  .enter {
     display: grid;
-    place-items: center;
-    padding: 24px 16px;
-    background: var(--bg-app);
+    padding: 40px 20px 48px;
   }
-  .card {
+  .e-asks {
     width: min(480px, 100%);
-    padding: 28px 30px;
-    border-radius: var(--r-lg);
-    background: var(--bg-elevated);
-    box-shadow: var(--shadow-lg);
+    margin: auto;
   }
-  .logo {
-    margin-bottom: 14px;
+  .e-shut {
+    margin-bottom: 26px;
+    color: var(--t2);
   }
   h1 {
-    margin: 0 0 8px;
-    font-size: var(--text-xl);
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    overflow-wrap: anywhere;
-    outline: none;
+    font-size: 25px;
+    line-height: 32px;
   }
-  .lead,
-  .note,
-  .as {
-    margin: 0 0 16px;
-    color: var(--text-2);
-    line-height: 1.55;
-  }
-  .note,
-  .as {
-    margin: 14px 0 0;
-    color: var(--text-3);
-    font-size: var(--text-sm);
-  }
-  .as {
-    overflow-wrap: anywhere;
-  }
-  .before {
-    margin: 0 0 16px;
-    overflow-wrap: anywhere;
-  }
-  .who {
+  .e-who {
     display: grid;
-    gap: 1px;
-    margin: 14px 0 20px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--r);
-    background: var(--border);
-    overflow: hidden;
+    margin: 22px 0 26px;
+    border-radius: 20px;
+    background: rgb(255 255 255 / .055);
   }
-  .who div {
+  .e-who div {
     display: grid;
     gap: 2px;
-    padding: 12px 14px;
-    background: var(--bg-elevated);
+    padding: 14px 20px 15px;
   }
-  .who span,
-  .who small {
-    color: var(--text-3);
-    font-size: var(--text-sm);
-    line-height: 1.45;
+  .e-who div + div {
+    border-top: 1px solid rgb(255 255 255 / .07);
   }
-  .who b {
+  .e-who :is(span, small) {
+    font-size: 13px;
+    line-height: 19px;
+    color: var(--t3);
+  }
+  .e-who b {
     display: flex;
     align-items: center;
-    gap: 7px;
-    font-size: var(--text-lg);
+    gap: 8px;
+    font-size: 17px;
+    line-height: 24px;
     font-weight: 600;
+    color: var(--strong);
     overflow-wrap: anywhere;
-    min-width: 0;
   }
-  .who b :global(svg) {
-    flex: none;
+  .e-before {
+    margin: 0 0 22px;
+    overflow-wrap: anywhere;
   }
-  .error {
-    margin: 14px 0 0;
-    padding: 10px 12px;
-    border-radius: var(--r);
-    background: var(--red-soft);
-    color: var(--red);
+  .e-after {
+    margin-top: 16px;
+    overflow-wrap: anywhere;
   }
-  .actions {
+  .e-says {
+    margin-top: 18px;
+  }
+  .e-acts {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 10px;
-    margin-top: 22px;
+    margin-top: 30px;
   }
-  .wait {
-    display: grid;
-    place-items: center;
-    min-height: 160px;
-    color: var(--text-3);
+  .e-acts .e-go {
+    min-width: 120px;
   }
-  .spin {
+  .e-wait {
     display: grid;
-    animation: spin 0.9s linear infinite;
+    place-items: center start;
+    min-height: 120px;
+    color: var(--t2);
+  }
+  @media (max-width: 480px) {
+    .e-acts > button {
+      flex: 1;
+    }
   }
 </style>

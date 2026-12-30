@@ -58,6 +58,7 @@ tokio = { version = "1.54.1", features = ["full"] }
 tokio-rustls = "0.26.6"
 tokio-util = { version = "0.7.20", features = ["rt"] }
 tracing = "0.1.44"
+unicode-normalization = "0.1"
 url = "2.5.8"
 uuid = { version = "1.29.0", features = ["v4", "v7", "serde"] }
 zstd = "0.14.3"

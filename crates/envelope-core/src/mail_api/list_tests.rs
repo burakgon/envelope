@@ -553,3 +553,82 @@ async fn a_message_marked_important_marks_its_row() {
     let importance: Vec<i64> = opened.messages.iter().map(|m| m.importance).collect();
     assert_eq!(importance, [1, 0]);
 }
+
+/// What a search found says where: the passage of what somebody wrote, not of
+/// an answer that quotes it.
+#[tokio::test]
+async fn a_search_says_where_its_words_stand() {
+    let fx = fixture();
+    let ann = ("Ann", "ann@example.com");
+    let (m1, thread) = from_named(&fx, "INBOX", 1, "p1@x", None, ann, 1_000, 0);
+    let (m2, same) = from_named(&fx, "INBOX", 2, "p2@x", Some("p1@x"), ann, 2_000, 0);
+    let (m3, other) = from_named(&fx, "INBOX", 3, "p3@x", None, ann, 3_000, 0);
+    assert_eq!(thread, same);
+    fx.engine
+        .db
+        .write(|tx| {
+            for (id, text) in [
+                (m1, "Hello. The projector costs 480 euros."),
+                (m2, "Take it.\n\n> Hello. The projector costs 480 euros."),
+                (m3, "See you on Friday."),
+            ] {
+                mail::store_body(tx, id, None, Some(text), "", None)?;
+            }
+            Ok(())
+        })
+        .expect("bodies");
+    let at = |q: &str, ids: &[i64], one: bool| fx.engine.passages(q, ids, one).expect("passages");
+    let found = at("projector", &[thread, other], false);
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].id, found[0].text.as_str()),
+        (thread, "The projector costs 480 euros.")
+    );
+    // Of messages one by one each says its own.
+    assert_eq!(
+        at("friday", &[m1, m2, m3], true),
+        [Passage {
+            id: m3,
+            text: "See you on Friday.".into()
+        }]
+    );
+    assert!(at("from:ann", &[thread, other], false).is_empty());
+}
+
+/// Asked for nobody in particular, the engine names those one writes with.
+#[tokio::test]
+async fn without_a_word_whom_one_writes_with_comes_first() {
+    let fx = fixture();
+    let now = now_ms();
+    let day = 86_400_000;
+    let to = |email: &str| vec![Address::new(None, email)];
+    fx.engine
+        .db
+        .write(|tx| {
+            // Written to a lot, but years ago; a few times this week; only
+            // once; never written to; a machine; and the user's own address.
+            for _ in 0..30 {
+                misc::record_addresses(tx, &to("old@friend.test"), true, now - 900 * day)?;
+            }
+            for _ in 0..4 {
+                misc::record_addresses(tx, &to("now@friend.test"), true, now - 2 * day)?;
+            }
+            misc::record_addresses(tx, &to("once@friend.test"), true, now - 3 * day)?;
+            misc::record_addresses(tx, &to("writes@only.test"), false, now)?;
+            misc::record_addresses(tx, &to("noreply@shop.test"), true, now)?;
+            misc::record_addresses(tx, &to("me@example.com"), true, now)
+        })
+        .expect("addresses");
+    let often: Vec<String> = fx
+        .engine
+        .suggest_contacts("  ", 8)
+        .expect("often")
+        .into_iter()
+        .map(|s| s.email)
+        .collect();
+    assert_eq!(
+        often,
+        ["now@friend.test", "once@friend.test", "old@friend.test"]
+    );
+    assert_eq!(fx.engine.suggest_contacts("", 1).expect("one").len(), 1);
+}

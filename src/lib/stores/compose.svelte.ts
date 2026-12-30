@@ -1,5 +1,5 @@
 import { api } from '../api';
-import type { Draft, DraftInput, MessageView, QuoteText, ThreadSummary, ToastStep } from '../api';
+import type { Draft, DraftInput, MessageView, QuoteText, ToastStep } from '../api';
 import { mail } from './mail.svelte';
 import { windows } from './windows.svelte';
 import { dialogs } from './dialogs.svelte';
@@ -7,6 +7,7 @@ import { errorMessage, toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { rawMessages, t } from '../i18n';
 import en from '../i18n/locales/en.json';
+import { coming } from '../utils/ahead';
 import { dateFormat, displayName, fileName } from '../utils/format';
 import { EMAIL, mentionedAttachment, parseMailto, sendable, wordList } from '../utils/compose';
 import { same } from '../utils/same';
@@ -23,16 +24,14 @@ export interface ComposerState {
   key: number;
   draftId: number | null;
   data: DraftInput;
-  /** Reply composer shown inside the conversation instead of floating. */
+  /** An answer in the line below what it answers, instead of on a sheet of its own. */
   inline: boolean;
-  /** The conversation it is written in (also when the reader shows one message of it). */
+  /** The conversation it is written in. */
   threadId: number | null;
   /** The draft message (in Drafts or a conversation) this composer edits, while it is listed. */
   sourceMessageId: number | null;
+  /** Put away, to go on with it later. */
   minimized: boolean;
-  maximized: boolean;
-  showCc: boolean;
-  showBcc: boolean;
   saving: boolean;
   savedAt: number | null;
   /** The version of the draft it is written from (`DraftInput.seen`); null: nobody knows which. */
@@ -63,9 +62,6 @@ const PAUSE = 1200;
 const LONGEST = 10_000;
 /** Without an answer to Send for this long, the person is told, and the text is kept as a draft. */
 const ANSWERED = 2000;
-
-/** From a composer coming up until its field has the keyboard. */
-const COMES_UP = 1000;
 
 const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 
@@ -112,52 +108,17 @@ class Compose {
   private timers = new Map<number, ReturnType<typeof setTimeout>>();
   /** Since when a composer has something that is not saved. */
   private since = new Map<number, number>();
+  /** Composers changed since the mail server's Drafts have what is written in them. */
+  private apart = new Set<number>();
   /** Saves under way, by composer: a first one gives the draft the id that everything after it needs. */
   private saves = new Map<number, Promise<void>>();
   /** Composers asking something before sending, however often Send is pressed meanwhile. */
   private asking = new Set<number>();
 
-  /** What is typed while a composer is on its way here; null when none is. */
-  private ahead: string | null = null;
-  private expected = 0;
-
-  floating = $derived(this.list.filter((c) => !c.inline));
-
-  /**
-   * R, and the answer is begun before the server has sent the reply: those keys are words, not
-   * shortcuts (E would archive the conversation). Returns whether the key is taken.
-   */
-  typeAhead(e: KeyboardEvent): boolean {
-    if (this.ahead == null || e.ctrlKey || e.metaKey || e.altKey) return false;
-    const key = e.key === 'Enter' ? '\n' : e.key;
-    if (key === 'Backspace') this.ahead = this.ahead.slice(0, -1);
-    else if ([...key].length !== 1) return false;
-    // A key held a little too long is the one that asked for the composer.
-    else if (!e.repeat) this.ahead += key;
-    e.preventDefault();
-    return true;
-  }
-
-  /** What was typed on the way here, for the field that has the keyboard now. */
-  takeAhead(): string {
-    const text = this.ahead ?? '';
-    this.ahead = null;
-    return text;
-  }
-
-  /** Opens a composer that has to be asked for; what is typed until it is there goes into it. */
-  private async coming(open: () => Promise<void>) {
-    const me = ++this.expected;
-    this.ahead ??= '';
-    try {
-      await open();
-    } catch (e) {
-      if (me === this.expected) this.ahead = null;
-      throw e;
-    }
-    // Its field takes it as it gets the keyboard. Should it not, the keys are shortcuts again.
-    setTimeout(() => me === this.expected && (this.ahead = null), COMES_UP);
-  }
+  /** The account one looks through: what is new is written from there. */
+  through: () => number | null = () => null;
+  /** Puts away what was answered ("Send and archive"), if that is on screen; false when it isn't. */
+  putAway: (data: DraftInput) => boolean = () => false;
 
   constructor() {
     // Undo sending or discarding, and opening a draft put away: here, or handed over by a window of its own.
@@ -173,11 +134,7 @@ class Compose {
       toasts.show(t('outbox.alreadySent'));
       return;
     }
-    // Back where it was: under its conversation if that is still open.
-    const threadId = step.threadId ?? null;
-    const here = threadId != null && !!mail.detail && mail.conversationOf(mail.detail.thread) === threadId;
-    this.open(step.data, { draftId, inline: here, threadId: here ? threadId : null, focus: 1, savedAt: Date.now() });
-    mail.draftsChanged();
+    this.open(step.data, { draftId, focus: 1, savedAt: Date.now() });
     if (step.kind === 'send') toasts.show(t('compose.sendingCancelled'));
   }
 
@@ -220,7 +177,6 @@ class Compose {
       let id = c.draftId;
       if (!isEmpty(data) || id != null) id = await api.saveDraft(id, signed(data, c.seen), false);
       this.remove(key);
-      mail.draftsChanged();
       await api.windows.open('compose', id, title);
     } catch (e) {
       toasts.error(errorMessage(e));
@@ -228,13 +184,7 @@ class Compose {
   }
 
   defaultAccount(): number {
-    const mb = mail.mailbox;
-    if (mb.kind === 'folder') {
-      const f = mail.folderById.get(mb.id);
-      if (f) return f.accountId;
-    }
-    if (mail.detail) return mail.detail.thread.accountId;
-    return mail.accounts[0]?.id ?? 0;
+    return this.through() ?? mail.accounts[0]?.id ?? 0;
   }
 
   /** The signature of the identity a draft is sent from. */
@@ -261,9 +211,6 @@ class Compose {
       threadId: null,
       sourceMessageId: null,
       minimized: false,
-      maximized: false,
-      showCc: data.cc.length > 0,
-      showBcc: data.bcc.length > 0,
       saving: false,
       savedAt: null,
       seen: opts.draftId != null ? null : 0,
@@ -273,11 +220,9 @@ class Compose {
       focus: data.to.length === 0 ? 0 : 1,
       ...opts,
     };
-    // On a phone whatever is written has the screen.
-    if (ui.phone) c.inline = false;
     // Only one inline reply per conversation.
     if (c.inline) this.list = this.list.filter((x) => !(x.inline && x.threadId === c.threadId));
-    // Expanded floating composers stack; collapse older ones.
+    // One sheet at a time: what lay on it waits.
     if (!c.inline) for (const x of this.list) if (!x.inline) x.minimized = true;
     this.list.push(c);
     return this.list[this.list.length - 1];
@@ -297,40 +242,18 @@ class Compose {
     this.open(data);
   }
 
-  /**
-   * A `mailto:` link, followed in a message or from another app (or `--compose`, and New message
-   * in the tray). Where a dialog is open, which would hide it (Settings, a mail file being read),
-   * the message opens in a window of its own.
-   */
-  async fromMailto(url: string) {
-    const prefill = mailtoDraft(url);
-    if (mail.accounts.length === 0 || ui.phone || !document.querySelector('[aria-modal="true"]')) {
-      this.new(prefill);
-      return;
-    }
-    const data = this.withSignature({ ...emptyDraft(this.defaultAccount()), ...prefill });
-    try {
-      // Nothing asked for but a new message (--compose): the window starts one itself.
-      const blank = isEmpty({ ...data, html: prefill.html ?? '' });
-      const id = blank ? null : await api.saveDraft(null, data, false);
-      if (id != null) mail.draftsChanged();
-      await api.windows.open('compose', id, data.subject || t('composer.titleNewMessage'));
-    } catch (e) {
-      toasts.error(errorMessage(e));
-    }
+  /** A `mailto:` link, followed in a message or from another app (or `--compose`, and New message in the tray). */
+  fromMailto(url: string) {
+    this.new(mailtoDraft(url));
   }
 
-  /** `date`: the original's, for the header above the quote, when it is not in the open conversation. */
-  async reply(messageId: number, mode: 'reply' | 'replyAll' | 'forward', inline = true, date?: number) {
+  async reply(m: MessageView, mode: 'reply' | 'replyAll' | 'forward') {
     try {
       // An encrypted original is decrypted first, so the reply can quote it (and a forward has
       // the attachments inside an encryption or an opaque S/MIME signature).
-      const original = mail.detail?.messages.find((m) => m.id === messageId);
-      if (original && isContained(original)) await pgp.open(messageId);
-      await this.coming(async () => {
-        const data = await api.composeReply(messageId, mode, quoteText(original?.date ?? date));
-        const threadId = mail.detail ? mail.conversationOf(mail.detail.thread) : null;
-        this.open(data, { inline, threadId, showCc: data.cc.length > 0 });
+      if (isContained(m)) await pgp.open(m.id);
+      await coming(async () => {
+        this.open(await api.composeReply(m.id, mode, quoteText(m.date)), { threadId: m.threadId });
       });
     } catch (e) {
       toasts.error(errorMessage(e));
@@ -352,9 +275,16 @@ class Compose {
     });
   }
 
-  /** Opens a draft for editing (or brings its composer forward): inline under its conversation when that is open. */
-  async openDraft(draft: number | Draft, opts: { threadId?: number | null } = {}) {
+  /**
+   * Which draft a message in Drafts was a copy of. With every save there is another one, and whoever presses a draft
+   * just then may press the one before.
+   */
+  private copies = new Map<number, number>();
+
+  /** Opens a draft for editing (or brings its composer forward). */
+  async openDraft(draft: number | Draft) {
     const id = typeof draft === 'number' ? draft : draft.id;
+    if (typeof draft !== 'number' && draft.serverMessageId != null) this.copies.set(draft.serverMessageId, id);
     const existing = this.list.find((c) => c.draftId === id);
     if (existing) {
       existing.minimized = false;
@@ -366,74 +296,34 @@ class Compose {
     if (!mine && (await api.windows.focus('compose', id).catch(() => false))) return;
     try {
       const d = typeof draft === 'number' ? await api.draft(draft) : draft;
-      const reply = d.data.mode === 'reply' || d.data.mode === 'replyAll';
-      const thread = mail.detail ? mail.conversationOf(mail.detail.thread) : null;
-      const inThread = thread != null && (opts.threadId ?? null) === thread;
-      const replyHere = reply && d.data.replyToMessageId != null && !!mail.detail?.messages.some((m) => m.id === d.data.replyToMessageId);
-      // Inline under the open conversation, unless another reply is being written there.
-      const inline = (inThread || replyHere) && reply && !this.list.some((c) => c.inline && c.threadId === thread);
-      this.open(d.data, {
-        draftId: d.id,
-        sourceMessageId: d.serverMessageId,
-        inline,
-        threadId: inline ? thread : null,
-        focus: 1,
-        savedAt: d.updatedAt,
-        seen: d.updatedAt,
-      });
-    } catch (e) {
-      toasts.error(t('compose.draftOpenFailed', { error: errorMessage(e) }));
-    }
-  }
-
-  /** Opens a draft message (from Drafts, or in a conversation) in a composer to edit it. */
-  async editMessage(m: MessageView) {
-    const open = this.list.find((c) => c.sourceMessageId === m.id);
-    if (open) {
-      open.minimized = false;
-      open.focus++;
-      return;
-    }
-    try {
-      if (isEncrypted(m)) await pgp.open(m.id);
-      const d = await api.draftForMessage(m.id);
-      await this.openDraft(d, { threadId: m.threadId });
+      this.open(d.data, { draftId: d.id, sourceMessageId: d.serverMessageId, focus: 1, savedAt: d.updatedAt, seen: d.updatedAt });
     } catch (e) {
       toasts.error(t('compose.draftOpenFailed', { error: errorMessage(e) }));
     }
   }
 
   /**
-   * Opens a row of the message list: a draft only on this computer in its composer; in Drafts,
-   * the conversation with its draft open to be edited; anything else in the reader.
+   * Opens a draft message (from Drafts, or in a conversation) in a composer to edit it. False when it is not there any more, unless
+   * it is known which draft that was; nothing is said about it then.
    */
-  async openRow(th: ThreadSummary) {
-    if (th.localDraftId != null) {
-      mail.select(th.id);
-      await this.openDraft(th.localDraftId);
-      return;
-    }
-    if (!mail.inDrafts || th.draftCount === 0) {
-      mail.select(th.id);
-      return;
-    }
-    mail.select(th.id, { open: false });
-    await mail.openThread(th.id);
-    if (mail.selectedId === th.id) await this.editThread(th.id);
-  }
-
-  /** Opens the newest draft of a row (a conversation, or a draft message one by one), if it has one; true when it did. */
-  async editThread(id: number): Promise<boolean> {
-    try {
-      const d = mail.detail?.thread.id === id ? mail.detail : await mail.load(id);
-      const draft = [...d.messages].reverse().find((m) => m.flags.draft);
-      if (!draft) return false;
-      await this.editMessage(draft);
+  async editMessage(m: MessageView, quiet = false): Promise<boolean> {
+    const open = this.list.find((c) => c.sourceMessageId === m.id);
+    if (open) {
+      open.minimized = false;
+      open.focus++;
       return true;
-    } catch (e) {
-      toasts.error(errorMessage(e));
-      return false;
     }
+    try {
+      if (isEncrypted(m)) await pgp.open(m.id);
+      await this.openDraft(await api.draftForMessage(m.id));
+    } catch (e) {
+      const gone = (e as { kind?: string } | null)?.kind === 'notFound';
+      const id = gone ? this.copies.get(m.id) : undefined;
+      if (id !== undefined) await this.openDraft(id);
+      else if (gone && quiet) return false;
+      else toasts.error(t('compose.draftOpenFailed', { error: errorMessage(e) }));
+    }
+    return true;
   }
 
   get(key: number): ComposerState | undefined {
@@ -445,12 +335,20 @@ class Compose {
     if (timer) clearTimeout(timer);
     const since = this.since.get(key) ?? Date.now();
     this.since.set(key, since);
+    this.apart.add(key);
     this.timers.set(key, setTimeout(() => this.save(key, false), Math.max(0, Math.min(PAUSE, since + LONGEST - Date.now()))));
   }
 
   async save(key: number, upload: boolean) {
     const c = this.get(key);
     if (c) await this.store(c, upload);
+  }
+
+  /** It is put away for a while: the mail server's Drafts have it by then, and with them every other mail program. */
+  async rest(key: number) {
+    if (!this.apart.has(key)) return;
+    clearTimeout(this.timers.get(key));
+    await this.save(key, true);
   }
 
   /** Saves what is being written at once: the app may not be there a second from now. */
@@ -479,10 +377,11 @@ class Compose {
     try {
       c.draftId = await api.saveDraft(before, signed($state.snapshot(c.data) as DraftInput, c.seen), upload);
       c.savedAt = Date.now();
+      // What was written since it was sent there isn't in it.
+      if (upload && !this.since.has(c.key)) this.apart.delete(c.key);
       // From here on it is this device's.
       c.seen ??= 0;
       if (before != null && before !== c.draftId) void this.keptApart(before, c.draftId);
-      mail.draftsChanged();
     } catch (e) {
       this.since.set(c.key, Date.now());
       toasts.error(t('compose.saveFailed', { error: errorMessage(e) }));
@@ -504,12 +403,19 @@ class Compose {
     if (timer) clearTimeout(timer);
     this.timers.delete(key);
     this.since.delete(key);
+    this.apart.delete(key);
     this.list = this.list.filter((c) => c.key !== key);
   }
 
   /** A draft that could not be saved after all: it is shown to whoever wrote it, unless it is open. */
   giveBack(draftId: number, data: DraftInput) {
-    if (!this.list.some((c) => c.draftId === draftId)) this.open(data);
+    const c = this.list.find((c) => c.draftId === draftId);
+    if (!c) return void this.open(data);
+    // Only this window has it now.
+    this.since.set(c.key, Date.now());
+    this.apart.add(c.key);
+    // Put away, nobody would look for it there; but not over what is being written.
+    if (c.minimized && !this.list.some((x) => !x.inline && !x.minimized)) (c.minimized = false), c.focus++;
   }
 
   /**
@@ -572,8 +478,6 @@ class Compose {
     c.sourceMessageId = d.serverMessageId;
     if (same({ ...d.data, writer: null }, { ...($state.snapshot(c.data) as DraftInput), writer: null })) return;
     c.data = d.data;
-    c.showCc ||= d.data.cc.length > 0;
-    c.showBcc ||= d.data.bcc.length > 0;
     c.anew++;
   }
 
@@ -591,15 +495,27 @@ class Compose {
     if (id != null && id !== mine) await api.deleteDraft(id).catch(() => {});
   }
 
-  async close(key: number) {
+  /** Closes a composer in which nothing is written, without a word. A draft that has become empty goes with it. */
+  drop(key: number) {
+    const c = this.get(key);
+    if (!c) return;
+    this.remove(key);
+    const gone = async () => {
+      await this.saves.get(key);
+      if (c.draftId != null) await api.deleteDraft(c.draftId).catch(() => {});
+    };
+    void gone();
+  }
+
+  async close(key: number, quiet = false) {
     const c = this.get(key);
     if (!c) return;
     // Anything written is saved as it is now, also when it was closed before its first save.
-    const written = this.timers.has(key);
+    const written = this.apart.has(key);
     await windows.hold(async () => {
       this.remove(key);
-      if (written || c.draftId != null) await this.store(c, true);
-      if (c.draftId != null) await windows.toast(t('compose.draftSaved'), { kind: 'open', draftId: c.draftId });
+      if (written || (c.draftId != null && !quiet)) await this.store(c, true);
+      if (c.draftId != null && !quiet) await windows.toast(t('compose.draftSaved'), { kind: 'open', draftId: c.draftId });
     });
   }
 
@@ -613,7 +529,6 @@ class Compose {
       this.remove(key);
       await this.saves.get(key);
       if (c.draftId != null) await api.deleteDraft(c.draftId).catch(() => {});
-      mail.draftsChanged();
       if (isEmpty(data)) {
         toasts.show(t('compose.draftDiscarded'));
         return;
@@ -678,7 +593,6 @@ class Compose {
       this.asking.delete(key);
     }
     if (!this.get(key)) return null;
-    const replyThread = c.threadId;
     const before = c.unsure;
     // The same message again has the same key. Changed since, it is another one, and the first must not go out, too.
     const again = !!before && JSON.stringify(before.data) === JSON.stringify(data);
@@ -716,7 +630,7 @@ class Compose {
           ? t('compose.scheduledFor', { time: dateFormat({ weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(sendAt) })
           : t('compose.sending');
         await windows.toast(label, { kind: 'send', outboxId, data, threadId: c.inline ? c.threadId : null }, sendAt ? 8000 : Math.max(3000, delay));
-        if (ui.settings.sendAndArchive && data.mode !== 'forward') await this.archiveAnswered(data, replyThread);
+        if (ui.settings.sendAndArchive && data.mode !== 'forward') await this.archiveAnswered(data);
         return 'sent' as const;
       } catch (e) {
         toasts.error(errorMessage(e));
@@ -732,21 +646,17 @@ class Compose {
     });
   }
 
-  /** "Send and archive": the conversation replied in goes; with messages one by one, the message answered. */
-  private async archiveAnswered(data: DraftInput, threadId: number | null) {
-    const message = data.replyToMessageId;
-    if (mail.byMessage) {
-      if (message != null && threadId != null) setTimeout(() => mail.archive([message]), 300);
-      return;
-    }
-    if (threadId != null) {
-      setTimeout(() => mail.archive([threadId]), 300);
-      return;
-    }
-    // A reply written in a window of its own: the conversation of the message answered, before the window closes.
-    if (ui.window === 'compose' && message != null && (data.mode === 'reply' || data.mode === 'replyAll')) {
-      const conversation = (await api.message(message).catch(() => null))?.conversation?.id;
-      if (conversation != null) await mail.archive([conversation]);
+  /** "Send and archive": what was answered goes. */
+  private async archiveAnswered(data: DraftInput) {
+    if (this.putAway(data) || data.replyToMessageId == null || (data.mode !== 'reply' && data.mode !== 'replyAll')) return;
+    // It was answered in a window of its own, or from somewhere else.
+    try {
+      const conversation = (await api.message(data.replyToMessageId)).conversation?.id;
+      if (conversation == null) return;
+      const token = await api.moveThreads([conversation], null, { kind: 'archive' });
+      await windows.toast(t('mail.archived'), { kind: 'moves', tokens: [token] });
+    } catch {
+      /* it was sent: what was answered stays where it is */
     }
   }
 }

@@ -1,17 +1,17 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import About from './About.svelte';
-  import Logo from '../lib/components/Logo.svelte';
-  import RecoveryCode from '../lib/components/cloud/RecoveryCode.svelte';
+  import '../enter/enter.css';
+  import Icon from '../enter/Icon.svelte';
+  import Provider from '../enter/Provider.svelte';
+  import Scene from '../enter/Scene.svelte';
   import type { CloudSession, OAuthProvider, SignInMethods } from '../lib/api/types';
   import { json, ownPath, type Failure } from '../lib/cloud/http';
-  import ProviderButton from '../lib/components/cloud/ProviderButton.svelte';
   import { makePasskey, passkeysWork, usePasskey } from '../lib/cloud/passkeys';
   import { sessionOf } from '../lib/cloud/account';
   import { isOwn, keepsHere, setOwn, UNWRITTEN } from '../lib/cloud/person';
   import { signInBehind, signInError } from '../lib/cloud/provider';
   import { t, type MessageKey } from '../lib/i18n';
-  import { ArrowLeft, KeyRound, Spinner } from '../lib/icons';
 
   let {
     again,
@@ -177,331 +177,217 @@
     error = null;
   }
 
+  let copied = $state(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(recovery);
+    } catch {
+      // Not allowed here: the code can still be marked and written down.
+      return;
+    }
+    copied = true;
+    setTimeout(() => (copied = false), 2000);
+  }
+
   /** Each step is a page of its own for whoever hears it: its title takes the focus. */
   function announce(node: HTMLElement) {
     node.focus({ preventScroll: true });
   }
 </script>
 
-{#snippet spinner()}<span class="spin"><Spinner size={16} /></span>{/snippet}
-
 {#snippet problem()}
-  <p class="error" role="alert">{error}</p>
+  <p class="e-says e-bad" role="alert">{error}</p>
 {/snippet}
 
 {#snippet device()}
-  <label class="own">
-    <input type="checkbox" bind:checked={own} />
-    <span><b>{t('cloud.signIn.own')}</b><small>{own ? t('cloud.signIn.ownOn') : t('cloud.signIn.ownOff')}</small></span>
+  <label class="e-onoff">
+    <b>{t('cloud.signIn.own')}</b><small>{own ? t('cloud.signIn.ownOn') : t('cloud.signIn.ownOff')}</small>
+    <input type="checkbox" role="switch" bind:checked={own} />
   </label>
+{/snippet}
+
+{#snippet passkey(label: string)}
+  {#if busy === 'passkey' || busy === 'recovery'}<span class="e-busy"></span>{:else}<Icon name="key" size={17} />{/if}{label}
 {/snippet}
 
 {#snippet others()}
   {#if providers.length}
-    <div class="or"><span>{t('cloud.signIn.or')}</span></div>
-    <div class="providers">
-      {#each providers as p (p)}
-        <ProviderButton provider={p} onclick={() => withProvider(p)} busy={busy === p} disabled={!!busy || (step === 'create' && needsInvite && !invite.trim())} />
-      {/each}
-    </div>
+    <span class="e-or">{t('cloud.signIn.or')}</span>
+    {#each providers as p (p)}
+      <Provider provider={p} onclick={() => withProvider(p)} busy={busy === p} disabled={!!busy || (step === 'create' && needsInvite && !invite.trim())} />
+    {/each}
     {#if waiting}
-      <div class="waiting">
+      <div class="e-waits">
         <span role="status">{t('cloud.connect.waiting', { provider: nameOf(busy as OAuthProvider) })}</span>
-        <button class="btn sm" onclick={() => waiting?.abort()}>{t('common.cancel')}</button>
+        <button class="e-key e-small" type="button" onclick={() => waiting?.abort()}>{t('common.cancel')}</button>
       </div>
     {/if}
   {/if}
 {/snippet}
 
-<main class="page" class:sign-in-again={again}>
-  <div class="both">
-    <div class="card">
-      <div class="logo"><Logo size={44} /></div>
-      {#key step}
+<main class="enter" class:e-again={again} class:sign-in-again={again} class:e-asks={step !== 'sign-in'}>
+  {#if step === 'create' || step === 'recovery'}
+    <button class="e-back" type="button" title={t('common.back')} aria-label={t('common.back')} onclick={() => go('sign-in')}><Icon name="back" /></button>
+  {/if}
+  <section class="e-first" class:e-peeks={about && !session}>
+    <Scene />
+    {#key step}
+      <div class="e-step">
         {#if step === 'sign-in'}
           <h1 tabindex="-1" use:announce>{again ? t('cloud.signIn.againTitle') : t('cloud.signIn.title')}</h1>
-          <p class="lead">{again ? t('cloud.signIn.againLead', { name: again.name || (again.email ?? '') }) : t('cloud.signIn.lead')}</p>
-          {#if !canPasskey}
-            <p class="note">{t('cloud.signIn.noPasskeys')}</p>
-          {:else if methods?.passkey !== false}
-            <button class="btn primary lg wide" onclick={withPasskey} disabled={!!busy}>
-              {#if busy === 'passkey'}{@render spinner()}{:else}<KeyRound size={16} />{/if}{t('cloud.signIn.passkey')}
-            </button>
-          {/if}
-          {@render others()}
-          {#if error}{@render problem()}{/if}
-          {#if !methods && error}<button class="btn" onclick={() => { error = null; load(); }}>{t('cloud.tryAgain')}</button>{/if}
-          {@render device()}
-          <div class="links">
-            {#if !again && methods && methods.signUps !== 'closed'}<button class="link" onclick={() => go('create')}>{t('cloud.signIn.create')}</button>{/if}
-            <button class="link" onclick={() => go('recovery')}>{t('cloud.signIn.useCode')}</button>
+          <p class="e-lead">{again ? t('cloud.signIn.againLead', { name: again.name || (again.email ?? '') }) : t('cloud.signIn.lead')}</p>
+          <div class="e-does">
+            {#if !canPasskey}
+              <p class="e-says">{t('cloud.signIn.noPasskeys')}</p>
+            {:else if methods?.passkey !== false}
+              <button class="e-go" type="button" onclick={withPasskey} disabled={!!busy}>{@render passkey(t('cloud.signIn.passkey'))}</button>
+            {/if}
+            {@render others()}
+            {#if error}{@render problem()}{/if}
+            {#if !methods && error}<button class="e-key" type="button" onclick={() => { error = null; load(); }}>{t('cloud.tryAgain')}</button>{/if}
+            {@render device()}
+          </div>
+          <div class="e-words">
+            {#if !again && methods && methods.signUps !== 'closed'}<button class="e-word" type="button" onclick={() => go('create')}>{t('cloud.signIn.create')}</button>{/if}
+            <button class="e-word" type="button" onclick={() => go('recovery')}>{t('cloud.signIn.useCode')}</button>
           </div>
         {:else if step === 'create'}
-          <button class="back" onclick={() => go('sign-in')}><ArrowLeft size={15} /> {t('common.back')}</button>
           <h1 tabindex="-1" use:announce>{t('cloud.create.title')}</h1>
-          <p class="lead">{t('cloud.create.lead')}</p>
-          <form onsubmit={(e) => { e.preventDefault(); create(); }}>
+          <p class="e-lead">{t('cloud.create.lead')}</p>
+          <form class="e-does" onsubmit={(e) => { e.preventDefault(); create(); }}>
             {#if needsInvite || invite}
-              <div>
-                <label class="label" for="{uid}-invite">{t('cloud.create.invite')}</label>
-                <input id="{uid}-invite" class="input" bind:value={invite} autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="{uid}-invite-hint" />
-                <span class="hint" id="{uid}-invite-hint">{t('cloud.create.inviteHint')}</span>
+              <div class="e-field">
+                <label for="{uid}-invite">{t('cloud.create.invite')}</label>
+                <input id="{uid}-invite" bind:value={invite} autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="{uid}-invite-hint" />
+                <span class="e-hint" id="{uid}-invite-hint">{t('cloud.create.inviteHint')}</span>
               </div>
             {/if}
-            <div>
-              <label class="label" for="{uid}-name">{t('cloud.create.name')}</label>
-              <input id="{uid}-name" class="input" bind:value={name} autocomplete="name" maxlength="100" />
+            <div class="e-field">
+              <label for="{uid}-name">{t('cloud.create.name')}</label>
+              <input id="{uid}-name" bind:value={name} autocomplete="name" maxlength="100" />
             </div>
             {@render device()}
             {#if canPasskey}
-              <button class="btn primary lg wide" type="submit" disabled={!!busy || !name.trim() || (needsInvite && !invite.trim())}>
-                {#if busy === 'passkey'}{@render spinner()}{:else}<KeyRound size={16} />{/if}{t('cloud.create.passkey')}
-              </button>
-              <p class="hint">{t('cloud.create.passkeyHint')}</p>
+              <button class="e-go" type="submit" disabled={!!busy || !name.trim() || (needsInvite && !invite.trim())}>{@render passkey(t('cloud.create.passkey'))}</button>
+              <p class="e-hint">{t('cloud.create.passkeyHint')}</p>
             {:else}
-              <p class="note">{t('cloud.signIn.noPasskeys')}</p>
+              <p class="e-says">{t('cloud.signIn.noPasskeys')}</p>
             {/if}
+            {@render others()}
+            {#if error}{@render problem()}{/if}
           </form>
-          {@render others()}
-          {#if error}{@render problem()}{/if}
         {:else if step === 'recovery'}
-          <button class="back" onclick={() => go('sign-in')}><ArrowLeft size={15} /> {t('common.back')}</button>
           <h1 tabindex="-1" use:announce>{t('cloud.recovery.signInTitle')}</h1>
-          <p class="lead">{t('cloud.recovery.signInLead')}</p>
-          <form onsubmit={(e) => { e.preventDefault(); withCode(); }}>
-            <div>
-              <label class="label" for="{uid}-code">{t('cloud.recovery.code')}</label>
-              <input id="{uid}-code" class="input mono" bind:value={code} placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+          <p class="e-lead">{t('cloud.recovery.signInLead')}</p>
+          <form class="e-does" onsubmit={(e) => { e.preventDefault(); withCode(); }}>
+            <div class="e-field">
+              <label for="{uid}-code">{t('cloud.recovery.code')}</label>
+              <input id="{uid}-code" class="e-code" bind:value={code} placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" />
             </div>
             {@render device()}
-            <button class="btn primary lg wide" type="submit" disabled={!!busy || code.replace(/[\s-]/g, '').length < 10}>
-              {#if busy}{@render spinner()}{/if}{t('cloud.signIn.submit')}
-            </button>
+            <button class="e-go" type="submit" disabled={!!busy || code.replace(/[\s-]/g, '').length < 10}>{#if busy}<span class="e-busy"></span>{/if}{t('cloud.signIn.submit')}</button>
+            {#if error}{@render problem()}{/if}
           </form>
-          {#if error}{@render problem()}{/if}
         {:else if step === 'write-down'}
           <h1 tabindex="-1" use:announce>{t('cloud.recovery.title')}</h1>
-          <p class="lead">{t('cloud.recovery.lead')}</p>
-          <RecoveryCode code={recovery} />
-          <p class="hint">{#if unwritten}{t('cloud.recovery.anew')}{' '}{/if}{t('cloud.recovery.once')}</p>
-          <button class="btn primary lg wide" onclick={written} disabled={!recovery}>{t('cloud.recovery.written')}</button>
+          <p class="e-lead">{t('cloud.recovery.lead')}</p>
+          <div class="e-does">
+            <!-- Read out sign by sign: it has to be written down exactly. -->
+            <output aria-label={t('cloud.recovery.code')}>{recovery}</output>
+            <button class="e-key" type="button" onclick={copy} disabled={!recovery}><Icon name={copied ? 'tick' : 'copy'} />{copied ? t('common.copied') : t('common.copy')}</button>
+            <button class="e-go" type="button" onclick={written} disabled={!recovery}>{t('cloud.recovery.written')}</button>
+            <p class="e-hint">{#if unwritten}{t('cloud.recovery.anew')}{' '}{/if}{t('cloud.recovery.once')}</p>
+          </div>
         {:else}
           <h1 tabindex="-1" use:announce>{t('cloud.newPasskey.title')}</h1>
-          <p class="lead">{t('cloud.newPasskey.lead')}</p>
-          <button class="btn primary lg wide" onclick={addPasskey} disabled={!!busy}>
-            {#if busy}{@render spinner()}{:else}<KeyRound size={16} />{/if}{t('cloud.newPasskey.add')}
-          </button>
-          {#if error}{@render problem()}{/if}
-          <div class="links"><button class="link" onclick={() => onsigned(session!)}>{t('cloud.newPasskey.later')}</button></div>
+          <p class="e-lead">{t('cloud.newPasskey.lead')}</p>
+          <div class="e-does">
+            <button class="e-go" type="button" onclick={addPasskey} disabled={!!busy}>{@render passkey(t('cloud.newPasskey.add'))}</button>
+            {#if error}{@render problem()}{/if}
+          </div>
+          <div class="e-words"><button class="e-word" type="button" onclick={() => onsigned(session!)}>{t('cloud.newPasskey.later')}</button></div>
         {/if}
-      {/key}
-    </div>
-    {#if about && !session}<About />{/if}
-  </div>
+      </div>
+    {/key}
+    {#if !about || session}{@render pages()}{/if}
+  </section>
+  {#if about && !session}
+    <About />
+    {@render pages()}
+  {/if}
+</main>
+
+{#snippet pages()}
   <footer>
     <!-- Pages of the server, outside the app. -->
     <a href="/privacy" target="_blank" rel="noopener">{t('cloud.privacy')}</a>
     <a href="/terms" target="_blank" rel="noopener">{t('cloud.terms')}</a>
     <a href="/changelog" target="_blank" rel="noopener">{t('updates.news')}</a>
   </footer>
-</main>
+{/snippet}
 
 <style>
-  .page {
-    min-height: 100dvh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 18px;
-    padding: 24px 16px;
-    background: var(--bg-app);
+  /* While one writes something down the picture steps back. */
+  .enter :global(.e-scene) {
+    transition: width .45s var(--out);
   }
-  .sign-in-again {
-    position: fixed;
-    inset: 0;
-    z-index: 3000;
-    overflow: auto;
+  .e-asks :global(.e-scene) {
+    width: min(100vw, calc(24vh * 16 / 9));
   }
-  .both {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 48px;
-    width: 100%;
-  }
-  @media (min-width: 1040px) {
-    .both {
-      flex-direction: row;
-      justify-content: center;
-      gap: 72px;
-    }
-  }
-  .card {
-    position: relative;
-    flex: none;
-    width: min(400px, 100%);
-    padding: 30px 32px 24px;
-    border-radius: var(--r-lg);
-    background: var(--bg-elevated);
-    box-shadow: var(--shadow-lg);
-  }
-  .logo {
-    display: flex;
-    justify-content: center;
-    margin-bottom: 16px;
-  }
-  h1 {
-    margin: 0 0 6px;
-    font-size: var(--text-xl);
-    font-weight: 600;
-    letter-spacing: -0.01em;
+  .e-or {
+    margin: 2px 0;
     text-align: center;
-    outline: none;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--t3);
   }
-  .lead {
-    margin: 0 0 20px;
-    color: var(--text-2);
-    line-height: 1.55;
-    text-align: center;
-  }
-  form {
-    display: grid;
-    gap: 14px;
-  }
-  .wide {
-    width: 100%;
-    justify-content: center;
-  }
-  .providers {
-    display: grid;
-    gap: 8px;
-  }
-  .waiting {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-    margin-top: 12px;
-    color: var(--text-2);
-  }
-  .or {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin: 16px 0;
-    color: var(--text-3);
-    font-size: var(--text-sm);
-  }
-  .or::before,
-  .or::after {
-    content: '';
-    flex: 1;
-    border-top: 1px solid var(--border);
-  }
-  .own {
-    display: flex;
-    gap: 10px;
-    align-items: flex-start;
-    margin-top: 18px;
-    cursor: pointer;
-  }
-  form .own {
-    margin-top: 0;
-  }
-  .own input {
-    margin: 2px 0 0;
-    flex: none;
-  }
-  .own b {
-    display: block;
-    font-weight: 500;
-  }
-  .own small,
-  .hint {
-    display: block;
-    color: var(--text-3);
-    font-size: var(--text-sm);
-    line-height: 1.5;
-  }
-  .hint {
-    margin: 6px 0 0;
-  }
-  form > .hint {
-    margin: -6px 0 0;
-    text-align: center;
-  }
-  .note {
-    margin: 0 0 12px;
-    padding: 10px 12px;
-    border-radius: var(--r);
-    background: var(--amber-soft);
-    color: var(--amber-text, var(--text));
-    line-height: 1.5;
-  }
-  .error {
-    margin: 14px 0 0;
-    padding: 10px 12px;
-    border-radius: var(--r);
-    background: var(--red-soft);
-    color: var(--red);
-    line-height: 1.5;
-  }
-  .links {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    margin-top: 18px;
-    padding-top: 16px;
-    border-top: 1px solid var(--border);
-  }
-  .link {
-    color: var(--accent-text);
-  }
-  .link:hover {
-    text-decoration: underline;
-  }
-  .back {
-    position: absolute;
-    top: 14px;
-    left: 14px;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 8px;
-    border-radius: var(--r-sm);
-    color: var(--text-2);
-  }
-  .back:hover {
-    background: var(--bg-hover);
-  }
-  .mono {
-    font-family: var(--font-mono);
-  }
-  .card :global(.code) {
-    margin-bottom: 10px;
-  }
-  .card > .btn.wide + :global(*) {
+  .e-does > .e-onoff {
     margin-top: 10px;
   }
-  .card > .hint + .btn {
-    margin-top: 16px;
+  .e-does > .e-waits {
+    margin-top: 4px;
+  }
+  output {
+    padding: 16px 20px;
+    border-radius: 20px;
+    background: rgb(255 255 255 / .06);
+    font: 600 18px/26px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    letter-spacing: .04em;
+    color: var(--strong);
+    overflow-wrap: anywhere;
+    user-select: all;
   }
   footer {
     display: flex;
-    gap: 16px;
-    font-size: var(--text-sm);
+    justify-content: center;
+    gap: 22px;
+    padding: 40px 20px 28px;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .e-first > footer {
+    padding: 34px 0 0;
   }
   footer a {
-    color: var(--text-3);
+    color: var(--t3);
     text-decoration: none;
+    transition: color .15s;
   }
   footer a:hover {
-    text-decoration: underline;
+    color: var(--t1);
   }
-  .spin {
-    display: grid;
-    animation: spin 0.9s linear infinite;
+  @media (pointer: coarse) {
+    footer a {
+      position: relative;
+    }
+    footer a::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: max(100% + 16px, 44px);
+      height: 44px;
+      translate: -50% -50%;
+    }
   }
 </style>

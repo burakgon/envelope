@@ -5,7 +5,6 @@ import { api } from '../api';
 import type { Address, Vip } from '../api';
 import { t } from '../i18n';
 import { displayName } from '../utils/format';
-import { mail } from './mail.svelte';
 import { errorMessage, toasts } from './toasts.svelte';
 
 class Vips {
@@ -56,7 +55,6 @@ class Vips {
 
   private async changed() {
     await this.load();
-    if (mail.isMailbox({ kind: 'vip' }) || /\bis:vips?\b/i.test(mail.search)) await mail.refresh();
   }
 }
 

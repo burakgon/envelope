@@ -9,6 +9,7 @@ runs:
     # Linking the programs of all tests takes a third of the processor time that it takes with Rust's own linker.
     # That comes first, for what was built before goes by the flags.
     - name: mold and cargo-nextest
+      if: runner.os == 'Linux'
       shell: bash
       env:
         MOLD: 3.1.0
@@ -25,6 +26,20 @@ runs:
         get "https://github.com/rui314/mold/releases/download/v$MOLD/mold-$MOLD-x86_64-linux.tar.gz" "$MOLD_SHA256" "$HOME/.local" --strip-components=1
         get "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST/cargo-nextest-$NEXTEST-x86_64-unknown-linux-gnu.tar.gz" "$NEXTEST_SHA256" "$HOME/.cargo/bin"
         echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-Clink-arg=-fuse-ld=mold -Clink-arg=-B$HOME/.local/libexec/mold" >>"$GITHUB_ENV"
+    # Apple's linker is quick enough.
+    - name: cargo-nextest
+      if: runner.os == 'macOS'
+      shell: bash
+      env:
+        NEXTEST: 0.9.154
+        NEXTEST_SHA256: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
+      run: |
+        got="$RUNNER_TEMP/nextest.tar.gz"
+        curl -fsSL --retry 3 -o "$got" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST/cargo-nextest-$NEXTEST-universal-apple-darwin.tar.gz"
+        echo "$NEXTEST_SHA256  $got" | shasum -a 256 --check --quiet
+        # Rust comes from Homebrew there, and leaves this directory out.
+        mkdir -p "$HOME/.cargo/bin" && echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+        tar -xzf "$got" -C "$HOME/.cargo/bin"
     # Pull requests take what main has kept. There is room for ten gigabytes only.
     - uses: Swatinem/rust-cache@v2
       with:

@@ -17,6 +17,7 @@ export function createMockApi(): Api {
   const emit = (e: T.EngineEvent) => queueMicrotask(() => listeners.forEach((l) => l(e)));
   const tasksChanged = (listIds: number[]) => emit({ type: 'tasksChanged', listIds: [...new Set(listIds)] });
   todo.onSettled((listId) => tasksChanged([listId]));
+  cal.onanswer.tell = () => emit({ type: 'calendarChanged', calendarIds: cal.calendars.map((c) => c.id) });
   const threads = data.threads;
   const messages = data.messages;
   let autostart = false;
@@ -68,7 +69,8 @@ export function createMockApi(): Api {
       t.messageCount = ms.length;
       t.draftCount = ms.filter((m) => m.flags.draft).length;
       if (ms.length) {
-        const last = ms[ms.length - 1];
+        // What is only being written doesn't move it up.
+        const last = ms.findLast((m) => !m.flags.draft) ?? ms[ms.length - 1];
         t.lastDate = last.date;
         t.snippet = last.snippet;
         t.lastSender = last.from;
@@ -238,7 +240,9 @@ export function createMockApi(): Api {
     if (q.filter?.category) items = items.filter((t) => t.category === q.filter!.category);
     if (q.search) items = items.filter((t) => matches(t, q.search!));
     sortRows(items, q.sort, (t) => t.lastDate, threadKey);
-    return { total: items.length, offset: q.offset, items: items.slice(q.offset, q.offset + q.limit) };
+    const page = items.slice(q.offset, q.offset + q.limit);
+    for (const t of page) t.to = [...messages].sort((a, b) => b.date - a.date).find((m) => m.threadId === t.id && fromMe(m))?.to.slice(0, 5);
+    return { total: items.length, offset: q.offset, items: page };
   }
 
   // ----- lists in other orders, and of messages one by one --------------------------
@@ -283,7 +287,7 @@ export function createMockApi(): Api {
       unreadCount: m.flags.seen || m.flags.draft ? 0 : 1, flagged: m.flags.flagged, hasAttachments: m.hasAttachments, draftCount: m.flags.draft ? 1 : 0,
       participants: m.from ? [m.from] : [], lastSender: m.from, folderIds: [...m.folderIds], category: t?.category ?? null,
       isInvite: m.calendarMethod === 'REQUEST', muted: t?.muted ?? false, snoozedUntil: t?.snoozedUntil ?? null,
-      important: (m.importance ?? 0) > 0,
+      important: (m.importance ?? 0) > 0, to: fromMe(m) ? m.to.slice(0, 5) : undefined,
     };
   }
 
@@ -450,6 +454,7 @@ export function createMockApi(): Api {
         autostart = enabled;
       },
     },
+    mailLinks: null,
 
     accounts: () => delay(data.accounts),
     discover: async (email) => {
@@ -534,7 +539,16 @@ export function createMockApi(): Api {
       emit({ type: 'accountsChanged' });
       return structuredClone(a);
     },
-    removeAccount: async () => {},
+    removeAccount: async (id) => {
+      const less = <X>(all: X[], of: (x: X) => number | null) => void all.splice(0, all.length, ...all.filter((x) => of(x) !== id));
+      less(data.accounts, (a) => a.id);
+      less(data.folders, (f) => f.accountId);
+      less(threads, (t) => t.accountId);
+      less(messages, (m) => m.accountId);
+      less(identities, (i) => i.accountId);
+      less(cal.calendars, (c) => c.accountId);
+      emit({ type: 'accountsChanged' });
+    },
     reorderAccounts: async () => {},
     syncNow: async (accountId) => {
       for (const a of data.accounts.filter((x) => !accountId || x.id === accountId)) {
@@ -586,6 +600,20 @@ export function createMockApi(): Api {
     },
     threadRefs: async (mailbox, filter, search, one) =>
       allRows(mailbox, filter, search, one).map((r) => ({ id: r.id, accountId: r.accountId })),
+    passages: async (search, ids, one) => {
+      const words = [...search.toLowerCase().matchAll(/(-?)(?:(\w+):)?(?:"([^"]*)"|(\S+))/g)].filter(([, not, key]) => !not && !key).map((m) => m[3] ?? m[4]);
+      return ids.flatMap((id) => {
+        const all = messages.filter((m) => (one ? m.id === id : m.threadId === id)).sort((a, b) => b.date - a.date);
+        for (const m of all) {
+          const text = (m.body?.text ?? (m.body?.html ?? '').replace(/<(?:style|title)[\s\S]*?<\/(?:style|title)>/g, '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+          const at = words.map((w) => text.toLowerCase().indexOf(w)).filter((i) => i >= 0).sort((a, b) => a - b)[0];
+          if (at === undefined) continue;
+          const from = at > 40 ? text.lastIndexOf(' ', at - 30) + 1 : 0;
+          return [{ id, text: `${from ? '… ' : ''}${text.slice(from, from + 200)}` }];
+        }
+        return [];
+      });
+    },
     setFollowUp: async (threadIds, change) => {
       for (const id of threadIds) {
         if (change.kind === 'due') followUpAway.delete(id);
@@ -950,7 +978,7 @@ export function createMockApi(): Api {
     },
     send: async (draftId, d, delayMs, sendAt) => {
       const id = outboxSeq++;
-      const item: T.OutboxItem = { id, accountId: d.accountId, subject: d.subject, to: d.to, sendAt: sendAt ?? Date.now() + delayMs, state: 'queued', error: null };
+      const item: T.OutboxItem = { id, accountId: d.accountId, subject: d.subject, to: d.to, sendAt: sendAt ?? Date.now() + delayMs, state: 'queued', error: null, draftId };
       outbox.set(id, { item, draftId, data: d, attempts: 0, timer: window.setTimeout(() => deliver(id), Math.max(0, item.sendAt - Date.now())) });
       emit({ type: 'outboxChanged' });
       return id;
@@ -1044,6 +1072,7 @@ export function createMockApi(): Api {
     onOpenThread: () => () => {},
     onOpenTask: () => () => {},
     onOpenEvent: () => () => {},
+    onAsked: () => () => {},
 
     autoReply: {
       get: async (accountId) => ({
@@ -1299,6 +1328,7 @@ export function createMockApi(): Api {
       setTitle: async (title) => {
         document.title = title;
       },
+      setTheme: async () => {},
       // A page cannot zoom itself the way the app's web view does (the browser's own zoom does);
       // the level asked for is kept on the page for the walkthrough to read.
       setZoom: async (level) => {

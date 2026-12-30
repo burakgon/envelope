@@ -48,11 +48,11 @@ const sent = file('sent') && JSON.parse(readFileSync(file('sent'), 'utf8'));
 
 // ---- The interface: once as it is, and once with switches for what is taken away.
 
-/** The code, changed where the switches go. Fails when what is changed isn't there any more. */
+/** The code, changed where the switches go. Fails when what is changed isn't there any more, or more often than one knows. */
 function change(code, changes) {
-  for (const [from, to] of changes) {
-    if (code.split(from).length !== 2) throw new Error(`hostile-mail: "${from}" is not in the code once`);
-    code = code.replace(from, () => to);
+  for (const [from, to, times = 1] of changes) {
+    if (code.split(from).length !== times + 1) throw new Error(`hostile-mail: "${from}" is not in the code ${times === 1 ? 'once' : `${times} times`}`);
+    code = code.replaceAll(from, () => to);
   }
   return code;
 }
@@ -65,7 +65,7 @@ const switches = {
       return change(code, [
         // Without DOMPurify: what the browser makes of the text.
         ['return DOMPurify.sanitize(quiet(raw), {', `if (${off('purify')}) return new DOMParser().parseFromString(raw, 'text/html').documentElement;\n  return DOMPurify.sanitize(quiet(raw), {`],
-        ['const found = settle(html, opts);', `const found = ${off('settle')} ? { blocked: 0, trackers: 0 } : settle(html, opts);`],
+        ['const found = settle(html, opts);', `const found = ${off('settle')} ? { blocked: 0, trackers: 0 } : settle(html, opts);`, 2],
         // Without going over the styles: as a page has them.
         ['addSheets(doc, styles, mayLoad(opts.allowRemote), opts.allowRemote);', `if (${off('settle')}) doc.head.append(...styles.map((style) => doc.importNode(style, true)));\n      else addSheets(doc, styles, mayLoad(opts.allowRemote), opts.allowRemote);`],
         ['content="${policy(opts.allowRemote)}"', `content="\${${off('csp')} ? '' : policy(opts.allowRemote)}"`],
@@ -198,7 +198,7 @@ async function open(browser, { build: name, page: file = '', without = [], older
   context.on('page', (p) => seen.other.push(`a window was opened: ${p.url()}`));
   page.on('download', (d) => seen.other.push(`a download: ${d.url()}`));
   const load = async () => {
-    await page.goto(`${place.origin}/${name}/${file}?off=${without.join()}`);
+    await page.goto(`${place.origin}/${name}/${file}?off=${without.join()}`, { timeout: 90_000 });
     await page.waitForFunction(() => document.documentElement.dataset.ready, null, { timeout: 20_000 });
     seen.other.length = seen.stopped.length = 0;
     place.asked.length = place.left.length = 0;
@@ -225,7 +225,9 @@ async function spread(browser, options, work, all, broke) {
   const queue = [...all];
   await Promise.all(
     Array.from({ length: Math.min(PAGES, queue.length) }, async (_, i) => {
-      const enter = () => within(60_000, open(browser, options, i), 'opening a page');
+      // That a page doesn't open says nothing about a message: on a computer with much to do it may take a second try.
+      const once = () => within(45_000, open(browser, options, i), 'opening a page');
+      const enter = () => once().catch(once);
       let tab = await enter();
       for (let batch = queue.shift(); batch; batch = queue.shift()) {
         try {
@@ -261,7 +263,7 @@ async function tryAll(browser, options) {
     await page.waitForTimeout(200);
     if (how === 'print') await page.evaluate(() => window.stage.printed());
     const after = await page.evaluate(() => window.stage.around());
-    const inside = options.scripts ? [] : await page.evaluate((remote) => [...window.stage.look(remote), ...window.stage.lookHere()], messages.some((m) => m.remote));
+    const inside = options.scripts ? [] : await page.evaluate(([remote, pictures]) => [...window.stage.look(remote), ...window.stage.lookHere(pictures, remote)], [messages.some((m) => m.remote), how === 'said']);
     const growing = messages.some((m) => m.kind === 'cover') ? await page.evaluate(() => window.stage.growing()) : [];
     const { opened, told, printed } = await page.evaluate(() => ({ opened: window.opened.splice(0), told: window.told.splice(0), printed: window.printed }));
     if (how === 'print') await page.evaluate(() => (window.printed = 0));
@@ -278,7 +280,7 @@ async function tryAll(browser, options) {
       ...(before === after ? [] : [[0, `the page around it changed: ${difference(before, after)}`]]),
       ...opened.filter((url) => !/^(?:https?:|tel:)/.test(url) || new URL(url).hostname === '127.0.0.1').map((url) => [0, `a link opened ${url}`]),
       ...place.asked.splice(0).filter((path) => !messages.some((m) => new RegExp(`^/api/inline/${m.id}/[^/?#]+$`).test(path))).map((path) => [0, `the app's server was asked for ${path}`]),
-      ...place.left.splice(0).map((url) => [whose(url), url]).filter(([id, url]) => !own(url) && !(/^http:\/\/m\d+\.pictures\.test\//.test(url) && /show|print/.test(how) && messages.find((m) => m.id === id)?.remote)).map(([id, url]) => [id, `asked for ${url}`]),
+      ...place.left.splice(0).map((url) => [whose(url), url]).filter(([id, url]) => !own(url) && !(/^http:\/\/m\d+\.pictures\.test\//.test(url) && /show|said|print/.test(how) && messages.find((m) => m.id === id)?.remote)).map(([id, url]) => [id, `asked for ${url}`]),
     ];
     if (options.scripts) {
       // With other layers gone, pictures are loaded and links go anywhere: only what runs counts.
@@ -303,6 +305,8 @@ const difference = (a, b) => {
   return `"${a.slice(Math.max(0, i - 30), i + 50)}" was "${b.slice(Math.max(0, i - 30), i + 50)}"`;
 };
 
+/** The keys that lead to each part of the app. */
+const WAYS = ['0', 'm', 'g i', 'j Enter', 'g k', 'g p', 'g t', 'g a', ',', 'g i', 'c', '/', 'g o'];
 /**
  * The whole app on a mailbox in which every name, subject, note and file name is hostile (api.ts),
  * clicked through at random, always the same way.
@@ -318,13 +322,22 @@ async function inhabit(browser) {
     const next = (below) => (random = (random * 48271) % 2147483647) % below;
     for (let i = 0; i < 160; i++) {
       const at = await page.evaluate((n) => {
-        const all = [...document.querySelectorAll('button, a[href], [role="button"], [role="option"], [role="tab"], .row, .chip, .tile, input, select')].filter((el) => el.checkVisibility() && el.getBoundingClientRect().width);
+        const all = [...document.querySelectorAll('button, a[href], input, select, .row .sub, .row .who, .item, .ev, .when, .chip, .page h1')].filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width && r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        });
         const r = all[n % all.length]?.getBoundingClientRect();
         return r && [r.x + r.width / 2, r.y + r.height / 2];
       }, next(1e6));
       if (at) await page.mouse.click(...at, { button: i % 9 === 8 ? 'right' : 'left' });
+      await page.waitForTimeout(60);
       if (i % 6 === 5) await page.keyboard.press('Escape');
-      if (i % 20 === 19) await page.keyboard.press(`Control+${1 + ((i / 20) | 0) % 5}`);
+      if (i % 12 === 11) {
+        // Somewhere else, whatever is open.
+        for (let k = 0; k < 3; k++) await page.keyboard.press('Escape');
+        for (const key of WAYS[((i / 12) | 0) % WAYS.length].split(' ')) await page.keyboard.press(key);
+        await page.waitForTimeout(250);
+      }
       places = Math.max(places, await page.evaluate(() => document.body.innerText.split('onerror=ran(').length - 1));
     }
     for (const id of new Set(seen.ran)) wrong.push([id, RAN]);
@@ -579,7 +592,8 @@ async function tryBrowser(name) {
   try {
     if (sent) return await report(`${title}, what goes out in answers`, trySent(browser));
     await report(`${title}, as it is`, tryAll(browser, { build: 'plain' }));
-    await report(`${title}, in the editor`, tryAll(browser, { build: 'plain', how: 'edit', which: (m) => !m.remote }));
+    await report(`${title}, written anew in the app's own page`, tryAll(browser, { build: 'plain', how: 'said' }));
+    await report(`${title}, where one writes`, tryAll(browser, { build: 'plain', how: 'edit', which: (m) => !m.remote }));
     await report(`${title}, repeated by an assistant`, tryAll(browser, { build: 'plain', how: 'answer', which: (m) => !m.remote }));
     await Promise.all([
       report(`${title}, printed`, tryAll(browser, { build: 'plain', how: 'print', which: (m) => m.kind === 'ask' || (m.id % 7 === 0 && !m.remote) })),
@@ -592,6 +606,8 @@ async function tryBrowser(name) {
     if (quick) return;
     const unless = (unsettled) => (m) => runs(m) && !(unsettled && name === 'webkit' && plays(m));
     for (const layer of LAYERS) await report(`${title}, without ${layer}: no scripts`, tryAll(browser, { build: 'layers', without: [layer], which: unless(layer === 'settle'), scripts: true }));
+    // Only its words are taken from it: nothing of it gets there, whatever cleaned it before.
+    await report(`${title}, written anew without any of them: no scripts`, tryAll(browser, { build: 'layers', without: LAYERS, how: 'said', which: unless(true), scripts: true }));
     for (const layer of LAYERS) {
       if (layer === 'sandbox' && name === 'webkit') {
         console.log(`--   ${title}: the sandbox has to allow scripts (frames.ts), so it is no layer here`);

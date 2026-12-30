@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import Logo from '../lib/components/Logo.svelte';
+  import '../enter/enter.css';
+  import Icon from '../enter/Icon.svelte';
+  import Scene from '../enter/Scene.svelte';
   import type { CloudSession } from '../lib/api/types';
   import { t } from '../lib/i18n';
-  import { Check, Copy, ExternalLink, Spinner } from '../lib/icons';
   import { errorMessage } from '../lib/stores/toasts.svelte';
   import { leaveBrowser, loadAnew, onTold, signIn, type AccountState } from './account';
   import { NOT_TOLD, WELCOMED } from './marks';
@@ -85,214 +86,109 @@
   }
 </script>
 
-{#snippet spinner()}<span class="spin"><Spinner size={16} /></span>{/snippet}
-
-<main class="page" class:over={again}>
-  <div class="bar" data-tauri-drag-region>
+<main class="enter" class:e-again={again} class:e-ours={!framed} class:e-full={maximized} class:e-asks={other && step !== 'browser'}>
+  <!-- The same strip as in the app (src/look/roof.ts). -->
+  <div class="e-roof" data-tauri-drag-region>
     {#if !framed}
-      <button class="ctl" aria-label={t('window.minimize')} onclick={() => win.minimize()}><svg viewBox="0 0 12 12"><path d="M2.5 6h7" /></svg></button>
-      <button class="ctl" aria-label={t('window.maximize')} onclick={() => win.toggleMaximize()}>
-        {#if maximized}
-          <svg viewBox="0 0 12 12"><path d="M4 2.5h5.5V8M2.5 4h5.5v5.5H2.5z" /></svg>
-        {:else}
-          <svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1" /></svg>
-        {/if}
-      </button>
-      <button class="ctl close" aria-label={t('common.close')} onclick={() => win.close()}><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
+      <button type="button" tabindex="-1" title={t('window.minimize')} aria-label={t('window.minimize')} onclick={() => win.minimize()}><Icon name="lower" size={15} /></button>
+      <button type="button" tabindex="-1" title={t('window.maximize')} aria-label={t('window.maximize')} onclick={() => win.toggleMaximize()}><Icon name={maximized ? 'smaller' : 'larger'} size={15} /></button>
+      <button type="button" tabindex="-1" title={t('common.close')} aria-label={t('common.close')} onclick={() => win.close()}><Icon name="close" size={15} /></button>
     {/if}
   </div>
 
-  <div class="card">
-    <div class="logo"><Logo size={48} /></div>
+  <section class="e-first">
+    <Scene />
     {#key step === 'browser'}
-      {#if step === 'browser'}
-        <h1 tabindex="-1" use:announce>{t('desktop.browser.title')}</h1>
-        <p class="lead" role="status">{t('desktop.browser.lead')}</p>
-        <div class="waiting">{@render spinner()}<button class="btn" onclick={() => leaveBrowser()}>{t('common.cancel')}</button></div>
-        {#if page}
-          <p class="hint">{t('desktop.browser.nothing')}</p>
-          <button class="link copy" onclick={copy}>{#if copied}<Check size={14} />{t('common.copied')}{:else}<Copy size={14} />{t('desktop.browser.copy')}{/if}</button>
-        {/if}
-      {:else}
-        {#if before}
-          <h1 tabindex="-1" use:announce>{t('cloud.signIn.againTitle')}</h1>
-          <p class="lead">{again ? t('cloud.signIn.againLead', { name: again.name || (again.email ?? '') }) : t('desktop.welcome.ended')}</p>
-        {:else}
-          <h1 tabindex="-1" use:announce>{t('onboarding.welcomeTitle')}</h1>
-          <p class="lead">{t('desktop.welcome.lead')}</p>
-        {/if}
-        {#if notTold}<p class="note">{t('desktop.welcome.notTold')}</p>{/if}
-
-        <form onsubmit={(e) => { e.preventDefault(); void begin(); }}>
-          <button class="btn primary lg wide" type="submit" disabled={step === 'opening' || (other && !server.trim())}>
-            {#if step === 'opening'}{@render spinner()}{/if}{t('cloud.signIn.title')} <ExternalLink size={15} />
-          </button>
-          {#if !before}<p class="hint">{t('desktop.welcome.accountHint')}</p>{/if}
-          {#if other}
-            <div>
-              <label class="label" for="{uid}-server">{t('desktop.welcome.server')}</label>
-              <input id="{uid}-server" class="input" type="text" inputmode="url" bind:value={server} placeholder="https://" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="{uid}-server-hint" />
-              <span class="hint" id="{uid}-server-hint">{t('desktop.welcome.serverHint')}</span>
-            </div>
+      <div class="e-step">
+        {#if step === 'browser'}
+          <h1 tabindex="-1" use:announce>{t('desktop.browser.title')}</h1>
+          <p class="e-lead" role="status">{t('desktop.browser.lead')}</p>
+          <div class="e-waits"><span class="e-busy"></span><button class="e-key e-small" type="button" onclick={() => leaveBrowser()}>{t('common.cancel')}</button></div>
+          {#if page}
+            <p class="e-hint e-nothing">{t('desktop.browser.nothing')}</p>
+            <button class="e-word e-copy" type="button" onclick={copy}><Icon name={copied ? 'tick' : 'copy'} size={15} />{copied ? t('common.copied') : t('desktop.browser.copy')}</button>
           {/if}
-        </form>
-        {#if error}
-          <p class="error" role="alert">{error}</p>
-          {#if !found}<button class="btn" onclick={() => loadAnew()}>{t('cloud.tryAgain')}</button>{/if}
+        {:else}
+          <h1 tabindex="-1" use:announce>{before ? t('cloud.signIn.againTitle') : t('onboarding.welcomeTitle')}</h1>
+          <p class="e-lead">
+            {#if again}{t('cloud.signIn.againLead', { name: again.name || (again.email ?? '') })}{:else if before}{t('desktop.welcome.ended')}{:else}{t('desktop.welcome.lead')}{/if}
+          </p>
+          <form class="e-does" onsubmit={(e) => { e.preventDefault(); void begin(); }}>
+            {#if notTold}<p class="e-says e-warn">{t('desktop.welcome.notTold')}</p>{/if}
+            {#if other}
+              <div class="e-field">
+                <label for="{uid}-server">{t('desktop.welcome.server')}</label>
+                <input id="{uid}-server" type="text" inputmode="url" bind:value={server} placeholder="https://" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="{uid}-server-hint" />
+                <span class="e-hint" id="{uid}-server-hint">{t('desktop.welcome.serverHint')}</span>
+              </div>
+            {/if}
+            <button class="e-go" type="submit" disabled={step === 'opening' || (other && !server.trim())}>
+              {t('cloud.signIn.title')}{#if step === 'opening'}<span class="e-busy"></span>{:else}<Icon name="out" />{/if}
+            </button>
+            {#if error}
+              <p class="e-says e-bad" role="alert">{error}</p>
+              {#if !found}<button class="e-key" type="button" onclick={() => loadAnew()}>{t('cloud.tryAgain')}</button>{/if}
+            {/if}
+            {#if !before}<p class="e-hint">{t('desktop.welcome.accountHint')}</p>{/if}
+          </form>
+          {#if !other}<div class="e-words"><button class="e-word" type="button" onclick={() => (other = true)}>{t('desktop.welcome.otherServer')}</button></div>{/if}
         {/if}
-
-        {#if !other}
-          <div class="links"><button class="link" onclick={() => (other = true)}>{t('desktop.welcome.otherServer')}</button></div>
-        {/if}
-      {/if}
+      </div>
     {/key}
-  </div>
+  </section>
 </main>
 
 <style>
-  .page {
-    height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: 0 16px 24px;
-    background: var(--bg-app);
-    overflow: auto;
+  :global(html:has(main.e-ours), html:has(main.e-ours) body) {
+    background: transparent;
   }
-  .over {
+  .enter {
     position: fixed;
     inset: 0;
-    z-index: 3000;
+    overflow: hidden auto;
+    scrollbar-width: none;
   }
-  .bar {
+  .e-ours:not(.e-full) {
+    border-radius: 16px;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / .11);
+  }
+  .e-roof {
+    position: fixed;
+    z-index: 3;
+    inset: 0 0 auto;
     display: flex;
-    flex: none;
     justify-content: flex-end;
-    gap: 8px;
-    align-self: stretch;
-    height: 44px;
-    padding: 10px 0;
+    gap: 3px;
+    height: 34px;
+    padding: 4px 8px 0;
+    color: var(--t2);
   }
-  .ctl {
-    width: 24px;
-    height: 24px;
-    border-radius: 50%;
+  .e-roof button {
     display: grid;
     place-items: center;
-    background: var(--bg-active);
-    color: var(--text-2);
+    width: 27px;
+    height: 27px;
+    border-radius: 14px;
+    transition: color .12s, background-color .12s;
   }
-  .ctl:hover {
-    background: var(--border-strong);
-    color: var(--text);
+  .e-roof button:hover {
+    color: var(--t1);
+    background: rgb(255 255 255 / .1);
   }
-  .ctl.close:hover {
-    background: var(--red);
-    color: #fff;
+  .enter :global(.e-scene) {
+    transition: width .45s var(--out);
   }
-  .ctl svg {
-    width: 11px;
-    height: 11px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.4;
-    stroke-linecap: round;
+  .e-asks :global(.e-scene) {
+    width: min(100vw, calc(26vh * 16 / 9));
   }
-  .card {
-    width: min(420px, 100%);
-    margin: auto;
-    padding: 32px 34px 26px;
-    border-radius: var(--r-lg);
-    background: var(--bg-elevated);
-    box-shadow: var(--shadow-lg);
+  .e-nothing {
+    max-width: 320px;
+    margin-top: 34px;
   }
-  .logo {
-    display: flex;
-    justify-content: center;
-    margin-bottom: 16px;
-  }
-  h1 {
-    margin: 0 0 6px;
-    font-size: var(--text-xl);
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    text-align: center;
-    outline: none;
-  }
-  .lead {
-    margin: 0 0 20px;
-    color: var(--text-2);
-    line-height: 1.55;
-    text-align: center;
-  }
-  form {
-    display: grid;
-    gap: 10px;
-  }
-  .wide {
-    width: 100%;
-    justify-content: center;
-  }
-  .hint {
-    margin: 0;
-    color: var(--text-3);
-    font-size: var(--text-sm);
-    line-height: 1.5;
-    text-align: center;
-  }
-  .input + .hint {
-    display: block;
-    margin-top: 6px;
-    text-align: start;
-  }
-  .note,
-  .error {
-    margin: 0 0 14px;
-    padding: 10px 12px;
-    border-radius: var(--r);
-    line-height: 1.5;
-  }
-  .note {
-    background: var(--amber-soft);
-    color: var(--amber-text, var(--text));
-  }
-  .error {
-    margin: 14px 0 0;
-    background: var(--red-soft);
-    color: var(--red);
-  }
-  .error + .btn {
-    margin-top: 10px;
-  }
-  .waiting {
-    display: flex;
+  .e-copy {
+    display: inline-flex;
     align-items: center;
-    justify-content: center;
-    gap: 14px;
-    margin-bottom: 20px;
-    color: var(--text-3);
-  }
-  .links {
-    display: flex;
-    justify-content: center;
-    margin-top: 18px;
-    padding-top: 16px;
-    border-top: 1px solid var(--border);
-  }
-  .link {
-    color: var(--accent-text);
-  }
-  .link:hover {
-    text-decoration: underline;
-  }
-  .copy {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 6px auto 0;
-  }
-  .spin {
-    display: grid;
-    animation: spin 0.9s linear infinite;
+    gap: 7px;
+    margin-top: 8px;
   }
 </style>

@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, webkit } from 'playwright';
 import { inParts } from './parts.mjs';
+import { Hand } from './walk.mjs';
 
 const repo = new URL('..', import.meta.url).pathname;
 const remote = process.env.ENVELOPE_URL?.replace(/\/$/, '') ?? null;
@@ -339,10 +340,10 @@ try {
       });
       await app.addInitScript(() => {
         window.saidNone = 0;
-        new MutationObserver(() => (window.saidNone += document.body?.innerText.includes('all caught up') ? 1 : 0)).observe(document, { subtree: true, childList: true, characterData: true });
+        new MutationObserver(() => (window.saidNone += /all caught up/i.test(document.body?.innerText) ? 1 : 0)).observe(document, { subtree: true, childList: true, characterData: true });
       });
       await app.goto(`${base}/`);
-      await app.locator('.list .empty', { hasText: 'Add' }).waitFor();
+      await app.locator('.first input[type="email"]').waitFor();
       const began = performance.now();
       account = await first.call('account_add_password', {
         input: {
@@ -358,7 +359,7 @@ try {
       truth(page.items[0].subject, 'a conversation without a subject');
       truth((await first.heard('engine')).length > 0, 'no events were heard');
       await until(async () => (await first.call('calendars')).length > 0, 'no calendars');
-      await app.locator('.list .row').first().waitFor();
+      await app.locator('.row.letter .sub').first().waitFor();
       same(await app.evaluate(() => window.saidNone), 0, 'times it said that there is nothing to read');
       await app.unrouteAll({ behavior: 'ignoreErrors' });
       await app.close();
@@ -445,17 +446,14 @@ try {
         page.on('console', (m) => (m.type() === 'error' || /content.security.policy|trusted/i.test(m.text())) && !usual.test(m.text()) && said.push(`${m.type()}: ${m.text()}`));
         try {
           const began = performance.now();
+          const w = new Hand(page);
+          page.setDefaultTimeout(12_000);
           await page.goto(`${base}/`);
-          await page.locator('.list .row').first().waitFor();
+          await page.locator('.row.letter .sub').first().waitFor();
           times[`the app shows the inbox, ${name}`] = performance.now() - began;
-          await page.locator('.list .row').first().click();
-          const mail = page.locator('.reader iframe').first();
-          await mail.waitFor();
-          await until(async () => (await mail.contentFrame().locator('body').innerText()).trim(), 'the message is empty', 10);
-          await page.locator('body').press('c');
-          await page.locator('.composer .chips input').first().fill('sam@envelope.test');
-          await page.locator('.composer .subject input').fill(`Written in ${name}`);
-          await page.locator('.composer .prose, .composer [contenteditable="true"]').first().fill('A line from the app');
+          await w.open((await w.subjects())[0]);
+          await until(async () => (await w.words('.page:not(.writer) .said:last-of-type .what')).trim(), 'the message is empty', 10);
+          await w.write('sam@envelope.test', `Written in ${name}`, 'A line from the app');
           const written = await until(
             async () => (await first.call('drafts')).find((d) => d.data.subject === `Written in ${name}` && d.data.html.includes('A line from the app')),
             'the draft did not reach the server',
@@ -510,18 +508,26 @@ try {
       const app = await other.context.newPage();
       try {
         await app.goto(`${base}/`);
-        await app.locator('.sidebar [title^="Calendar"]').first().click();
-        const alert = app.locator('.alert', { hasText: 'brings only its mail so far' });
-        await alert.getByRole('button', { name: 'Connect calendar and contacts' }).click();
-        const dialog = app.getByRole('dialog', { name: 'Calendar and contacts' });
-        await dialog.getByLabel('User name').fill('AB12345');
-        await dialog.getByLabel('Password').fill('password');
-        await app.keyboard.press('Enter');
-        await dialog.getByText('The calendar server didn’t accept this user name and password.').waitFor();
-        await dialog.getByLabel('Password').fill('calendar');
-        await app.keyboard.press('Enter');
-        await app.locator('.sidebar', { hasText: 'Kept apart' }).waitFor();
-        await alert.waitFor({ state: 'detached' });
+        app.setDefaultTimeout(12_000);
+        const w = new Hand(app);
+        await app.locator('.lens').first().waitFor();
+        await w.calendar();
+        await w.click('.cal .which');
+        await w.click('.card button', 'Connect its calendar');
+        await app.getByLabel('User name', { exact: true }).fill('AB12345');
+        const password = app.locator('.acc.on input[type="password"]').first();
+        await password.fill('password');
+        await w.key('Enter');
+        await w.sees('.acc.on', 'The calendar server didn’t accept this user name and password.');
+        await password.fill('calendar');
+        await w.key('Enter');
+        await w.toast('are on their way');
+        await until(async () => (await other.call('calendars')).some((c) => c.name === 'Kept apart'), 'its calendar has not come');
+        await w.calendar();
+        await w.click('.cal .which');
+        await w.gone('.card button', 'Connect its calendar');
+        // The only one of an account bears its name.
+        await app.locator('.card .onoff', { hasText: 'Envelope' }).waitFor();
         const [mia] = await other.call('accounts');
         same([mia.config.davUsername, mia.hasCalendar, mia.hasContacts, mia.davRefused ?? false], ['AB12345', true, true, false], 'the account');
       } finally {

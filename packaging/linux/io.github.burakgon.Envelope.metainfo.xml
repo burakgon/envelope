@@ -17,10 +17,10 @@
     </p>
     <ul>
       <li>Gmail, Microsoft 365, Outlook.com, Exchange, iCloud, Yahoo, Fastmail and any IMAP server</li>
-      <li>Unified inbox, conversations, split inbox and lightning-fast full-text search</li>
+      <li>One inbox for all accounts, with your day beside it, and lightning-fast full-text search</li>
       <li>Calendar with CalDAV, Google Calendar, Microsoft 365 and Exchange, including invitations</li>
       <li>Contacts synced with CardDAV, Google and Microsoft 365</li>
-      <li>Keyboard shortcuts for everything, command palette, undo send, snooze and send later</li>
+      <li>A key for everything, undo send, send later, and letters that come back when you want them</li>
       <li>Rules, templates and reminders when nobody replies</li>
       <li>Privacy first: remote images and trackers blocked by default</li>
       <li>AI agents such as Claude and ChatGPT, with the rights you give each of them</li>
@@ -57,7 +57,7 @@
   </provides>
   <screenshots>
     <screenshot type="default">
-      <caption>Unified inbox with a conversation open</caption>
+      <caption>The inbox of all accounts, a letter open, and the day beside it</caption>
       <image>https://raw.githubusercontent.com/burakgon/envelope/main/docs/screenshots/inbox-light.png</image>
     </screenshot>
     <screenshot>
@@ -65,7 +65,7 @@
       <image>https://raw.githubusercontent.com/burakgon/envelope/main/docs/screenshots/calendar-week.png</image>
     </screenshot>
     <screenshot>
-      <caption>Dark mode and the month view</caption>
+      <caption>The month, in the light theme</caption>
       <image>https://raw.githubusercontent.com/burakgon/envelope/main/docs/screenshots/calendar-month.png</image>
     </screenshot>
     <screenshot>
@@ -73,15 +73,15 @@
       <image>https://raw.githubusercontent.com/burakgon/envelope/main/docs/screenshots/ai-summary.png</image>
     </screenshot>
     <screenshot>
-      <caption>Writing a message</caption>
+      <caption>Writing a message, with free times offered in it</caption>
       <image>https://raw.githubusercontent.com/burakgon/envelope/main/docs/screenshots/compose.png</image>
     </screenshot>
     <screenshot>
-      <caption>Answering an invitation, with conflicts shown</caption>
+      <caption>An invitation, with its hour in the day beside it</caption>
       <image>https://raw.githubusercontent.com/burakgon/envelope/main/docs/screenshots/invite.png</image>
     </screenshot>
     <screenshot>
-      <caption>Contacts and their recent conversations</caption>
+      <caption>People, what comes next with them and what they wrote</caption>
       <image>https://raw.githubusercontent.com/burakgon/envelope/main/docs/screenshots/contacts.png</image>
     </screenshot>
   </screenshots>
@@ -97,6 +97,18 @@
     <color type="primary" scheme_preference="dark">#16304d</color>
   </branding>
   <releases>
+    <release version="0.11.0" date="2026-12-30">
+      <description>
+        <ul>
+          <li>A new interface, dark or light, in which everything moves from where it was to where it goes</li>
+          <li>Your day lies beside your mail and grows into the week and the month; invitations show their hour in it</li>
+          <li>Write “tomorrow at ten?”, and Envelope says whether you are free then</li>
+          <li>Take a letter to an hour of the calendar, and it comes back at that hour</li>
+          <li>One field finds letters, people, events and settings, and does what the mouse can</li>
+          <li>Accounts have icons of their own, more than 300 to choose from</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.10.0" date="2026-12-27">
       <description>
         <ul>

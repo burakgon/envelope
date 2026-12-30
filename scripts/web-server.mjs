@@ -9,6 +9,7 @@
 
 import { networkInterfaces } from 'node:os';
 import { existsSync, readFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { extname, join } from 'node:path';
 import { brotliCompressSync } from 'node:zlib';
@@ -81,7 +82,19 @@ const special = {
     return null;
   },
   file_info: async ({ paths }) => paths.map((path) => files.get(path.replace(/^upload:/, ''))?.info ?? fail('notFound', 'No such file')),
+  file_open: async ({ path }) => inFile(path) ?? mock.files.open(path),
 };
+/** What a file says that somebody opens with an app: a little of what the server understands of them. */
+function inFile(path) {
+  const text = files.get(path.replace(/^upload:/, ''))?.bytes.toString() ?? '';
+  const of = (name) => new RegExp(`^${name}(?:;[^:\\r\\n]*)?:[ ]?(.*?)\\r?$`, 'm').exec(text)?.[1] ?? null;
+  const when = (name) => Date.parse((of(name) ?? '').replace(/^(....)(..)(..)T(..)(..)(..)Z$/, '$1-$2-$3T$4:$5:$6Z'));
+  const who = (name) => [...(of(name) ?? '').matchAll(/(?:"?([^"<]*?)"?\s*<)?([^\s<>,]+@[^\s<>,]+)>?/g)].map(([, name, email]) => ({ name: name || null, email }));
+  if (path.endsWith('.ics')) return { kind: 'calendar', path, name: of('X-WR-CALNAME'), events: [{ uid: of('UID'), summary: of('SUMMARY'), start: when('DTSTART'), end: when('DTEND'), allDay: false, location: of('LOCATION'), recurring: !!of('RRULE'), exists: false }] };
+  if (path.endsWith('.eml')) return { kind: 'message', path, subject: of('Subject') ?? '', from: who('From')[0] ?? null, to: who('To'), cc: who('Cc'), replyTo: [], date: Date.parse(of('Date')), html: null, text: text.split(/\r?\n\r?\n/).slice(1).join('\n\n'), attachments: [], encrypted: false };
+  if (path.endsWith('.vcf')) return { kind: 'contacts', path, contacts: [{ index: 0, name: of('FN'), email: of('EMAIL'), organization: of('ORG'), exists: false }] };
+  return null;
+}
 /** What was sent, by its key. */
 const sent = new Map();
 /** What people have who connected no mailbox yet. */
@@ -731,5 +744,19 @@ const server = {
 };
 // `localhost` is one of the two, and the provider is at the other. Not open to the network.
 const ours = Object.values(networkInterfaces()).flatMap((list) => list.map((a) => a.address));
-for (const hostname of ['127.0.0.1', '::1']) if (ours.includes(hostname)) Bun.serve({ ...server, hostname });
+const hosts = ['127.0.0.1', '::1'].filter((host) => ours.includes(host));
+// Two of them can listen at one port, and then each gets some of the requests: that looks like anything but that.
+for (const host of hosts) {
+  const taken = await new Promise((done) => connect({ host, port: PORT }).on('connect', function () { done(true), this.destroy(); }).on('error', () => done(false)));
+  if (taken) console.error(`somebody listens at port ${PORT} already`), process.exit(1);
+}
+for (const hostname of hosts) Bun.serve({ ...server, hostname });
+// A test that is cut off cannot end it any more: it goes when the test has gone.
+if (process.env.FOR) setInterval(() => {
+  try {
+    process.kill(Number(process.env.FOR), 0);
+  } catch {
+    process.exit();
+  }
+}, 1000);
 console.log(`envelope stand-in at http://localhost:${PORT} (invite code: ${INVITE}), ${commands.size} commands`);

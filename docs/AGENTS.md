@@ -6,7 +6,7 @@ An agent such as Claude or ChatGPT can work with the mailbox of your Envelope ac
 https://envelope.bgnresearch.com/mcp
 ```
 
-You decide on a page of Envelope's own what each agent may do, and with which of your mail accounts. **Settings → Agents** in the web app lists them and what they did, and takes their access back.
+You decide on a page of Envelope's own what each agent may do, and with which of your mail accounts. **Settings → Assistant** in the web app lists them and what they did, and takes their access back.
 
 This needs an [Envelope account](../README.md#where-your-mail-is). On a server you run yourself, the address is that server's, with `/mcp` after it.
 
@@ -77,7 +77,7 @@ It works with any client that speaks MCP over Streamable HTTP and can sign in wi
 
 ### Scripts, and programs without a browser
 
-These use a token. In **Settings → Agents**, choose **Make a token**, say what it is for, what it may do and how long it is valid (90 days unless you choose otherwise). It is shown once. The program sends it with every request:
+These use a token. In **Settings → Assistant**, choose **Make a token**, say what it is for, what it may do and how long it is valid (90 days unless you choose otherwise). It is shown once. The program sends it with every request:
 
 ```
 Authorization: Bearer env_…
@@ -147,7 +147,7 @@ Mail is written by strangers, and an agent takes in what they write. An agent th
 When it is on:
 
 - The agent has to name the recipients, the subject and the attachments, exactly as they are in the draft. If anything differs, or the draft was changed meanwhile, nothing is sent.
-- **The message waits a minute in the Outbox.** There you can stop it, on any of your devices, and so can the agent if it notices a mistake. This helps when you are looking. If an agent works while you sleep, it is no protection.
+- **The message waits a minute under *Later*.** There you can stop it, on any of your devices, and so can the agent if it notices a mistake. This helps when you are looking. If an agent works while you sleep, it is no protection.
 - Invitations, changes and cancellations of events, and answers to invitations, wait the same minute if Envelope mails them. Google, Microsoft and Exchange send those of their calendars themselves, at once, and other calendar servers may do so too. Nobody can stop these.
 - An agent can send 20 times an hour and 100 times a day, invitations and answers included, each time to 50 people at most.
 - Newer clients can have Envelope ask you before each one. Where a client can do that, Envelope does.
@@ -171,7 +171,7 @@ What you can do:
 
 ## Taking access back
 
-**Settings → Agents** lists every agent and token. **Activity** shows the last things it did, with the time. **Remove** ends its access at once. Mail from it that still waits in the Outbox is not sent and becomes a draft again. An invitation or a cancellation that waits there is not sent either, but the event in your calendar stays as the agent left it.
+**Settings → Assistant** lists every agent and token. **Activity** shows the last things it did, with the time. **Remove** ends its access at once. Mail from it that still waits under *Later* is not sent and becomes a draft again. An invitation or a cancellation that waits there is not sent either, but the event in your calendar stays as the agent left it.
 
 - To change what an agent may do, connect it again and choose anew. Then remove the older entry: until you do, it stays beside the new one with all that you allowed it, sending too. The same goes for an agent that asked for more by itself. For a token, make a new one.
 - Removing Envelope in the agent's own settings may leave the access standing here: remove it in Envelope too. In Claude Code, `claude mcp logout envelope` ends it on both sides (mail it had scheduled becomes a draft again), and `claude mcp remove envelope` then takes it out of the list.
@@ -190,11 +190,11 @@ An agent that you let in on Envelope's page is shown all of these. When it calls
 | `read_attachment` | An attachment as text, PDF and office files too, and an address for [the file itself](#files) | Read mail |
 | `update_conversations` | One change to up to 50 conversations: read, star, archive, move, label, snooze, mute, Trash, Junk | Organize mail |
 | `undo_change` | Takes back such a change, for an hour | Organize mail |
-| `list_drafts` | Drafts, and what waits in the Outbox | Read mail |
+| `list_drafts` | Drafts, and what waits to be sent | Read mail |
 | `create_draft` | A new message, a reply or a forward, in your drafts, from any of your addresses. With files of other messages, short ones the agent writes, or those [on its computer](#files) | Write drafts; to reply, forward or attach files of other messages also Read mail |
 | `update_draft` | Changes a draft, its files and the address it is from | Write drafts, Read mail |
 | `send_draft` | Sends a draft after a minute, or at a time up to a year ahead | Send mail |
-| `cancel_send` | Takes a message out of the Outbox; it is a draft again | Send mail |
+| `cancel_send` | Stops a message that waits to be sent; it is a draft again | Send mail |
 | `list_events` · `read_event` | Events between two times · one in full. The time that a Google task takes up in the calendar names its task (`task`) and is changed with that | See your calendar |
 | `find_free_time` | When you, and others if asked, have nothing on | See your calendar |
 | `create_event` | Adds an event | Change your calendar; with guests also Send mail |

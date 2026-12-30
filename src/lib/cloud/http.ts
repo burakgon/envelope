@@ -15,9 +15,6 @@ export interface Failure {
 
 export const isFailure = (e: unknown): e is Failure => !!e && typeof e === 'object' && 'kind' in e && 'message' in e;
 
-/** No answer: the network, or the server for a moment. */
-export const isNetwork = (e: unknown): boolean => isFailure(e) && e.kind === 'network';
-
 export const unreachable = (unsent = false): Failure => ({ message: t('cloud.unreachable'), kind: 'network', unsent });
 
 // ----- whether the server answers --------------------------------------------------

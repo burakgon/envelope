@@ -5,10 +5,10 @@ export type Call = <T>(command: string, args?: Record<string, unknown>) => Promi
 
 /** What a shell adds to the engine's commands: files, windows, links and events. */
 type ShellKey =
-  | 'isDemo' | 'platform' | 'cloud' | 'ready' | 'info' | 'updates' | 'busy' | 'main' | 'autostart'
+  | 'isDemo' | 'platform' | 'cloud' | 'ready' | 'info' | 'updates' | 'busy' | 'main' | 'autostart' | 'mailLinks'
   | 'accountsElsewhere' | 'addOAuthAccount' | 'pickFiles' | 'pickSavePath' | 'pickFolder' | 'pickFile' | 'stashFile'
   | 'attachmentOpen' | 'revealPath' | 'attachmentUrl' | 'inlineUrl' | 'setSetting' | 'setDecorations' | 'setNativeStrings' | 'openUrl'
-  | 'onEvent' | 'onMailto' | 'onWebcal' | 'onOpenFile' | 'onOpenThread' | 'onOpenTask' | 'onOpenEvent'
+  | 'onEvent' | 'onMailto' | 'onWebcal' | 'onOpenFile' | 'onOpenThread' | 'onOpenTask' | 'onOpenEvent' | 'onAsked'
   | 'window' | 'windows';
 
 /** The part of `Api` that is the engine's own, the same wherever the engine runs. */
@@ -52,6 +52,7 @@ export function createEngineApi(call: Call, openUrl: Api['openUrl']): EngineApi 
     setFlags: (threadIds, messageIds, change) => call('set_flags', { threadIds, messageIds, change }),
     markRead: (mailbox, filter, search, messages) => call('mark_read', { mailbox, filter, search, messages: messages ?? false }),
     threadRefs: (mailbox, filter, search, messages) => call('thread_refs', { mailbox, filter, search, messages: messages ?? false }),
+    passages: (search, ids, messages) => call('passages', { search, ids, messages: messages ?? false }),
     setFollowUp: (threadIds, change) => call('set_follow_up', { threadIds, change }),
     moveThreads: (threadIds, source, target) => call('move_threads', { threadIds, source, target }),
     moveMessages: (messageIds, source, target) => call('move_messages', { messageIds, source, target }),

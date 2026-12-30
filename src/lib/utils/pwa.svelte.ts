@@ -22,15 +22,17 @@ export function startPwa(): () => void {
   const off = $effect.root(() => {
     // The bars of the phone around the app have its background.
     $effect(() => {
-      void ui.isDark;
-      paint();
+      void [ui.isDark, ui.phone];
+      // The app takes its colours first.
+      const soon = requestAnimationFrame(paint);
+      return () => cancelAnimationFrame(soon);
     });
     // Unread in the inboxes, on the icon if there is one.
     $effect(() => {
       if (installed) badge(mail.inboxUnread);
     });
     // Once, and after a while: there is mail to come back for by then.
-    const offer = $derived(!installed && ui.phone && install.possible && mail.items.length > 0);
+    const offer = $derived(!installed && ui.phone && install.possible && mail.accounts.length > 0);
     $effect(() => {
       if (!offer || localStorage.getItem(SAID)) return;
       const soon = setTimeout(() => {
@@ -61,7 +63,7 @@ export function startPwa(): () => void {
 
 /** The colour of the browser's own bars: the background of the app as it is now. */
 export function paint() {
-  const color = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  const color = getComputedStyle(document.querySelector('.look') ?? document.documentElement).getPropertyValue('--night').trim();
   if (!color) return;
   let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]:not([media])');
   if (!meta) {

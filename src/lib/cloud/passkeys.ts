@@ -16,10 +16,6 @@ const known = (list: unknown) => ((list as Json[] | undefined) ?? []).map((c) =>
 
 export const passkeysWork = () => typeof PublicKeyCredential === 'function' && !!navigator.credentials;
 
-/** Whether a sign-in form can offer passkeys in its field (autofill). */
-export const autofillWorks = async (): Promise<boolean> =>
-  passkeysWork() && !!(await PublicKeyCredential.isConditionalMediationAvailable?.().catch(() => false));
-
 /** Makes a passkey: the answer to `…/start`, and what `…/finish` takes. */
 export async function makePasskey(options: { publicKey: Json }): Promise<unknown> {
   const o = options.publicKey;

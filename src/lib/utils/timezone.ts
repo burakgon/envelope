@@ -145,11 +145,6 @@ export function zoneCity(tz: string): string {
   return (tz.split('/').pop() ?? tz).replace(/_/g, ' ');
 }
 
-/** "New York (GMT-5)", or "UTC". */
-export function zoneLabel(tz: string): string {
-  return placeless(tz) ? zoneCity(tz) : `${zoneCity(tz)} (${zoneName(tz, 'shortOffset')})`;
-}
-
 export interface ZoneChoice {
   id: string;
   city: string;

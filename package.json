@@ -1,7 +1,7 @@
 {
   "name": "envelope",
   "private": true,
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "A fast, beautiful mail and calendar client for Linux",
   "license": "GPL-3.0-or-later",
   "type": "module",
@@ -27,12 +27,12 @@
     "test:worker": "bun scripts/worker-test.mjs",
     "test:quickadd": "bun scripts/quickadd-test.mjs",
     "test:mail": "bun scripts/mail-test.mjs",
+    "test:times": "bun scripts/times-test.mjs",
     "test:hostile": "bun scripts/hostile-mail.mjs",
     "test:rrule": "bun scripts/rrule-test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",
-    "@lucide/svelte": "^1.88.0",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tiptap/core": "^3.35.2",

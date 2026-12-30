@@ -379,7 +379,7 @@ impl Engine {
         let settings = self.ai_settings()?;
         if !settings.enabled {
             return Err(Error::Invalid(
-                "AI is turned off. Enable it in Settings → AI.".into(),
+                "AI is turned off. Enable it in Settings → Assistant.".into(),
             ));
         }
         let client = self.ai_client_for(&settings, None).await?;

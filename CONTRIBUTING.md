@@ -117,9 +117,16 @@ KEY=/tmp/test.key dbus-run-session -- bun scripts/update-e2e.mjs      # needs mk
 # a draft before it is published: whether the version that people have takes it (on Ubuntu 22.04, for its WebKitWebDriver)
 gh release download v1.2.3 --dir /tmp/draft && gh release download v1.2.2 --dir /tmp/before
 RELEASE=/tmp/draft EARLIER=/tmp/before dbus-run-session -- bun scripts/update-e2e.mjs
+
+# the app on a Mac: signing in, menus, keys, windows, links and files, notifications, and its updates, in the same way
+bunx tauri build --debug --bundles app && bun scripts/mac-e2e.mjs
+ENVELOPE_UPDATE_KEY=$(base64 -d -i /tmp/test.key.pub | tail -1) bunx tauri build --debug --bundles app
+KEY=/tmp/test.key bun scripts/mac-update-e2e.mjs
 ```
 
-The last two need what the two development servers need, and the one of the desktop app WebKit's `WebKitWebDriver`, `Xvfb`, `xdotool`, `xwininfo`, `xwd`, ImageMagick and `dbus-monitor` besides. With `SCREEN=session` it is KWin, `kscreen-doctor` and Spectacle instead of those of X11. That one is worth it for whatever has to do with windows and drawing: without a graphics card everything is drawn in another way, and nobody notices what is wrong with this one. Everything it starts has directories, a screen and a session bus of its own, so it leaves your Envelope alone. The browser tests use Playwright's Chromium (`bunx playwright install chromium`, and `webkit` for `test:hostile`).
+The two on a Mac take over its screen, pointer and keys, and the Envelope in its Applications folder: they are for one that nobody works at. GitHub runs them for every pull request, and keeps a picture of every scene with the run.
+
+`cloud-e2e.mjs` and the ones of the app for Linux need what the two development servers need, and the latter WebKit's `WebKitWebDriver`, `Xvfb`, `xdotool`, `xwininfo`, `xwd`, ImageMagick and `dbus-monitor` besides. With `SCREEN=session` it is KWin, `kscreen-doctor` and Spectacle instead of those of X11. That one is worth it for whatever has to do with windows and drawing: without a graphics card everything is drawn in another way, and nobody notices what is wrong with this one. Everything it starts has directories, a screen and a session bus of its own, so it leaves your Envelope alone. The browser tests use Playwright's Chromium (`bunx playwright install chromium`, and `webkit` for `test:hostile`).
 
 Please make sure that `bun run check:all` passes before opening a pull request, and for a change of the desktop app its own tests. New protocol code should come with tests — the crates use recorded server responses and `wiremock` so they run offline.
 
@@ -139,8 +146,8 @@ Interface text lives in `src/lib/i18n/locales/`: `en.json` is the source, and ev
 For how the pieces fit together, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first.
 
 - `crates/` — the Rust libraries: protocol clients, the engine, and the crates of the server ([docs/CLOUD.md](docs/CLOUD.md#crates) lists those). Each crate has its own docs. `ROUTES.md` in `envelope-accounts` and `envelope-rooms` describes the routes in detail.
-- `src-tauri/` — the app for Linux: windows, the tray, notifications, files, the `att://` protocol. It reaches the server with `crates/envelope-client`.
-- `src/` — the Svelte 5 + TypeScript interface. `src/lib/api` is the typed boundary to the backend: a server, reached from a browser (`web.ts`) or through the app for Linux (`tauri.ts`), or the demo (`mock.ts`); `src/lib/stores` hold app state; `src/lib/components` the UI. `src/web` is what only the web app has.
+- `src-tauri/` — the apps for Linux and macOS: windows, the tray, notifications, files, the `att://` protocol. It reaches the server with `crates/envelope-client`.
+- `src/` — the interface in TypeScript. `src/lib/api` is the typed boundary to the backend: a server, reached from a browser (`web.ts`) or through the apps for Linux and macOS (`tauri.ts`), or the demo (`mock.ts`); `src/lib/stores` hold app state, with Svelte 5; `src/look` is what one sees and how it moves. `src/web` is what only the web app has.
 - `packaging/` — icons, desktop entry, AppStream metadata and Arch packaging.
 - `scripts/` — the development servers, the browser tests, screenshots for the README; `scripts/cloud` builds and deploys the server.
 - `infra/` — the server on AWS and behind Cloudflare: [infra/README.md](infra/README.md).

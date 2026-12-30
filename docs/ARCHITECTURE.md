@@ -41,7 +41,7 @@ Calendars (`sync/calendar.rs`: CalDAV, Google, Graph, EWS), contacts (`sync/cont
 
 New mail runs through the user's rules (`rules.rs`) before anything is notified; replies in muted conversations skip the inbox there too. Each account then decides what notifies — all new mail, people only, VIPs only (`vip.rs`) or nothing — before the shell shows it.
 
-A few views are queries over what is already stored rather than synced data of their own: the VIPs mailbox and `is:vip` (`vip.rs`), the senders of list mail in Subscriptions (`subscriptions.rs`), and the birthdays of the address books for the calendar (`birthdays.rs`). The app for Linux talks to the server of the account, and besides that only asks GitHub once a day whether there is a newer release ([below](#the-app-for-linux)), which can be turned off.
+A few views are queries over what is already stored rather than synced data of their own: the VIPs mailbox and `is:vip` (`vip.rs`), the senders of list mail under Newsletters (`subscriptions.rs`), and the birthdays of the address books for the calendar (`birthdays.rs`). The app for Linux talks to the server of the account, and besides that only asks GitHub once a day whether there is a newer release ([below](#the-app-for-linux)), which can be turned off.
 
 ## Nothing waits
 
@@ -68,7 +68,7 @@ Remote content is blocked until the user allows it, and tracking pixels are remo
 
 ## Secrets
 
-Passwords, OAuth tokens, AI API keys, OpenPGP secret keys and S/MIME private keys are in the person's own database, each sealed with a key made from the person's (`secrets/sealed.rs`). The app for Linux has one secret, its sign-in at the server. It goes to the system keyring through [oo7](https://github.com/bilelmoussaoui/oo7), and only when there is none to a file readable by the user alone. Decrypted OpenPGP and S/MIME messages stay in memory unless the user asks for them to be kept for search (see [ENCRYPTION.md](ENCRYPTION.md)).
+Passwords, OAuth tokens, AI API keys, OpenPGP secret keys and S/MIME private keys are in the person's own database, each sealed with a key made from the person's (`secrets/sealed.rs`). The desktop app has one secret, its sign-in at the server. It goes to the system keyring, on Linux through [oo7](https://github.com/bilelmoussaoui/oo7), and only when there is none there to a file readable by the user alone. On a Mac it goes to the keychain, and nowhere else. Decrypted OpenPGP and S/MIME messages stay in memory unless the user asks for them to be kept for search (see [ENCRYPTION.md](ENCRYPTION.md)).
 
 ## The app for Linux
 
@@ -76,12 +76,26 @@ Passwords, OAuth tokens, AI API keys, OpenPGP secret keys and S/MIME private key
 
 It is released as one file, an AppImage, that nobody installs. What a package would do, it does itself:
 
-- **The menu** (`appimage.rs`): at each start it makes sure that its entry and icons are in the person's own data folder and point to where the file is now. Unless a package or another program has put Envelope there already.
+- **The menu** (`linux/appimage.rs`): at each start it makes sure that its entry and icons are in the person's own data folder and point to where the file is now. Unless a package or another program has put Envelope there already.
 - **Newer versions** (`updates.rs`): soon after the start and then every hour it reads `latest.json` of the latest release on GitHub, downloads the new file beside itself, checks it, has it say its version and renames it into its own place. A release is signed with [minisign](https://jedisct1.github.io/minisign/), and the version is part of what is signed, so neither a stranger's program nor an older Envelope is taken. In a folder it may not write to, Envelope only says that there is a newer version, and over a connection that is paid by what goes over it, it waits for a click.
-- **Changing over**: the new version starts by itself where nobody would notice: with Envelope in the tray, or in front of a person who has left (no key and no pointer for half an hour, or the screen is locked, `updates/away.rs`). With another window in front it waits, because on Wayland a window that comes takes the focus, and what the person types would go to it. A click changes over at once. What the window showed and what was being written goes to the next Envelope in `again.json`.
+- **Changing over**: the new version starts by itself where nobody would notice: with Envelope in the tray, or in front of a person who has left (no key and no pointer for half an hour, or the screen is locked, `linux/away.rs`). With another window in front it waits, because on Wayland a window that comes takes the focus, and what the person types would go to it. A click changes over at once. What the window showed and what was being written goes to the next Envelope in `again.json`.
 - **A version that does not run** (`updates/trial.rs`): the file of the one before stays beside the new one until that has been there for ten seconds with its interface. The process that starts it waits for this. If the new one ends before, it is started once more, and then the one before is back in its place. It does not take that version by itself again, only the next one, or this one when the person asks for it.
 
 `.github/workflows/release.yml` builds, signs and drafts a release, and `scripts/update-e2e.mjs` has an AppImage go through all of this.
+
+## The app for macOS
+
+It is the same program. What a system does in its own way is in `src-tauri/src/mac` and `src-tauri/src/linux`, and the rest calls either of them `system`. On a Mac:
+
+- **The sign-in** is in the keychain, where only an Envelope signed by the same people gets it without asking (`envelope-client`, `keyring/keychain.rs`).
+- **The window** has the three lights of the system over the interface, whose strip at the top leaves them their place (`window.rs`, `src/look/roof.ts`), and what can be done stands in the menu at the top as well, in the language of the interface (`menu.rs`). A key goes to the page first and only then to the menu.
+- **Files from mail** are marked as having come from outside, so that macOS looks at a program among them before it lets anybody open it (`envelope-client`, `origin.rs`).
+- **Its place**: opened in the disk image it came in, or from Downloads, where macOS runs a copy of it that nobody can replace, it offers to move to the Applications folder and goes on from there (`moving.rs`, `place.rs`).
+- **Newer versions** come as on Linux, by the same rules and signed with the same key. `latest.json` names the archive of the app under `macos`; at its top are size and signature of the AppImage, where Envelopes up to 0.10 look for them. The new `Envelope.app` and the one that runs change places at once, and the one before waits beside it, hidden, until the new one has shown that it runs. Whether it does is seen by the program of the one before, in a process that is no app (`updates.rs`, `watcher`): with an app, its icons would stay for as long, and a click in the Dock would go to it. In a folder that somebody else owns, Envelope only says that there is a newer version.
+
+The oldest macOS is 13.3 (`tauri.macos.conf.json`): the views of an app have the WebKit of the system, and an older one does not understand the regular expressions of the interface.
+
+A release is one app for both kinds of processors, signed with a Developer ID and looked at by Apple (`scripts/release-mac.sh`). `scripts/mac-e2e.mjs` and `scripts/mac-update-e2e.mjs` use the app as a person does. macOS has no WebDriver for the views of an app, so a debug build answers what its page looks like (`driver.rs`), and `scripts/mac/hand.swift` has the pointer and the keys.
 
 ## On a server
 
@@ -97,7 +111,7 @@ It is released as one file, an AppImage, that nobody installs. What a package wo
 - **Documents** (`envelope-reader`). An agent gets the text of attached PDF and office files. Strangers made them, so the server starts itself again for each (`read-document`): that process gets the one file, none of the server's settings or keys, 640 MB of memory and 12 seconds of processor time, and can write no file. The parsers are in Rust, without C. Words a person would not see are left out and counted.
 - **The guard for connections** (`envelope-net`). Addresses of mail servers, calendars and pictures are typed by people or come in mail. A server connects to public addresses only, judged by the address a name leads to at the moment of connecting, redirects included. Every connection of the workspace is made by this crate, and `clippy.toml` refuses the others.
 
-## The app for Linux
+## Around the interface
 
 `src-tauri` is windows around the same interface, with what a browser cannot do: the tray, notifications with buttons, files, `mailto:` links, starting with the computer. It has no engine and no mailbox. `envelope-client` signs it in through the browser (it is an OAuth client of the server, `envelope-desktop`), makes the interface's calls to the server and hears the events, also while no window is open (`cloud.rs`). What the interface keeps of the lists and conversations that were opened lies in the web view's storage, as in a browser, and goes when the person signs out.
 
@@ -105,9 +119,18 @@ It is released as one file, an AppImage, that nobody installs. What a package wo
 
 ## The interface
 
-Svelte 5 with runes. State lives in stores under `src/lib/stores` (`mail`, `ui`, `calendar`, `contacts`, `compose`, …), components under `src/lib/components`. Long lists are virtualized. Keyboard shortcuts are handled in `App.svelte`; the command palette (`CommandPalette.svelte`) reaches every action.
+State lives in Svelte 5 stores with runes under `src/lib/stores` (`mail`, `ui`, `calendar`, `contacts`, `compose`, …), which know nothing about how anything looks. What one sees is `src/look`: plain TypeScript that builds its own elements, because nearly all of it moves.
 
-It is built three times from the same source: for the desktop, for the web (`vite --mode web`) and as the demo; `__TARGET__` says which. `src/lib/cloud` has how a server is reached and what is kept on the device. Only the app for Linux has `src/desktop` (its first page and signing in), and only the web app `src/web` (signing in, and the page that asks about an agent) and `src/service-worker.ts` (the app's own files without a network, and notifications). On a phone the views are the same components inside `components/phone/PhoneShell.svelte`, one screen at a time, and `src/phone.css` has what looks different there.
+- **One clock.** Everything that moves is a spring (`kit/spring.ts`) that goes by one clock (`kit/clock.ts`). The clock stands still as long as nothing moves, and a movement that is interrupted goes on from where it is. With `?film` in the address the clock is led by hand, picture by picture: `scripts/tour.mjs` films the README's tour that way.
+- **The surfaces** are drawn by the graphics card, on one canvas below the words and one above (`kit/liquid.ts`): a page, its flap and the row it belongs to are one shape that flows. Without a graphics card plain boxes take their place. Words are always elements of the page, for screen readers, search and selection.
+- **What is real** (`real/`) turns what the stores hold into what is shown: letters, people, events, tasks. The same conversation is always the same object, so its row can go on moving while the server answers.
+- **Two layouts.** `app.ts` has the window: places, list, page, day. On a phone `phone/` lays out the same list, page and calendar in its own way; `ui.phone` says which of them it is.
+- **Speed.** Measured in WebKit, and worth keeping to: what has children doesn't change its size (a frame moves over a bed that keeps its own, `kit/bed.ts`), no listeners for the pointer are added while one works (`kit/ears.ts`), and a row has elements only while it is seen.
+- **Strangers' words** never become part of the page as HTML. What people write is built anew out of elements of our own (`mail/plain.ts`), and a message with a layout of its own stays in a frame (`mail/MailFrame.svelte`, see [Showing mail safely](#showing-mail-safely)).
+
+`keys.ts` has the keyboard shortcuts, and the search (`mail/find.ts`, `mail/leads.ts`) reaches every action.
+
+It is built three times from the same source: for the desktop, for the web (`vite --mode web`) and as the demo; `__TARGET__` says which. `src/lib/cloud` has how a server is reached and what is kept on the device. Only the apps for Linux and macOS have `src/desktop` (the first page and signing in), and only the web app `src/web` (signing in, and the page that asks about an agent) and `src/service-worker.ts` (the app's own files without a network, and notifications).
 
 ## Testing
 

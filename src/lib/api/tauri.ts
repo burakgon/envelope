@@ -18,6 +18,7 @@ import { t } from '../i18n';
 import { dialogs } from '../stores/dialogs.svelte';
 import { toasts } from '../stores/toasts.svelte';
 import { fileSize } from '../utils/format';
+import { mac } from '../utils/keys';
 
 /** Commands whose answers have messages, by which addresses of pictures and files are kept apart. */
 const WITH_MESSAGES = new Set(['thread', 'message', 'load_bodies']);
@@ -39,7 +40,7 @@ function inWords(e: unknown, command?: string): unknown {
     case 'cancelled':
       return { ...e, message: t('cloud.cancelled') };
     case 'keyring':
-      return { ...e, message: t('desktop.keyring') };
+      return { ...e, message: t(mac ? 'desktop.keychain' : 'desktop.keyring') };
     case 'tooLarge': {
       const { file } = e as { file?: string };
       return file ? { ...e, message: t('cloud.fileTooLarge', { name: file, size: fileSize(LARGEST) }) } : e;
@@ -108,6 +109,7 @@ export async function createTauriApi(): Promise<Api> {
     online: () => online,
     onOnline: (cb) => void onOnline.add(cb),
     offline: () => ({ kind: 'network', message: t('cloud.needsNetwork') }),
+    back: signedInAgain,
     refused: (change, e) => {
       toasts.error(t('cloud.changeRefused', { error: String((e as { message?: string })?.message ?? '') }));
       // What was written does not go with it.

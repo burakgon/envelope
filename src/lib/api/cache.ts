@@ -102,6 +102,8 @@ export interface CacheOptions {
   setting(key: string, value: unknown): void;
   online(): boolean;
   onOnline(cb: (online: boolean) => void): void;
+  /** The session ended: resolves when the person is signed in again. */
+  back(): Promise<void>;
   /** A change made without a network could not be made after all. */
   refused(change: Change, error: unknown): void;
   /** The error of something that cannot be done without a network. */
@@ -230,6 +232,18 @@ function changedBy(command: string): string[] | null {
   if (command === 'ai_set_config') return ['ai'];
   if (/^(crypto|smime|auto_reply)_/.test(command)) return [];
   return null;
+}
+
+/**
+ * Whether a conversation is one of those a change is about, if it says which. The others stay as they are: else everything read
+ * ahead would be asked for again with every message that is opened. Should one of them change after all, an event says so.
+ */
+function namedBy(command: string, args: Args): ((d: T.ThreadDetail) => boolean) | null {
+  const answered: number | null | undefined = command === 'save_draft' ? args.data?.replyToMessageId : undefined;
+  if (command !== 'save_draft' && !args.threadIds && !args.messageIds) return null;
+  const threads = new Set<number>(args.threadIds);
+  const messages = new Set<number>(args.messageIds ?? (answered ? [answered] : []));
+  return ({ thread, messages: all }) => threads.has(conversationOf(thread)) || all.some((m) => messages.has(m.id));
 }
 
 /** Changes that lie over the answers while they are under way. */
@@ -464,7 +478,9 @@ export function createCache(o: CacheOptions): Cache {
 
     // Asked again for what is on the screen already, an old answer says nothing. And a further page
     // of a list has to fit the ones before it.
-    const patience = !o.online() ? 0 : rule.strict ? Infinity : (showing && met) || args.query?.offset ? PATIENCE : met ? (rule.wait ?? 0) : 0;
+    // Neither does one that knew of nothing: it would only be claimed that there still is nothing.
+    const none = command === 'threads' && !(e.value as T.ThreadPage).items.length;
+    const patience = !o.online() ? 0 : rule.strict ? Infinity : (showing && met) || args.query?.offset ? PATIENCE : met ? (rule.wait ?? (none ? PATIENCE : 0)) : 0;
     if (!patience) {
       if (o.online()) behind(e);
       return give(e, args);
@@ -539,7 +555,7 @@ export function createCache(o: CacheOptions): Cache {
       const page = value as T.ThreadPage;
       page.items = page.items.slice(0, args.query.limit);
       const { search, offset, limit } = args.query as T.ThreadQuery;
-      if (!search && !offset && limit > 1) aheadOf(page.items, e.args.query.messages);
+      if (!search && !offset && limit > 1) aheadOf(page.items, args.query);
     } else if (e.command === 'thread' || e.command === 'message') {
       aheadAround(args.id, e.command);
     }
@@ -590,16 +606,24 @@ export function createCache(o: CacheOptions): Cache {
 
   // ----- ahead of the person -----------------------------------------------------------------
 
-  let next: { id: number; command: string }[] = [];
+  type Wanted = { id: number; command: string }[];
+  let next: Wanted = [];
+  /** What stands beside the list one looks at (its bundles, what comes back later): after that. */
+  let beside: Wanted = [];
   let preparing = false;
   let rows: number[] = [];
   /** Messages whose text the server does not give (encrypted ones): asked for once. */
   const without = new Set<number>();
   let listsReady = false;
 
-  function aheadOf(items: T.ThreadSummary[], messages: boolean) {
+  function aheadOf(items: T.ThreadSummary[], { mailbox, filter, messages }: T.ThreadQuery) {
+    const wanted = items.slice(0, FIRST).map(({ id }) => ({ id, command: messages ? 'message' : 'thread' }));
+    if (mailbox.kind === 'snoozed' || mailbox.kind === 'followUp' || (filter?.category && filter.category !== 'people')) {
+      beside = [...beside.filter((x) => !wanted.some((w) => w.id === x.id)), ...wanted];
+      return prepare(next);
+    }
     rows = items.map((row) => row.id);
-    prepare(rows.slice(0, FIRST).map((id) => ({ id, command: messages ? 'message' : 'thread' })));
+    prepare(wanted);
   }
 
   function aheadAround(id: number, command: string) {
@@ -608,14 +632,14 @@ export function createCache(o: CacheOptions): Cache {
   }
 
   /** Fetches these when nothing else is going on; what was wanted before them is not any more. */
-  function prepare(wanted: typeof next) {
+  function prepare(wanted: Wanted) {
     if (o.ahead?.() === false) return;
     next = wanted.filter((x) => x.id > 0);
     if (!preparing) {
       preparing = true;
       void idle().then(async () => {
-        while (next.length && live) {
-          await Promise.all(next.splice(0, 3).map(makeReady));
+        while ((next.length || beside.length) && live) {
+          await Promise.all((next.length ? next : beside).splice(0, 3).map(makeReady));
           await idle();
         }
         if (live && !listsReady) await lists();
@@ -627,9 +651,14 @@ export function createCache(o: CacheOptions): Cache {
     const key = keyOf(command, { id });
     let e = await find(key, {});
     if (!e?.current) e = await renew(command, { id }, key, true);
-    const missing = (e.value as T.ThreadDetail).messages.filter((m) => !m.body && !without.has(m.id)).map((m) => m.id);
-    if (!missing.length) return;
-    for (const m of await readBodies(missing, true)) if (!m.body) without.add(m.id);
+    const { messages } = e.value as T.ThreadDetail;
+    const missing = messages.filter((m) => !m.body && !without.has(m.id)).map((m) => m.id);
+    if (missing.length) for (const m of await readBodies(missing, true)) if (!m.body) without.add(m.id);
+    // An invitation is answered as soon as it is open: what it asks for is part of it.
+    const asks = messages.findLast((m) => /^(REQUEST|CANCEL|COUNTER)$/.test(m.calendarMethod ?? ''));
+    if (!asks) return;
+    const [what, args] = [asks.calendarMethod === 'COUNTER' ? 'proposal_info' : 'invite_info', { messageId: asks.id }];
+    if (!(await find(keyOf(what, args), args))?.current) await renew(what, args, keyOf(what, args), true).catch(() => {});
   }
 
   /** The first page of the mailboxes people go to, once. */
@@ -637,24 +666,20 @@ export function createCache(o: CacheOptions): Cache {
     listsReady = true;
     const [settings, folders] = ['settings_get', 'folders'].map((key) => memory.get(key)?.value) as [Args | undefined, T.Folder[] | undefined];
     if (!folders || !settings) return;
-    const roles: T.FolderRole[] = ['inbox', 'drafts', 'sent', 'archive', 'trash', 'junk'];
-    const boxes: T.Mailbox[] = [
-      ...roles.slice(0, 3).map((role) => ({ kind: 'unified', role }) as T.Mailbox),
-      { kind: 'starred' },
-      ...folders
-        .filter((f) => !f.hidden)
-        .sort((a, b) => order(a) - order(b))
-        .slice(0, 14)
-        .map((f) => ({ kind: 'folder', id: f.id }) as T.Mailbox),
+    const roles: T.FolderRole[] = ['sent', 'archive', 'drafts', 'trash', 'junk'];
+    const seen = folders.filter((f) => !f.hidden);
+    const inboxes = seen.filter((f) => f.role === 'inbox');
+    const boxes: [T.Mailbox, T.ListFilter?][] = [
+      [{ kind: 'starred' }],
+      ...roles.map((role): [T.Mailbox] => [{ kind: 'unified', role }]),
+      // Each account by itself, as one sees it when one chooses it.
+      ...(inboxes.length > 1 ? inboxes.slice(0, 6).map((f): [T.Mailbox, T.ListFilter] => [{ kind: 'folder', id: f.id }, settings.splitInbox === false ? {} : { category: 'people' }]) : []),
+      ...seen.filter((f) => !f.role && f.selectable).slice(0, 8).map((f): [T.Mailbox] => [{ kind: 'folder', id: f.id }]),
     ];
-    function order(f: T.Folder) {
-      const at = roles.indexOf(f.role as T.FolderRole);
-      return at < 0 ? roles.length : at;
-    }
-    for (const mailbox of boxes) {
+    for (const [mailbox, filter = {}] of boxes) {
       if (!live) return;
       const name = mailbox.kind === 'unified' ? `unified:${mailbox.role}` : mailbox.kind === 'folder' ? `folder:${mailbox.id}` : mailbox.kind;
-      const query = { mailbox, filter: {}, search: null, sort: settings.sortOrders?.[name] ?? 'newest', messages: settings.conversationView === false, offset: 0, limit: 150 };
+      const query = { mailbox, filter, search: null, sort: settings.sortOrders?.[name] ?? 'newest', messages: settings.conversationView === false, offset: 0, limit: 100 };
       const key = keyOf('threads', { query });
       if ((await find(key, { query }))?.current) continue;
       await renew('threads', { query }, key, true);
@@ -688,15 +713,18 @@ export function createCache(o: CacheOptions): Cache {
 
     const c: Change | null = OVER.has(command) ? { id: tick(), command, args, key, end: null, waiting: false } : null;
     if (c) changes.push(c);
-    makeOld(command);
+    makeOld(command, args);
     try {
-      const result = await o.ask(command, args, false, key);
+      // Known only by the id it has here, the server has refused it before: now it may become a draft there.
+      const refused = command === 'save_draft' && args.id >= NEW_DRAFTS;
+      const result = await o.ask(command, refused ? { ...args, id: null } : args, false, key);
+      if (refused) realIds.set(args.id, result as number);
       if (c) made(c, result);
-      makeOld(command);
+      makeOld(command, args);
       return result;
     } catch (error) {
       if (c) changes = changes.filter((x) => x !== c);
-      makeOld(command);
+      makeOld(command, args);
       if (isNetwork(error)) {
         if (WAITS.has(command)) return madeUp(await wait(command, args, key, !(error as { unsent?: boolean }).unsent));
         // Only what surely did not happen is said to need a network.
@@ -706,6 +734,7 @@ export function createCache(o: CacheOptions): Cache {
       if (['signedOut', 'tooMany'].includes(kindOf(error) ?? '') && WAITS.has(command)) {
         const kept = madeUp(await wait(command, args, key, false));
         if (kindOf(error) === 'tooMany') postpone(TOO_MANY);
+        else onceBack();
         return kept;
       }
       throw error;
@@ -827,6 +856,11 @@ export function createCache(o: CacheOptions): Cache {
     setTimeout(() => void replay(), ms + 20);
   }
 
+  /** The connection for events may outlive a session: then nothing else says that the person is back. */
+  function onceBack() {
+    void o.back().then(() => replay(), () => {});
+  }
+
   /** Makes the changes that wait, one after the other. */
   function replay(): Promise<void> {
     if (!changes.some((c) => c.waiting) || Date.now() < later) return Promise.resolve();
@@ -839,7 +873,7 @@ export function createCache(o: CacheOptions): Cache {
           let args = withRealIds(c.command, c.args);
           if (c.noted && !(await wanted(c, args))) {
             forget(c);
-            makeOld(c.command);
+            makeOld(c.command, c.args);
             continue;
           }
           if (c.command === 'save_draft' && args.id >= NEW_DRAFTS) {
@@ -856,7 +890,7 @@ export function createCache(o: CacheOptions): Cache {
           const kind = kindOf(error) ?? '';
           // Out of reach only for this one: nothing says when that is over.
           if (isNetwork(error)) return o.online() ? postpone(TOO_MANY) : undefined;
-          if (kind === 'signedOut') return;
+          if (kind === 'signedOut') return onceBack();
           if (kind === 'tooMany') return postpone(TOO_MANY);
           if (!NO.has(kind)) {
             c.failed = (c.failed ?? 0) + 1;
@@ -870,7 +904,7 @@ export function createCache(o: CacheOptions): Cache {
         } finally {
           going.delete(c.id);
         }
-        makeOld(c.command);
+        makeOld(c.command, c.args);
       }
       waitingChanged();
       refreshShown();
@@ -896,10 +930,14 @@ export function createCache(o: CacheOptions): Cache {
 
   // ----- what became old ----------------------------------------------------------------------------
 
-  function makeOld(command: string) {
+  function makeOld(command: string, args: Args) {
     const parts = changedBy(command);
     const hit = (rule: Rule) => !parts || parts.includes(rule.of);
-    for (const e of memory.values()) if (hit(RULES[e.command])) e.current = false;
+    const about = namedBy(command, args);
+    for (const e of memory.values()) {
+      const rule = RULES[e.command];
+      if (hit(rule) && !(about && rule === detail && !about(e.value as T.ThreadDetail))) e.current = false;
+    }
     for (const run of asking.values()) if (hit(run.rule)) run.old = true;
   }
 
@@ -1104,7 +1142,7 @@ export function createCache(o: CacheOptions): Cache {
 
 /** Questions that are not kept: asked anew each time. */
 const READ_ONLY = new Set([
-  'discover', 'account_verify', 'sync_now', 'thread_refs', 'message_source', 'message_save',
+  'discover', 'account_verify', 'sync_now', 'thread_refs', 'passages', 'message_source', 'message_save',
   'folder_export', 'folder_export_cancel', 'rule_matches', 'sender_threads', 'compose_reply', 'suggest_contacts', 'suggest_groups',
   'file_info', 'attachment_save', 'attachments_save_all', 'file_open', 'file_part_save', 'auto_reply_get', 'contacts_export',
   'contacts_duplicates', 'free_busy', 'ai_models', 'ai_test', 'app_info',
