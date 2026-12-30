@@ -155,8 +155,10 @@ export class Liquid {
   }
   /** Everything has to be drawn anew. */
   onlost = () => {};
+  /** Where there is no graphics card the processor would have to paint all of it: that takes far longer than a frame. */
+  private static slow = false;
   private build() {
-    const gl = (this.gl = this.el.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'high-performance' }));
+    const gl = (this.gl = Liquid.slow ? null : this.el.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: true }));
     if (!gl || gl.isContextLost()) return void ((this.gl = null), (this.el.style.visibility = 'hidden'));
     this.plain.replaceChildren();
     this.el.style.visibility = '';
@@ -178,11 +180,19 @@ export class Liquid {
   }
   /** What there is instead when nothing can be painted: the same surfaces without what makes them glass. */
   readonly plain = Object.assign(document.createElement('div'), { className: 'plain' });
+  private ground = document.createElement('s');
   private flat(bodies: Body[]) {
-    const all = bodies.flatMap((b) => b.boxes.map((x) => ({ b, x })));
-    while (this.plain.children.length > all.length) this.plain.lastChild!.remove();
+    const all = bodies.flatMap((b) => b.boxes.map((x, j) => ({ b, x, j })));
+    // The lines behind an account are there, too: they say whose it is.
+    if (this.base) {
+      if (this.plain.firstChild !== this.ground) this.plain.prepend(this.ground);
+      const says = `--l:var(--lining-${ring.next});opacity:${this.line[3] ? 1 : 0}`;
+      if (this.ground.style.cssText !== says) this.ground.style.cssText = says;
+    }
+    const k = this.base ? 1 : 0;
+    while (this.plain.children.length > all.length + k) this.plain.lastChild!.remove();
     all.forEach(({ b, x }, i) => {
-      const s = ((this.plain.children[i] ?? this.plain.appendChild(document.createElement('i'))) as HTMLElement).style;
+      const s = ((this.plain.children[i + k] ?? this.plain.appendChild(document.createElement('i'))) as HTMLElement).style;
       s.cssText = `transform:translate3d(${x.x}px,${x.y}px,0);width:${Math.max(0, x.w)}px;height:${Math.max(0, x.h)}px;border-radius:${x.r}px;opacity:${b.alpha ?? 1};background:var(${b.fill})`;
     });
   }
@@ -258,6 +268,19 @@ export class Liquid {
     gl.uniform1fv(at.joins, this.joins);
     gl.uniform4fv(at.fill, this.fill);
     gl.uniform1fv(at.lifts, this.lifts);
+    const t = this.seen < 5 ? performance.now() : 0;
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (t) this.measures(gl, t);
+  }
+  private seen = 0;
+  private best = 1e9;
+  /** Not every browser says that there is no graphics card. Whoever reads a point of it has to wait until it is painted. */
+  private measures(gl: WebGL2RenderingContext, t: number) {
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    // The first one also gets everything ready.
+    if (this.seen++) this.best = Math.min(this.best, performance.now() - t);
+    if (this.seen < 5 || this.best < 36) return;
+    Liquid.slow = true;
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 }

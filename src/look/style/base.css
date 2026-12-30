@@ -38,8 +38,9 @@
 }
 :where(.look) *, :where(.look) *::before, :where(.look) *::after { box-sizing: border-box; }
 :where(.look) * { margin: 0; padding: 0; } :where(.look) input { text-overflow: ellipsis; }
-html, body { height: 100%; margin: 0; overflow: hidden; background: var(--night); overscroll-behavior: none; }
-.look { position: fixed; inset: 0; overflow: hidden; background: var(--night); color: var(--t1); font: 440 13.5px/20px 'Inter Variable', system-ui, sans-serif; font-optical-sizing: auto; font-feature-settings: 'cv11', 'ss03'; letter-spacing: -.003em; -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none; cursor: default; }
+html, body { height: 100%; margin: 0; overflow: clip; background: var(--night); overscroll-behavior: none; }
+/* Nothing of what only cuts off may be moved by the browser, as when it wants to show where one writes. */
+.look { position: fixed; inset: 0; overflow: clip; background: var(--night); color: var(--t1); font: 440 13.5px/20px 'Inter Variable', system-ui, sans-serif; font-optical-sizing: auto; font-feature-settings: 'cv11', 'ss03'; letter-spacing: -.003em; -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none; cursor: default; }
 :where(.look) button { font: inherit; color: inherit; background: none; border: 0; outline: none; text-align: left; cursor: default; letter-spacing: inherit; }
 :where(.look) b { font-weight: 600; } :where(.look) em, :where(.look) i { font-style: normal; } :where(.look) small { font-size: 12.5px; color: var(--t3); }
 :where(.look) a { color: inherit; }
@@ -51,7 +52,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--night)
 .look .selectable { -webkit-user-select: text; user-select: text; cursor: text; }
 :where(.look) :focus-visible { outline: 2px solid rgb(var(--ink) / .5); outline-offset: 1px; }
 .liquid { position: absolute; left: 0; top: 0; pointer-events: none; }
-.plain, .plain i { position: absolute; left: 0; top: 0; pointer-events: none; } .plain.high i { box-shadow: 0 8px 30px rgb(0 0 0 / .4); } .plain.high { z-index: 8; }
+.plain, .plain i { position: absolute; left: 0; top: 0; pointer-events: none; } .plain i { box-shadow: 0 0 0 1px rgb(var(--ink) / .06), 0 6px 22px rgb(0 0 0 / calc(var(--shade-of, .22))); } [data-theme="light"] .plain i { --shade-of: .06; } .plain s { position: absolute; inset: 0; background: rgb(255 255 255 / .05); mask: var(--l); } .plain.high i { box-shadow: 0 0 0 1px rgb(var(--ink) / .09), 0 8px 30px rgb(0 0 0 / .4); } .plain.high { z-index: 8; }
 
 /* ---------- Faces ---------- */
 .face { position: relative; display: grid; place-items: center; flex: none; width: var(--s); height: var(--s); border-radius: 50%; overflow: hidden; background: var(--who); color: #1d1408; font-size: calc(var(--s) * .43); line-height: 1; font-weight: 650; letter-spacing: 0; transition: background-color .45s, color .45s; }
@@ -133,7 +134,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--night)
 .sift-faces { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px 0; padding: 3px 2px; } .sift-face { display: grid; justify-items: center; align-content: center; gap: 4px; height: 58px; min-width: 0; border-radius: 12px; transition: scale .3s var(--out), opacity .2s; } .sift-face small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; line-height: 13px; color: var(--t2); } .sift-face.on small { color: var(--strong); font-weight: 560; } .sift-face:hover { scale: 1.06; } .sift-face .face { transition: box-shadow .2s; } .sift-faces.some .sift-face:not(.on) { opacity: .38; } .sift-face.on .face { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--who); }
 .sift-sort { padding: 4px 4px 6px; } .sift-sort .seg { width: 100%; } .sift-sort .seg button { flex: 1; padding: 0; text-align: center; font-size: 13px; }
 
-.list { position: absolute; left: 0; top: 0; overflow: hidden; outline: none; contain: strict; mask-image: linear-gradient(transparent, #000 10px); }
+.list { position: absolute; left: 0; top: 0; overflow: clip; outline: none; contain: strict; mask-image: linear-gradient(transparent, #000 10px); }
 .row, .label { position: absolute; left: 0; right: 0; top: 0; visibility: hidden; }
 .row > * { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; }
 .label { height: 38px; padding: 15px 0 0 58px; font-size: 12.5px; line-height: 18px; font-weight: 520; color: var(--t3); }
@@ -201,9 +202,9 @@ mark { color: var(--strong); background: rgb(var(--ink) / .11); border-radius: 4
 /* ---------- Above everything ---------- */
 .high { z-index: 8; display: none; } .topmost { position: absolute; inset: 0; z-index: 9; pointer-events: none; }
 .frosts { position: absolute; inset: 0; z-index: 7; pointer-events: none; overflow: hidden; } .frost { position: absolute; left: 0; top: 0; -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
-.card { position: absolute; left: 0; top: 0; overflow: hidden; border-radius: 14px; pointer-events: auto; } .card > * { position: absolute; left: 0; top: 0; }
+.card { position: absolute; left: 0; top: 0; overflow: clip; border-radius: 14px; pointer-events: auto; } .card > * { position: absolute; left: 0; top: 0; }
 .kept { position: absolute !important; margin: 0 !important; pointer-events: auto; background: none !important; box-shadow: none !important; } .kept.ev { background: var(--fill) !important; } .kept.icon { color: var(--strong); } .kept.face { background: var(--who) !important; } .holds { display: contents; }
-.menu { padding: 6px; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain; } .items { position: relative; } .item { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 12px; border-radius: 9px; color: var(--t1); } .item i { color: var(--t2); } .item span { flex: 1; white-space: nowrap; } .item small { font-variant-numeric: tabular-nums; } .item.cur small, .item.cur i { color: var(--t1); }
+.items { outline: none; } .menu { padding: 6px; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain; } .items { position: relative; } .item { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 12px; border-radius: 9px; color: var(--t1); } .item i { color: var(--t2); } .item span { flex: 1; white-space: nowrap; } .item small { font-variant-numeric: tabular-nums; } .item.cur small, .item.cur i { color: var(--t1); }
 .item { padding-left: calc(12px + var(--deep, 0) * 15px); } .item > .cal-dot { flex: none; margin: 0 4px; }
 .menu > .finds-in { position: sticky; top: 0; z-index: 2; margin: 0 0 5px; } .menu.found .item-head { padding-top: 6px; } .menu .nothing { padding: 7px 12px; color: var(--t3); }
 .hues { display: grid; grid-template-columns: repeat(11, 1fr); gap: 1px; padding: 5px 5px 7px; } .hue { display: grid; place-items: center; height: 22px; border-radius: 8px; transition: background-color .12s, scale .25s var(--out); } .hue::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--c); transition: box-shadow .15s; } .hue:hover { scale: 1.18; } .hue.on::before { box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--c); }
@@ -225,7 +226,7 @@ mark { color: var(--strong); background: rgb(var(--ink) / .11); border-radius: 4
 .seg .drop { position: absolute; left: 0; top: 2px; height: 28px; border-radius: 14px; background: var(--key-solid); box-shadow: var(--lift); will-change: transform, width; }
 
 /* ---------- The letter ---------- */
-.page { position: absolute; left: 0; top: 0; overflow: hidden; border-radius: 12px; contain: strict; visibility: hidden; }
+.page { position: absolute; left: 0; top: 0; overflow: clip; border-radius: 12px; contain: strict; visibility: hidden; }
 .bed { position: absolute; left: 0; top: 0; contain: layout style; } .page > :not(.bed), .page > .bed > * { width: var(--full); } .page > .drop-here { width: auto; } .writer > .bed > .body { will-change: opacity; }
 .body { height: 100%; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(var(--ink) / .2) transparent; }
 .inner { max-width: 720px; margin: 0 auto; padding: 66px 40px 120px; }
@@ -397,7 +398,7 @@ mark { color: var(--strong); background: rgb(var(--ink) / .11); border-radius: 4
 .switch { flex: none; width: 40px; height: 24px; padding: 2px; border-radius: 12px; background: rgb(var(--ink) / .16); transition: background-color .25s; } .switch i { width: 20px; height: 20px; border-radius: 10px; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .3); transition: translate .32s cubic-bezier(.2, 1.15, .35, 1), background-color .2s; } .switch[aria-checked="true"] { background: var(--push); } .switch[aria-checked="true"] i { translate: 16px 0; background: var(--push-text); }
 
 /* ---------- Time ---------- */
-.cal { position: absolute; left: 0; top: 0; overflow: hidden; border-radius: 14px; contain: strict; }
+.cal { position: absolute; left: 0; top: 0; overflow: clip; border-radius: 14px; contain: strict; }
 .cal > .bed > header { position: relative; z-index: 3; height: 58px; padding: 0 14px 0 18px; display: flex; align-items: center; gap: 8px; white-space: nowrap; } .date { font-size: 19px; line-height: 26px; letter-spacing: -.018em; color: var(--t3); }
 .right { flex: 1; display: flex; justify-content: flex-end; align-items: center; gap: 8px; } .cal:not(.wide) .arrows, .cal:not(.own) :is(.seg, .which), .cal.few .arrows { display: none; } .arrows .icon { width: 30px; }
 .cal:not(.own) .right { gap: 2px; margin-right: -5px; } .cal:not(.own) .home:not(.on) { display: none; } .cal:not(.own) .home { margin-right: 4px; } .cal:not(.own) .new { width: 28px; height: 28px; padding: 0; border-radius: 14px; background: none; color: var(--t2); } .cal:not(.own) .new:hover { background: var(--on); color: var(--t1); } .cal:not(.own) .new span { display: none; } .cal:not(.own) :is(.title, .date) { cursor: default; } .which .down { display: none; } .phone .which .down { display: block; } .which { flex: none; gap: 7px; height: 32px; padding: 0 13px 0 10px; font-weight: 540; color: var(--t1); } .which:hover { background: var(--key-over); } .cal.some .which { width: 32px; padding: 0; justify-content: center; } .cal.some .which span { display: none; } .cal.own .right > .icon { width: 32px; height: 32px; border-radius: 16px; }
@@ -413,7 +414,7 @@ mark { color: var(--strong); background: rgb(var(--ink) / .11); border-radius: 4
 .cell:hover b { background: var(--on); } .cell.on b { background: var(--on); } .cell.today b { background: var(--push); color: var(--push-text); font-weight: 620; }
 .num { position: absolute; left: 0; top: 0; height: 26px; display: grid; place-items: center; font-size: 13px; line-height: 26px; font-weight: 520; font-variant-numeric: tabular-nums; pointer-events: none; } .num.other { color: var(--t3); } .num span { display: grid; place-items: center; min-width: 26px; height: 26px; border-radius: 13px; } .num.today { color: var(--push-text); font-weight: 620; } .num.today span { background: var(--push); }
 .long-more { position: absolute; left: 0; top: 0; height: 21px; padding: 0 9px; border-radius: 7px; font-size: 12px; font-weight: 520; color: var(--t2); transition: color .15s; } .long-more:hover { color: var(--t1); } .slips .more { position: absolute; left: 0; top: 0; font-size: 11.5px; line-height: 19px; font-weight: 520; }
-.field { position: absolute; left: 0; right: 0; top: 0; overflow: hidden; mask-image: linear-gradient(transparent, #000 10px); }
+.field { position: absolute; left: 0; right: 0; top: 0; overflow: clip; mask-image: linear-gradient(transparent, #000 10px); }
 .hours, .slips { position: absolute; inset: 0; } .slips { z-index: 0; }
 .hours > i { position: absolute; left: calc(var(--gut, 46px) + 2px); width: 4000px; top: 0; height: 1px; background: var(--hair); } .hours > i span { position: absolute; right: calc(100% + 8px); white-space: nowrap; top: -8px; font-size: 11.5px; line-height: 16px; color: var(--t3); font-variant-numeric: tabular-nums; }
 .hours > i small { position: absolute; right: calc(100% + 52px); white-space: nowrap; top: -8px; font-size: 11.5px; line-height: 16px; color: var(--t3); opacity: calc(var(--zone, 0) * .75); font-variant-numeric: tabular-nums; }

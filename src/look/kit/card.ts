@@ -40,7 +40,7 @@ let clear = 0.72;
 /** Draws what is above everything. Without anything there it isn't there either. */
 export function paint() {
   const bodies = floats.map((f) => ({ boxes: f.box(), join: f.join, fill: '--card', was: f.was, lift: f.lift ?? 0.7, alpha: (f.alpha ?? 1) * (f.glass ? clear : 1) }));
-  liquid.el.style.display = bodies.length ? 'block' : 'none';
+  liquid.el.style.display = liquid.plain.style.display = bodies.length ? 'block' : 'none';
   if (!bodies.length) return;
   const id = `${innerWidth} ${innerHeight} ${devicePixelRatio} ${document.documentElement.dataset.theme}`;
   if (id !== sized) (sized = id), liquid.size(innerWidth, innerHeight), liquid.theme(), (clear = +getComputedStyle(document.documentElement).getPropertyValue('--through') || 0.72);
@@ -365,9 +365,11 @@ interface MenuLook {
 }
 /** What only says which key does the same. */
 const KEY = /^(?:[⇧⌃⌘⌥]|Ctrl |Alt )*[^\d\s]$/;
+let menus = 0;
 /** A few things to choose from. What one is at lies on a drop, which goes along. */
 export function menu(from: HTMLElement, all: Item[], opt: MenuLook = {}) {
   const drop = h('i.drop');
+  const id = `menu${++menus}`;
   let cur = -1;
   let taken = false;
   const a = new Spring(0, [46, 0.84]);
@@ -392,7 +394,7 @@ export function menu(from: HTMLElement, all: Item[], opt: MenuLook = {}) {
     const i = items.push(it) - 1;
     const more = (e: Event) => (e.preventDefault(), e.stopPropagation(), (held = taken = true), c.shut(), it.more!());
     const el = h(`button.item${it.body ? '.own' : ''}${it.is ? '.sift' : ''}`, {
-      type: 'button', role: it.is ? 'menuitemcheckbox' : null, style: it.deep ? { '--deep': it.deep } : null, onpointermove: () => mark(items.indexOf(it)), onclick: () => held || (mark(items.indexOf(it)), take()), oncontextmenu: it.more ? more : null,
+      type: 'button', id: `${id}-${i}`, role: it.is ? 'menuitemcheckbox' : 'menuitem', tabIndex: -1, style: it.deep ? { '--deep': it.deep } : null, onpointermove: () => mark(items.indexOf(it)), onclick: () => held || (mark(items.indexOf(it)), take()), oncontextmenu: it.more ? more : null,
       onpointerdown: it.more ? (e: PointerEvent) => {
         if (e.pointerType === 'mouse') return;
         const off = after(460, () => more(e));
@@ -443,7 +445,7 @@ export function menu(from: HTMLElement, all: Item[], opt: MenuLook = {}) {
   const parts = all.map((x) => (x.head ? [head(x)] : x.line ? [h('div.item-line'), row(x)] : [row(x)]));
   tell();
   const own = items.length;
-  const body = h('div.items', null, drop, parts);
+  const body = h('div.items', { role: 'menu', tabIndex: -1 }, drop, parts);
   // Of so many one only types a piece of the name.
   const field = opt.find ? h<HTMLInputElement>('input', { type: 'text', placeholder: opt.find.holder, 'aria-label': opt.find.holder, spellcheck: false, autocomplete: 'off' }) : null;
   const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -475,6 +477,7 @@ export function menu(from: HTMLElement, all: Item[], opt: MenuLook = {}) {
     const first = cur < 0;
     cur = i;
     rows.forEach((r, n) => r.classList.toggle('cur', n === i));
+    i < 0 ? body.removeAttribute('aria-activedescendant') : body.setAttribute('aria-activedescendant', rows[i].id);
     if (i < 0) o.go(0);
     else {
       const [y, e] = [rows[i].offsetTop, rows[i].offsetTop + rows[i].offsetHeight];
@@ -507,10 +510,18 @@ export function menu(from: HTMLElement, all: Item[], opt: MenuLook = {}) {
   };
   const w = hand && !opt.solid ? Math.min(innerWidth - 24, Math.round((opt.w ?? 224) * 1.18)) : opt.w ?? 224;
   const c = new Card(from, el, { w, way: opt.way, align: opt.align, pad: opt.pad, r: opt.r, solid: opt.solid, shift: opt.shift, copy: !opt.solid && !opt.bare });
-  c.onshut = () => opt.onshut?.(taken, cur);
+  // Whoever hears the page instead of seeing it is told what they are at. A text one is writing in keeps the caret.
+  const had = document.activeElement as HTMLElement | null;
+  const writes = !!had?.closest('input, textarea, [contenteditable]');
+  if (!field && !writes) after(60, () => body.isConnected && document.activeElement === had && body.focus({ preventScroll: true }));
+  c.onshut = () => {
+    if (!writes && had?.isConnected && had !== document.body && el.contains(document.activeElement)) had.focus({ preventScroll: true });
+    opt.onshut?.(taken, cur);
+  };
   c.onkey = (e) => {
-    if (e.key === 'ArrowDown' || e.key === 'j') by(1);
-    else if (e.key === 'ArrowUp' || e.key === 'k') by(-1);
+    if (e.key === 'ArrowDown' || e.key === 'j' || (e.key === 'Tab' && !e.shiftKey)) by(1);
+    else if (e.key === 'ArrowUp' || e.key === 'k' || e.key === 'Tab') by(-1);
+    else if (e.key === 'Home' || e.key === 'End') (cur = -1), by(e.key === 'Home' ? 1 : -1);
     else if (e.key === 'Enter' || e.key === ' ') mark(cur < 0 ? seen()[0] : cur), take();
     else if (/^[1-9]$/.test(e.key) && seen()[+e.key - 1] !== undefined) mark(seen()[+e.key - 1]), take();
     else return false;
