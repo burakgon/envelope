@@ -189,6 +189,12 @@ class Finder {
     this.at = app.last();
     this.input.value = this.q = '';
     this.found = [];
+    this.words = [];
+    this.plan = null;
+    this.says.clear();
+    this.sought.clear();
+    this.el.classList.remove('some');
+    this.stars();
     void time.book.sure(-30, 60).then(() => this.q && this.turn(true));
     this.ask('');
     this.offer();

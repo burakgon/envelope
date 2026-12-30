@@ -108,4 +108,25 @@ export default [
       await w.until(async () => (await w.subjects()).length > 0, 'nothing is found');
     },
   },
+  {
+    name: 'a search that is kept leaves nothing behind in the next one',
+    run: async (w) => {
+      await w.key('/');
+      await w.type('roadmap');
+      await w.sees('.list mark', 'roadmap');
+      await w.click('.finder .keeps');
+      await w.toast('Saved');
+      await w.key('Escape');
+      await w.key('Escape');
+      await w.sees('#place', 'Inbox');
+      await w.key('/');
+      await w.sees('.often button');
+      await w.wait(400);
+      w.is(await w.page.locator('.finder button').filter({ visible: true }).count(), 0, 'buttons beside an empty search');
+      w.is(await w.page.locator('.list mark').filter({ visible: true }).count(), 0, 'words still marked');
+      await w.click('.looked-one', 'roadmap');
+      await w.sees('.list mark', 'roadmap');
+      w.is(await w.page.locator('.finder .keeps').getAttribute('aria-pressed'), 'true', 'its star');
+    },
+  },
 ];
