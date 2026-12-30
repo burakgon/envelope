@@ -1,15 +1,20 @@
 name: Release
 
-# Builds Envelope for Linux into a draft, which only maintainers see. Start it
-# by hand on main, try the file, then publish the draft: that makes the tag,
-# and every Envelope that is an AppImage replaces itself with the new one.
-# Pushing the tag first starts it as well. With "try" it only builds: nothing is
-# signed or uploaded, whatever version is out.
+# Builds Envelope for Linux and macOS into a draft, which only maintainers see. Start it by hand on main, try the
+# files, then publish the draft: that makes the tag, and every Envelope that was not installed by something else
+# replaces itself with the new one. Pushing the tag first starts it as well.
+#
+# With "try" it only builds, on any branch: nobody signs anything, and nothing is uploaded, whatever version is out.
+# With "sign" besides, everything is signed and tried as for a release, on main alone, and still nothing is uploaded.
 on:
   workflow_dispatch:
     inputs:
       try:
         description: Only see that it builds, and how long that takes
+        type: boolean
+        default: false
+      sign:
+        description: With the one above, sign it all the same, have Apple look at it, and an older Envelope take it
         type: boolean
         default: false
   push:
@@ -19,23 +24,40 @@ permissions:
   contents: write
 
 jobs:
-  # Publishing a draft pushes its tag. The file that was tried stays then.
+  # Publishing a draft pushes its tag. The files that were tried stay then.
   look:
     name: Is this version out?
     runs-on: ubuntu-24.04
     outputs:
       out: ${{ steps.look.outputs.out }}
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
       - id: look
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v$(jq -r .version src-tauri/tauri.conf.json)
-          draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>&1) || [ "$draft" = 'release not found' ]
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          draft=$(gh release view "v$version" --json isDraft --jq .isDraft 2>&1) || [ "$draft" = 'release not found' ]
           [ "$draft" = false ] && out=yes || out=no
-          echo "$tag is out: $out"
-          echo "out=$out" >> "$GITHUB_OUTPUT"
+          echo "v$version is out: $out"
+          echo "out=$out" >>"$GITHUB_OUTPUT"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+      - name: The draft
+        if: steps.look.outputs.out == 'no' && !inputs.try
+        env:
+          VERSION: ${{ steps.look.outputs.version }}
+        run: |
+          # What the changelog says, until somebody writes something shorter.
+          awk -v v="## [$VERSION]" 'index($0, "## [") == 1 { on = index($0, v) == 1; next } on' CHANGELOG.md >notes.md
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release edit "v$VERSION" --target "$GITHUB_SHA"
+          else
+            gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "Envelope $VERSION" --notes-file notes.md
+          fi
+          # Envelopes look for this first. It comes back once everything that it speaks of is there.
+          if gh release view "v$VERSION" --json assets --jq '.assets[].name' | grep -qx latest.json; then
+            gh release delete-asset "v$VERSION" latest.json --yes
+          fi
 
   appimage:
     name: AppImage
@@ -43,8 +65,8 @@ jobs:
     if: needs.look.outputs.out == 'no' || inputs.try
     # The oldest supported runner: what is built there also runs on older distributions.
     runs-on: ubuntu-22.04
-    # Has the key that installed Envelopes know new ones by, for main and version tags alone.
-    environment: release
+    # Has the keys, for main and version tags alone.
+    environment: ${{ (!inputs.try || inputs.sign) && 'release' || '' }}
     steps:
       - uses: actions/checkout@v7
       - name: System libraries
@@ -61,22 +83,130 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun tauri build
       - name: Sign it
-        if: ${{ !inputs.try }}
+        if: ${{ !inputs.try || inputs.sign }}
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: scripts/release.sh out
+        run: scripts/release.sh out && mv out/latest.json linux.json
       - name: Put it into the draft
         if: ${{ !inputs.try }}
         env:
           GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$(jq -r .version linux.json)" out/* --clobber
+      - if: ${{ !inputs.try || inputs.sign }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: said-linux
+          path: linux.json
+          retention-days: 1
+
+  # One app for both kinds of processors: nobody has to know which one they have, Apple looks at one, and an Envelope
+  # that replaces itself fetches one. Here is what takes long, for each of them and without any key.
+  mac-program:
+    name: macOS, ${{ matrix.target }}
+    needs: look
+    if: needs.look.outputs.out == 'no' || inputs.try
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    # The newest one: how windows look goes by the system that an app was built with.
+    runs-on: macos-26
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install && rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun tauri build --no-bundle --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/envelope
+          retention-days: 1
+
+  mac:
+    name: macOS
+    needs: mac-program
+    runs-on: macos-26
+    environment: ${{ (!inputs.try || inputs.sign) && 'release' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: program-*
+          path: programs
+      - name: Make the app
         run: |
-          version=$(jq -r .version out/latest.json)
-          # What the changelog says, until somebody writes something shorter.
-          awk -v v="## [$version]" 'index($0, "## [") == 1 { on = index($0, v) == 1; next } on' CHANGELOG.md > notes.md
-          if gh release view "v$version" > /dev/null 2>&1; then
-            gh release edit "v$version" --target "$GITHUB_SHA"
-          else
-            gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Envelope $version" --notes-file notes.md
-          fi
-          gh release upload "v$version" out/* --clobber
+          mkdir -p target/universal-apple-darwin/release
+          lipo -create -output target/universal-apple-darwin/release/envelope programs/*/envelope
+          chmod +x target/universal-apple-darwin/release/envelope
+          bun tauri bundle --target universal-apple-darwin --bundles app
+      - name: Sign it, and have Apple look at it
+        env:
+          RELEASE: ${{ (!inputs.try || inputs.sign) && 'yes' || '' }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: scripts/release-mac.sh target/universal-apple-darwin/release/bundle/macos/Envelope.app out
+      # Not everybody who makes a release has a Mac: these are the pictures of the image being opened, of what macOS
+      # says to somebody who has downloaded it, and of the app.
+      - name: Open it as somebody who has downloaded it
+        run: scripts/mac/opens.sh out/Envelope-macOS.dmg pictures
+      # Nobody could mend this once it is out.
+      - name: Have an older Envelope replace itself with it
+        if: ${{ !inputs.try || inputs.sign }}
+        run: RELEASE=out OUT=pictures/update SCREEN=1600x900 bun scripts/mac-update-e2e.mjs
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macOS, how it opens
+          path: pictures
+          retention-days: 7
+      - name: Put it into the draft
+        if: ${{ !inputs.try }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$(jq -r .version src-tauri/tauri.conf.json)" out/Envelope-macOS.* --clobber
+      - if: ${{ !inputs.try || inputs.sign }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: said-macos
+          path: out/macos.json
+          retention-days: 1
+
+  latest:
+    name: What Envelopes read of it
+    needs: [appimage, mac]
+    if: ${{ !inputs.try || inputs.sign }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: said-*
+          merge-multiple: true
+      # Envelopes up to 0.10 look for the AppImage at the top.
+      - run: |
+          jq -s '.[0] + { macos: .[1] }' linux.json macos.json >latest.json
+          jq 'del(.signature, .macos.signature)' latest.json
+          jq -e '[.version, .size, .signature, .macos.size, .macos.signature, .macos.needs] | all' latest.json
+      - name: Put it into the draft
+        if: ${{ !inputs.try }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "v$(jq -r .version latest.json)" latest.json --clobber

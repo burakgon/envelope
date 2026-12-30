@@ -1,0 +1,20 @@
+<!-- What lies behind the app in the disk image: the lining of Envelope's window, and the way to the Applications folder.
+     background.tiff is made from it, for screens of both densities:
+       for d in 1 2; do rsvg-convert -z $d background.svg | magick - -alpha off -units PixelsPerInch -density $((72 * d)) $d.miff; done
+       magick 1.miff 2.miff -compress zip background.tiff -->
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400">
+  <defs>
+    <linearGradient id="ground" x2="0" y2="1"><stop stop-color="#f3f3f4"/><stop offset="1" stop-color="#e3e3e6"/></linearGradient>
+    <pattern id="lines" width="22" height="7" patternUnits="userSpaceOnUse">
+      <path d="M-1 11.300 11 2l12 9.300M-1 4.300 11-5l12 9.300M-1 18.300 11 9l12 9.300" fill="none" stroke="#000"/>
+    </pattern>
+    <linearGradient id="rises" x2="0" y2="1"><stop offset=".3" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient>
+    <mask id="fades"><rect width="640" height="400" fill="url(#rises)"/></mask>
+  </defs>
+  <rect width="640" height="400" fill="url(#ground)"/>
+  <rect width="640" height="400" fill="url(#lines)" opacity=".09" mask="url(#fades)"/>
+  <g fill="none" stroke="#1b1b1d" stroke-opacity=".42" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M274 176c22-14 66-15 86-3" stroke-dasharray=".1 6.500"/>
+    <path d="M358.500 165.500l9 11.500-14 2"/>
+  </g>
+</svg>
