@@ -5,6 +5,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 /// What the desktop knows Envelope by.
 pub const ID: &str = "io.github.burakgon.Envelope";
@@ -28,8 +29,6 @@ macro_rules! icon {
         )
     };
 }
-/// The icon that is sharp at any size, among [`ICONS`].
-const SCALABLE: &str = "icons/hicolor/scalable/apps/io.github.burakgon.Envelope.svg";
 const ICONS: [(&str, &[u8]); 5] = [
     icon!("32x32", "png"),
     icon!("48x48", "png"),
@@ -37,6 +36,37 @@ const ICONS: [(&str, &[u8]); 5] = [
     icon!("256x256", "png"),
     icon!("scalable", "svg"),
 ];
+/// What the entry shows, by night and by day. A desktop remembers what it has
+/// drawn by the name of the file: another drawing needs another one.
+const SHOWN: [(&str, &[u8]); 2] = [
+    (
+        "io.github.burakgon.Envelope-night",
+        include_bytes!("../../../packaging/icons/envelope.svg"),
+    ),
+    (
+        "io.github.burakgon.Envelope-day",
+        include_bytes!("../../../packaging/icons/envelope-light.svg"),
+    ),
+];
+
+/// The folder with our icons, once they are there.
+static LAID_OUT: OnceLock<PathBuf> = OnceLock::new();
+
+/// The icon that goes with the desktop, for what is told of one. By its name
+/// there is only the one that everybody else knows, as from a package.
+pub fn icon() -> String {
+    let file = LAID_OUT.get().map(|data| drawing(data, goes_with_it()));
+    let file = file.and_then(|file| url::Url::from_file_path(file).ok());
+    file.map_or_else(|| ID.to_owned(), String::from)
+}
+
+fn goes_with_it() -> &'static str {
+    SHOWN[usize::from(super::icon::by_day())].0
+}
+
+fn drawing(data: &Path, name: &str) -> PathBuf {
+    data.join(format!("icons/hicolor/scalable/apps/{name}.svg"))
+}
 
 /// The file this Envelope runs from, when it is an AppImage.
 pub fn file() -> Option<PathBuf> {
@@ -60,7 +90,8 @@ pub fn started_in() -> PathBuf {
         .unwrap_or_else(|| "/".into())
 }
 
-/// Puts Envelope into the menu, or where the file is now into its entry.
+/// Puts Envelope into the menu, or where the file is now and the icon that goes
+/// with the desktop into its entry.
 pub fn join_menu() {
     let (Some(file), Some(data)) = (file(), dirs::data_dir()) else {
         return;
@@ -70,7 +101,11 @@ pub fn join_menu() {
     if is_there(&file, &data, shared) {
         return;
     }
-    match join(&file, &data) {
+    let joined = join(&file, &data, goes_with_it());
+    if joined.is_ok() {
+        let _ = LAID_OUT.set(data.clone());
+    }
+    match joined {
         Ok(false) => {}
         Ok(true) => {
             tracing::info!("the menu has this Envelope now: {}", file.display());
@@ -111,7 +146,7 @@ fn is_there<'a>(file: &Path, data: &Path, shared: impl Iterator<Item = &'a Path>
 }
 
 /// Whether anything had to be written for it.
-fn join(file: &Path, data: &Path) -> io::Result<bool> {
+fn join(file: &Path, data: &Path, shown: &str) -> io::Result<bool> {
     let path = file
         .to_str()
         .filter(|path| !path.contains(char::is_control))
@@ -120,9 +155,12 @@ fn join(file: &Path, data: &Path) -> io::Result<bool> {
     for (name, icon) in ICONS {
         new |= keep(&data.join(name), icon)?;
     }
+    for (name, icon) in SHOWN {
+        new |= keep(&drawing(data, name), icon)?;
+    }
     // By its path: a desktop that runs already does not know of icons that
     // came after it started, and would show none until the next login.
-    let icon = data.join(SCALABLE);
+    let icon = drawing(data, shown);
     let icon = icon.to_str().unwrap_or(ID);
     let entry = data.join("applications").join(format!("{ID}.desktop"));
     new |= keep(&entry, entry_for(path, icon).as_bytes())?;
@@ -201,7 +239,7 @@ mod tests {
         };
         let there = || is_there(file, &data, [Path::new(""), &usr].into_iter());
         assert!(!there(), "nothing is there at all");
-        assert!(join(file, &data).unwrap());
+        assert!(join(file, &data, ID).unwrap());
         assert!(!there(), "ours alone, which follows the file");
         entry(&data, "other.desktop", "[Desktop Entry]\nExec=other %u\n");
         assert!(!there());
@@ -222,7 +260,8 @@ mod tests {
     fn joins_the_menu_once_and_follows_the_file() {
         let data = std::env::temp_dir().join(format!("envelope-menu-{}", std::process::id()));
         let entry = data.join("applications/io.github.burakgon.Envelope.desktop");
-        assert!(join(Path::new("/opt/my apps/Envelope.AppImage"), &data).unwrap());
+        let [night, day] = SHOWN.map(|(name, _)| name);
+        assert!(join(Path::new("/opt/my apps/Envelope.AppImage"), &data, night).unwrap());
         let text = std::fs::read_to_string(&entry).unwrap();
         for line in [
             "TryExec=/opt/my apps/Envelope.AppImage",
@@ -232,17 +271,24 @@ mod tests {
         ] {
             assert!(text.lines().any(|l| l == line), "{line} is not in {text}");
         }
-        let icon = text.lines().find_map(|l| l.strip_prefix("Icon="));
-        assert!(Path::new(icon.unwrap()).is_file(), "{text}");
+        let icon = |text: &str| {
+            let icon = text.lines().find_map(|l| l.strip_prefix("Icon="));
+            std::fs::read(icon.unwrap()).unwrap()
+        };
+        assert_eq!(icon(&text), SHOWN[0].1);
         assert!(text.contains("x-scheme-handler/mailto;"), "{text}");
         assert!(!text.contains("Exec=envelope"), "{text}");
 
         // As it is, nothing is written: the desktop would read its menu anew.
-        assert!(!join(Path::new("/opt/my apps/Envelope.AppImage"), &data).unwrap());
-        assert!(join(Path::new("/home/me/Envelope.AppImage"), &data).unwrap());
+        assert!(!join(Path::new("/opt/my apps/Envelope.AppImage"), &data, night).unwrap());
+        assert!(join(Path::new("/home/me/Envelope.AppImage"), &data, night).unwrap());
         let text = std::fs::read_to_string(&entry).unwrap();
         assert!(!text.contains("/opt/"), "{text}");
-        assert!(join(Path::new("/home/me/two\nlines"), &data).is_err());
+        // By day there is another icon.
+        assert!(join(Path::new("/home/me/Envelope.AppImage"), &data, day).unwrap());
+        let text = std::fs::read_to_string(&entry).unwrap();
+        assert_eq!(icon(&text), SHOWN[1].1);
+        assert!(join(Path::new("/home/me/two\nlines"), &data, day).is_err());
         std::fs::remove_dir_all(data).unwrap();
     }
 }

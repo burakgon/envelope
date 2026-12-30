@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="packaging/icons/envelope.svg" width="96" height="96" alt="Envelope logo">
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="packaging/icons/envelope-light.svg">
+  <img src="packaging/icons/envelope.svg" width="128" height="128" alt="Envelope's icon: an envelope of glass with the Moon in it">
+</picture>
 
 # Envelope
 

@@ -24,6 +24,24 @@ const native = (w, selector) =>
   });
 export default [
   {
+    name: 'the icon in the tab goes with the browser, also when that turns light while Envelope is open',
+    run: async (w) => {
+      /** The file that the page names, if it is there. */
+      const icon = () =>
+        w.page.evaluate(async () => {
+          const { href } = document.querySelector('link[rel=icon]');
+          const { ok, headers } = await fetch(href);
+          return ok && headers.get('content-type').includes('svg') ? href.split('/').at(-1) : `no ${href}`;
+        });
+      const is = (name) => w.until(async () => (await icon()) === name, async () => `the icon is ${await icon()}, not ${name}`);
+      await is('favicon-night.svg');
+      await w.page.emulateMedia({ colorScheme: 'light' });
+      await is('favicon-day.svg');
+      await w.page.emulateMedia({ colorScheme: 'dark' });
+      await is('favicon-night.svg');
+    },
+  },
+  {
     name: 'a letter opens in a window of its own, which has its keys and shuts with Escape',
     run: async (w) => {
       await w.open('Q4 roadmap');

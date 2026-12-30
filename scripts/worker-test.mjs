@@ -107,7 +107,7 @@ await until(() => page.evaluate(() => !!navigator.serviceWorker.controller));
 check('the first page is under its care at once', await page.evaluate(() => !!navigator.serviceWorker.controller));
 const first = await kept();
 const app = Object.keys(first).find((name) => name.startsWith('envelope-app-'));
-check('the page, its script and its styles are kept', ['/', '/favicon.svg'].every((p) => first[app]?.includes(p)) && first[app].some((p) => p.endsWith('.js')) && first[app].some((p) => p.endsWith('.css')));
+check('the page, its script and its styles are kept', ['/', '/favicon-night.svg', '/favicon-day.svg'].every((p) => first[app]?.includes(p)) && first[app].some((p) => p.endsWith('.js')) && first[app].some((p) => p.endsWith('.css')));
 check('other languages are not loaded for nothing', !first[app].some((p) => /\/(de|fr|ja|pl)-/.test(p)), first[app].join(' '));
 
 for (const path of PRIVATE) {

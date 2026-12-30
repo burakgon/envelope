@@ -19,7 +19,7 @@ pub fn show(app: &AppHandle, note: Note) {
         n.appname("Envelope")
             .summary(&note.title)
             .body(&body)
-            .icon("io.github.burakgon.Envelope")
+            .icon(&super::appimage::icon())
             .hint(notify_rust::Hint::DesktopEntry(
                 "io.github.burakgon.Envelope".into(),
             ))

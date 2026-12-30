@@ -20,6 +20,8 @@ if [ "${RELEASE:-}" = yes ]; then
     [ -n "${!one:-}" ] || { echo "$one is missing" >&2; exit 1; }
   done
 fi
+# From macOS 26 on the icon goes with light and dark. The bundler only says so where it could not make that one.
+[ -f "$app/Contents/Resources/Assets.car" ] || { echo "The icon for macOS 26 is missing: that takes Xcode 26." >&2; exit 1; }
 work=$(mktemp -d)
 keychain=$work/signing.keychain-db
 before=$(security list-keychains -d user | tr -d '" ')

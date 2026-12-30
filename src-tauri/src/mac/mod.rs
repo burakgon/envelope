@@ -26,7 +26,7 @@ use objc2_foundation::{
 };
 use parking_lot::Mutex;
 use tauri::menu::Menu;
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindow, WebviewWindowBuilder, Wry};
 use tauri_plugin_window_state::StateFlags;
 
@@ -230,6 +230,9 @@ pub fn tray_icon(
         .menu(menu)
         .show_menu_on_left_click(true))
 }
+
+/// It is there. The system colours it already.
+pub fn in_tray(_: &TrayIcon<Wry>) {}
 
 /// Envelope itself, for what the system calls.
 static APP: OnceLock<AppHandle> = OnceLock::new();

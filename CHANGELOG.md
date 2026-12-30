@@ -4,6 +4,14 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-30
+
+Envelope has a new icon: an envelope of glass with the Moon in it. By night the Moon is full, by day it is a new one.
+
+### Changed
+- The icon goes with the light and dark of what is around it: in the menu, the dock and the panel on Linux, in the tab of the browser, and on macOS 26 with the icon style chosen in System Settings.
+- The icon in the panel and in the menu bar has the colour of the others next to it, and so has the one on a phone whose home screen gives all icons one colour.
+
 ## [0.11.4] — 2026-12-30
 
 ### Changed
@@ -420,7 +428,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.11.4...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/burakgon/envelope/compare/v0.11.4...v0.12.0
 [0.11.4]: https://github.com/burakgon/envelope/compare/v0.11.3...v0.11.4
 [0.11.3]: https://github.com/burakgon/envelope/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/burakgon/envelope/compare/v0.11.1...v0.11.2

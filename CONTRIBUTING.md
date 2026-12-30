@@ -149,7 +149,7 @@ For how the pieces fit together, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.m
 - `src-tauri/` — the apps for Linux and macOS: windows, the tray, notifications, files, the `att://` protocol. It reaches the server with `crates/envelope-client`.
 - `src/` — the interface in TypeScript. `src/lib/api` is the typed boundary to the backend: a server, reached from a browser (`web.ts`) or through the apps for Linux and macOS (`tauri.ts`), or the demo (`mock.ts`); `src/lib/stores` hold app state, with Svelte 5; `src/look` is what one sees and how it moves. `src/web` is what only the web app has.
 - `packaging/` — icons, desktop entry, AppStream metadata and Arch packaging.
-- `scripts/` — the development servers, the browser tests, screenshots for the README; `scripts/cloud` builds and deploys the server.
+- `scripts/` — the development servers, the browser tests, screenshots for the README; `scripts/cloud` builds and deploys the server, and `bun scripts/icons.mjs` draws the icon into every file that shows it (`packaging/icons`, `src-tauri/icons`, `public`).
 - `infra/` — the server on AWS and behind Cloudflare: [infra/README.md](infra/README.md).
 
 ## Guidelines
