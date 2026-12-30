@@ -27,6 +27,22 @@ export default [
     },
   },
   {
+    name: 'where there is no signature, a click anywhere below the words goes on writing',
+    with: { session: { 'envelope.demo.single': '2' } },
+    run: async (w) => {
+      await w.write('Maya', 'No signature', 'Hello');
+      w.is(await body(w), 'Hello', 'the words');
+      await w.key('Home');
+      const { x, y, width, height } = await w.$('.writer .words').boundingBox();
+      await w.page.mouse.click(x + width / 2, y + height - 6);
+      await w.type(' there');
+      w.is(await body(w), 'Hello there', 'the words');
+      await w.page.mouse.click(x + width / 2, y + height + 120);
+      await w.type('!');
+      w.is(await body(w), 'Hello there!', 'the words');
+    },
+  },
+  {
     name: 'a sent letter lies in Sent',
     with: { set: { undoSendDelayMs: 0 } },
     run: async (w) => {

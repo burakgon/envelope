@@ -28,7 +28,10 @@ export function says() {
   time.which.querySelector('span')!.textContent = text;
   // One of them doesn't let us in any more: then not everything is there that should be.
   time.which.classList.toggle('misses', accounts.some((a) => health.lacks(a.real) === 'again'));
+  again();
 }
+/** What one looks at is what there is: a calendar that comes in meanwhile takes its place in the open card. */
+let again = () => {};
 /** The colours a calendar can have. Whatever else shows it gets the full one, in here they are as quiet as all the others. */
 const DYES = ['#6d6f78', '#4f7cff', '#2bb3a3', '#34a853', '#a3c23a', '#f4b400', '#f08a24', '#e8453c', '#e3508f', '#9b59d0'];
 export const dye = (c: Calendar) => c.colour || 'rgb(var(--ink) / .34)';
@@ -127,10 +130,18 @@ let card: Card | null = null;
 time.onwhich = (from) => {
   if (card) return card.shut();
   const all = app.lens ? h('div.items', null, h('button.item', { type: 'button', onclick: () => (card?.shut(), app.through(null)) }, h('i', { html: I.pile }), h('span', null, t('settings.rules.allAccounts')))) : null;
+  const some = h('div.items');
+  const kinds = () => JSON.stringify([calendars.map((c) => [c.id, c.name, c.to, c.colour]), accounts.map((a) => [a.id, a.name, wants(a)])]);
+  let was = '';
+  const fill = () => {
+    if (was === (was = kinds())) return;
+    some.replaceChildren(...lines(), row(look(I.ringed), t('look.todo'), set.jobs, (on) => ((set.jobs = on), time.book.stale()), (e) => !!e.task));
+    card?.fit();
+  };
+  fill();
+  again = fill;
   const content = h('div.menu.which-one', null, all, all && h('div.item-line'),
-    h('div.items', null,
-      lines(),
-      row(look(I.ringed), t('look.todo'), set.jobs, (on) => ((set.jobs = on), time.book.stale()), (e) => !!e.task)),
+    some,
     h('div.item-line'),
     h('div.items', null,
       row(look(I.sun), t('look.cal.weekends'), set.ends, (on) => ((set.ends = on), keep(), time.weekly())),
@@ -141,7 +152,7 @@ time.onwhich = (from) => {
     h('div.item-line'),
     h('div.items', null, h('button.item', { type: 'button', onclick: () => (card?.shut(), subscribe('')) }, h('i', { html: I.plus }), h('span', null, t('calendar.sidebar.subscribe')))));
   card = new Card(from, content, { w: 268, align: app.at.phone ? 'start' : 'end', way: ['down'], r: 16, pad: app.at.phone ? 9 : 0 });
-  card.onshut = () => ((card = null), time.among(null));
+  card.onshut = () => ((card = null), (again = () => {}), time.among(null));
   card.onkey = walk(() => [...content.querySelectorAll<HTMLElement>('.onoff')]);
 };
 /** One more, which somebody publishes at an address. The settings have a line for that. */

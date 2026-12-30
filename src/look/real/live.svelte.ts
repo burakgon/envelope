@@ -71,9 +71,9 @@ function heard(e: EngineEvent) {
     boxes.renew();
     const first = e.threads.find((x) => x.category === 'people') ?? e.threads[0];
     if (first) app.comes(boxes.letterOf(first));
-  } else if (e.type === 'calendarChanged') void book.calendars();
+  } else if (e.type === 'calendarChanged') void book.calendars().then(calendars);
   else if (e.type === 'tasksChanged') book.stale();
-  else if (e.type === 'contactsChanged') void book.calendars();
+  else if (e.type === 'contactsChanged') void book.calendars().then(calendars);
 }
 
 /** In the demo: that it is one, and where the real one is. */
@@ -219,7 +219,7 @@ export function connect() {
   app.side.lens.oncheck = () => void check();
   opened(check);
   app.side.lens.looked = () => (dayOf(looked) ? '' : clock(minOf(looked)));
-  void book.calendars();
+  void book.calendars().then(calendars);
   // The time goes on, and at midnight every day gets another number.
   let timer = 0;
   const minute = () => {

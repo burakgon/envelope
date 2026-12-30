@@ -2,7 +2,7 @@
 // asked for again whenever something has changed. What one does is seen at once: until the answer to it is here, it is held
 // against whatever an older answer still says.
 import { api } from '../../lib/api';
-import type { Folder, FolderRole, ListFilter, Mailbox, MessageView, MoveTarget, OutboxItem, SortOrder, ThreadSummary, ToastStep, UndoToken } from '../../lib/api/types';
+import type { Account, Folder, FolderRole, ListFilter, Mailbox, MessageView, MoveTarget, OutboxItem, SortOrder, ThreadSummary, ToastStep, UndoToken } from '../../lib/api/types';
 import { t } from '../../lib/i18n';
 import { mail } from '../../lib/stores/mail.svelte';
 import { errorMessage, outOfReach, toasts } from '../../lib/stores/toasts.svelte';
@@ -587,6 +587,8 @@ class Source {
   }
 }
 /** What lies in one place, seen one way: all that belongs into it, wherever it is asked for. */
+/** Whether the first letters of an account are here, or it turned out that there are none. */
+const settled = (a: Account) => mail.hasMail(a.id) || (a.sync.state === 'idle' && mail.folders.some((f) => f.accountId === a.id));
 class Pile {
   letters: Letter[] = [];
   /** An answer is here. */
@@ -595,6 +597,8 @@ class Pile {
   stale = true;
   asked = -1;
   private busy: Promise<void> | null = null;
+  /** The accounts whose first letters were there when this was asked for. */
+  private had = new Set<number>();
   constructor(
     readonly sources: Source[],
     readonly sort: SortOrder | 'then',
@@ -612,6 +616,7 @@ class Pile {
     if (this.busy) return this.busy.then(() => (this.stale ? this.load() : undefined));
     this.stale = false;
     const asked = ++tick;
+    const had = mail.accounts.filter(settled).map((a) => a.id);
     this.busy = (async () => {
       const all = await Promise.allSettled([(async () => (this.own = await this.besides()))(), ...this.sources.map((s) => s.load(0, Math.max(PAGE, s.rows.length)))]);
       const no = all.flatMap((x) => (x.status === 'rejected' ? [x.reason] : []));
@@ -619,11 +624,17 @@ class Pile {
       if (wrong) toasts.error(errorMessage(wrong));
       this.away = no.length > 0 && !wrong;
       // Of what lies in several places one sees at least those that are here.
-      if (!wrong) this.take(asked, !no.length);
+      if (!wrong) this.take(asked, !no.length), (this.had = new Set(had));
       this.busy = null;
       onchange();
     })();
     return this.busy;
+  }
+  /** Those whose first letters have come since: what the last answer says of them no longer counts. */
+  early() {
+    const all = mail.accounts.filter((a) => !this.had.has(a.id) && settled(a));
+    if (all.length && this.here && !this.stale && !this.busy) this.stale = true;
+    return all;
   }
   /** Further down there is more. */
   async further() {
@@ -759,13 +770,22 @@ export function waiters(): Letter[] {
   return (due = [...all]);
 }
 let due: Letter[] = [];
-/** The accounts one looks through whose letters are still being fetched. */
-export const coming = () => mail.accounts.filter((a) => a.enabled && (!lens || String(a.id) === lens) && (a.sync.state === 'idle' ? !mail.folders.some((f) => f.accountId === a.id) : (a.sync.state === 'syncing' || a.sync.state === 'connecting') && (!mail.hasMail(a.id) || (a.sync.state === 'syncing' && !!a.sync.total))));
+/** The accounts one looks through whose letters are still being fetched, or not in this place yet. */
+export function coming(b: Box) {
+  const early = pile(b, part(b)).early();
+  return mail.accounts.filter((a) => {
+    const { sync } = a;
+    if (!a.enabled || (lens && String(a.id) !== lens)) return false;
+    if (early.includes(a)) return true;
+    if (sync.state === 'idle') return !mail.folders.some((f) => f.accountId === a.id);
+    return (sync.state === 'syncing' || sync.state === 'connecting') && (!mail.hasMail(a.id) || (sync.state === 'syncing' && !!sync.total));
+  });
+}
 /** Whether one knows already what is in there. */
 export const here = (b: Box) => {
   const p = pile(b, part(b));
   // Nothing is in there yet, because the first of it is still on its way.
-  const comes = p.here && !p.letters.length && coming().length > 0;
+  const comes = p.here && !p.letters.length && coming(b).length > 0;
   return { known: p.here && !comes, comes, away: p.away, more: p.more };
 };
 export const further = (b: Box) => pile(b, part(b)).further();

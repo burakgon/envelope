@@ -140,9 +140,10 @@ export class Pen {
   /** Only the words, without the signature. */
   text = () => (this.it ? this.it.state.doc.textBetween(0, this.end, '\n', ' ').trim() : '');
   /** One goes on where one has stopped: at the end of what is written, above the signature. */
-  focus() {
+  /** `end`: at the end of what is written, wherever one was in it. */
+  focus(end = false) {
     const it = this.editor;
-    if (!it.view.hasFocus()) focusAboveSignature(it);
+    if (end || !it.view.hasFocus()) focusAboveSignature(it);
   }
   get focused() {
     return !!this.it?.view.hasFocus();

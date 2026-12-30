@@ -466,7 +466,9 @@ export function createCache(o: CacheOptions): Cache {
 
     // Asked again for what is on the screen already, an old answer says nothing. And a further page
     // of a list has to fit the ones before it.
-    const patience = !o.online() ? 0 : rule.strict ? Infinity : (showing && met) || args.query?.offset ? PATIENCE : met ? (rule.wait ?? 0) : 0;
+    // Neither does one that knew of nothing: it would only be claimed that there still is nothing.
+    const none = command === 'threads' && !(e.value as T.ThreadPage).items.length;
+    const patience = !o.online() ? 0 : rule.strict ? Infinity : (showing && met) || args.query?.offset ? PATIENCE : met ? (rule.wait ?? (none ? PATIENCE : 0)) : 0;
     if (!patience) {
       if (o.online()) behind(e);
       return give(e, args);

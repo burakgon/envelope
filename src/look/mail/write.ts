@@ -115,9 +115,9 @@ export class Writer extends Desk {
     Files.over(this.el, () => (this.c ? this.files : null));
     // Below what is written one writes on.
     begins(this.body, (e) => {
-      if (e.button || (e.target as Element).closest('.whose, .about, .words, .file, .guess, .texts, .along, .marks, .tail')) return;
+      if (e.button || (e.target as Element).closest('.whose, .about, .own-words, .file, .guess, .texts, .along, .marks, .tail')) return;
       e.preventDefault();
-      this.pen.focus();
+      this.pen.focus(true);
     });
     this.about.addEventListener('keydown', (e) => (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) && !(e.ctrlKey || e.metaKey) && !composing(e) && (e.preventDefault(), this.pen.focus()));
     this.el.addEventListener('keydown', (e) => {

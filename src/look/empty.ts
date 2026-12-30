@@ -34,7 +34,7 @@ function why(): Why | null {
   if (!accounts.length) return { name: 'pushing', title: t('onboarding.addAccountTitle'), text: t('look.join.text'), does: [t('sidebar.addAccount'), () => side.lens.onadd()] };
   const those = (app.lens ? [account(app.lens)] : accounts).map((a) => a.real);
   // Its first letters are on their way.
-  const comes = boxes.coming();
+  const comes = app.isMail(app.box()) ? boxes.coming(app.kind(app.box() as app.Mails)) : [];
   if (comes.length) {
     let [here, all] = [0, 0];
     for (const { sync } of comes) if (sync.state === 'syncing' && sync.total) (here += Math.min(sync.fetched ?? 0, sync.total)), (all += sync.total);

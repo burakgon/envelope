@@ -106,9 +106,9 @@ class Reply extends Desk {
     page.el.append(lets());
     Files.over(page.el, () => (page.foot.classList.contains('none') || app.other ? null : this.files));
     begins(this.el, (e) => {
-      if (e.button || (e.target as Element).closest(this.pen.begun ? 'button, .words, .file, .mark' : 'button, .file, .mark')) return;
+      if (e.button || (e.target as Element).closest(this.pen.begun ? 'button, .own-words, .file, .mark' : 'button, .file, .mark')) return;
       e.preventDefault();
-      this.lies ? void this.begin() : this.pen.focus();
+      this.lies ? void this.begin() : this.pen.focus(true);
     });
     this.el.addEventListener('keydown', (e) => {
       if (e.defaultPrevented) return;
