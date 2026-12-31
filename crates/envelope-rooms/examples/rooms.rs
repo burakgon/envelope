@@ -137,6 +137,7 @@ impl Server {
             store,
             public_url: address.parse()?,
             vapid_private_key: None,
+            apple_push_key: None,
             version: "example".into(),
         };
         let started = Instant::now();

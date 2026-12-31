@@ -1,7 +1,8 @@
 //! Notifications for people who are not looking: web push (RFC 8030), sealed
-//! for the browser (RFC 8291) and signed as ours (RFC 8292). What is notified
-//! of, and when not, is as on the desktop (`src-tauri/src/notify.rs`); the
-//! words are the service worker's, which knows the person's language.
+//! for the browser (RFC 8291) and signed as ours (RFC 8292), or by Apple
+//! (apple.rs). What is notified of, and when not, is as on the desktop
+//! (`src-tauri/src/notify.rs`); the words are those of who shows it, which
+//! knows the person's language.
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -10,7 +11,7 @@ use base64::Engine as _;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use envelope_cloud::{Error, PushTarget, Result};
 use envelope_core::Engine;
-use envelope_core::model::{EngineEvent, ThreadSummary};
+use envelope_core::model::{EngineEvent, FolderRole, ThreadSummary};
 use futures::{StreamExt, stream};
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -20,15 +21,18 @@ use web_push_native::WebPushBuilder;
 use web_push_native::jwt_simple::algorithms::{ECDSAP256KeyPairLike, ES256KeyPair};
 use web_push_native::p256::PublicKey;
 
+use crate::apple::{self, Apple, Letter, Took};
 use crate::room::{Room, blocking};
 use crate::rooms::Inner;
 use crate::slip::{About, Pen};
 
 /// Conversations told of in one notification.
 const THREADS: usize = 4;
-/// Characters of a line. All of a message must fit into 4 KB, sealed.
+/// Characters of a line, and fewer where all of it would not fit.
 const LINE: usize = 140;
 const SNIPPET: usize = 240;
+/// Bytes that push services take of one message, sealed.
+const MOST: usize = 4096;
 /// Push services answer quickly or not at all.
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -40,6 +44,8 @@ pub(crate) struct Pusher {
     pub pen: Pen,
     /// Where push services complain.
     contact: String,
+    /// For iPhones, where this server has a key of Apple's.
+    apple: Option<Apple>,
     http: OnceLock<Option<reqwest::Client>>,
     /// Tests push to a server of their own, which has no certificate.
     plain: bool,
@@ -65,9 +71,21 @@ impl Pusher {
             pen: Pen::new(&bytes),
             key,
             contact: public_url.as_str().trim_end_matches('/').to_owned(),
+            apple: None,
             http: OnceLock::new(),
             plain: false,
         })
+    }
+
+    /// Sends to iPhones as well.
+    pub fn with_apple(mut self, apple: Apple) -> Pusher {
+        self.apple = Some(apple);
+        self
+    }
+
+    /// Whether iPhones can be sent to.
+    pub fn reaches_apple(&self) -> bool {
+        self.apple.is_some()
     }
 
     #[cfg(test)]
@@ -109,18 +127,43 @@ impl Pusher {
         {
             return Err(wrong());
         }
+        if Apple::is_for(&url) {
+            if self.apple.is_none() {
+                return Err(Error::Invalid("This server cannot send to iPhones.".into()));
+            }
+            if !Apple::names_a_device(&url) {
+                return Err(wrong());
+            }
+        }
         keys(target).map(|_| ()).ok_or_else(wrong)
     }
 
-    async fn send(&self, target: &PushTarget, text: &str, lasts: Duration) -> Sent {
-        let (Some((public, auth)), Ok(endpoint)) = (keys(target), target.endpoint.parse()) else {
+    /// Bytes that a message to this one may have before it is sealed.
+    fn room(target: &PushTarget) -> usize {
+        match target.endpoint.parse() {
+            Ok(url) if Apple::is_for(&url) => Apple::room(),
+            _ => MOST - apple::SEAL,
+        }
+    }
+
+    async fn send(&self, target: &PushTarget, text: &str, message: &Message) -> Sent {
+        let (Some((public, auth)), Ok(url)) = (keys(target), target.endpoint.parse::<Url>()) else {
             return Sent::Gone;
         };
         let Some(http) = self.http() else {
             return Sent::No("no client".into());
         };
+        if Apple::is_for(&url) {
+            return match &self.apple {
+                Some(apple) => self.by_apple(apple, http, target, text, message).await,
+                None => Sent::No("no key of Apple's".into()),
+            };
+        }
+        let Ok(endpoint) = target.endpoint.parse() else {
+            return Sent::Gone;
+        };
         let sealed = WebPushBuilder::new(endpoint, public, auth)
-            .with_valid_duration(lasts)
+            .with_valid_duration(message.lasts)
             .with_vapid(&self.key, &self.contact)
             .build(text.as_bytes());
         let request = match sealed {
@@ -158,6 +201,53 @@ impl Pusher {
         }
         Sent::No("no answer".into())
     }
+
+    async fn by_apple(
+        &self,
+        apple: &Apple,
+        http: &reqwest::Client,
+        target: &PushTarget,
+        text: &str,
+        message: &Message,
+    ) -> Sent {
+        let Some((public, auth)) = keys(target) else {
+            return Sent::Gone;
+        };
+        let sealed = match web_push_native::encrypt(text.into(), &public, &auth) {
+            Ok(sealed) => sealed,
+            Err(e) => return Sent::No(e.to_string()),
+        };
+        let letter = Letter {
+            sealed: &sealed,
+            about: &message.known_by(),
+            silent: message.body["silent"] == true,
+            lasts: message.lasts,
+        };
+        for last in [false, true] {
+            let request = match apple.letter(http, &target.endpoint, &letter) {
+                Ok(request) => request,
+                Err(why) => return Sent::No(why),
+            };
+            match request.send().await {
+                Ok(answer) => match apple::took(answer).await {
+                    Took::Yes => return Sent::Yes,
+                    Took::Gone => return Sent::Gone,
+                    Took::No(why) => return Sent::No(why),
+                    Took::Renew if !last => {
+                        apple.renew();
+                        continue;
+                    }
+                    Took::Renew => return Sent::No("no signature is new enough".into()),
+                    Took::Later if last => return Sent::No("Apple is busy".into()),
+                    Took::Later => {}
+                },
+                Err(e) if last => return Sent::No(e.without_url().to_string()),
+                Err(_) => {}
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        Sent::No("no answer".into())
+    }
 }
 
 fn decode(text: &str) -> Option<Vec<u8>> {
@@ -184,13 +274,55 @@ struct Message {
 impl Message {
     /// As one of the person's devices gets it.
     fn text(&self, pen: &Pen, user: Uuid, target: &PushTarget) -> String {
-        let Some(about) = self.about else {
-            return self.body.to_string();
-        };
         let mut body = self.body.clone();
-        let now = envelope_core::db::now_ms();
-        body["slip"] = pen.write(user, about, target, now).into();
-        body.to_string()
+        if let Some(about) = self.about {
+            let now = envelope_core::db::now_ms();
+            body["slip"] = pen.write(user, about, target, now).into();
+        }
+        let room = Pusher::room(target);
+        let mut text = body.to_string();
+        let mut most = SNIPPET;
+        while text.len() > room && most > 8 {
+            most /= 2;
+            shorten(&mut body, most);
+            text = body.to_string();
+        }
+        text
+    }
+
+    /// What it is about, as the shell writes it (`About` in notify.rs): a
+    /// newer one about the same takes its place.
+    fn known_by(&self) -> String {
+        let of = |key: &str| &self.body[key];
+        match of("type").as_str() {
+            Some("newMail") if *of("count") == 1 => {
+                json!({ "mail": self.body["threads"][0]["id"] })
+            }
+            Some("newMail") => json!({ "mail": null }),
+            Some("followUp") => json!({ "followUp": of("threadId") }),
+            Some("taskDue") => json!({ "task": of("taskId") }),
+            Some("reminder") => {
+                json!({ "event": { "id": of("eventId"), "start": of("start") } })
+            }
+            _ => "envelope".into(),
+        }
+        .to_string()
+    }
+}
+
+/// Cuts everything that people wrote.
+fn shorten(value: &mut Value, most: usize) {
+    match value {
+        Value::Object(all) => {
+            for (key, value) in all {
+                if !matches!(key.as_str(), "type" | "slip" | "email") {
+                    shorten(value, most);
+                }
+            }
+        }
+        Value::Array(all) => all.iter_mut().for_each(|value| shorten(value, most)),
+        Value::String(text) => *text = cut(text, most),
+        _ => {}
     }
 }
 
@@ -243,7 +375,7 @@ pub(crate) async fn notify(inner: &Inner, room: &Arc<Room>, event: &EngineEvent)
             let message = &message;
             async move {
                 let text = message.text(&pusher.pen, room.user, &target);
-                match pusher.send(&target, &text, message.lasts).await {
+                match pusher.send(&target, &text, message).await {
                     Sent::Yes => {}
                     Sent::Gone => {
                         let gone = inner
@@ -273,6 +405,13 @@ fn cut(text: &str, most: usize) -> String {
     let mut out: String = text.chars().take(most - 1).collect();
     out.push('…');
     out
+}
+
+/// The unread mail of the inboxes, which the icon on a phone shows.
+fn unread(engine: &Engine) -> Option<i64> {
+    let folders = engine.folders().ok()?;
+    let inboxes = folders.iter().filter(|f| f.role == Some(FolderRole::Inbox));
+    Some(inboxes.map(|f| f.unread_count).sum())
 }
 
 /// What to tell of an event, by the settings of the person.
@@ -324,6 +463,7 @@ fn message(engine: &Engine, event: &EngineEvent) -> Option<Message> {
                 "accountId": account_id,
                 "count": threads.len(),
                 "threads": threads.iter().take(THREADS).map(one).collect::<Vec<Value>>(),
+                "unread": unread(engine),
                 "silent": silent(),
                 "at": at,
             });
@@ -435,7 +575,12 @@ mod tests {
             // A name is only found out as it is connected to.
             let named = origin.contains("localhost");
             assert_eq!(pusher.check(&target).is_ok(), named, "{origin}");
-            let sent = pusher.send(&target, "{}", Duration::from_secs(60)).await;
+            let message = Message {
+                body: json!({}),
+                lasts: Duration::from_secs(60),
+                about: None,
+            };
+            let sent = pusher.send(&target, "{}", &message).await;
             assert!(matches!(sent, Sent::No(_)), "{origin}: {sent:?}");
         }
         trap.assert_untouched();

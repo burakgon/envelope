@@ -5,6 +5,8 @@ use super::*;
 use base64::Engine as _;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD as BASE64;
 use envelope_core::model::{EngineEvent, ThreadSummary};
+use web_push_native::jwt_simple::algorithms::{ECDSAP256PublicKeyLike, ES256KeyPair};
+use web_push_native::jwt_simple::claims::NoCustomClaims;
 use web_push_native::p256::SecretKey;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -326,5 +328,201 @@ async fn only_what_can_be_sent_to_is_taken() {
     let none = Server::new();
     let who = none.people.join();
     let key = json_of(none.get(&who, "/api/push/key").await).await;
-    assert_eq!(key, json!({ "key": null }));
+    assert_eq!(key, json!({ "key": null, "apple": false }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_of_several_long_letters_still_fits() {
+    let service = MockServer::start().await;
+    answer(&service, "/phone", ResponseTemplate::new(201)).await;
+    let server = server();
+    let who = server.people.join();
+    let on = target(&service, "phone").to_string();
+    server.post(&who, "/api/push", on).await;
+    let room = server.room(&who).await;
+    // Three bytes each, as in Japanese.
+    let long = "\u{4f1a}".repeat(500);
+    let mut letters: Vec<_> = (0..4).map(|n| thread(n, &long)).collect();
+    for letter in &mut letters {
+        letter.snippet = long.clone();
+    }
+    room.engine.emit(new_mail(letters));
+    let told = until_sent(&service, 1).await.remove(0);
+    let threads = told["threads"].as_array().unwrap();
+    assert_eq!(threads.len(), 4);
+    for one in threads {
+        let subject = one["subject"].as_str().unwrap();
+        assert!(subject.chars().count() > 20, "{told}");
+        assert_eq!(one["email"], "maya@example.net");
+    }
+}
+
+// ----- iPhones -------------------------------------------------------------------
+
+/// A server that sends to an Apple of our own, and the key it signs with.
+fn server_with_apple(service: &MockServer) -> (Server, ES256KeyPair) {
+    let pair = ES256KeyPair::generate();
+    // As the file from Apple has it, but for the ends of its lines.
+    let file = pair.to_pem().unwrap().replace('\n', " ");
+    let mut apple = Apple::new(&format!("TEAM123456:KEY1234567:{file}")).unwrap();
+    apple.at = Some(service.uri());
+    let server = Server::with(Setup {
+        pusher: Some(pusher().plain().with_apple(apple)),
+        ..Setup::default()
+    });
+    (server, pair)
+}
+
+fn iphone(token: &str) -> Value {
+    let public = browser_key().public_key().to_sec1_bytes();
+    json!({
+        "endpoint": format!("https://api.push.apple.com/3/device/{token}"),
+        "keys": { "p256dh": BASE64.encode(public), "auth": BASE64.encode(AUTH) },
+    })
+}
+
+async fn asked(service: &MockServer, n: usize) -> Vec<wiremock::Request> {
+    for _ in 0..300 {
+        if service.received_requests().await.unwrap().len() >= n {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let all = service.received_requests().await.unwrap();
+    assert_eq!(all.len(), n);
+    all
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn iphones_are_told_by_apple_which_cannot_read_it() {
+    let service = MockServer::start().await;
+    let token = "0a".repeat(32);
+    let at = format!("/3/device/{token}");
+    answer(&service, &at, ResponseTemplate::new(200)).await;
+    let (server, pair) = server_with_apple(&service);
+    let who = server.people.join();
+    let key = json_of(server.get(&who, "/api/push/key").await).await;
+    assert_eq!(key["apple"], true);
+    let got = server.post(&who, "/api/push", iphone(&token).to_string());
+    assert_eq!(got.await.status(), StatusCode::NO_CONTENT);
+    let room = server.room(&who).await;
+
+    room.engine.emit(new_mail(vec![thread(812, "Lunch")]));
+    let long = "\u{4f1a}".repeat(500);
+    let many = (0..30).map(|n| thread(n, &long)).collect();
+    room.engine.emit(new_mail(many));
+    room.engine.emit(EngineEvent::SendUnclear {
+        outbox_id: 4,
+        subject: "Quiet".into(),
+    });
+    let now = envelope_core::db::now_ms() / 1000;
+    let mut told: Vec<(Value, String)> = Vec::new();
+    for request in asked(&service, 3).await {
+        let head = |name: &str| request.headers[name].to_str().unwrap().to_owned();
+        assert_eq!(head("apns-topic"), "io.github.burakgon.Envelope");
+        assert_eq!(head("apns-push-type"), "alert");
+        assert_eq!(head("apns-priority"), "10");
+        let lasts = head("apns-expiration").parse::<i64>().unwrap() - now;
+        assert!((lasts - 12 * 60 * 60).abs() < 10, "{lasts}");
+        // Signed as Apple wants it: by whom and when, and nothing else.
+        let bearer = head("authorization");
+        let bearer = bearer.strip_prefix("Bearer ").unwrap();
+        let part = |n: usize| -> Value {
+            let part = BASE64.decode(bearer.split('.').nth(n).unwrap()).unwrap();
+            serde_json::from_slice(&part).unwrap()
+        };
+        assert_eq!(part(0)["alg"], "ES256");
+        assert_eq!(part(0)["kid"], "KEY1234567");
+        let claims = part(1);
+        assert_eq!(claims["iss"], "TEAM123456");
+        assert!((claims["iat"].as_i64().unwrap() - now).abs() < 10);
+        assert_eq!(claims.as_object().unwrap().len(), 2, "{claims}");
+        let known = pair
+            .public_key()
+            .verify_token::<NoCustomClaims>(bearer, None);
+        assert!(known.is_ok(), "{known:?}");
+
+        assert!(request.body.len() <= 4096, "Apple takes 4 KB");
+        let outside: Value = serde_json::from_slice(&request.body).unwrap();
+        assert!(!outside.to_string().contains("Lunch"));
+        assert_eq!(outside["aps"]["mutable-content"], 1);
+        assert_eq!(outside["about"], head("apns-collapse-id"));
+        let sealed = BASE64.decode(outside["sealed"].as_str().unwrap()).unwrap();
+        let inside = web_push_native::decrypt(sealed, &browser_key(), &AUTH).unwrap();
+        let inside: Value = serde_json::from_slice(&inside).unwrap();
+        let quiet = outside["aps"].get("sound").is_none();
+        assert_eq!(quiet, inside["silent"] == true);
+        told.push((inside, head("apns-collapse-id")));
+    }
+    told.sort_by_key(|(inside, _)| inside["count"].as_i64());
+    let abouts: Vec<&str> = told.iter().map(|(_, about)| &**about).collect();
+    assert_eq!(
+        abouts,
+        [r#""envelope""#, r#"{"mail":812}"#, r#"{"mail":null}"#]
+    );
+    assert_eq!(told[0].0["type"], "sendUnclear");
+    let one = &told[1].0;
+    assert_eq!(one["threads"][0]["subject"], "Lunch");
+    assert!(one["slip"].is_string(), "{one}");
+    assert!(one["unread"].is_number(), "{one}");
+    let several = &told[2].0;
+    assert_eq!(several["count"], 30);
+    assert_eq!(several["threads"].as_array().unwrap().len(), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn iphones_without_envelope_are_forgotten_and_an_old_signature_is_renewed() {
+    let service = MockServer::start().await;
+    let (server, _) = server_with_apple(&service);
+    let who = server.people.join();
+    let why = |status: u16, reason: &str| {
+        ResponseTemplate::new(status).set_body_json(json!({ "reason": reason }))
+    };
+    let tokens = ["01", "02", "03", "04"].map(|t| t.repeat(32));
+    let at = |n: usize| format!("/3/device/{}", tokens[n]);
+    answer(&service, &at(0), why(410, "Unregistered")).await;
+    answer(&service, &at(1), why(400, "BadDeviceToken")).await;
+    answer(&service, &at(2), why(403, "InvalidProviderToken")).await;
+    // Too old once, and then another one is there.
+    Mock::given(method("POST"))
+        .and(path(at(3)))
+        .respond_with(why(403, "ExpiredProviderToken"))
+        .up_to_n_times(1)
+        .mount(&service)
+        .await;
+    answer(&service, &at(3), ResponseTemplate::new(200)).await;
+    for token in &tokens {
+        let got = server.post(&who, "/api/push", iphone(token).to_string());
+        assert_eq!(got.await.status(), StatusCode::NO_CONTENT);
+    }
+    let room = server.room(&who).await;
+    room.engine.emit(new_mail(vec![thread(1, "Hi")]));
+    let all = asked(&service, 5).await;
+    let last = all.iter().filter(|r| r.url.path() == at(3)).count();
+    assert_eq!(last, 2);
+    let left = || server.people.targets.lock()[&who.user].len();
+    until("the two are forgotten", || left() == 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn iphones_are_not_taken_without_a_key_nor_by_a_wrong_name() {
+    let token = "0a".repeat(32);
+    let server = server();
+    let who = server.people.join();
+    let got = server.post(&who, "/api/push", iphone(&token).to_string());
+    assert_eq!(got.await.status(), StatusCode::BAD_REQUEST);
+
+    let service = MockServer::start().await;
+    let (server, _) = server_with_apple(&service);
+    let who = server.people.join();
+    let (short, not_hex) = ("ab".repeat(8), "zz".repeat(32));
+    let (further, asks) = (format!("{token}/x"), format!("{token}?a=b"));
+    for wrong in ["", &short, &not_hex, &further, &asks] {
+        let got = server.post(&who, "/api/push", iphone(wrong).to_string());
+        assert_eq!(got.await.status(), StatusCode::BAD_REQUEST, "{wrong}");
+    }
+    for wrong in ["", "TEAM:KEY", "TEAM:KEY:nonsense!", "TEAM:KEY:AAAA"] {
+        assert!(Apple::new(wrong).is_err(), "{wrong}");
+    }
 }

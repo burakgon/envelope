@@ -6,9 +6,10 @@
 //! - [`memory`], [`limits`]: how much there is, and what one person may take.
 //! - [`room`]: one of them.
 //! - [`copies`]: what replication has to do.
-//! - [`events`], [`push`]: telling devices what happens.
+//! - [`events`], [`push`], [`apple`]: telling devices what happens.
 //! - [`http`]: the routes (ROUTES.md).
 
+mod apple;
 mod commands;
 mod content;
 mod copies;
@@ -39,6 +40,7 @@ use object_store::ObjectStore;
 use url::Url;
 use uuid::Uuid;
 
+use crate::apple::Apple;
 use crate::commands::Api;
 use crate::copies::InStore;
 use crate::push::Pusher;
@@ -53,6 +55,9 @@ pub struct Config {
     pub public_url: Url,
     /// Signs web push messages (P-256 private key, base64url); no push without.
     pub vapid_private_key: Option<String>,
+    /// Lets Apple's iPhones be sent to (`team:name:key`); without it they look
+    /// for mail by themselves, now and then.
+    pub apple_push_key: Option<String>,
     pub version: String,
 }
 
@@ -80,6 +85,10 @@ impl Rooms {
         let pusher = match &config.vapid_private_key {
             Some(key) => Some(Pusher::new(key, &config.public_url)?),
             None => None,
+        };
+        let pusher = match (pusher, &config.apple_push_key) {
+            (Some(pusher), Some(key)) => Some(pusher.with_apple(Apple::new(key)?)),
+            (pusher, _) => pusher,
         };
         let copies = Arc::new(InStore {
             store: config.store.clone(),

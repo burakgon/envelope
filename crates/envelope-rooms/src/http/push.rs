@@ -25,8 +25,10 @@ pub(super) async fn key(
         held: caller.request,
         stalls: inner.timing.stalls,
     };
-    let key = inner.pusher.as_ref().map(|p| &p.public);
-    answer::json(&json!({ "key": key }), with)
+    let pusher = inner.pusher.as_ref();
+    let key = pusher.map(|p| &p.public);
+    let apple = pusher.is_some_and(|p| p.reaches_apple());
+    answer::json(&json!({ "key": key, "apple": apple }), with)
 }
 
 /// `PushSubscription.toJSON()`

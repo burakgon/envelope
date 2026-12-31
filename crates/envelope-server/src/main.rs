@@ -192,6 +192,7 @@ async fn run(config: Config) -> Result<(), Wrong> {
             store: store.clone(),
             public_url: config.public_url.clone(),
             vapid_private_key: config.vapid_private_key.clone(),
+            apple_push_key: config.apple_push_key.clone(),
             version: VERSION.into(),
         },
         directory.clone(),
