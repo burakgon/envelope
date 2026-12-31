@@ -1,22 +1,32 @@
-//! The Envelope desktop shell: wires the mailbox, on the server of an Envelope
-//! account, to the web UI, and both to the desktop.
+//! The Envelope shell: wires the mailbox, on the server of an Envelope
+//! account, to the web UI, and both to the computer or the phone.
 
 mod account;
 mod badge;
 mod cloud;
 mod commands;
 mod desktop;
-mod elsewhere;
 mod here;
-mod launch;
-mod main_window;
 mod notify;
 mod protocol;
 mod signals;
 mod state;
 mod strings;
+
+// What only a computer has.
+#[cfg(desktop)]
+mod desk;
+#[cfg(desktop)]
+mod elsewhere;
+#[cfg(desktop)]
+mod launch;
+#[cfg(desktop)]
+mod main_window;
+#[cfg(desktop)]
 mod tray;
+#[cfg(desktop)]
 mod updates;
+#[cfg(desktop)]
 mod windows;
 
 /// What each system does in its own way, by the same names.
@@ -26,9 +36,18 @@ mod system;
 #[cfg(target_os = "macos")]
 #[path = "mac/mod.rs"]
 mod system;
+#[cfg(mobile)]
+#[path = "phone/mod.rs"]
+mod system;
+/// A phone has one window, of its own kind.
+#[cfg(mobile)]
+use system::{main_window, windows};
 
+#[cfg(desktop)]
 use launch::Instance;
+#[cfg(desktop)]
 use state::AppState;
+#[cfg(desktop)]
 use tauri::Manager;
 use tauri::ipc::Invoke;
 
@@ -36,30 +55,43 @@ use tauri::ipc::Invoke;
 fn shell_commands(invoke: Invoke) -> bool {
     let handler: fn(Invoke) -> bool = tauri::generate_handler![
         commands::app_ready,
-        commands::main_restored,
-        commands::main_release,
+        #[cfg(desktop)]
+        desk::main_restored,
+        #[cfg(desktop)]
+        desk::main_release,
         commands::app_info,
-        commands::newer_release,
-        commands::release_install,
-        commands::restart,
-        commands::autostart_get,
-        commands::autostart_set,
+        #[cfg(desktop)]
+        desk::newer_release,
+        #[cfg(desktop)]
+        desk::release_install,
+        #[cfg(desktop)]
+        desk::restart,
+        #[cfg(desktop)]
+        desk::autostart_get,
+        #[cfg(desktop)]
+        desk::autostart_set,
         #[cfg(target_os = "macos")]
         system::desktop::mail_links_get,
         #[cfg(target_os = "macos")]
         system::desktop::mail_links_take,
         commands::set_native_strings,
-        commands::accounts_elsewhere,
+        #[cfg(desktop)]
+        desk::accounts_elsewhere,
         commands::account_add_oauth,
         commands::stash_file,
         commands::attachment_open,
         commands::file_part_open,
-        commands::reveal_path,
+        #[cfg(desktop)]
+        desk::reveal_path,
         commands::open_url,
-        commands::set_decorations,
-        commands::window_open,
-        commands::window_focus,
-        commands::window_hand_over,
+        #[cfg(desktop)]
+        desk::set_decorations,
+        #[cfg(desktop)]
+        desk::window_open,
+        #[cfg(desktop)]
+        desk::window_focus,
+        #[cfg(desktop)]
+        desk::window_hand_over,
         commands::ai_run,
         commands::ai_cancel,
         account::account_state,
@@ -75,6 +107,17 @@ fn shell_commands(invoke: Invoke) -> bool {
     handler(invoke)
 }
 
+/// What the interface asks: of the engine, or of the shell.
+fn answer(invoke: Invoke) -> bool {
+    if invoke.message.command() == "call" {
+        commands::call(invoke);
+        return true;
+    }
+    shell_commands(invoke)
+}
+
+/// A phone begins with `system::run`.
+#[cfg(desktop)]
 pub fn run() {
     // For people, and for the Envelope that is about to make place for this
     // one (updates.rs).
@@ -127,7 +170,7 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("att", protocol::handle)
         .setup(move |app| {
             let handle = app.handle().clone();
-            let state = tauri::async_runtime::block_on(async { AppState::start(handle) })?;
+            let state = tauri::async_runtime::block_on(async { AppState::start(handle, None) })?;
             app.manage(state);
             // The texts of the menus and notifications, from the last time.
             strings::load();
@@ -180,13 +223,7 @@ pub fn run() {
             }
             _ => {}
         })
-        .invoke_handler(|invoke| {
-            if invoke.message.command() == "call" {
-                commands::call(invoke);
-                return true;
-            }
-            shell_commands(invoke)
-        })
+        .invoke_handler(answer)
         .build(tauri::generate_context!());
     match result {
         Ok(app) => app.run(|app, event| match event {

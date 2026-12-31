@@ -8,6 +8,11 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
+default = ["look-up"]
+# Looks names up without the system, as a server has to, and asks for more than
+# their addresses. Whoever only talks to the server of an Envelope account needs
+# none of it, and on iOS it would call what apps there may not.
+look-up = ["dep:hickory-resolver"]
 # For tests only, turned on by dev-dependencies: `testing.rs`, which can let
 # single addresses past the guard, so that a server on loopback can play one on
 # the internet.
@@ -15,7 +20,7 @@ testing = ["dep:rcgen", "dep:tokio-rustls"]
 
 [dependencies]
 bytes = { workspace = true }
-hickory-resolver = { version = "0.26.3", features = ["tokio"] }
+hickory-resolver = { version = "0.26.3", features = ["tokio"], optional = true }
 http = { workspace = true }
 hyper-util = { version = "0.1.21", features = ["client-legacy", "tokio"] }
 parking_lot = "0.13.0"

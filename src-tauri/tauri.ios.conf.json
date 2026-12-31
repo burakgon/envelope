@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "iOS": {
+      "minimumSystemVersion": "18.0"
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Envelope",
+        "backgroundColor": "#050505",
+        "dragDropEnabled": false
+      }
+    ]
+  }
+}

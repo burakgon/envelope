@@ -15,12 +15,14 @@ static SHOWN: AtomicI64 = AtomicI64::new(-1);
 static COUNTING: AtomicBool = AtomicBool::new(false);
 
 /// The count shown, once there is one.
+#[cfg(desktop)]
 pub fn shown() -> Option<i64> {
     Some(SHOWN.load(Ordering::SeqCst)).filter(|count| *count >= 0)
 }
 
 /// Shows the count as Envelope starts, and says it again a little later:
 /// started at login, Envelope may say it before the dock listens.
+#[cfg(desktop)]
 pub fn start(app: &AppHandle) {
     refresh(app);
     let app = app.clone();
@@ -47,6 +49,7 @@ pub fn refresh(app: &AppHandle) {
         if SHOWN.swap(count, Ordering::SeqCst) == count {
             return;
         }
+        #[cfg(desktop)]
         crate::tray::set_unread(&app, count);
         crate::system::badge::show(&app, count).await;
     });

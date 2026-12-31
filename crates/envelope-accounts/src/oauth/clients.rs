@@ -1,4 +1,4 @@
-//! OAuth clients: Envelope's desktop app, those that publish a description of
+//! OAuth clients: Envelope's own apps, those that publish a description of
 //! themselves at the address that is their id (Client ID Metadata Documents),
 //! and those that register themselves (RFC 7591).
 
@@ -24,8 +24,13 @@ use crate::people::clean_name;
 use crate::store::{self, Failed, ask};
 use crate::{Accounts, now, secret};
 
-/// Envelope's own desktop app: the only one that gets the scope `app`.
+/// Envelope's own apps, the only ones that get the scope `app`. On a computer
+/// the browser comes back to a port of it.
 pub const DESKTOP: &str = "envelope-desktop";
+/// On a phone it comes back to [`TO_PHONE`].
+pub const PHONE: &str = "envelope-phone";
+/// An address that iOS and Android hand to the app.
+const TO_PHONE: &str = "io.github.burakgon.envelope:/signed-in";
 
 /// Somebody who asks for access.
 #[derive(Debug, PartialEq, Eq)]
@@ -42,15 +47,16 @@ pub struct Client {
 }
 
 impl Client {
-    fn desktop() -> Client {
-        Client {
-            id: DESKTOP.into(),
+    /// One of our own, if this is its id.
+    fn ours(id: &str) -> Option<Client> {
+        [DESKTOP, PHONE].contains(&id).then(|| Client {
+            id: id.into(),
             name: "Envelope".into(),
             uri: None,
             host: None,
             first_party: true,
             redirects: Vec::new(),
-        }
+        })
     }
 
     /// Whether answers may go to `asked`: one of its own, letter for letter.
@@ -58,7 +64,10 @@ impl Client {
     /// get another one every time (RFC 8252, 7.3).
     pub fn may_redirect_to(&self, asked: &str) -> bool {
         if self.first_party {
-            return is_redirect(asked) && loopback(asked).is_some();
+            return match self.id.as_str() {
+                PHONE => asked == TO_PHONE,
+                _ => is_redirect(asked) && loopback(asked).is_some(),
+            };
         }
         if self.redirects.iter().any(|known| known == asked) {
             return true;
@@ -325,8 +334,8 @@ impl Accounts {
     /// The client of this id. An error is for the person, who followed its
     /// link.
     pub(super) async fn client(&self, id: &str) -> Result<Arc<Client>> {
-        if id == DESKTOP {
-            return Ok(Arc::new(Client::desktop()));
+        if let Some(ours) = Client::ours(id) {
+            return Ok(Arc::new(ours));
         }
         if !id.starts_with(REGISTERED) {
             return self.documents.client(id).await;
@@ -503,7 +512,7 @@ mod tests {
 
     #[test]
     fn the_desktop_app_is_on_this_computer() {
-        let app = Client::desktop();
+        let app = Client::ours(DESKTOP).unwrap();
         assert!(app.may_redirect_to("http://127.0.0.1:40123/"));
         assert!(app.may_redirect_to("http://[::1]:40123/signed-in"));
         assert!(app.may_redirect_to("http://localhost:40123/"));
@@ -514,9 +523,27 @@ mod tests {
             "http://127.0.0.1:40123/#x",
             "https://127.0.0.1:40123/",
             "envelope://signed-in",
+            TO_PHONE,
         ] {
             assert!(!app.may_redirect_to(other), "{other}");
         }
+    }
+
+    #[test]
+    fn the_phone_app_is_come_back_to_by_its_own_address() {
+        let app = Client::ours(PHONE).unwrap();
+        assert!(app.first_party && app.may_redirect_to(TO_PHONE));
+        assert!(is_redirect(TO_PHONE));
+        for other in [
+            "http://127.0.0.1:40123/signed-in",
+            "https://evil.example/",
+            "io.github.burakgon.envelope:/signed-in?x=1",
+            "io.github.burakgon.envelope://signed-in",
+            "io.github.burakgon.envelope.evil:/signed-in",
+        ] {
+            assert!(!app.may_redirect_to(other), "{other}");
+        }
+        assert!(Client::ours("envelope-other").is_none());
     }
 
     #[test]

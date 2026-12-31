@@ -1,6 +1,6 @@
 //! Hands links, files and folders to the desktop: a link to the browser, mail
 //! or phone app for its scheme, a file to the default app for its type, a
-//! folder to the file manager.
+//! folder to the file manager. A phone does the same with links and files.
 
 use std::path::Path;
 
@@ -39,6 +39,7 @@ pub fn open_path(app: &AppHandle, path: &Path) -> Result<(), String> {
 
 /// Shows a file selected in its folder. Where nothing can do that, the folder
 /// opens instead.
+#[cfg(desktop)]
 pub async fn reveal(app: &AppHandle, path: &Path) -> Result<(), String> {
     match system::desktop::show_in_folder(address(path)?).await {
         Ok(()) => Ok(()),

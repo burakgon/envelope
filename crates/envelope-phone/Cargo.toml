@@ -1,0 +1,23 @@
+[package]
+name = "envelope-phone"
+description = "What Envelope asks of a phone and hears from it, in Swift and Kotlin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+links = "envelope-phone"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tauri = "2"
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.5"
+rustls-platform-verifier = "0.7.1"

@@ -493,7 +493,7 @@ async function load(): Promise<Api> {
     const m = await import('./web');
     return m.createWebApi();
   }
-  if (inTauri && __TARGET__ === 'desktop') {
+  if (inTauri && (__TARGET__ === 'desktop' || __TARGET__ === 'phone')) {
     const m = await import('./tauri');
     return m.createTauriApi();
   }

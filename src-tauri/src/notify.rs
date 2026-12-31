@@ -1,14 +1,14 @@
-//! Desktop notifications with click-to-open.
+//! Notifications with click-to-open.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use envelope_model::ThreadSummary;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
-use crate::{main_window, state, strings, system};
+use crate::{main_window, state, strings, system, windows};
 
 /// One to show.
 pub struct Note {
@@ -50,6 +50,17 @@ pub const WITH_MAIL: &[Button] = &[
 pub const WITH_TASK: &[Button] = &[("complete", "native.task.complete", "Mark as Done")];
 
 impl About {
+    /// What sort of thing that is.
+    #[cfg(mobile)]
+    pub fn sort(self) -> &'static str {
+        match self {
+            About::Mail(_) | About::FollowUp(_) => "mail",
+            About::Event { .. } => "calendar",
+            About::Task(_) => "tasks",
+            About::Envelope => "envelope",
+        }
+    }
+
     /// The buttons it has. They act without opening the window.
     pub fn buttons(self) -> &'static [Button] {
         match self {
@@ -93,7 +104,8 @@ pub fn act(app: &AppHandle, about: About, action: &str) {
 static LAST: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Whether none was shown for this long.
-pub fn silent_for(time: Duration) -> bool {
+#[cfg(desktop)]
+pub fn silent_for(time: std::time::Duration) -> bool {
     LAST.lock().is_none_or(|last| last.elapsed() >= time)
 }
 
@@ -101,17 +113,6 @@ fn enabled(app: &AppHandle, key: &str) -> bool {
     state::setting(app, key)
         .and_then(|v| v.as_bool())
         .unwrap_or(true)
-}
-
-/// Whether the user is looking at the main window. A window hidden in the
-/// tray or minimized can still report focus, depending on the window
-/// manager, so those count as not looked at.
-fn main_focused(app: &AppHandle) -> bool {
-    app.get_webview_window("main").is_some_and(|w| {
-        w.is_visible().unwrap_or(false)
-            && !w.is_minimized().unwrap_or(false)
-            && w.is_focused().unwrap_or(false)
-    })
 }
 
 /// Shows one, as the system does it.
@@ -135,7 +136,7 @@ fn sound(app: &AppHandle, name: &'static str) -> Option<&'static str> {
 }
 
 pub fn new_mail(app: &AppHandle, account_id: i64, threads: &[ThreadSummary]) {
-    let focused = main_focused(app);
+    let focused = windows::main_in_front(app);
     tracing::debug!(account_id, threads = threads.len(), focused, "new mail");
     if !enabled(app, "notifications") || focused || threads.is_empty() {
         return;
@@ -240,7 +241,7 @@ pub fn reminder(app: &AppHandle, event_id: i64, title: &str, start: i64, locatio
 /// Something about Envelope itself. The interface says it where it is on
 /// screen; otherwise nobody would know.
 fn say(app: &AppHandle, title: String, line: Option<String>, text: String) {
-    if crate::windows::main_shown(app) || !enabled(app, "notifications") {
+    if windows::main_shown(app) || !enabled(app, "notifications") {
         return;
     }
     let note = Note {

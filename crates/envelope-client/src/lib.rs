@@ -1,4 +1,4 @@
-//! The desktop app's side of Envelope Cloud (docs/CLOUD.md). It signs in to an
+//! The apps' side of Envelope Cloud (docs/CLOUD.md). It signs in to an
 //! Envelope account through the browser, and then asks the engine there, by
 //! the names of its commands. It hears what happens in the mailbox over one connection, and
 //! fetches and sends files.
@@ -14,6 +14,7 @@ mod commands;
 mod error;
 mod events;
 mod files;
+#[cfg(not(target_os = "android"))]
 mod keyring;
 mod origin;
 mod server;
@@ -39,10 +40,11 @@ pub use commands::Progress;
 pub use error::{Failure, Result};
 pub use events::{Event, Hello};
 pub use files::{LARGEST_FILE, Uploaded};
+#[cfg(not(target_os = "android"))]
 pub use keyring::Keyring;
 pub use server::Server;
 pub use session::Keep;
-pub use sign_in::{Page, Pages, SignIn};
+pub use sign_in::{AppSignIn, Page, Pages, SignIn};
 
 use cache::Cache;
 use session::Session;
@@ -51,12 +53,15 @@ use wire::{Pace, Wire};
 /// What a client needs to know.
 pub struct Setup {
     pub server: Server,
-    /// Where the session is kept: the [`Keyring`].
+    /// Where the session is kept: the `Keyring`, where there is one.
     pub keep: Arc<dyn Keep>,
     /// A folder of its own for attachments and pictures that were looked at,
     /// and how many bytes of them it keeps.
     pub files: PathBuf,
     pub files_limit: u64,
+    /// What the person calls this device, where the system does not say it to
+    /// everybody.
+    pub device: Option<String>,
 }
 
 /// A connection to an Envelope server. Cheap to clone; there is one for the
@@ -80,6 +85,7 @@ struct Inner {
     stream: watch::Sender<Option<String>>,
     clock: Mutex<Clock>,
     listening: Mutex<Option<AbortHandle>>,
+    device: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -138,6 +144,7 @@ impl Client {
                 stream: watch::channel(None).0,
                 clock: Mutex::new(Clock::now()),
                 listening: Mutex::new(None),
+                device: setup.device,
             }),
         })
     }
@@ -156,6 +163,11 @@ impl Client {
 
     fn pace(&self) -> &Pace {
         &self.inner.wire.pace
+    }
+
+    /// What this device is called in the person's list of them.
+    fn device(&self) -> Option<String> {
+        sign_in::device(self.inner.device.as_deref())
     }
 
     /// Whether somebody is signed in on this computer, by what the keyring

@@ -4,13 +4,20 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { pwa } from './vite.pwa.ts';
 import { web } from './vite.web.ts';
 
+/** What the interface is built for: Envelope Cloud's web app, the demo, the app of a phone or that of a computer. */
+function target(mode: string): 'web' | 'demo' | 'phone' | 'desktop' {
+  if (mode === 'web' || mode === 'demo') return mode;
+  // The app of a phone with the mailbox of the demo, to look at it.
+  if (process.env.ENVELOPE_SAMPLE) return 'demo';
+  return ['ios', 'android'].includes(process.env.TAURI_ENV_PLATFORM ?? '') ? 'phone' : 'desktop';
+}
+
 // Tauri expects a fixed dev server port.
 export default defineConfig(({ mode }) => ({
   plugins: [svelte(), ...(mode === 'web' ? [web()] : []), pwa(mode)],
   clearScreen: false,
   define: {
-    // What the interface is built for: the desktop app, Envelope Cloud's web app, or the demo.
-    __TARGET__: JSON.stringify(mode === 'demo' || mode === 'web' ? mode : 'desktop'),
+    __TARGET__: JSON.stringify(target(mode)),
     __VERSION__: JSON.stringify(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version),
   },
   server: {

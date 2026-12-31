@@ -4,11 +4,13 @@ use envelope_client::{Failure, Server};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tauri::ipc::Response;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::cloud::Cloud;
 use crate::state::AppState;
-use crate::{desktop, main_window, system, updates, windows};
+#[cfg(desktop)]
+use crate::desktop;
+use crate::{main_window, system, windows};
 
 pub type R<T> = Result<T, Failure>;
 
@@ -44,7 +46,8 @@ pub async fn account_sign_in(
     let Some(server) = other else {
         return in_browser(&app, &state, &cloud).await;
     };
-    let cloud = Cloud::open(&app, server, &state.paths, state.computer.clone())?;
+    let (computer, device) = (state.computer.clone(), state.device.clone());
+    let cloud = Cloud::open(&app, server, &state.paths, computer, device)?;
     let session = in_browser(&app, &state, &cloud).await?;
     state.computer.set_server(cloud.server()).map_err(failed)?;
     cloud.listen();
@@ -54,17 +57,13 @@ pub async fn account_sign_in(
 
 /// Signs in to `cloud` in the browser, until that is given up.
 async fn in_browser(app: &AppHandle, state: &AppState, cloud: &Cloud) -> R<Box<RawValue>> {
+    #[cfg(desktop)]
     let sign_in = cloud.sign_in(|page| desktop::open_link(app, page));
+    #[cfg(mobile)]
+    let sign_in = cloud.sign_in(async |page| system::desktop::visit(app, page).await);
     let session = state.in_browser(sign_in).await?;
-    bring_back(app);
+    windows::to_front(app);
     Ok(session)
-}
-
-/// Brings Envelope back to the front after the browser round trip.
-pub fn bring_back(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.set_focus();
-    }
 }
 
 /// Gives up signing in, or connecting a mailbox, in the browser.
@@ -123,11 +122,13 @@ pub fn upload_cancel(state: State<'_, AppState>, path: String) {
 pub fn page_shown(app: AppHandle, window: tauri::WebviewWindow) {
     if window.label() == "main" {
         tracing::debug!("the page to sign in shows");
-        updates::loaded();
+        #[cfg(desktop)]
+        crate::updates::loaded();
         main_window::page_shown(&app);
         system::waits(&app);
     } else {
         // Nobody is signed in any more to show it something.
+        #[cfg(desktop)]
         let _ = window.destroy();
     }
 }

@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "phone",
+  "description": "Permissions for Envelope on a phone",
+  "platforms": ["iOS", "android"],
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "envelope-phone:allow-dress",
+    "envelope-phone:allow-shaped",
+    "envelope-phone:allow-touch"
+  ]
+}

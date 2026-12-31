@@ -1,8 +1,9 @@
 //! Signing in (RFC 8252): the person's browser shows the server's page, where
 //! they sign in to Envelope if they are not and let this app in, and comes
-//! back with a code to a port of this computer. Only who began the sign-in can
-//! use the code (PKCE), and it is only taken from the server that was asked
-//! (`iss`, RFC 9207).
+//! back with a code: to a port of this computer, or on a phone to an address
+//! that the system hands to the app. Only who began the sign-in can use the
+//! code (PKCE), and it is only taken from the server that was asked (`iss`,
+//! RFC 9207).
 
 use std::collections::HashMap;
 use std::io;
@@ -54,14 +55,26 @@ impl Default for Pages {
     }
 }
 
-/// A sign-in under way. Dropping it, or [`SignIn::finish`], cancels it.
-pub struct SignIn {
+/// What the server's page is asked for, and what only this app knows of it.
+struct Asked {
     client: Client,
-    listener: TcpListener,
     url: String,
     redirect: String,
     state: String,
     verifier: String,
+}
+
+/// A sign-in under way on a computer. Dropping it, or [`SignIn::finish`],
+/// cancels it.
+pub struct SignIn {
+    asked: Asked,
+    listener: TcpListener,
+}
+
+/// One on a phone, where the system hands over what the browser comes back
+/// with.
+pub struct AppSignIn {
+    asked: Asked,
 }
 
 impl Client {
@@ -79,27 +92,16 @@ impl Client {
                 format!("The browser would have nowhere to come back to: {e}"),
             )
         })?;
-        let redirect = format!("http://127.0.0.1:{port}{PATH}");
-        let (state, verifier) = (secret(), secret());
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-        let mut url = Url::parse(&self.server().url("/oauth/authorize"))
-            .map_err(|e| Failure::new("error", e.to_string()))?;
-        url.query_pairs_mut()
-            .append_pair("response_type", "code")
-            .append_pair("client_id", CLIENT_ID)
-            .append_pair("redirect_uri", &redirect)
-            .append_pair("scope", "app")
-            .append_pair("state", &state)
-            .append_pair("code_challenge", &challenge)
-            .append_pair("code_challenge_method", "S256");
-        Ok(SignIn {
-            client: self.clone(),
-            listener,
-            url: url.into(),
-            redirect,
-            state,
-            verifier,
-        })
+        let asked = Asked::new(self, format!("http://127.0.0.1:{port}{PATH}"))?;
+        Ok(SignIn { asked, listener })
+    }
+
+    /// Begins a sign-in that comes back to `redirect`, an address of this app:
+    /// show its [`AppSignIn::url`], and pass on to [`AppSignIn::finish`] what
+    /// the system hands over.
+    pub fn sign_in_to(&self, redirect: &str) -> Result<AppSignIn> {
+        let asked = Asked::new(self, redirect.to_owned())?;
+        Ok(AppSignIn { asked })
     }
 }
 
@@ -109,21 +111,99 @@ fn secret() -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
+impl Asked {
+    fn new(client: &Client, redirect: String) -> Result<Asked> {
+        let (state, verifier) = (secret(), secret());
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let mut url = Url::parse(&client.server().url("/oauth/authorize"))
+            .map_err(|e| Failure::new("error", e.to_string()))?;
+        url.query_pairs_mut()
+            .append_pair("response_type", "code")
+            .append_pair("client_id", CLIENT_ID)
+            .append_pair("redirect_uri", &redirect)
+            .append_pair("scope", "app")
+            .append_pair("state", &state)
+            .append_pair("code_challenge", &challenge)
+            .append_pair("code_challenge_method", "S256");
+        Ok(Asked {
+            client: client.clone(),
+            url: url.into(),
+            redirect,
+            state,
+            verifier,
+        })
+    }
+
+    /// Whether this came back from the page that was asked.
+    fn is_of_this(&self, given: &HashMap<String, String>) -> bool {
+        given.get("state") == Some(&self.state)
+    }
+
+    async fn signed_in(&self, code: &str) -> Result<()> {
+        let device = self.client.device();
+        let mut form = vec![
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("client_id", CLIENT_ID),
+            ("code_verifier", self.verifier.as_str()),
+            ("redirect_uri", self.redirect.as_str()),
+        ];
+        // Said this once, for the person's list of devices.
+        if let Some(name) = &device {
+            form.push(("device_name", name));
+        }
+        match self.client.wire().tokens(&form, false).await {
+            Ok(tokens) => {
+                self.client.session().begin(tokens).await;
+                Ok(())
+            }
+            Err(Refusal::Refused) => Err(Failure::new(
+                "auth",
+                "The server did not accept this sign-in. Try again.",
+            )),
+            Err(Refusal::Failed(failure)) => Err(failure),
+        }
+    }
+}
+
+impl AppSignIn {
+    /// The server's page for the person's browser.
+    pub fn url(&self) -> &str {
+        &self.asked.url
+    }
+
+    /// Signs in with the address that the browser came back to.
+    pub async fn finish(self, address: &str) -> Result<()> {
+        let given: HashMap<String, String> = Url::parse(address)
+            .map(|url| url.query_pairs().into_owned().collect())
+            .unwrap_or_default();
+        // Of an older page that was still open, perhaps.
+        if !self.asked.is_of_this(&given) {
+            return Err(Failure::new(
+                "auth",
+                "This answer is of another sign-in. Try again.",
+            ));
+        }
+        let code = code(self.asked.client.server(), &given)?;
+        self.asked.signed_in(&code).await
+    }
+}
+
 impl SignIn {
     /// The server's page for the person's browser.
     pub fn url(&self) -> &str {
-        &self.url
+        &self.asked.url
     }
 
     /// Waits until the person is done in the browser, for ten minutes at most,
     /// and signs in. The browser is told how it went once it is certain.
     pub async fn finish(self, pages: &Pages) -> Result<()> {
-        let patience = self.client.pace().sign_in;
+        let patience = self.asked.client.pace().sign_in;
         let (mut browser, answer) = tokio::time::timeout(patience, self.browser(pages))
             .await
             .map_err(|_| Failure::new("cancelled", "The sign-in took too long. Try again."))??;
         let result = match answer {
-            Ok(code) => self.signed_in(&code).await,
+            Ok(code) => self.asked.signed_in(&code).await,
             Err(failure) => Err(failure),
         };
         let page = if result.is_ok() {
@@ -157,40 +237,14 @@ impl SignIn {
                     let Ok(Some((mut stream, given))) = asked else { continue };
                     // Not of this sign-in: an old tab, or somebody who tries
                     // to end it. The person may still be at it.
-                    if given.get("state") != Some(&self.state) {
+                    if !self.asked.is_of_this(&given) {
                         let page = html(&pages.failed, false);
                         let _ = say(&mut stream, "400 Bad Request", &page).await;
                         continue;
                     }
-                    return Ok((stream, code(self.client.server(), &given)));
+                    return Ok((stream, code(self.asked.client.server(), &given)));
                 }
             }
-        }
-    }
-
-    async fn signed_in(&self, code: &str) -> Result<()> {
-        let computer = computer();
-        let mut form = vec![
-            ("grant_type", "authorization_code"),
-            ("code", code),
-            ("client_id", CLIENT_ID),
-            ("code_verifier", self.verifier.as_str()),
-            ("redirect_uri", self.redirect.as_str()),
-        ];
-        // Said this once, for the person's list of devices.
-        if let Some(name) = &computer {
-            form.push(("device_name", name));
-        }
-        match self.client.wire().tokens(&form, false).await {
-            Ok(tokens) => {
-                self.client.session().begin(tokens).await;
-                Ok(())
-            }
-            Err(Refusal::Refused) => Err(Failure::new(
-                "auth",
-                "The server did not accept this sign-in. Try again.",
-            )),
-            Err(Refusal::Failed(failure)) => Err(failure),
         }
     }
 }
@@ -297,9 +351,11 @@ h1{{font-size:20px;font-weight:600;margin:0 0 6px}}p{{margin:0;color:light-dark(
     )
 }
 
-/// What the person calls this computer.
-fn computer() -> Option<String> {
-    let name: String = its_name()?
+/// What the person calls this device: as `given`, or as the system says.
+pub(crate) fn device(given: Option<&str>) -> Option<String> {
+    let name: String = given
+        .map(str::to_owned)
+        .or_else(its_name)?
         .trim()
         .chars()
         .filter(|c| !c.is_control())
@@ -308,9 +364,15 @@ fn computer() -> Option<String> {
     (!name.is_empty() && name != "localhost" && name != "(none)").then_some(name)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
 fn its_name() -> Option<String> {
     std::fs::read_to_string("/proc/sys/kernel/hostname").ok()
+}
+
+/// Only the app can ask a phone for it.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn its_name() -> Option<String> {
+    None
 }
 
 /// As it is written in System Settings: "Ada's MacBook Air".

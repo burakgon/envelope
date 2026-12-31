@@ -144,6 +144,7 @@ impl Test {
             server: Server::parse(&server.address()).unwrap(),
             keep: ring.clone(),
             files: dir.join("cache"),
+            device: None,
             files_limit: 100_000,
         };
         Client::with(setup, pace(), http).unwrap()
@@ -560,6 +561,34 @@ async fn signing_in() {
     test.server.at.expire();
     test.ask().await.unwrap();
     assert!(!test.server.at.asked.lock().contains_key("device_name"));
+}
+
+/// The system hands the app what its browser comes back with.
+#[tokio::test]
+async fn signing_in_on_a_phone() {
+    let to = "io.github.burakgon.envelope:/signed-in";
+    let test = Test::signed_out(http1).await;
+    let sign_in = test.client.sign_in_to(to).unwrap();
+    let back = test.server.at.allow(sign_in.url());
+    assert!(back.starts_with(to), "{back}");
+    // A page that was still open from before.
+    let old = back.replace("state=", "state=x");
+    let failure = test.client.sign_in_to(to).unwrap().finish(&old).await;
+    assert_eq!(failure.unwrap_err().kind, "auth");
+    assert!(!test.client.is_signed_in().await.unwrap());
+
+    sign_in.finish(&back).await.unwrap();
+    assert!(test.client.is_signed_in().await.unwrap());
+    test.ask().await.unwrap();
+
+    // The person says no.
+    let test = Test::signed_out(http1).await;
+    let sign_in = test.client.sign_in_to(to).unwrap();
+    let back = test.server.at.allow(sign_in.url());
+    let no = back.replace("code=", "error=access_denied&was=");
+    let failure = sign_in.finish(&no).await.unwrap_err();
+    assert_eq!(failure.kind, "cancelled");
+    assert!(!test.client.is_signed_in().await.unwrap());
 }
 
 #[tokio::test]

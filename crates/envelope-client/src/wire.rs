@@ -11,7 +11,12 @@ use crate::error::why;
 use crate::session::Tokens;
 use crate::{Failure, Result, Server};
 
-pub(crate) const CLIENT_ID: &str = "envelope-desktop";
+/// Which of Envelope's own apps this is, for the server.
+pub(crate) const CLIENT_ID: &str = if cfg!(any(target_os = "ios", target_os = "android")) {
+    "envelope-phone"
+} else {
+    "envelope-desktop"
+};
 
 /// How long things may take. Tests are in more of a hurry.
 #[derive(Debug, Clone)]

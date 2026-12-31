@@ -25,14 +25,18 @@ use url::{Host, Url};
 mod address;
 mod dns;
 mod http;
+#[cfg(feature = "look-up")]
+mod look_up;
 mod room;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod tls;
 
 pub use address::is_public;
-pub use dns::{dns, resolve};
+pub use dns::resolve;
 pub use http::{BodyError, HttpOptions, Text, drain, http, http_with, read_limited, read_text};
+#[cfg(feature = "look-up")]
+pub use look_up::dns;
 pub use room::{NoRoom, Owner, Room};
 pub use tls::{tls, tls_for};
 

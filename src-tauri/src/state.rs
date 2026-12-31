@@ -20,6 +20,8 @@ use crate::{badge, system, windows};
 pub struct AppState {
     app: AppHandle,
     pub paths: Paths,
+    /// What this device is called, if the app has to say it.
+    pub device: Option<String>,
     /// Settings of this computer.
     pub computer: Arc<Computer>,
     /// The mailbox, on the server of an Envelope account.
@@ -35,17 +37,25 @@ pub struct AppState {
 const LAST_CHANGES: Duration = Duration::from_secs(5);
 
 impl AppState {
-    /// Goes on with the account used last. In the runtime.
-    pub fn start(app: AppHandle) -> Result<AppState, String> {
+    /// Goes on with the account used last. `device`: what this one is called,
+    /// where only the app can know. In the runtime.
+    pub fn start(app: AppHandle, device: Option<String>) -> Result<AppState, String> {
         let paths = Paths::standard();
         let computer = Arc::new(Computer::load(&paths));
-        let cloud = Cloud::open(&app, computer.server(), &paths, computer.clone())
-            .map_err(|e| e.to_string())?;
+        let cloud = Cloud::open(
+            &app,
+            computer.server(),
+            &paths,
+            computer.clone(),
+            device.clone(),
+        )
+        .map_err(|e| e.to_string())?;
         cloud.listen();
         system::signals::watch(&app);
         Ok(AppState {
             app,
             paths,
+            device,
             computer,
             cloud: RwLock::new(cloud),
             turns: Turns::default(),
