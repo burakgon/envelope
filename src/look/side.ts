@@ -69,6 +69,7 @@ export class Side {
   tells(it: { name: string; says: string; does: string; icon: Own; part: number | null; go: () => void; away: () => void } | null) {
     const was = !this.news.hidden;
     this.news.hidden = !it;
+    this.el.classList.toggle('newer', !!it);
     if (it) {
       this.news.style.setProperty('--k', String(it.part ?? 0));
       this.news.classList.toggle('comes', it.part !== null);

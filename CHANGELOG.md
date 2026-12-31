@@ -4,6 +4,24 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-31
+
+Everything moves more smoothly, on every system.
+
+### Added
+- On a phone, a button at the top left leads out of the settings, to the mailbox you came from. Pulling to the right and going back do it, too.
+
+### Changed
+- Whatever moves is drawn as often as the screen can show it, on Linux, on a Mac and on an iPhone. So far it was 60 times a second at the most, however fast the screen.
+- A letter that opens, another account, the calendar and the settings take the processor much less than before, and are smoother on slower phones and computers, too.
+- Pictures in messages load by themselves, unless you have chosen otherwise. In spam and in encrypted messages Envelope still asks first, and *Settings › Privacy* has it ask always.
+
+### Fixed
+- On a tablet, a tap on one of the tools of the page you write on could send the message.
+- The menu of accounts opens exactly where its button is, and in every menu all signs and all words stand in one line. What stands at the edge of a phone's screen does so, too.
+- What springs back after you pulled it goes on doing so when you touch it once more on the way.
+- While nothing moves, nothing is drawn, which spares the battery. After the start that could go on for as long as Envelope was open, and the pictures in empty places were drawn all the time, seen or not.
+
 ## [0.15.1] — 2026-12-31
 
 What you read on one device no longer waits for you on the others.
@@ -501,7 +519,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/burakgon/envelope/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/burakgon/envelope/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/burakgon/envelope/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/burakgon/envelope/compare/v0.13.0...v0.14.0

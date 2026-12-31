@@ -1,8 +1,9 @@
 import { hears } from './ears';
-import { calm, run, stop } from './clock';
+import { after, calm, now, run, stop } from './clock';
 import { h } from './dom';
 import { Liquid } from './liquid';
 import { Spring, clamp, smooth } from './spring';
+import { win } from './win';
 
 // The paintings are not still. There is wind in the hair and in the coats, the strands in the beard glow, and the line of
 // light in the dark face looks at whoever is looking. Where all of that is, is written down here, in parts of the picture.
@@ -163,6 +164,10 @@ export class Alive {
   private inked = false;
   private ready = false;
   private seen = true;
+  /** When it was drawn last. */
+  private last = 0;
+  private ran = 1;
+  private waits = () => {};
   /** `crop`: which part of the picture (x, y, width, height). */
   constructor(readonly scene: Scene, opt: { crop?: [number, number, number, number] } = {}) {
     this.el = h<HTMLCanvasElement>('canvas.alive', { role: 'img', 'aria-label': scene.text, style: { visibility: 'hidden' } });
@@ -264,8 +269,8 @@ export class Alive {
   private deaf = () => {};
   private see = (e: PointerEvent) => {
     const b = this.el.getBoundingClientRect();
-    this.look[0].go(clamp((e.clientX - b.left - b.width / 2) / innerWidth, -1, 1) * 1.6);
-    this.look[1].go(clamp((e.clientY - b.top - b.height / 2) / innerHeight, -1, 1) * 1.2);
+    this.look[0].go(clamp((e.clientX - b.left - b.width / 2) / win.w, -1, 1) * 1.6);
+    this.look[1].go(clamp((e.clientY - b.top - b.height / 2) / win.h, -1, 1) * 1.2);
   };
   private fit() {
     const d = Math.min(2, devicePixelRatio);
@@ -306,20 +311,32 @@ export class Alive {
   }
   end() {
     stop(this.step);
+    this.waits();
     this.deaf();
     this.gl?.getExtension('WEBGL_lose_context')?.loseContext();
     this.gl = null;
   }
   private step = (dt: number) => {
+    this.waits();
     if (!this.gl || !this.seen || !this.el.isConnected) return false;
+    // It has its own time: between two pictures of it others may have moved.
+    if (this.last) dt = Math.min(0.1, Math.max(0, now() - this.last) / 1000);
+    this.last = now();
     this.wild.step(dt);
     if (!calm()) this.t += dt * (1 + this.wild.x * 1.5);
     this.paint(dt);
     const all = [this.dawn, this.press, ...this.look];
     for (const s of all) s.step(dt);
-    this.fit();
+    const runs = this.trail !== this.ran;
+    this.ran = this.trail;
     this.draw();
-    return !(calm() && all.every((s) => s.still(0.001)));
+    if (runs || (this.inked ? this.ink < 1 : this.ink > 0) || ![this.dawn, this.press, this.wild].every((s) => s.still(0.004))) return true;
+    if (calm() && all.every((s) => s.still(0.001))) return ((this.last = 0), false);
+    // Nothing but the wind goes, and a light that takes its time: thirty pictures a second show that, and all other time
+    // belongs to what one does. It may lie there for hours, and behind something else as well.
+    const goes = () => (this.el.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) === false ? void (this.waits = after(240, goes)) : this.start());
+    this.waits = after(24, goes);
+    return false;
   };
   /** Quick on its way down, slow where it turns, and quicker still on its way up: that is how everybody does it. Back it goes the same way. */
   private paint(dt: number) {

@@ -4,6 +4,7 @@ import { h } from './dom';
 import { hears } from './ears';
 import { Liquid } from './liquid';
 import { Spring, clamp } from './spring';
+import { win } from './win';
 
 // The night is the back of an envelope, and the Moon is the seal that keeps it shut. One can take hold of the Moon: then the
 // flap comes along, and what is in there is the day. The stars are the small holes in the paper.
@@ -205,8 +206,8 @@ export class Sky {
   }
   private see = (e: PointerEvent) => {
     const b = this.el.getBoundingClientRect();
-    this.look[0].go(clamp((e.clientX - b.left - b.width / 2) / innerWidth, -1, 1) * 1.6);
-    this.look[1].go(clamp((e.clientY - b.top - b.height / 2) / innerHeight, -1, 1) * 1.2);
+    this.look[0].go(clamp((e.clientX - b.left - b.width / 2) / win.w, -1, 1) * 1.6);
+    this.look[1].go(clamp((e.clientY - b.top - b.height / 2) / win.h, -1, 1) * 1.2);
     if (!this.held) return void (this.el.style.cursor = this.over(e.clientX, e.clientY) ? 'grab' : '');
     // What moves below the pointer makes the browser say that it moved, and then no button is down.
     if (!e.buttons && (e.movementX || e.movementY)) return this.drop();

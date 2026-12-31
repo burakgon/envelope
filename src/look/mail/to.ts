@@ -31,15 +31,19 @@ export class To {
   /** Where else somebody could stand. */
   others = (): To[] => [];
   private seek = seeker(() => [], (f, q) => this.offers(f, q), 6);
-  constructor(private change: () => void, private next: () => void, readonly name = t('composer.to')) {
+  /** `lines`: it may take one line more or less now. */
+  constructor(private change: () => void, private next: () => void, readonly name = t('composer.to'), private lines: (f: () => void) => void = (f) => f()) {
     this.input = h<HTMLInputElement>('input', { spellcheck: false, autocomplete: 'off', autocapitalize: 'off', inputMode: 'email', 'aria-label': name });
-    this.el = h('div.to', { onclick: (e: Event) => (e.target as Element).closest('.chip') || this.input.focus() }, h('small', null, name), this.input, this.found);
+    this.el = h('div.to.at-rest', { onclick: (e: Event) => (e.target as Element).closest('.chip') || this.input.focus() }, h('small', null, name), this.input, this.found);
     this.input.addEventListener('input', () => this.typed());
+    this.input.addEventListener('focus', () => this.rests(false));
     this.input.addEventListener('blur', () => after(130, () => {
       if (document.activeElement === this.input) return;
       this.takes();
       this.offers([]);
       this.mark(false);
+      // What one has just touched stays below the finger until that is up again.
+      after(260, () => document.activeElement === this.input || this.rests(true));
     }));
     this.input.addEventListener('paste', (e) => {
       const s = e.clipboardData?.getData('text') ?? '';
@@ -65,6 +69,12 @@ export class To {
       else if (e.key === 'Escape' && this.some.length) (e.preventDefault(), e.stopPropagation(), this.offers([]));
       else if (e.key === 'Backspace' && !this.input.value && this.all.length) (e.preventDefault(), this.marked ? this.drop(this.all.at(-1)!) : this.mark(true));
     });
+  }
+  /** Something else is written in, and it needs no line for one more name now. */
+  private rests(on: boolean) {
+    if (on === this.el.classList.contains('at-rest')) return;
+    const f = () => this.el.classList.toggle('at-rest', on);
+    this.lines(f);
   }
   private get chips() {
     return [...this.el.querySelectorAll<HTMLElement>(':scope > .chip')];

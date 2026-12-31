@@ -1,4 +1,4 @@
-// What makes a screen no good for a phone. Both run in the page (page.evaluate), so each has all it needs; the walks on a
+// What makes a screen no good for a phone. They run in the page (page.evaluate), so each has all it needs; the walks on a
 // phone use them (thumb.mjs, web-e2e-phone.mjs).
 
 /** Targets that a finger misses: under 44 px, also with what they reach past themselves. A `large` screen is held still, or
@@ -46,6 +46,29 @@ export function small(large = false) {
     const name = (el.getAttribute('aria-label') || el.title || el.textContent || el.placeholder || '').trim().slice(0, 30);
     const said = `${el.parentElement?.classList[0] ? `.${el.parentElement.classList[0]} ` : ''}${el.tagName.toLowerCase()}.${[...el.classList].join('.')} "${name}" ${Math.round(w)}x${Math.round(h)}`;
     if (!found.includes(said)) found.push(said);
+  }
+  return found;
+}
+
+/** What a finger doesn't get though it meets the very middle of it: the invisible edge of another button lies there. */
+export function taken() {
+  const found = [];
+  for (const el of document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=option], [role=checkbox], [role=switch], [role=menuitem]')) {
+    if (el.disabled || el.closest('[inert], [aria-hidden=true]') || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const r = el.getBoundingClientRect();
+    const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+    if (r.width < 1 || r.height < 1 || x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue;
+    // A row is large enough to be met beside its middle.
+    if (r.width > 200 || r.height > 64) continue;
+    const other = document.elementFromPoint(x, y)?.closest('button, a[href], [role=button]');
+    if (!other || other.contains(el) || el.contains(other)) continue;
+    // What one sees lie there may take it: the button itself, or the menu it is in.
+    const lies = (e) => ((b) => x > b.left - 1 && x < b.right + 1 && y > b.top - 1 && y < b.bottom + 1)(e.getBoundingClientRect());
+    let seen = other;
+    while (seen && !lies(seen)) seen = seen.parentElement;
+    if (seen === other || !seen?.contains(el)) continue;
+    const called = (e) => `${e.tagName.toLowerCase()}.${[...e.classList].join('.')} "${(e.getAttribute('aria-label') || e.title || e.textContent || '').trim().slice(0, 24)}"`;
+    found.push(`${called(el)} by ${called(other)}`);
   }
   return found;
 }

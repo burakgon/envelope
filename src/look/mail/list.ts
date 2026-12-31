@@ -7,12 +7,13 @@ import { face } from '../kit/face';
 import { sign } from '../kit/lens';
 import { Flap } from '../kit/flap';
 import type { Box } from '../kit/liquid';
-import { after, calm, run } from '../kit/clock';
+import { after, calm } from '../kit/clock';
 import { Spring, clamp, mix, smooth, type Feel } from '../kit/spring';
 import { notched } from '../kit/wheel';
 import { DAY3, accounts, beside, brief, dayName, form, monthOf, people, t, weekday, you, type Id, type Letter } from '../world';
 import { formatCount } from '../../lib/i18n';
 import type { Own } from '../kit/dom';
+import { win } from '../kit/win';
 import { BUNDLES, ahead, bundle, flag, looks, waiters } from './boxes';
 
 /** How wide what the rows lie on is. */
@@ -49,6 +50,8 @@ export const flat = (s: string) => s.replace(/[^\x20-\x7e]|[A-Z]/g, (c) => (c ==
 const first = (says: string) => h('span.pre', null, h('span', null, says));
 /** What a row is made of, as soon as somebody sees it. */
 interface Parts { el: HTMLElement; face?: HTMLElement; who?: HTMLElement; sub?: HTMLElement; pre?: HTMLElement; time?: HTMLElement; /** To which account it came. */ sign?: HTMLElement }
+/** Has the app go on. */
+let wakes = () => {};
 export class Row {
   /** 0: one line, 1: three of them. */
   readonly k = new Spring(0, MORPH);
@@ -131,7 +134,7 @@ export class Row {
   }
   private make(): Parts {
     const { kind, own, look, letter: l } = this;
-    if (!this.words) return { el: h(`div.label${own ? '.free' : ''}`, { 'data-short': this.short_ || (this.name.length < 3 ? this.name : '') }, own ?? h('span', null, this.name)) };
+    if (!this.words) return { el: h(`div.label${own ? (own.matches('.add') ? '.free.of-add' : '.free') : ''}`, { 'data-short': this.short_ || (this.name.length < 3 ? this.name : '') }, own ?? h('span', null, this.name)) };
     const frame = (p: Omit<Parts, 'el'>, cls = ''): Parts => ({ ...p, el: h(`div.row.${kind}${cls}`, { id: `row${++rows}`, role: 'option', 'data-key': this.key }, p.face, p.sign, p.who, p.sub, p.pre, p.time) });
     if (look) return frame({ face: look.face, who: h('b.who', null, h('span', null, look.who)), sub: h('span.sub', null, look.sub ?? ''), pre: first(look.pre ?? ''), time: h('span.at', null, look.at ?? ''), sign: look.to ? sign(look.to) : undefined }, look.cls);
     if (l) {
@@ -205,7 +208,8 @@ export class Row {
   falls(wait = 0) {
     this.born.jump(0);
     this.from = () => ({ x: 12, y: this.y - 74, s: 0.8 });
-    after(wait, () => (this.born.go(1, [17, 0.62]), run(() => !this.born.still(0.001))));
+    // By then nothing else may be moving any more.
+    after(wait, () => (this.born.go(1, [17, 0.62]), wakes()));
   }
   /** What is in the bundle now. */
   holds(inside: Letter[], many = inside.length) {
@@ -328,7 +332,7 @@ export class Row {
     const hand = geo.f > 32;
     const few = hand && this.lines < 3;
     const drop = few ? (this.full - (this.lines - 1) * (geo.y[1] - geo.y[0]) - 20.5) / 2 - geo.y[0] : !hand && this.free && !this.look!.sub ? (geo.free - 20) / 2 - geo.y[0] : 0;
-    const fy = mix((LINE - 32) / 2, mix(few ? (this.kind === 'task' ? geo.y[0] + drop - 5.5 : (this.full - geo.f) / 2) : geo.fy, (Math.max(46, LINE) - 32) / 2, faces.x), k);
+    const fy = mix((LINE - 32) / 2, mix(few ? (this.kind === 'task' ? geo.y[0] + drop - 9.5 : (this.full - geo.f) / 2) : geo.fy, (Math.max(46, LINE) - 32) / 2, faces.x), k);
     const ly = (LINE - 20) / 2;
     this.pre!.style.visibility = SLIM < 70 && k > 0.3 ? 'hidden' : '';
     const [fx, sx] = [geo.fx, geo.fx + geo.f - 12];
@@ -407,6 +411,7 @@ export class List {
   onact = (_: string, __: Row, ___: HTMLElement) => {};
 
   constructor(readonly wake: () => void) {
+    wakes = wake;
     for (const [id, name, key, icon] of [['archive', t('threadList.archive'), 'E', I.archive], ['later', t('look.later'), 'H', I.later], ['star', t('threadList.star'), 'S', I.star]] as const)
       this.tools.append(h(`button.icon.${id}`, { type: 'button', tabIndex: -1, title: `${name}  ${key}`, 'aria-label': name, html: icon, onclick: (e: Event) => (e.stopPropagation(), this.over && this.onact(id, this.over, e.currentTarget as HTMLElement)) }));
     this.el.append(this.tools);
@@ -929,7 +934,7 @@ export class List {
     s.transform = `translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0)`;
     say(this.el, 'width', `${w.toFixed(1)}px`);
     say(this.el, 'height', `${view.toFixed(1)}px`);
-    if (BED !== innerWidth) (BED = innerWidth), say(this.bed, 'width', `${BED}px`);
+    if (BED !== win.w) (BED = win.w), say(this.bed, 'width', `${BED}px`);
     const top = this.sy.x;
     const { part } = this;
     const n = part ? this.rows.indexOf(part.row) : 0;

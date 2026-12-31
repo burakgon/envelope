@@ -24,7 +24,15 @@ export const lead = (says: string) => h('p.lead', null, says);
 export const hint = (says: string) => h('p.hint', null, says);
 /** What belongs together, below a small name. */
 export const part = (says: string, ...inside: (Piece | Piece[])[]) => h('section.part', { 'data-parts': '' }, h('small', null, says), inside);
-export const row = (says: string, more: string, ...control: (Piece | Piece[])[]) => h('div.opt', null, h('div', null, h('b', null, says), more ? h('small', null, more) : null), control);
+/** What stands beside the words of a line says how the two share it. The styles could see that for themselves (`:has`), but
+ *  then everything in the window would be looked through again at every change anywhere in it. */
+const BESIDE = { switch: '.switch', soft: '.soft', more: '.seg, .of-key', input: 'input', end: '.ends-with' };
+export function opt(cls: string, at: Parameters<typeof h>[1], ...inside: (Piece | Piece[])[]) {
+  const el = h(`div.opt${cls}`, at, inside);
+  for (const [name, what] of Object.entries(BESIDE)) if ([...el.children].some((x) => x.matches(what))) el.classList.add(`by-${name}`);
+  return el;
+}
+export const row = (says: string, more: string, ...control: (Piece | Piece[])[]) => opt('', null, h('div', null, h('b', null, says), more ? h('small', null, more) : null), ...control);
 /** On or off. One may press anywhere in its line. */
 export function bool(says: string, more: string, on: boolean, then: (on: boolean) => void) {
   const knob = toggle(on, then, says);

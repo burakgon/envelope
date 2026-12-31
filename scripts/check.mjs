@@ -35,6 +35,7 @@ const checks = {
   'app: built': { run: existsSync(join(repo, 'dist/index.html')) ? 'true' : 'bun run build' },
   'app: types': { run: 'bun run check' },
   'app: translations': { run: 'bun run i18n:check' },
+  'app: nothing that makes it stutter': { run: 'bun run smooth:check' },
   'app: icons': { run: 'bun scripts/icons.mjs --check' },
   'app: quick add': { run: 'bun run test:quickadd' },
   'app: texts of mail': { run: 'bun run test:mail' },

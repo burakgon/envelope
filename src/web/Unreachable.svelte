@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import '../enter/enter.css';
   import Scene from '../enter/Scene.svelte';
+  import { stands } from '../enter/stands';
   import { t } from '../lib/i18n';
 
   /** Asks again; throws while there is no answer. */
@@ -26,7 +27,7 @@
   });
 </script>
 
-<main class="enter">
+<main class="enter" use:stands>
   <section class="e-first">
     <Scene />
     <div class="e-step">

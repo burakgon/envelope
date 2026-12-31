@@ -11,6 +11,7 @@ import { deleteSearch, renameSearch } from '../../lib/stores/searches.svelte';
 import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
 import { ui, type MailRule, type RuleAction } from '../../lib/stores/ui.svelte';
 import { vips } from '../../lib/stores/vips.svelte';
+import { loads } from '../../lib/utils/pictures';
 import { printMessage } from '../../lib/utils/print';
 import * as app from '../app';
 import { draw, h } from '../kit/dom';
@@ -241,7 +242,8 @@ const place = () => {
   if (!app.isMail(b)) return;
   shelfMenu(b === 'folder' ? { ...boxes.shelf } : { key: app.kind(b), name: app.nameOf(b) }, app.name);
 };
-app.name.after(opener);
+// Behind the number, so that there is no hole between that and the name while nobody points at it.
+app.tally.after(opener);
 app.name.addEventListener('click', place);
 const says = () => (opener.hidden = !app.isMail(app.box()));
 app.onplaces.push(says);
@@ -268,7 +270,7 @@ function waiting(el: HTMLElement, r: Row): Item[] {
 /** On paper, or into a file as which one can keep it. */
 export function print(l = page.letter) {
   const m = l === page.letter ? page.last() : l?.messages?.at(-1);
-  if (m) printMessage(m, ui.settings.loadRemoteImages === 'always' || (!!m.from && ui.settings.trustedSenders.includes(m.from.email.toLowerCase())));
+  if (m) printMessage(m, loads(m, l?.box === 'spam'));
   else if (l) void boxes.read(l).then(() => l.messages?.length && print(l));
 }
 export function more(el: HTMLElement, r: Row, all = false) {
@@ -284,7 +286,7 @@ export function more(el: HTMLElement, r: Row, all = false) {
     { label: t('threadList.forward'), hint: '⇧F', icon: I.forward, does: () => void answers.forward(l) },
     { label: t('threadList.move'), hint: 'V', icon: I.shelf, does: () => folders(el, (s) => puts(r, s), [l]) },
     { label: t('look.todo'), hint: 'T', icon: I.check, does: () => void app.todo(r) },
-    { label: t(l.unread ? 'threadList.markRead' : 'threadList.filterUnread'), hint: 'U', icon: I.dot, does: () => app.unreadAgain(r) },
+    { label: phone ? t(l.unread ? 'look.letter.read' : 'look.letter.unread') : t(l.unread ? 'threadList.markRead' : 'message.markUnread'), hint: 'U', icon: I.dot, does: () => app.unreadAgain(r) },
   ];
   // Whoever presses on it with the other button has none of what lies beside it: that, and nothing one needs once a year.
   if (el.classList.contains('spot') && !draft && !all) {
@@ -321,7 +323,7 @@ export function more(el: HTMLElement, r: Row, all = false) {
       { label: t(p.machine ? 'look.about.machine' : 'look.about.person'), icon: I.humans, does: () => person(l.who, el, l) },
       isBlocked(p.mail) ? { label: t('message.unblockSender'), icon: I.shieldline, does: () => unblock(p.mail) } : { label: t('message.blockSender'), icon: I.shieldline, does: () => void blocks(p) },
     ]),
-  ], { w: 240, align: beside ? 'start' : 'end', above: phone && often.length ? h('div.tops', null, often.map((x) => h('button.top', { type: 'button', 'data-slide': '', onclick: () => (c.shut(), x.does!()) }, h('i', { html: x.icon! }), h('span', short(x.label), x.label)))) : undefined });
+  ], { w: phone ? 270 : 240, align: beside ? 'start' : 'end', above: phone && often.length ? h('div.tops', null, often.map((x) => h('button.top', { type: 'button', 'data-slide': '', onclick: () => (c.shut(), x.does!()) }, h('i', { html: x.icon! }), h('span', short(x.label), x.label)))) : undefined });
 }
 page.onwhole = (row) => (app.at.alone ? mail.openWindow(row) : void opens(boxes.letterOf(row)));
 /** Two short words stay in one line. */
@@ -345,7 +347,7 @@ page.onmore = (s, from, l) => {
       { label: t('message.markUnread'), icon: I.dot, line: !ai.ready, does: () => void unread(m, l) },
     ]),
     { label: t('look.letter.details'), icon: I.info, line: true, does: () => s.details() },
-    { label: t('message.print'), icon: I.print, does: () => printMessage(m, ui.settings.loadRemoteImages === 'always' || (!!m.from && trusts(m.from.email.toLowerCase()))) },
+    { label: t('message.print'), icon: I.print, does: () => printMessage(m, loads(m, l.box === 'spam')) },
     { label: t('message.saveAs'), icon: I.save, does: () => void s.save() },
   ], { w: 248, way: ['down', 'left', 'up'], align: from.classList.contains('spot') ? 'start' : 'end' });
 };
@@ -433,7 +435,7 @@ export function person(id: Id, el: HTMLElement, l: Letter | null = page.letter) 
       ? h('div.says-so', null,
           line(t('look.about.inbox'), !saidOf('past', email), (on) => say('past', email, !on)),
           line(t('look.about.loud'), !saidOf('quiet', email), (on) => say('quiet', email, !on)),
-          line(t('look.about.pictures'), ui.settings.loadRemoteImages === 'always' || trusts(email), (on) => ui.set('trustedSenders', on ? [...new Set([...ui.settings.trustedSenders, email])] : ui.settings.trustedSenders.filter((x) => x !== email))))
+          ui.settings.loadRemoteImages === 'always' ? null : line(t('look.about.pictures'), trusts(email), (on) => ui.set('trustedSenders', on ? [...new Set([...ui.settings.trustedSenders, email])] : ui.settings.trustedSenders.filter((x) => x !== email))))
       : h('div.two', null,
           h('button.soft', { type: 'button', onclick: go(() => answers.write(id)) }, h('i', { html: I.pen }), t('aiCompose.write')),
           h('button.soft', { type: 'button', onclick: go(() => app.whom(id)) }, h('i', { html: I.about }), t('look.about.all'))),

@@ -71,9 +71,9 @@ const above = (x: Task) => (x.real.parentId === null ? undefined : store.all.fin
 /** What else there is to say about it, in a few words. */
 const where = (x: Task) => (x.real.parentId !== null ? t('tasks.detail.inTask', { task: above(x)?.title ?? '' }) : x.who && x.who !== 'you' ? people[x.who].name : (x.note ?? '').split('\n')[0]);
 
-/** The ring in front of it. */
-const tick = (x: Task, size = 32) => h('button.tick', {
-  type: 'button', role: 'checkbox', 'aria-checked': String(!!x.done), 'aria-label': x.title, style: { width: `${size}px`, height: `${size}px` }, html: TICK,
+/** The ring in front of it. In a row it is as large as a face there. */
+const tick = (x: Task, size?: number) => h('button.tick', {
+  type: 'button', role: 'checkbox', 'aria-checked': String(!!x.done), 'aria-label': x.title, style: size ? { width: `${size}px`, height: `${size}px` } : null, html: TICK,
   onclick: (e: Event) => (e.stopPropagation(), void check(x)),
 });
 
@@ -319,6 +319,7 @@ function below() {
   if (top.tall === tall) return;
   top.tall = tall;
   add.parentElement!.classList.toggle('and-below', two);
+  top.el.classList.toggle('of-two', two);
   if (two) comes(into, 'translateY(-10px)');
   again();
 }
@@ -470,7 +471,8 @@ function details(x: Task, tiny: boolean, root: () => HTMLElement, fit = () => {}
   const named = () => {
     const s = typed();
     if (s && s !== x.title) void put(x, { title: s });
-    else if (!s) title.replaceChildren(h('span', null, x.title));
+    // What is typed doesn't always stay in there, and the line through it lies in there.
+    title.replaceChildren(h('span', null, s || x.title));
   };
   title.addEventListener('blur', named);
 
@@ -531,7 +533,7 @@ function details(x: Task, tiny: boolean, root: () => HTMLElement, fit = () => {}
   const lines = new Map<Id, HTMLElement>();
   let subs: Task[] = [];
   const step = (s: Task) => {
-    const name = h('span', { contentEditable: no ? 'false' : 'plaintext-only', spellcheck: false, 'data-esc': '', 'data-kept': '', role: 'textbox', 'aria-label': t('tasks.detail.subtaskTitle') }, s.title);
+    const name = h('span', { contentEditable: no ? 'false' : 'plaintext-only', spellcheck: false, 'data-esc': '', 'data-kept': '', role: 'textbox', 'aria-label': t('tasks.detail.subtaskTitle') }, h('span', null, s.title));
     const el = h('div.step', { 'data-id': s.id }, h('button.tick', { type: 'button', role: 'checkbox', 'aria-label': s.title, html: TICK, onclick: () => ticks() }), name, h('small'), no ? null : h('button.icon', { type: 'button', title: t('tasks.detail.removeSubtask'), 'aria-label': t('tasks.detail.removeSubtask'), html: I.close, onclick: () => less(s) }));
     const is = () => (el.classList.toggle('done', !!s.done), el.firstElementChild!.setAttribute('aria-checked', String(!!s.done)), (el.querySelector('small')!.textContent = s.day === null ? '' : dated(s.day)));
     const ticks = async () => {
@@ -550,7 +552,7 @@ function details(x: Task, tiny: boolean, root: () => HTMLElement, fit = () => {}
     name.addEventListener('blur', () => {
       const v = name.textContent!.trim();
       if (v && v !== s.title) void change(s, { title: v });
-      else name.textContent = s.title;
+      name.replaceChildren(h('span', null, v || s.title));
     });
     is();
     return el;
@@ -655,7 +657,7 @@ export function card(x: Task, el: HTMLElement) {
   box.append(...[h('header', null, tick(x, 26), d.title, ...d.high, d.rid), d.when, d.steps, d.note, d.wrote].filter((y): y is HTMLElement => !!y));
   box.classList.toggle('done', !!x.done);
   small = d.live;
-  c = new Card(el, box, app.at.phone ? grown(Math.min(widest(), 340)) : { w: 326, way: ['left', 'right'], align: 'start', pad: 0, r: 16 });
+  c = new Card(el, box, app.at.phone ? grown(Math.min(widest(), 340)) : { w: 352, way: ['left', 'right'], align: 'start', pad: 0, r: 16 });
   shuts = () => c!.shut();
   const { onshut } = c;
   c.onshut = () => (d.live.leave(), small === d.live && (small = null), onshut());

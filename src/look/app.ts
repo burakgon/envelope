@@ -31,6 +31,7 @@ import { tasks } from '../lib/stores/tasks.svelte';
 import { errorMessage, toasts } from '../lib/stores/toasts.svelte';
 import { ui } from '../lib/stores/ui.svelte';
 import { look as edges, onshape, shape } from '../lib/stores/shape.svelte';
+import { win } from './kit/win';
 import { safe } from './phone/safe';
 
 export const EDGE = 8;
@@ -81,7 +82,7 @@ export const small = { size: () => {}, draw: () => false as boolean, calendar: (
 /** What is on the sheet when it is not a letter. */
 export let other: { el: HTMLElement; of?: () => Id | null; row?: boolean; place: (s: Shape, full: number, clear: number, tall?: number) => void; shut: () => void } | null = null;
 export const put = (o: typeof other) => {
-  if (other && other !== o) other.el.style.visibility = 'hidden';
+  if (other && other !== o) (other.el.style.visibility = 'hidden'), other.el.classList.add('out-of-sight');
   other = o;
 };
 /** The sheet is somewhere else at the moment: it flies. */
@@ -138,7 +139,7 @@ const foot = () => (ui.phone ? 0 : Math.max(0, shape.bottom - EDGE));
 const under = (keys = safe.keys.to) => (ui.phone ? 0 : Math.round(Math.max(keys, foot())));
 /** The window ends above that. Its lower edge comes up together with the keyboard, and goes down with it. */
 export function ends() {
-  at.H = innerHeight - under(safe.keys.x);
+  at.H = win.h - under(safe.keys.x);
   if (ui.phone || room.low === 10 + under()) return;
   room.low = 10 + under();
   app.style.setProperty('--covered', `${under()}px`);
@@ -146,7 +147,7 @@ export function ends() {
 }
 export function size() {
   edges();
-  at.W = innerWidth;
+  at.W = win.w;
   at.phone = ui.phone;
   app.classList.toggle('broad', fingers.matches && !at.phone);
   const [top, round] = at.phone ? [0, -1] : roofed();
@@ -160,7 +161,7 @@ export function size() {
   at.side = at.phone ? 0 : at.alone ? EDGE : rail ? 70 : at.W > 1900 ? 236 : 220 + side.lens.wants();
   small.size();
   side.size(rail, at.side);
-  liquid.size(at.W, innerHeight - foot());
+  liquid.size(at.W, win.h - foot());
   strip(true);
   if (!mail()) wide.jump(at.W - at.side - EDGE);
   side.go(side.on, true);
@@ -207,10 +208,11 @@ export const liningOf = (id: Id | null) => (id ? account(id).lining : 0);
 export function through(id: Id | null) {
   if (id === lens) return;
   lens = id;
+  // Where that is, is asked before anything changes.
+  wave(side.lens.at(id), liningOf(id), liningOf(id));
   boxes.through(id);
   side.lens.go(id);
   app.classList.toggle('lensed', !!id);
-  wave(side.lens.at(id), liningOf(id), liningOf(id));
   if (open.to && page.letter && id && page.letter.to !== id && page.letter.who !== 'us') shut();
   if (lies === 'find') search.again();
   else list.turn(() => rowsOf(lies));

@@ -7,6 +7,7 @@ import { I } from './icons';
 import { calm, run } from './clock';
 import { t } from '../../lib/i18n';
 import { Spring, clamp, mix, smooth } from './spring';
+import { win } from './win';
 
 export interface Thing {
   /** Where it lies. */
@@ -54,16 +55,18 @@ export function show(at: number, things: Thing[]) {
     return { it, el, ratio, leaves, cover, high: b.height, x: new Spring(b.left + b.width / 2, GO), y: new Spring(b.top + b.height / 2, GO), w: new Spring(b.width, GO), r: new Spring(9, GO), fold: new Spring(i === at ? 0 : 1, [15, 0.9]) };
   });
   pics[at].el.style.zIndex = '1';
-  document.querySelector('.look')!.append(root);
-  const fits = (p: Pic) => (hand ? Math.min(innerWidth - (p.it.paper ? 16 : 0), (innerHeight - 210) * p.ratio) : Math.min(innerWidth * (p.it.paper ? 0.88 : 0.76), (innerHeight - (p.it.paper ? 150 : 170)) * p.ratio, p.it.paper ? p.it.paper.w * 1.3 : 1180));
+  const look = document.querySelector('.look')!;
+  look.append(root);
+  look.classList.add('covered');
+  const fits = (p: Pic) => (hand ? Math.min(win.w - (p.it.paper ? 16 : 0), (win.h - 210) * p.ratio) : Math.min(win.w * (p.it.paper ? 0.88 : 0.76), (win.h - (p.it.paper ? 150 : 170)) * p.ratio, p.it.paper ? p.it.paper.w * 1.3 : 1180));
   /** How near it comes when one presses it. */
-  const nearer = (p: Pic) => (hand ? (p.it.paper ? 2.1 : 2.4) : Math.min(innerWidth - 40, Math.max(fits(p) * 1.35, p.it.paper ? p.it.paper.w * 1.25 : 1180)) / fits(p));
+  const nearer = (p: Pic) => (hand ? (p.it.paper ? 2.1 : 2.4) : Math.min(win.w - 40, Math.max(fits(p) * 1.35, p.it.paper ? p.it.paper.w * 1.25 : 1180)) / fits(p));
   const size = (p: Pic) => fits(p) * (p === pics[at] ? z : 1);
   /** How much of it doesn't fit, to each side. */
   const more = () => {
     const w = size(pics[at]);
     const edge = hand ? 0 : 40;
-    return [Math.max(0, w - innerWidth + edge) / 2, Math.max(0, w / pics[at].ratio - innerHeight + edge) / 2];
+    return [Math.max(0, w - win.w + edge) / 2, Math.max(0, w / pics[at].ratio - win.h + edge) / 2];
   };
   function aim(now = false) {
     const wide = size(pics[at]);
@@ -75,8 +78,8 @@ export function show(at: number, things: Thing[]) {
     pics.forEach((p, i) => {
       const w = i === at ? wide : fits(p) * (hand ? 1 : 0.86);
       const step = i - at;
-      p.x.go(innerWidth / 2 + px * (step && !hand ? 0.9 : 1) + (step ? 0 : ox) + Math.sign(step) * (wide / 2 + gap + w / 2) + (step - Math.sign(step)) * (w + gap), GO);
-      p.y.go(innerHeight / 2 - (big ? 0 : 12) + (step ? 0 : py + oy), GO);
+      p.x.go(win.w / 2 + px * (step && !hand ? 0.9 : 1) + (step ? 0 : ox) + Math.sign(step) * (wide / 2 + gap + w / 2) + (step - Math.sign(step)) * (w + gap), GO);
+      p.y.go(win.h / 2 - (big ? 0 : 12) + (step ? 0 : py + oy), GO);
       p.w.go(w * (step ? 1 : 1 - clamp(Math.abs(py) / 1400)), GO);
       p.r.go(p.it.paper ? 5 : hand ? clamp(Math.abs(py) / 8, 0, 16) : 12);
       p.fold.go(1);
@@ -99,13 +102,13 @@ export function show(at: number, things: Thing[]) {
     aim();
   };
   /** Nearer, there where one has pressed, and back. */
-  const near = (x = innerWidth / 2, y = innerHeight / 2) => {
+  const near = (x = win.w / 2, y = win.h / 2) => {
     const p = pics[at];
     const [rx, ry] = [(x - p.x.x) / p.w.x, (y - p.y.x) / (p.w.x / p.ratio)];
     z = z > 1.01 ? 1 : nearer(p);
     const w = size(p);
     // Where one has pressed it stays below the finger. A pointer sees as much of it as there is room for.
-    [ox, oy] = z === 1 ? [0, 0] : hand ? [x - innerWidth / 2 - rx * w, y - innerHeight / 2 - (ry * w) / p.ratio] : [0, clamp(-ry, -0.5, 0.5) * 2 * more()[1]];
+    [ox, oy] = z === 1 ? [0, 0] : hand ? [x - win.w / 2 - rx * w, y - win.h / 2 - (ry * w) / p.ratio] : [0, clamp(-ry, -0.5, 0.5) * 2 * more()[1]];
     aim();
   };
   /** Two fingers: what is between them stays between them. */
@@ -122,7 +125,7 @@ export function show(at: number, things: Thing[]) {
     const far = (two.z * m.d) / two.d;
     z = far < 1 ? 1 - (1 - far) * 0.62 : far > 5 ? 5 + (far - 5) * 0.2 : far;
     const w = size(p);
-    [ox, oy] = [m.x - innerWidth / 2 - two.x * w, m.y - innerHeight / 2 - (two.y * w) / p.ratio];
+    [ox, oy] = [m.x - win.w / 2 - two.x * w, m.y - win.h / 2 - (two.y * w) / p.ratio];
     aim();
     for (const s of [p.x, p.y, p.w]) s.jump(mix(s.x, s.to, 0.8));
   };
@@ -183,6 +186,8 @@ export function show(at: number, things: Thing[]) {
     if (gone && (!live || (k.x < 0.004 && pics.every((p) => Math.abs(p.w.x - p.w.to) < 0.6 && Math.abs(p.y.x - p.y.to) < 0.6)))) {
       for (const p of pics) p.it.from.style.visibility = '';
       root.remove();
+      // The next one may be open already.
+      if (!look.querySelector('.gallery')) look.classList.remove('covered');
       return false;
     }
     return live;

@@ -221,6 +221,31 @@ export default [
       await w.look('to do, upright');
     },
   },
+  ...[['held upright', high], ['on its side', wide]].map(([how, o]) => ({
+    name: `${how}, the tools of a letter one writes are pressed, and only Send sends it`,
+    with: o,
+    async run(w) {
+      await w.key('c');
+      await w.sees('.writer .about');
+      await w.wait(250);
+      await w.type('maya');
+      await w.key('Enter');
+      await w.click('.writer .about');
+      await w.type('Lunch');
+      await w.look('a letter one writes');
+      await w.click('.writer .acts .dots');
+      await w.sees('.card .item', 'Templates');
+      await w.key('Escape');
+      await w.gone('.card');
+      await w.click('.writer .acts .clock');
+      await w.sees('.card .item', 'Tomorrow');
+      await w.key('Escape');
+      await w.gone('.card');
+      await w.sees('.writer .about', 'Lunch');
+      await w.click('.writer .send');
+      await w.gone('.writer .about');
+    },
+  })),
   {
     name: 'turned round, a letter stays and what is written stays',
     with: wide,

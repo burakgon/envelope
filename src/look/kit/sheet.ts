@@ -21,7 +21,7 @@ export class Sheet {
     this.bed = h('div.bed', null, this.body, this.bar);
     // What goes by below the buttons fades before it gets there.
     this.body.addEventListener('scroll', () => this.bar.style.setProperty('--away', String(Math.min(1, this.body.scrollTop / 28))), { passive: true });
-    this.el = h(`article.page.${cls}`, null, this.bed);
+    this.el = h(`article.page.out-of-sight.${cls}`, null, this.bed);
     into.append(this.el);
   }
   /** `way`: from which side it comes, when one goes through the rows. */

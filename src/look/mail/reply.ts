@@ -6,11 +6,11 @@ import { compose, quoteText, type ComposerState } from '../../lib/stores/compose
 import { mail } from '../../lib/stores/mail.svelte';
 import { isContained, pgp } from '../../lib/stores/pgp.svelte';
 import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
-import { ui } from '../../lib/stores/ui.svelte';
 import { takeAhead } from '../../lib/utils/ahead';
 import { messageDate } from '../../lib/utils/format';
 import { htmlToText } from '../../lib/utils/html';
 import { chord } from '../../lib/utils/keys';
+import { quotes } from '../../lib/utils/pictures';
 import * as app from '../app';
 import { card, source, type Item } from '../kit/card';
 import { after, calm, run } from '../kit/clock';
@@ -345,7 +345,7 @@ class Reply extends Desk {
     const [body, tail] = cut(d.html);
     this.lays = true;
     this.tail = tail;
-    this.pen.begin(body, ui.settings.loadRemoteImages === 'always' ? undefined : (compose.signatureOf(d) ?? ''));
+    this.pen.begin(body, quotes(d, this.m ?? page.last(), l.box === 'spam') ? undefined : (compose.signatureOf(d) ?? ''));
     if (typed) this.pen.put(typed);
     this.filed([...d.attachments]);
     this.addressed(d);
@@ -444,6 +444,7 @@ class Reply extends Desk {
   }
   private on() {
     this.el.classList.add('on');
+    page.foot.classList.add('writes');
   }
   /** Nothing is written in it, and nobody is in it. */
   private off(now = false) {
@@ -451,6 +452,7 @@ class Reply extends Desk {
     if (c && !now) (this.c = null), compose.drop(c.key);
     this.crypt.begin();
     this.el.classList.remove('on');
+    page.foot.classList.remove('writes');
     this.go.classList.toggle('ready', this.some);
     this.lays = true;
     this.marked();
@@ -489,9 +491,10 @@ class Reply extends Desk {
     // Only what was open can have been scrolled. Asking costs a layout of the whole letter.
     if (!on && this.was) this.within.scrollTop = this.el.scrollTop = 0;
     this.was = on;
-    // Whoever has read to the end still sees the end above what they write. On a phone there is a lot of room below it.
+    // Whoever has read to the end still sees the end above what they write. On a phone there is a lot of room below it, and
+    // the last line or two may still have been behind the one they press.
     const { body } = page;
-    if (now || this.h.still(0.05)) this.follows = !now && body.scrollTop + body.clientHeight > body.scrollHeight - (app.at.phone ? 80 : 12);
+    if (now || this.h.still(0.05)) this.follows = !now && body.scrollTop + body.clientHeight > body.scrollHeight - (app.at.phone ? 110 : 12);
     const hh = page.foot.classList.contains('none') ? 0 : on ? Math.min(Math.max(200, page.el.offsetHeight - 220), Math.max(96, this.within.scrollHeight + 50)) : 48;
     now ? this.h.jump(hh) : this.h.go(hh);
     app.rise.go(16 + hh + this.lifted);

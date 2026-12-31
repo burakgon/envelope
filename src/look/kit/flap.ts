@@ -2,6 +2,7 @@
 // well as when it changes shape. When it goes on to another one, its front edge hurries ahead and the other one follows.
 import { Spring, type Feel } from './spring';
 import type { Box } from './liquid';
+import { win } from './win';
 
 const LEAD: Feel = [50, 0.84];
 const TRAIL: Feel = [30, 0.92];
@@ -49,7 +50,7 @@ export class Flap {
   }
 }
 /** The shape of the flap of an envelope as large as the window: both upper corners are fixed, and its tip is round. `k`: 0 it is up, 1 it covers everything. */
-export function lid(k: number, W = innerWidth, H = innerHeight) {
+export function lid(k: number, W = win.w, H = win.h) {
   const y = -40 + (H * 1.36 + 60) * k;
   const e = (H + 2) * k ** 1.7;
   const [r, half] = [46, W / 2];

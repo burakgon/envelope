@@ -9,11 +9,12 @@ import { FILM, after, calm, now, run } from './kit/clock';
 import { h } from './kit/dom';
 import { Folds } from './kit/folds';
 import { clamp } from './kit/spring';
+import { win } from './kit/win';
 import { join, type Asked } from './me/join';
 import { accounts } from './world';
 
 /** The shape of a flap: both upper corners are fixed, and its tip is round. `k`: 0 it is up, 1 it covers everything. */
-export function flap(k: number, W = innerWidth, H = innerHeight) {
+export function flap(k: number, W = win.w, H = win.h) {
   const y = -40 + (H * 1.36 + 60) * k;
   const e = (H + 2) * k ** 1.7;
   const [r, half] = [46, W / 2];
@@ -37,6 +38,7 @@ const once = () => {
 /** It goes up. What is below it can be used right away. */
 function up() {
   cover.classList.add('goes');
+  app.app.classList.remove('covered');
   if (calm()) return cover.remove();
   inside.style.setProperty('--l', `var(--lining-${accounts[0]?.lining ?? 0})`);
   const from = now();
@@ -63,6 +65,7 @@ export function opens(back = false) {
   const again = !once() || back;
   if (FILM || (again && accounts.length)) return;
   app.app.append(cover);
+  app.app.classList.add('covered');
   if (accounts.length) up();
 }
 
@@ -90,7 +93,7 @@ export function first(asked: Asked = {}) {
     after(calm() ? 0 : 130, () => {
       app.arrive();
       up();
-      after(calm() ? 0 : 600, () => (art.end(), was.remove(), a && came(a)));
+      after(calm() ? 0 : 600, () => (art.end(), was.remove(), cover.classList.remove('asks-first'), a && came(a)));
     });
   };
   const inner = h('div', { 'data-parts': '' });
@@ -103,7 +106,9 @@ export function first(asked: Asked = {}) {
   cover.removeAttribute('style');
   cover.classList.remove('goes');
   cover.append(asks);
+  cover.classList.add('asks-first');
   app.app.append(cover);
+  app.app.classList.add('covered');
   art.dawn.jump(calm() ? 1 : 0.05).go(1, [2.6, 1]);
   // On a phone the keyboard would come up over the picture before anybody has seen it.
   if (!app.at.phone) after(60, () => joins.begin());

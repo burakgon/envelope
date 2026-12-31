@@ -21,7 +21,7 @@ import { calendars, calendarFor } from '../time/book';
 import { cities } from '../time/city';
 import { dye, show, tends } from '../time/which';
 import { accounts, people, person, t } from '../world';
-import { bool, folds, given, hint, link, one, part, picks, press, row, small, title, words } from './kit';
+import { bool, folds, given, hint, link, one, opt, part, picks, press, row, small, title, words } from './kit';
 
 /** A day of the week as one calls it. `n`: 0 is Sunday. */
 const weekday = (n: number) => new Intl.DateTimeFormat(intlLocale(), { weekday: 'long' }).format(new Date(2024, 8, 1 + n));
@@ -101,7 +101,7 @@ function fill(url: string | null = null) {
       const a = accounts.find((x) => x.id === c.to);
       const knob = toggle(!app.time.book.hidden.has(c.id), (on) => show(c.id, on), c.name);
       const more = c.real && small(I.more, t('common.more'), (from) => tends(c, from, again));
-      return h('div.opt.whole', { onclick: (e: Event) => !(e.target as Element).closest('button') && knob.click() }, h('div.with-dot', null, h('i.cal-dot', { style: { '--c': dye(c) } }), h('div', null, h('b', null, c.name), a && a.name !== c.name ? h('small', null, a.name) : null)), h('div.ends-with', null, more, knob));
+      return opt('.whole', { onclick: (e: Event) => !(e.target as Element).closest('button') && knob.click() }, h('div.with-dot', null, h('i.cal-dot', { style: { '--c': dye(c) } }), h('div', null, h('b', null, c.name), a && a.name !== c.name ? h('small', null, a.name) : null)), h('div.ends-with', null, more, knob));
     }) : hint(t('calendar.sidebar.empty')), subscribes(url, again)));
 }
 

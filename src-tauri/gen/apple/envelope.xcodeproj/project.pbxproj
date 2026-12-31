@@ -128,7 +128,9 @@
 		C4F5829893031F693FE6B3B2 /* desktop.rs */ = {isa = PBXFileReference; path = desktop.rs; sourceTree = "<group>"; };
 		C681AB8E6635710531755C1E /* here.rs */ = {isa = PBXFileReference; path = here.rs; sourceTree = "<group>"; };
 		C7184E62FA7DD24D145DCB1D /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
+		C8D5536356A8D7963F8E1FB0 /* frames.rs */ = {isa = PBXFileReference; path = frames.rs; sourceTree = "<group>"; };
 		CCAFB7C482E89834407E75DB /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
+		CD089C4099C514F127A40F60 /* frames.rs */ = {isa = PBXFileReference; path = frames.rs; sourceTree = "<group>"; };
 		CDEFFBEEC7DE0C3E46CE04F8 /* signals.rs */ = {isa = PBXFileReference; path = signals.rs; sourceTree = "<group>"; };
 		D784A8E65AC73C7FEE0B303C /* main_window.rs */ = {isa = PBXFileReference; path = main_window.rs; sourceTree = "<group>"; };
 		D94DDA50BC5DC830B5AAB618 /* files.rs */ = {isa = PBXFileReference; path = files.rs; sourceTree = "<group>"; };
@@ -185,6 +187,7 @@
 				23BBC4A67A207F0A670A8FC0 /* badge.rs */,
 				72362823C8220755D085EA25 /* desktop.rs */,
 				9BD7C0B4CC50082501474B15 /* driver.rs */,
+				C8D5536356A8D7963F8E1FB0 /* frames.rs */,
 				61DEE8421502CE9AAD8CD949 /* instance.rs */,
 				96AFF2F32542C30B7075EF72 /* menu.rs */,
 				213C1C28432D58F01611A99D /* mod.rs */,
@@ -361,6 +364,7 @@
 				74D2F727DEFF5507A07E36CF /* badge.rs */,
 				86C7783B0F2D1EA42CFCFE89 /* desktop.rs */,
 				6A8F8FBB475FFB1CBF38F489 /* drawing.rs */,
+				CD089C4099C514F127A40F60 /* frames.rs */,
 				ACCFE3B07107CCC01F98360D /* icon.rs */,
 				9A44BD1B5E2AC8D405AA8B8B /* instance.rs */,
 				5A336C36667A1BA6E305AF32 /* mod.rs */,

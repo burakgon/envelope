@@ -2,7 +2,7 @@
 // those of a screen do, and it makes of them whatever it makes of a hand's.
 import { readFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { small, wide } from './fingers.mjs';
+import { small, taken, wide } from './fingers.mjs';
 import { Hand } from './walk.mjs';
 
 const texts = new Map();
@@ -219,7 +219,7 @@ export class Thumb extends Hand {
       await mkdir(dir, { recursive: true });
       await this.page.screenshot({ path: join(dir, `${`${this.o.name} ${String(++this.shown).padStart(2, '0')} ${what}`.replace(/[^\p{L}\d]+/gu, '-').slice(0, 110)}.png`) });
     }
-    const measured = async () => [...(await this.page.evaluate(wide)).map((x) => `sticks out: ${x}`), ...(this.o.size[0] < 340 || !all ? [] : await this.page.evaluate(small, this.o.size[0] > 700)).map((x) => `small: ${x}`)];
+    const measured = async () => [...(await this.page.evaluate(wide)).map((x) => `sticks out: ${x}`), ...(await this.page.evaluate(taken)).map((x) => `taken: ${x}`), ...(this.o.size[0] < 340 || !all ? [] : await this.page.evaluate(small, this.o.size[0] > 700)).map((x) => `small: ${x}`)];
     let bad = await measured();
     // On a busy computer something may still be on its way. What is wrong is still wrong a moment later.
     if (bad.length) await this.wait(600), (bad = (await measured()).filter((x) => bad.includes(x)));

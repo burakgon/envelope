@@ -85,6 +85,14 @@ export default [
       await w.gone('.places-menu');
       await w.settings();
       await looks(w, name, 'the settings');
+      // Out again, first by its button and then by pulling it away.
+      await w.click('.head .way-out');
+      await w.sees('.head .title', 'Inbox');
+      await w.settings();
+      const l = await w.page.locator('.list').boundingBox();
+      await w.drag([l.x + 60, l.y + 150], [l.x + 210, l.y + 156], 200);
+      await w.sees('.head .title', 'Inbox');
+      await w.rests();
     },
   })),
 

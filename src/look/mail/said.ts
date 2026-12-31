@@ -8,6 +8,7 @@ import { errorMessage, gaveUp, toasts } from '../../lib/stores/toasts.svelte';
 import { ui } from '../../lib/stores/ui.svelte';
 import { displayName, fileName, longDate, messageDate, previewText } from '../../lib/utils/format';
 import { textToHtml, written } from '../../lib/utils/html';
+import { loads } from '../../lib/utils/pictures';
 import { saved } from '../../lib/utils/saved';
 import { face } from '../kit/face';
 import { h } from '../kit/dom';
@@ -42,7 +43,6 @@ const keeps = (el: HTMLElement) => {
     both.append(w, end);
   }
 };
-const trusts = (m: MessageView) => !!m.from && ui.settings.trustedSenders.includes(m.from.email.toLowerCase());
 /** What is inside, once it could be opened. Null: it is locked. */
 function inside(m: MessageView, o: OpenedMessage | null): MessageView | null {
   if (o?.body) return { ...m, body: o.body, attachments: isContained(m) ? o.attachments : m.attachments };
@@ -99,7 +99,7 @@ export class Said {
     const at = this.mine ? goesTo(m) : p.mail;
     const mine = !this.mine && accounts.length > 1 ? h('span.for', null, woven('message.recipients', { names: h('span.for-own', null, sign(this.l.to, 11), h('span', null, ownName(this.l))) })) : null;
     const matters = m.importance ? h('span.for', null, t(m.importance > 0 ? 'importance.high' : 'importance.low')) : null;
-    this.el.replaceChildren(h('i.rule'), h('header', { 'data-sees': who }, face(who, 34), h('div.by', null, h('b', null, name), h('small', { role: 'button', tabIndex: 0, title: t('look.letter.details') }, at, matters, mine)), time, m.id > 0 ? h('button.icon.of-said', { type: 'button', title: t('common.more'), 'aria-label': t('common.more'), html: I.more, onclick: (e: Event) => this.around.more(this, e.currentTarget as HTMLElement) }) : null), this.box);
+    this.el.replaceChildren(h('i.rule'), h('header', { 'data-sees': who }, face(who, 34), h('div.by', null, h('b', null, name), h('small', { role: 'button', tabIndex: 0, title: t('look.letter.details') }, at, matters, mine)), m.id > 0 ? h('button.icon.of-said', { type: 'button', title: t('common.more'), 'aria-label': t('common.more'), html: I.more, onclick: (e: Event) => this.around.more(this, e.currentTarget as HTMLElement) }) : null, time), this.box);
     if (!m.crypto) return this.fill(m);
     void pgp.open(m.id);
     this.ends.push(watch(() => {
@@ -128,7 +128,7 @@ export class Said {
     this.fill(m);
   }
   private fill(m: MessageView, after?: HTMLElement) {
-    const remote = this.allowed || trusts(m) || ui.settings.loadRemoteImages === 'always';
+    const remote = this.allowed || loads(m, this.l.box === 'spam');
     const files = m.attachments.filter((a) => !a.inline).map(pieceOf);
     const below = files.length ? pieces(files) : null;
     if (m.tooLarge) return void this.box.append(h('p.remark', null, t('message.tooLarge')), ...(below ? [below] : []));

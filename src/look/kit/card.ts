@@ -10,10 +10,13 @@ import { Liquid, type Box } from './liquid';
 import { Folds, place } from './folds';
 import { Spring, clamp, mix, smooth, type Feel } from './spring';
 import { sight } from './sight';
+import { win } from './win';
 
 const FAR: Feel = [31, 0.8];
 const NEAR: Feel = [38, 0.92];
 const HOME: Feel = [44, 1];
+/** So much of a long menu one should see. */
+const ENOUGH = 240;
 /** `over`: it grows where it is, and what one pressed becomes a part of it. */
 type Way = 'down' | 'up' | 'left' | 'right' | 'over';
 
@@ -35,15 +38,21 @@ export const carded = () => card;
 /** What the last one has grown out of. Something that comes right after it belongs there, too. */
 export let source: HTMLElement | null = null;
 let sized = '';
+let shown = false;
 /** How much of it is body and how much one sees through. */
 let clear = 0.72;
 /** Draws what is above everything. Without anything there it isn't there either. */
 export function paint() {
   const bodies = floats.map((f) => ({ boxes: f.box(), join: f.join, fill: '--card', was: f.was, lift: f.lift ?? 0.7, alpha: (f.alpha ?? 1) * (f.glass ? clear : 1) }));
-  liquid.el.style.display = liquid.plain.style.display = bodies.length ? 'block' : 'none';
-  if (!bodies.length) return;
-  const id = `${innerWidth} ${innerHeight} ${devicePixelRatio} ${document.documentElement.dataset.theme}`;
-  if (id !== sized) (sized = id), liquid.size(innerWidth, innerHeight), liquid.theme(), (clear = +getComputedStyle(document.documentElement).getPropertyValue('--through') || 0.72);
+  if (shown !== !!bodies.length) {
+    shown = !shown;
+    liquid.el.style.display = liquid.plain.style.display = shown ? 'block' : 'none';
+    // What it held before may be gone by now.
+    liquid.anew();
+  }
+  if (!shown) return;
+  const id = `${win.w} ${win.h} ${devicePixelRatio} ${document.documentElement.dataset.theme}`;
+  if (id !== sized) (sized = id), liquid.size(win.w, win.h), liquid.theme(), (clear = +getComputedStyle(document.documentElement).getPropertyValue('--through') || 0.72);
   liquid.draw(bodies);
 }
 export const mount = (app: HTMLElement) => (app.append(below, liquid.el, liquid.plain, over), void film.ends.push(paint));
@@ -65,7 +74,7 @@ const seen = (el: HTMLElement, b: DOMRect) => {
   let p = el.parentElement;
   while (p && getComputedStyle(p).overflowY === 'visible') p = p.parentElement;
   const [y, at] = [middle(b)[1], p?.getBoundingClientRect()];
-  return el.isConnected && b.width > 2 && y > Math.max(0, at?.top ?? 0) && y < Math.min(innerHeight, at?.bottom ?? innerHeight);
+  return el.isConnected && b.width > 2 && y > Math.max(0, at?.top ?? 0) && y < Math.min(win.h, at?.bottom ?? win.h);
 };
 /** What of the window isn't there for a card. */
 export const room = {
@@ -80,7 +89,7 @@ export const room = {
 /** From where to where a card has room that comes out of something at this height. */
 export const rooms = (y: number): [number, number] => room.part(y) ?? [room.top, room.low];
 /** The widest there can be on a phone. */
-export const widest = () => innerWidth - room.left - room.right - 24;
+export const widest = () => win.w - room.left - room.right - 24;
 /** Much of how something looks comes from where it stands. A copy that lies somewhere else has to be told. */
 const LOOKS = ['display', 'gap', 'alignItems', 'justifyContent', 'padding', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'textAlign'] as const;
 const alike = (it: Element, copy: HTMLElement | SVGElement) => {
@@ -112,6 +121,8 @@ export class Card {
   private up: boolean;
   /** It has taken the place of what was pressed, and hangs on nothing. */
   readonly free: boolean;
+  /** It lies exactly on what was pressed, and so it may begin where that does. */
+  private on: boolean;
   private frost = frost();
   private was: HTMLElement | null = null;
   /** What it belongs to lies somewhere else now. 1: it still hangs on where it was, 0: it has let go. */
@@ -141,7 +152,7 @@ export class Card {
       this.keep = from.cloneNode(true) as HTMLElement;
       this.keep.classList.add('kept');
       // Its own menu may just be on its way back into it.
-      this.keep.classList.remove('open');
+      this.keep.classList.remove('open', 'lent');
       this.keep.style.opacity = '';
       held.set(from, this);
       // What can't be seen down there can't be seen up here either, whatever else the styles say.
@@ -154,6 +165,7 @@ export class Card {
       a.forEach((x, i) => b_[i].style.display === 'none' || alike(x, b_[i]));
       // The one below may look different by now: it is only seen again when this one is back on it.
       from.style.opacity = '0';
+      from.classList.add('lent');
       if (opt.grows) {
         this.was = h('i.was-it', { style: { background: getComputedStyle(from).background } });
         this.el.prepend(this.was);
@@ -167,29 +179,32 @@ export class Card {
     // What a menu says can be read to its end, if there is room for that.
     const over_ = Math.max(0, ...[...content.querySelectorAll<HTMLElement>(':scope.menu :is(.item:not(.own) > span, .tops)')].map((x) => x.scrollWidth - x.clientWidth));
     if (over_) (w = Math.min(widest(), Math.round(w * 1.5), w + over_ + 1)), (content.style.width = `${w}px`), (hh = this.high());
-    const [m, W] = [10 + room.left, innerWidth - room.right];
+    const [m, W] = [10 + room.left, win.w - room.right];
     const [top, low] = this.edges;
-    const fits = (way: Way) => (way === 'over' ? true : way === 'down' ? f.y + f.h + hh < innerHeight - low : way === 'up' ? f.y - hh > top : way === 'left' ? f.x - w > m : f.x + f.w + w < W - 10);
-    const ways = (opt.way?.[0] !== 'over' && room.way(from)) || (opt.way ?? ['down', 'up']);
+    const fits = (way: Way) => (way === 'over' ? true : way === 'down' ? f.y + f.h + hh < win.h - low : way === 'up' ? f.y - hh > top : way === 'left' ? f.x - w > m : f.x + f.w + w < W - 10);
+    const aside = opt.way?.[0] !== 'over' && room.way(from);
+    const ways = aside && aside.some(fits) ? aside : opt.way ?? ['down', 'up'];
     // Low on the page there is no room below, but there is above.
     const way = ways.find(fits) ?? (ways.includes('down') && fits('up') ? 'up' : ways[0]);
+    if ((way === 'down' || way === 'up') && !fits(way) && content.matches('.menu')) (this.hangs = way), (hh = this.high());
     const along = (a: number, size: number, big: number, from: number, to: number) => clamp(opt.align === 'end' ? a + size - big : opt.align === 'middle' ? a + size / 2 - big / 2 : a, from, Math.max(from, to - big));
     this.solid = !!opt.solid;
     this.up = way === 'up';
     this.free = !!opt.grows;
+    this.on = way === 'over' && !opt.grows;
     this.home = opt.home;
     this.float = { box: way === 'over' ? () => [this.sheet()] : () => (this.hold.x > 0.02 ? [this.sheet(), this.held()] : [this.sheet()]), join: 9, alpha: 1, glass: true };
     if (way === 'over') this.frost[1].hidden = true;
     this.goal =
       way === 'over'
         ? opt.grows
-          ? { x: clamp(f.x + f.w / 2 - w / 2, m, Math.max(m, W - w - 10)), y: clamp(f.y, top, Math.max(top, innerHeight - hh - low)), w, h: hh, r: 24 }
-          : { x: clamp(f.x - (opt.shift?.[0] ?? 0), m - 6, Math.max(m - 6, W - w - 4)), y: clamp(f.y - (opt.shift?.[1] ?? 0), 4, Math.max(4, innerHeight - hh - 4)), w, h: hh, r: 18 }
+          ? { x: clamp(f.x + f.w / 2 - w / 2, m, Math.max(m, W - w - 10)), y: clamp(f.y, top, Math.max(top, win.h - hh - low)), w, h: hh, r: 24 }
+          : { x: clamp(f.x - (opt.shift?.[0] ?? 0), m - 6, Math.max(m - 6, W - w - 4)), y: clamp(f.y - (opt.shift?.[1] ?? 0), 4, Math.max(4, win.h - hh - 4)), w, h: hh, r: 18 }
         : way === 'down' || way === 'up'
-        ? { x: along(f.x, f.w, w, m, W - 10), y: way === 'down' ? Math.max(top, Math.min(f.y + f.h - 1, innerHeight - hh - low)) : Math.max(top, f.y - hh + 1), w, h: hh, r: over.closest('.phone') ? 22 : 14 }
-        : { x: clamp(way === 'left' ? f.x - w + 1 : f.x + f.w - 1, m, Math.max(m, innerWidth - w - 10)), y: along(f.y, f.h, hh, top, innerHeight - low), w, h: hh, r: over.closest('.phone') ? 22 : 14 };
+        ? { x: along(f.x, f.w, w, m, W - 10), y: way === 'down' ? Math.max(top, Math.min(f.y + f.h - 1, win.h - hh - low)) : Math.max(top, f.y - hh + 1), w, h: hh, r: over.closest('.phone') ? 22 : 14 }
+        : { x: clamp(way === 'left' ? f.x - w + 1 : f.x + f.w - 1, m, Math.max(m, win.w - w - 10)), y: along(f.y, f.h, hh, top, win.h - low), w, h: hh, r: over.closest('.phone') ? 22 : 14 };
     const g = this.goal;
-    if (room.part(f.y + f.h / 2)) g.y = Math.max(top, Math.min(g.y, innerHeight - hh - low));
+    if (room.part(f.y + f.h / 2)) g.y = Math.max(this.on ? Math.min(top, g.y) : top, Math.min(g.y, win.h - hh - low));
     this.wish = g.y;
     this.c = new Spring(g.y, NEAR);
     this.l = new Spring(f.x, way === 'left' ? FAR : NEAR).go(g.x);
@@ -216,11 +231,15 @@ export class Card {
   private get edges() {
     return rooms(this.flap.y + this.flap.h / 2);
   }
+  /** It is longer than there is room for on that side of what was pressed, and stays there all the same: over it one could read neither. */
+  private hangs: 'down' | 'up' | '' = '';
   /** As high as what is in it, so long as there is room for that. */
   private high() {
     const c = this.content;
     const [top, low] = this.edges;
-    if (c.matches('.note, .menu')) c.style.maxHeight = `${innerHeight - top - low}px`;
+    const all = win.h - low - top;
+    const beside = this.hangs === 'down' ? win.h - low - this.flap.y - this.flap.h + 1 : this.hangs ? this.flap.y + 1 - top : all;
+    if (c.matches('.note, .menu')) c.style.maxHeight = `${beside > ENOUGH ? beside : all}px`;
     return c.offsetHeight;
   }
   /** What one is writing in stays in sight, together with whom it finds. */
@@ -237,7 +256,7 @@ export class Card {
   private upper(hh: number) {
     const [top, low] = this.edges;
     const y = this.up ? this.flap.y + 1 - hh : this.wish;
-    return Math.max(top, this.up && this.from.closest('.deck') ? y : Math.min(y, innerHeight - hh - low));
+    return Math.max(this.on ? Math.min(top, this.wish) : top, this.up && this.from.closest('.deck') ? y : Math.min(y, win.h - hh - low));
   }
   /** What is in it got higher or lower, or there is less room for it. */
   fit = () => {
@@ -388,10 +407,11 @@ export class Card {
       held.set(to, this);
       to.classList.add('grows-now');
       to.style.opacity = '0';
+      to.classList.add('lent');
     }
     const keep = to.cloneNode(true) as HTMLElement;
     keep.classList.add('kept');
-    keep.classList.remove('grows-now');
+    keep.classList.remove('grows-now', 'lent');
     Object.assign(keep.style, { left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px`, transform: 'none', opacity: '0' });
     this.keep!.replaceWith(keep);
     this.keep = keep;
@@ -402,6 +422,7 @@ export class Card {
     if (held.get(this.from) !== this) return;
     held.delete(this.from);
     this.from.style.opacity = '';
+    this.from.classList.remove('lent');
   }
   private step = (dt: number) => {
     for (const s of this.all) s.step(dt);
@@ -477,6 +498,8 @@ export function walk(rows: () => HTMLElement[]) {
   };
 }
 interface MenuLook {
+  /** What kind of a menu it is, for the styles. */
+  kind?: string;
   w?: number; way?: Way[]; align?: 'start' | 'end' | 'middle'; pad?: number; r?: number; above?: HTMLElement; solid?: boolean; bare?: boolean; shift?: [number, number]; onshut?: (taken: boolean, i: number) => void;
   /** So many of them, from the first one on, stand in two columns. */
   pairs?: number;
@@ -513,10 +536,12 @@ export function menu(from: HTMLElement, all: Item[], opt: MenuLook = {}) {
   let held = false;
   const items: Item[] = [];
   const rows: HTMLElement[] = [];
+  /** The words of all of them begin in one column, also of those without a drawing before them. */
+  const drawn = all.some((x) => !x.body && (x.head?.matches(':not(:empty)') || x.icon || x.dot));
   const row = (it: Item) => {
     const i = items.push(it) - 1;
     const more = (e: Event) => (e.preventDefault(), e.stopPropagation(), (held = taken = true), c.shut(), it.more!());
-    const el = h(`button.item${it.body ? '.own' : ''}${it.is ? '.sift' : ''}`, {
+    const el = h(`button.item${it.body ? '.own' : drawn && !it.icon && !it.dot ? '.no-sign' : ''}${it.is ? '.sift' : ''}`, {
       type: 'button', id: `${id}-${i}`, role: it.is ? 'menuitemcheckbox' : 'menuitem', tabIndex: -1, style: it.deep ? { '--deep': it.deep } : null, onpointermove: () => mark(items.indexOf(it)), onclick: () => held || (mark(items.indexOf(it)), take()), oncontextmenu: it.more ? more : null,
       onpointerdown: it.more ? (e: PointerEvent) => {
         if (e.pointerType === 'mouse') return;
@@ -595,7 +620,7 @@ export function menu(from: HTMLElement, all: Item[], opt: MenuLook = {}) {
     c.fit();
   };
   field?.addEventListener('input', () => sift());
-  const el = h(`div.menu${own > 11 ? '.many' : ''}`, { onpointerleave: () => field?.value || mark(-1) }, opt.above ?? null, field ? h('label.city.finds-in', null, h('i', { html: I.search }), field) : null, body);
+  const el = h(`div.menu${own > 11 ? '.many' : ''}${opt.kind ?? ''}`, { onpointerleave: () => field?.value || mark(-1) }, opt.above ?? null, field ? h('label.city.finds-in', null, h('i', { html: I.search }), field) : null, body);
   const seen = () => rows.flatMap((r, i) => (r.hidden ? [] : [i]));
   const mark = (i: number) => {
     if (i === cur && (i < 0 || o.to)) return;

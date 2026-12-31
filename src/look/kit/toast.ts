@@ -40,6 +40,7 @@ export class Toast {
     this.back.hidden = !undo;
     this.more.hidden = !more;
     this.off.hidden = !read;
+    this.el.classList.toggle('bare', !undo && !more && !read);
     if (read) this.read = read;
     if (more) (this.more.textContent = more[0]), (this.does = more[1]);
     if (same) this.words.animate([{ transform: 'translateY(-5px)', opacity: 0.3 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.2,.9,.25,1)' });

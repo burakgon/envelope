@@ -1,5 +1,6 @@
 // What an account is told by: one of a few hundred signs, one's own letters, or one's own picture. All of them have one
 // colour, so that they go together and so that the other colours stay with the people.
+import { t } from '../../lib/i18n';
 import { SIGNS, type Drawn } from './signset';
 import { own, type Own } from './dom';
 import { I } from './icons';
@@ -33,7 +34,7 @@ export function drawn(sign: string): Own {
     ? `<svg class="solid" width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" style="background:currentColor;-webkit-mask:url(${p[2]}) center/contain no-repeat;mask:url(${p[2]}) center/contain no-repeat"></svg>`
     : `<svg class="solid shot" width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" style="background:url(${p[2]}) center/cover"></svg>`);
 }
-export const called = (sign: string) => known.get(sign)?.[1] ?? LETTERS.exec(sign)?.[1] ?? 'Your picture';
+export const called = (sign: string) => known.get(sign)?.[1] ?? LETTERS.exec(sign)?.[1] ?? t('look.sign.yours');
 export const real = (sign: unknown): sign is string => typeof sign === 'string' && (known.has(sign) || LETTERS.test(sign) || PICTURE.test(sign));
 
 // ---------- Finding one ----------

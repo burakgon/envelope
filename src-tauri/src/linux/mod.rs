@@ -7,6 +7,7 @@ pub mod away;
 pub mod badge;
 pub mod desktop;
 mod drawing;
+mod frames;
 mod icon;
 pub mod instance;
 pub mod notify;
@@ -101,6 +102,7 @@ pub fn set_frame(window: &WebviewWindow, native: bool) {
 /// A window was made, and is not shown yet.
 pub fn window_made(window: &WebviewWindow) {
     drawing::window_made(window);
+    frames::window_made(window);
     enable_spell_checking(window);
 }
 

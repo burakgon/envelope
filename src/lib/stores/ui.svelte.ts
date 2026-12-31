@@ -147,7 +147,7 @@ export const defaultSettings: Settings = {
   sortOrders: {},
   markReadDelayMs: 600,
   undoSendSeconds: 5,
-  loadRemoteImages: 'ask',
+  loadRemoteImages: 'always',
   trustedSenders: [],
   defaultReply: 'reply',
   notifications: true,

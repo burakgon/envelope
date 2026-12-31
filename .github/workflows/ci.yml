@@ -37,6 +37,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun run i18n:check
+      - run: bun run smooth:check
       - run: bun scripts/icons.mjs --check
       - run: bun run build
       - run: bun run build:demo
