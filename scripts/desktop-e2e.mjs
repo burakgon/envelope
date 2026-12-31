@@ -333,8 +333,9 @@ class Computer {
   }
 
   async close() {
-    // The app is a child of the driver, and ends with its session.
-    await this.wire('DELETE', this.session).catch(() => {});
+    // The app is a child of the driver, and ends with its session. Where a page crashes as it ends, which
+    // NVIDIA's driver does now and then, the answer never comes.
+    await Promise.race([this.wire('DELETE', this.session).catch(() => {}), sleep(10_000)]);
     await sleep(300);
     await stop(this.driver);
     // Only what belongs to this computer: another walk may be under way with the same file.
