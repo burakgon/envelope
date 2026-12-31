@@ -4,9 +4,9 @@ import { api } from '../api';
 import { t } from '../i18n';
 import { errorMessage, toasts } from '../stores/toasts.svelte';
 
-/** “Show in folder” for a toast about a saved file. A browser shows its downloads itself. */
+/** “Show in folder” for a toast about a saved file. A browser shows its downloads itself, and a phone asked where to. */
 export function showInFolder(path: string, label = t('message.showInFolder')) {
-  if (api.platform === 'web') return undefined;
+  if (!api.windowed) return undefined;
   return { label, run: () => void api.revealPath(path).catch((e) => toasts.error(errorMessage(e))) };
 }
 

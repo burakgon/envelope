@@ -1,5 +1,5 @@
 import { api } from '../api';
-import type { Draft, DraftInput, MessageView, QuoteText, ToastStep } from '../api';
+import type { Draft, DraftInput, MessageView, QuoteText, ToastStep, Shared } from '../api';
 import { mail } from './mail.svelte';
 import { windows } from './windows.svelte';
 import { dialogs } from './dialogs.svelte';
@@ -245,6 +245,17 @@ class Compose {
   /** A `mailto:` link, followed in a message or from another app (or `--compose`, and New message in the tray). */
   fromMailto(url: string) {
     this.new(mailtoDraft(url));
+  }
+
+  /** Something shared from another app of the phone: what it says, and the files it brings. */
+  async fromShare({ subject, text, files }: Shared) {
+    try {
+      const all = files.length ? await api.fileInfo(files) : [];
+      const attachments = all.map((f) => ({ filename: f.filename, mimeType: f.mimeType, size: f.size, path: f.path }));
+      this.new({ ...mailtoDraft(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`), attachments });
+    } catch (e) {
+      toasts.error(errorMessage(e));
+    }
   }
 
   async reply(m: MessageView, mode: 'reply' | 'replyAll' | 'forward') {
@@ -601,7 +612,7 @@ class Compose {
       this.remove(key);
       let waits: number | undefined;
       let kept: Promise<number | null> | null = null;
-      const tell = () => (waits ??= toasts.show(t(api.platform === 'desktop' ? 'desktop.waitingToSend' : 'compose.waitingToSend'), { kind: 'progress', duration: 0 }));
+      const tell = () => (waits ??= toasts.show(t(api.platform === 'web' ? 'compose.waitingToSend' : 'desktop.waitingToSend'), { kind: 'progress', duration: 0 }));
       const slow: ReturnType<typeof setTimeout>[] = [];
       if (api.cloud) {
         // It is nowhere else, should this page be closed now.

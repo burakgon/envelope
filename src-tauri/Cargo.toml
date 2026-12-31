@@ -40,6 +40,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-window-state = "2"
 
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+base64.workspace = true
 envelope-phone = { path = "../crates/envelope-phone" }
 
 [target.'cfg(target_os = "linux")'.dependencies]

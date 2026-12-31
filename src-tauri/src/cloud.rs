@@ -473,6 +473,13 @@ impl Cloud {
         }
     }
 
+    /// Whether a mailbox has been added.
+    #[cfg(mobile)]
+    pub async fn has_mailbox(&self) -> bool {
+        let accounts = self.ask::<Vec<Account>>("accounts", &json!({})).await;
+        accounts.is_ok_and(|all| !all.is_empty())
+    }
+
     /// Accounts set up in other mail programs on this computer that are not in
     /// the mailbox yet.
     #[cfg(desktop)]
@@ -578,6 +585,7 @@ impl Cloud {
     }
 
     /// A picture or file that was pasted or dropped, sent to the server.
+    #[cfg(desktop)]
     pub async fn stash(&self, name: &str, data: Vec<u8>) -> Result<FileInfo> {
         let file = self.inner.client.upload_bytes(name, data).await?;
         Ok(FileInfo {

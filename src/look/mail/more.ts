@@ -310,7 +310,7 @@ export function more(el: HTMLElement, r: Row, all = false) {
       { label: t('look.letter.details'), icon: I.info, line: phone, does: () => (open ? page.details() : (app.show(r), after(calm() ? 0 : 340, () => page.letter === l && page.details()))) },
       { label: t('message.print'), icon: I.print, does: () => print(l) },
       { label: t('message.forwardAsAttachment'), icon: I.clip, does: () => void answers.attach(l) },
-      ...(api.platform === 'web' || phone || app.at.alone ? [] : [{ label: t('view.openInWindow'), hint: '⇧↵', icon: I.grow, does: () => mail.openWindow(l.row) }]),
+      ...(!api.windowed || phone || app.at.alone ? [] : [{ label: t('view.openInWindow'), hint: '⇧↵', icon: I.grow, does: () => mail.openWindow(l.row) }]),
     ]),
     ...(draft ? [] : spam ? [{ label: t('threadList.notSpam'), icon: I.shieldline, line: true, does: () => app.archive(r, 'inbox') }] : [{ label: t('mailbox.junk'), hint: '!', icon: I.shieldline, line: true, does: () => app.archive(r, 'spam') }]),
     { label: t(trash ? 'threadList.deleteForever' : 'common.delete'), hint: '#', icon: I.trash, line: draft, does: () => app.archive(r, 'trash') },

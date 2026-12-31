@@ -701,6 +701,13 @@ export interface FileInfo {
   size: number;
 }
 
+/** What another app shares: words, and files by their paths. */
+export interface Shared {
+  subject: string;
+  text: string;
+  files: string[];
+}
+
 export type OAuthProvider = 'google' | 'microsoft';
 
 /** A version of Envelope newer than the one running. */

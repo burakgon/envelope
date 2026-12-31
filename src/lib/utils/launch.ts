@@ -1,6 +1,6 @@
 // How a browser opens the app at a certain place: by a notification clicked (src/service-worker.ts), a
 // shortcut of its icon, a `mailto:` link or something shared (the manifest in vite.pwa.ts), or a link.
-// The desktop app hears of these from the backend (`api.ready`, `api.onOpenThread`…).
+// Envelope's own app hears of these from the backend (`api.ready`, `api.onOpenThread`…).
 
 import { api, type Pending } from '../api';
 import { ui, type Shown } from '../stores/ui.svelte';
@@ -30,7 +30,7 @@ function pendingOf({ open, id, start }: Open): Pending[] {
 
 /** What the address asks for. It is taken out of the address: loading the page again does not ask for it again. */
 export function launched(): Pending[] {
-  if (__TARGET__ === 'desktop' || ui.window !== 'main') return [];
+  if (__SHELL__ || ui.window !== 'main') return [];
   const params = new URLSearchParams(location.search);
   const pending: Pending[] = [];
   const open = params.get('open') ?? (params.get('window') === 'thread' ? 'thread' : params.get('window') === 'compose' ? 'compose' : null);

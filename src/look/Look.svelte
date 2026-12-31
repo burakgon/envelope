@@ -2,7 +2,7 @@
   // The window. The stores of the app begin here, then the look draws itself on top of them.
   import { onMount, tick, untrack } from 'svelte';
   import { api } from '../lib/api';
-  import type { Asked, Pending } from '../lib/api';
+  import type { Asked, Pending, Shared } from '../lib/api';
   import { rawMessages, t } from '../lib/i18n';
   import { ai } from '../lib/stores/ai.svelte';
   import { autoReplies } from '../lib/stores/autoReplies.svelte';
@@ -77,6 +77,7 @@
       if (event === 'mailto') compose.fromMailto(payload as string);
       else if (event === 'webcal') cal.subscribing = payload as string;
       else if (event === 'open-file') void look?.given(payload as string);
+      else if (event === 'share') void compose.fromShare(payload as Shared);
       else if (event === 'open-thread') look?.openThread(payload as number | null);
       else if (event === 'open-event') look?.openEvent(payload as { id: number; start: number });
       else if (event === 'open-task') look?.openTask(payload as number);
@@ -142,11 +143,12 @@
       api.windows.onHandOver((toast) => windows.show(toast)),
       api.windows.onSetting((key, value) => ui.changedElsewhere(key, value)),
       api.main.onRelease(answer),
-      __TARGET__ === 'desktop' ? () => {} : onLaunch(take),
+      __SHELL__ ? () => {} : onLaunch(take),
       __TARGET__ === 'web' ? startPwa() : () => {},
       api.cloud ? compose.watch() : () => {},
       api.onMailto((url) => compose.fromMailto(url)),
       api.onOpenFile((path) => void look?.given(path)),
+      api.onShare((shared) => void compose.fromShare(shared)),
       api.onWebcal((url) => (cal.subscribing = url)),
       api.onOpenThread((id) => look?.openThread(id)),
       api.onOpenTask((id) => look?.openTask(id)),
@@ -195,7 +197,7 @@
 
   function onKey(e: KeyboardEvent) {
     const zoom = zoomKey(e);
-    if (zoom !== null && api.platform !== 'web') {
+    if (zoom !== null && api.windowed) {
       e.preventDefault();
       ui.zoom(zoom);
     }

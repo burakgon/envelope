@@ -83,7 +83,7 @@ function does(e: KeyboardEvent, k: string): boolean {
     return true;
   }
   if (calendar && (k === 'ArrowLeft' || k === 'ArrowRight')) return time.go(k === 'ArrowLeft' ? -1 : 1), true;
-  if (k === 'Enter' && e.shiftKey) return row() && api.platform !== 'web' && mail.openWindow(row()!.letter!.row), true;
+  if (k === 'Enter' && e.shiftKey) return row() && api.windowed && mail.openWindow(row()!.letter!.row), true;
   if (k === 'Enter' || k === 'o') return !calendar && list.cur && a.show(list.cur), true;
   if (k === 'Escape') return calendar ? a.go(a.box()) : open.to ? a.shut() : a.box() !== 'inbox' ? a.go('inbox') : a.lens && a.through(null), true;
   if (k === '0') return a.go(calendar ? a.box() : 'calendar'), true;

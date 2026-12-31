@@ -4,12 +4,15 @@
 
 pub mod badge;
 pub mod desktop;
+pub mod files;
 #[cfg(target_os = "android")]
 pub mod keep;
 pub mod main_window;
 pub mod notify;
 pub mod signals;
 pub mod windows;
+
+use std::time::Duration;
 
 use envelope_phone::{Said, Sort, phone};
 use tauri::{AppHandle, Manager, RunEvent};
@@ -37,6 +40,7 @@ pub fn run() {
         .setup(|app| {
             let app = app.handle();
             Paths::here(app.path().app_data_dir()?, app.path().app_cache_dir()?);
+            files::tidy(&Paths::standard());
             let state = tauri::async_runtime::block_on(async {
                 let name = phone(app).name().await;
                 AppState::start(app.clone(), name)
@@ -74,13 +78,31 @@ fn hear(app: &AppHandle, said: Said) {
         Said::Network { available } => crate::signals::network_changed(app, available),
         Said::Pressed { about, action } => notify::pressed(app, &about, &action),
         Said::Look { turn } => signals::look(app, turn),
+        Said::Shared {
+            subject,
+            text,
+            files,
+        } => desktop::shared(app, subject, text, files),
         Said::Push { .. } => {}
     }
 }
 
-/// The interface of the mailbox has loaded, so somebody is signed in.
+/// The interface of the mailbox has loaded, so somebody is signed in. Once
+/// there is mail to be told of, and they have seen it, the phone asks them
+/// whether Envelope may tell them.
 pub fn in_use(app: &AppHandle) {
-    phone(app).ask_to_notify();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut wait = Duration::from_secs(3);
+        while wait < Duration::from_secs(900) {
+            tokio::time::sleep(wait).await;
+            let state = app.state::<AppState>();
+            if windows::in_front(&app) && state.cloud().has_mailbox().await {
+                return phone(&app).ask_to_notify();
+            }
+            wait *= 2;
+        }
+    });
 }
 
 /// The page to sign in shows.
@@ -88,11 +110,12 @@ pub fn waits(_: &AppHandle) {}
 
 /// The texts of the notifications are in another language now.
 pub fn relabel(app: &AppHandle) {
+    // The words that the menus of a computer have for them.
     let named = [
-        ("mail", "native.sort.mail", "Mail"),
-        ("calendar", "native.sort.calendar", "Calendar"),
-        ("tasks", "native.sort.tasks", "Tasks"),
-        ("envelope", "native.sort.envelope", "Envelope itself"),
+        ("mail", "native.menu.mail", "Mail"),
+        ("calendar", "native.menu.calendar", "Calendar"),
+        ("tasks", "native.menu.tasks", "To Do"),
+        ("envelope", "", "Envelope"),
     ]
     .map(|(id, key, english)| (id, strings::get(key, english)));
     let sorts = named.each_ref().map(|(id, name)| Sort { id, name });

@@ -1,22 +1,27 @@
 package io.github.burakgon.envelope.phone
 
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import java.io.File
 import kotlin.concurrent.thread
 
 /** Shows files, and puts them where the person wants them. */
 internal class Files(private val app: AppCompatActivity) {
-    private var kept: File? = null
+    private var kept = emptyList<File>()
     private var done: ((Boolean, String?) -> Unit)? = null
 
     private val place = app.activityResultRegistry.register(
         "envelope.keep", StartActivityForResult()
-    ) { result -> placed(result.data) }
+    ) { result -> placed(result.data?.data) }
 
     /** In the app that the person chooses for it. */
     fun show(path: String, mime: String?): Boolean {
@@ -33,15 +38,17 @@ internal class Files(private val app: AppCompatActivity) {
         }
     }
 
-    fun keep(path: String, mime: String?, done: (Boolean, String?) -> Unit) {
+    /** Asks for a place for one file, or for a folder for several. */
+    fun keep(files: List<File>, done: (Boolean, String?) -> Unit) {
         this.done?.invoke(false, null)
-        val file = File(path)
-        kept = file
+        kept = files
         this.done = done
-        val ask = Intent(Intent.ACTION_CREATE_DOCUMENT)
+        val one = files.singleOrNull()
+        val ask = if (one == null) Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        else Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(mime ?: mimeOf(file))
-            .putExtra(Intent.EXTRA_TITLE, file.name)
+            .setType(mimeOf(one))
+            .putExtra(Intent.EXTRA_TITLE, one.name)
         try {
             place.launch(ask)
         } catch (_: ActivityNotFoundException) {
@@ -49,15 +56,13 @@ internal class Files(private val app: AppCompatActivity) {
         }
     }
 
-    private fun placed(chosen: Intent?) {
-        val file = kept
-        val to = chosen?.data
-        if (file == null || to == null) return over(false, null)
+    private fun placed(to: Uri?) {
+        val files = kept
+        if (files.isEmpty() || to == null) return over(false, null)
         thread {
             val why = try {
-                app.contentResolver.openOutputStream(to, "wt")!!.use { out ->
-                    file.inputStream().use { it.copyTo(out) }
-                }
+                val one = files.singleOrNull()
+                if (one != null) copy(one, to) else files.forEach { copy(it, within(to, it)) }
                 null
             } catch (e: Exception) {
                 e.message ?: e.toString()
@@ -66,13 +71,69 @@ internal class Files(private val app: AppCompatActivity) {
         }
     }
 
+    private fun copy(file: File, to: Uri) {
+        val out = app.contentResolver.openOutputStream(to, "wt") ?: error("No room at $to")
+        out.use { file.inputStream().use { from -> from.copyTo(out) } }
+    }
+
+    /** A new file in a folder the person chose. */
+    private fun within(tree: Uri, file: File): Uri {
+        val id = DocumentsContract.getTreeDocumentId(tree)
+        val folder = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+        val made = DocumentsContract.createDocument(
+            app.contentResolver, folder, mimeOf(file), file.name
+        )
+        return made ?: error("Nothing can be put there.")
+    }
+
     private fun over(kept: Boolean, why: String?) {
         val done = done
         this.done = null
-        this.kept = null
+        this.kept = emptyList()
         done?.invoke(kept, why)
     }
 
+    /** Copies what another app hands over into a folder here. */
+    fun fetch(from: Uri, to: File): File {
+        // Another app must not have Envelope read out its own files.
+        val whose = from.authority?.substringAfterLast('@').orEmpty()
+        require(from.scheme == ContentResolver.SCHEME_CONTENT && !whose.startsWith(app.packageName))
+        to.mkdirs()
+        // It says itself what it is called: only the last part of that counts.
+        val file = File(to, File(nameOf(from)).name.ifBlank { "file" })
+        val input = app.contentResolver.openInputStream(from) ?: error("Nothing at $from")
+        input.use { file.outputStream().use { out -> it.copyTo(out) } }
+        return file
+    }
+
+    private fun nameOf(from: Uri): String {
+        val name = app.contentResolver
+            .query(from, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            ?: from.lastPathSegment ?: "file"
+        if (name.contains('.')) return name
+        // Envelope goes by the end of a name, and not every app gives one.
+        val end = app.contentResolver.getType(from)
+            ?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        return if (end == null) name else "$name.$end"
+    }
+
     private fun mimeOf(file: File) =
-        MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+            ?: "application/octet-stream"
+}
+
+/** The files that an app shares with this one; null when it shares nothing. */
+internal fun shared(intent: Intent): List<Uri>? {
+    val stream = Intent.EXTRA_STREAM
+    val all = when (intent.action) {
+        Intent.ACTION_SEND ->
+            listOfNotNull(IntentCompat.getParcelableExtra(intent, stream, Uri::class.java))
+
+        Intent.ACTION_SEND_MULTIPLE ->
+            IntentCompat.getParcelableArrayListExtra(intent, stream, Uri::class.java).orEmpty()
+
+        else -> return null
+    }
+    return all
 }

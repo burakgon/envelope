@@ -186,6 +186,7 @@ export async function createWebApi(): Promise<Api> {
     ...engine,
     isDemo: false,
     platform: 'web',
+    windowed: false,
     cloud: createCloudApi({
       request: (path, options) => confirmed(() => json(path, options)),
       known: () => session,
@@ -289,6 +290,7 @@ export async function createWebApi(): Promise<Api> {
     onMailto: () => () => {},
     onWebcal: () => () => {},
     onOpenFile: () => () => {},
+    onShare: () => () => {},
     onOpenThread: () => () => {},
     onOpenTask: () => () => {},
     onOpenEvent: () => () => {},

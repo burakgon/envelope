@@ -1,6 +1,6 @@
 /// What the interface asks of the phone itself. All else goes through the
 /// shell.
-const ASKED: &[&str] = &["touch", "dress", "shaped"];
+const ASKED: &[&str] = &["touch", "dress", "shaped", "shown"];
 
 fn main() {
     let phone = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "ios" || os == "android");

@@ -1,5 +1,5 @@
 // What the settings are made of. Whatever one changes in here is changed at once, so a piece only says what holds now.
-import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
+import { errorMessage, gaveUp, toasts } from '../../lib/stores/toasts.svelte';
 import { composing } from '../../lib/utils/format';
 import * as app from '../app';
 import { after } from '../kit/clock';
@@ -119,7 +119,7 @@ export async function waits<T>(el: HTMLElement, f: () => Promise<T>): Promise<T 
   try {
     return await f();
   } catch (e) {
-    if ((e as { kind?: string } | null)?.kind !== 'cancelled') toasts.error(errorMessage(e));
+    if (!gaveUp(e)) toasts.error(errorMessage(e));
   } finally {
     el.classList.remove('busy');
   }

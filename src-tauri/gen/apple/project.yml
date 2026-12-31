@@ -40,12 +40,15 @@ targets:
       - path: assets
         buildPhase: resources
         type: folder
-      - path: LaunchScreen.storyboard
+      # The icon of the Mac's app, too. Xcode makes the pictures for iOS 18 out of it.
+      - path: ../../../packaging/icons/Envelope.icon
     info:
       path: envelope_iOS/Info.plist
       properties:
         LSRequiresIPhoneOS: true
-        UILaunchStoryboardName: LaunchScreen
+        # What the page of the interface has behind it (index.html): it comes on top of that.
+        UILaunchScreen:
+          UIColorName: Ground
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -66,6 +69,7 @@ targets:
         RUST_LOG: info
     settings:
       base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: Envelope
         ENABLE_BITCODE: false
         ARCHS: [arm64]
         VALID_ARCHS: arm64 

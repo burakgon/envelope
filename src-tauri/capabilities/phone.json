@@ -8,6 +8,7 @@
     "core:default",
     "envelope-phone:allow-dress",
     "envelope-phone:allow-shaped",
+    "envelope-phone:allow-shown",
     "envelope-phone:allow-touch"
   ]
 }

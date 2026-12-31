@@ -17,6 +17,13 @@ export function look() {
   safe.bottom = shape.bottom || 12;
   [safe.left, safe.right] = [shape.left, shape.right];
 }
+/** How far above the lower edge the drops stand, and a card. The system has a thin line there, which is higher up on
+    Android, or a bar with buttons of its own. */
+export function foot(): [number, number] {
+  const b = safe.bottom;
+  if (b > 40) return [b + 8, b + 6];
+  return b > 30 ? [b - 8, b - 14] : [Math.max(12, b - 4), Math.max(10, b - 6)];
+}
 const all: (() => void)[] = [];
 export const onkeys = (f: () => void) => void all.push(f);
 const wake = () => { for (const f of all) f(); };

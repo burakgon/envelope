@@ -4,7 +4,7 @@
 // one opens. As long as nothing lies open there, it is the day that unfolds onto it.
 import { shape, type Box } from '../../lib/stores/shape.svelte';
 import { clamp } from '../kit/spring';
-import { safe } from './safe';
+import { foot, safe } from './safe';
 
 export interface Page { x: number; w: number }
 export const plan = {
@@ -53,7 +53,7 @@ export function lay(W: number, H: number, bent: number) {
   if (bar) p.rail.x = p.side > 0 ? W - own * CLOCK : own * CLOCK;
   else if (p.side) (p.right -= RAIL), (p.rail.x = p.right + RAIL / 2);
   p.rail.top = bar ? Math.max(shape.under, safe.top + 8) : Math.max(safe.top, 12);
-  p.rail.low = H - Math.max(safe.bottom - 8, 12);
+  p.rail.low = H - foot()[0];
 
   const wide = p.right - p.left;
   // A crease close to the edge is one of a window beside another. It says nothing about this one.

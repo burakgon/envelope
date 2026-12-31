@@ -101,10 +101,12 @@ final class PhonePlugin: Plugin, @unchecked Sendable {
     invoke.resolve()
   }
 
+  struct Keep: Decodable { let files: [String] }
+
   @objc @MainActor func keep(_ invoke: Invoke) async throws {
-    let file = URL(filePath: try invoke.parseArgs(Shown.self).file)
+    let all = try invoke.parseArgs(Keep.self).files.map { URL(filePath: $0) }
     guard let page else { return invoke.reject("There is no window to show this in.") }
-    let kept = await files.keep(file) { page.show($0) }
+    let kept = await files.keep(all) { page.show($0) }
     invoke.resolve(["kept": kept])
   }
 
@@ -166,6 +168,12 @@ final class PhonePlugin: Plugin, @unchecked Sendable {
   @objc @MainActor func dress(_ invoke: Invoke) async throws {
     let dress = try invoke.parseArgs(Dress.self)
     page?.dress(dark: dress.dark, auto: dress.auto)
+    invoke.resolve()
+  }
+
+  /// There is something to see.
+  @objc @MainActor func shown(_ invoke: Invoke) async throws {
+    page?.appear()
     invoke.resolve()
   }
 

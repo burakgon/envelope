@@ -23,7 +23,7 @@ export function keys() {
       ['M', t('shortcuts.mute')], ['!', t('shortcuts.reportSpam')], ['#', t('common.delete')], ['X', t('shortcuts.selectConversation')], ['Ctrl A', t('shortcuts.selectAll')], ['Z', t('common.undo')], ['.', t('shortcuts.conversationMenu')],
     ]],
     [t('shortcuts.groupNavigation'), [
-      ['J K', t('shortcuts.nextPreviousConversation')], ['Enter', t('shortcuts.openConversation')], ...(api.platform === 'web' ? [] : [['Shift Enter', t('view.openInWindow')] as [string, string]]), ['Esc', t('look.set.stepBack')], ['/', t('common.search')], ['F', t('threadList.filter')],
+      ['J K', t('shortcuts.nextPreviousConversation')], ['Enter', t('shortcuts.openConversation')], ...(!api.windowed ? [] : [['Shift Enter', t('view.openInWindow')] as [string, string]]), ['Esc', t('look.set.stepBack')], ['/', t('common.search')], ['F', t('threadList.filter')],
       ['G I', t('shortcuts.goToInbox')], ['G L', t('look.later')], ['G S', t('shortcuts.goToStarred')], ['G T', t('shortcuts.goToSent')], ['G D', t('shortcuts.goToDrafts')], ['G O', t('sidebar.folders')], ['G C', t('shortcuts.openCalendar')], ['G K', t('tasks.shortcuts.openTasks')], ['G P', t('shortcuts.openContacts')],
       ['0', t('look.set.mailAndCalendar')], [',', t('settings.title')],
     ]],

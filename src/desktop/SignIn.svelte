@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
+  import { edges } from '../enter/edges';
   import '../enter/enter.css';
   import Icon from '../enter/Icon.svelte';
   import Scene from '../enter/Scene.svelte';
@@ -43,10 +44,12 @@
 
   onMount(() => {
     sessionStorage.removeItem(NOT_TOLD);
+    let unlisten: (() => void) | null = null;
+    // A phone has no frame around it, and shows the page of the browser over this one.
+    if (__TARGET__ === 'phone') return;
     void win.isDecorated().then((yes) => (framed = yes));
     const look = async () => (maximized = await win.isMaximized());
     void look();
-    let unlisten: (() => void) | null = null;
     void win.onResized(look).then((stop) => (unlisten = stop));
     const stop = onTold((told) => {
       if (told.type === 'browser') page = told.url;
@@ -86,7 +89,7 @@
   }
 </script>
 
-<main class="enter" class:e-again={again} class:e-ours={!framed} class:e-full={maximized} class:e-asks={other && step !== 'browser'}>
+<main class="enter" class:e-again={again} class:e-ours={!framed} class:e-full={maximized} class:e-asks={other && step !== 'browser'} use:edges>
   <!-- The same strip as in the app (src/look/roof.ts). -->
   <div class="e-roof" data-tauri-drag-region>
     {#if !framed}
@@ -179,7 +182,7 @@
     transition: width .45s var(--out);
   }
   .e-asks :global(.e-scene) {
-    width: min(100vw, calc(26vh * 16 / 9));
+    width: min(100% + 40px, 26vh * 16 / 9);
   }
   .e-nothing {
     max-width: 320px;

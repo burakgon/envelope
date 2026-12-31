@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 
 use envelope_client::Failure;
-use envelope_model::{CallError, FileInfo};
+use envelope_model::CallError;
+#[cfg(desktop)]
+use envelope_model::FileInfo;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use tauri::ipc::{Channel, Invoke, InvokeBody, InvokeError, Response};
@@ -18,6 +20,17 @@ type R<T> = Result<T, Failure>;
 
 fn failed(e: impl Into<CallError>) -> Failure {
     e.into().into()
+}
+
+/// Waits for what a phone does by and by, and a computer at once.
+macro_rules! done {
+    ($doing:expr) => {{
+        #[cfg(desktop)]
+        let done = $doing;
+        #[cfg(mobile)]
+        let done = $doing.await;
+        done.map_err(failed)
+    }};
 }
 
 /// `call(command, args, key)`: everything the engine does on the server, by
@@ -111,9 +124,15 @@ pub async fn account_add_oauth(
     login_hint: Option<String>,
     mailbox: Option<serde_json::Value>,
 ) -> R<Box<RawValue>> {
-    let open = |page: &str| crate::desktop::open_link(&app, page);
     let cloud = state.cloud();
-    let connect = cloud.connect(provider, login_hint, mailbox, open);
+    #[cfg(desktop)]
+    let connect = cloud.connect(provider, login_hint, mailbox, |page: &str| {
+        crate::desktop::open_link(&app, page)
+    });
+    #[cfg(mobile)]
+    let connect = system::desktop::visiting(&app, |open| {
+        cloud.connect(provider, login_hint, mailbox, open)
+    });
     let account = state.in_browser(connect).await?;
     crate::windows::to_front(&app);
     Ok(account)
@@ -122,6 +141,8 @@ pub async fn account_add_oauth(
 // ----- files and links -----------------------------------------------------------
 
 /// Sends the server clipboard/drag image data as a file, so it can be attached.
+/// (On a phone: phone/files.rs.)
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn stash_file(
     state: State<'_, AppState>,
@@ -142,7 +163,7 @@ pub async fn attachment_open(
 ) -> R<()> {
     let cloud = state.cloud();
     let file = cloud.attachment(id, version.as_deref()).await?;
-    crate::desktop::open_path(&app, &file.path).map_err(failed)
+    done!(crate::desktop::open_path(&app, &file.path))
 }
 
 /// Opens an attachment of a message that was opened from a file.
@@ -156,14 +177,14 @@ pub async fn file_part_open(
 ) -> R<()> {
     let cloud = state.cloud();
     let file = cloud.file_part(&path, &part_id, &filename).await?;
-    crate::desktop::open_path(&app, &file).map_err(failed)
+    done!(crate::desktop::open_path(&app, &file))
 }
 
 /// Opens a link from the interface (one in a message, an event, a release
 /// note) with the desktop's app for it: only web, mail and phone links.
 #[tauri::command]
 pub async fn open_url(app: AppHandle, url: String) -> R<()> {
-    crate::desktop::open_link(&app, &url).map_err(failed)
+    done!(crate::desktop::open_link(&app, &url))
 }
 
 // ----- AI -------------------------------------------------------------------------

@@ -19,7 +19,7 @@ import { SIZE, deck } from './deck';
 import { day } from './day';
 import { lay, outward, plan } from './plan';
 import * as stage from './stage';
-import { fits, look as measure, onkeys, safe } from './safe';
+import { fits, foot, look as measure, onkeys, safe } from './safe';
 import { onshape, shape } from '../../lib/stores/shape.svelte';
 import { page as leafed } from '../app';
 import './leaf';
@@ -101,6 +101,8 @@ const icon = side.icon;
 let unfollow = () => {};
 function dress() {
   dressed = true;
+  // Nothing is in the drops yet, whatever was in them before.
+  stood = words = '';
   unfollow = nav.start();
   app.app.classList.add('phone');
   app.app.style.setProperty('--says-add', JSON.stringify(t('onboarding.foundAdd')));
@@ -199,7 +201,7 @@ function lays() {
   lay(at.W, at.H, stage.bent.x);
   const vars = { top: safe.top, foot: safe.bottom, 'to-left': safe.left, 'to-right': at.W - plan.right, mails: plan.list.w, page: plan.page.w };
   for (const [k, v] of Object.entries(vars)) app.app.style.setProperty(`--${k}`, `${v.toFixed(1)}px`);
-  Object.assign(room, { top: safe.top + 2, low: safe.keys.to ? safe.keys.to + 10 : Math.max(10, safe.bottom - 14), left: plan.left, right: at.W - plan.right });
+  Object.assign(room, { top: safe.top + 2, low: safe.keys.to ? safe.keys.to + 10 : foot()[1], left: plan.left, right: at.W - plan.right });
   const now = `${at.W} ${at.H} ${plan.side} ${plan.pages} ${plan.stands} ${plan.right}`;
   if (now === laid) return;
   laid = now;
@@ -360,7 +362,7 @@ onkeys(() => {
   if (safe.keys.to && !typing) (typing = true), (deck.stays = !!carded()?.free);
   else if (!safe.keys.to && safe.keys.x < 1) (typing = false), (deck.stays = false);
   // A sheet one writes in stands above the keyboard.
-  const low = safe.keys.to ? safe.keys.to + 10 : Math.max(10, safe.bottom - 14);
+  const low = safe.keys.to ? safe.keys.to + 10 : foot()[1];
   if (low !== room.low) (room.low = low), carded()?.fit();
   app.wake();
 });

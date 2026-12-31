@@ -4,7 +4,9 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.auth.AuthTabColorSchemeParams
 import androidx.browser.auth.AuthTabIntent
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.net.toUri
 
 /**
@@ -13,6 +15,10 @@ import androidx.core.net.toUri
  * to anywhere, and where Envelope sees nothing of what they type.
  */
 internal class Browser(private val app: AppCompatActivity) {
+    private companion object {
+        const val GROUND = 0xFF0A0A0A.toInt()
+    }
+
     private var back: Uri? = null
     private var done: ((String?) -> Unit)? = null
 
@@ -30,7 +36,14 @@ internal class Browser(private val app: AppCompatActivity) {
         this.back = back.toUri()
         this.done = done
         try {
-            AuthTabIntent.Builder().build().launch(tab, url.toUri(), this.back!!.scheme!!)
+            // The page that asks somebody to sign in is dark, whatever the phone is.
+            val night = AuthTabColorSchemeParams.Builder()
+                .setToolbarColor(GROUND).setNavigationBarColor(GROUND).build()
+            AuthTabIntent.Builder()
+                .setColorScheme(CustomTabsIntent.COLOR_SCHEME_DARK)
+                .setDefaultColorSchemeParams(night)
+                .build()
+                .launch(tab, url.toUri(), this.back!!.scheme!!)
         } catch (_: ActivityNotFoundException) {
             if (!open(url)) over(null)
         }

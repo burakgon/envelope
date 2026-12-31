@@ -62,6 +62,32 @@ Denies the shaped command without any pre-configured scope.
 <tr>
 <td>
 
+`envelope-phone:allow-shown`
+
+</td>
+<td>
+
+Enables the shown command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`envelope-phone:deny-shown`
+
+</td>
+<td>
+
+Denies the shown command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `envelope-phone:allow-touch`
 
 </td>

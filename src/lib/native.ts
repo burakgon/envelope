@@ -37,3 +37,6 @@ export async function begins(): Promise<void> {
   // Without an answer the page knows the edges, at least.
   await ask<Told>('shaped').then((s) => heard(s), (e) => console.warn('envelope: the phone does not say what shape it has', e));
 }
+
+/** There is something to see: what the phone shows while an app starts goes away. */
+export const shown = () => void (native && setTimeout(() => void ask('shown').catch(() => {}), 0));

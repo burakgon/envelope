@@ -29,7 +29,7 @@ struct Shape: Encodable, Equatable {
   var folds: [Box] = []
   /// It stands half open.
   var half = false
-  /// How far it is open, from 0 to 180 degrees.
+  /// How far it is open, from 0 to 180 degrees. Only a phone that folds knows.
   var angle: Double?
 }
 

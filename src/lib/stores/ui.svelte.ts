@@ -201,11 +201,13 @@ function windowOf(): { kind: WindowKind; id: number | null } {
 
 /**
  * A phone, or a window as small as one: narrow, or a touch screen as low as a phone held sideways. (One that is wider
- * than any of them is a tablet whose keyboard is open.) One that is unfolded stays a phone, however large it is then. The
- * desktop app never is one, however small its window or large its zoom.
+ * than any of them is a tablet whose keyboard is open.) One that unfolds is a phone in all its sizes; a computer whose
+ * screen folds is larger than that. The desktop app never is one, however small its window or large its zoom.
  */
 const PHONE = '(max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 960px)';
-const small = () => __TARGET__ !== 'desktop' && typeof matchMedia !== 'undefined' && (matchMedia(PHONE).matches || shape.opens);
+const UNFOLDED = '(max-width: 900px), (max-height: 900px)';
+const fits = (query: string) => typeof matchMedia !== 'undefined' && matchMedia(query).matches;
+const small = () => __TARGET__ !== 'desktop' && (fits(PHONE) || (shape.bends && fits(UNFOLDED)));
 
 class Ui {
   /** This window, and the conversation or draft it is for. */
@@ -218,6 +220,7 @@ class Ui {
   /** A rule to open in the rules editor (from "Create rule…" on a message). */
   rulesDraft = $state<MailRule | null>(null);
   private narrow = new MediaQuery(PHONE, small());
+  private modest = new MediaQuery(UNFOLDED, fits(UNFOLDED));
   settings = $state<Settings>({ ...defaultSettings });
   systemDark = $state(typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches);
   maximized = $state(false);
@@ -235,7 +238,7 @@ class Ui {
 
   /** One thing at a time, and three drops to hold on to (look/phone). */
   get phone(): boolean {
-    return __TARGET__ !== 'desktop' && (this.narrow.current || shape.opens);
+    return __TARGET__ !== 'desktop' && (this.narrow.current || (shape.bends && this.modest.current));
   }
 
   async load() {

@@ -18,8 +18,10 @@ export interface Asked {
 /** Everything the UI can ask of the backend. */
 export interface Api {
   readonly isDemo: boolean;
-  /** Where the interface runs: the desktop app, a browser (also installed on a phone), or the demo. */
-  readonly platform: 'desktop' | 'web' | 'demo';
+  /** Where the interface runs: the app of a computer or of a phone, a browser (also installed on a phone), or the demo. */
+  readonly platform: 'desktop' | 'phone' | 'web' | 'demo';
+  /** It has windows, which can lie beside each other and draw what is in them larger, and folders one can show. */
+  readonly windowed: boolean;
   /** The person's Envelope account (docs/CLOUD.md); the demo has none. */
   readonly cloud: CloudApi | null;
   /** The window's interface has loaded: it shows. The main window gets what was asked of it meanwhile. */
@@ -216,6 +218,8 @@ export interface Api {
   onWebcal(cb: (url: string) => void): () => void;
   /** A message or calendar file was opened with Envelope. */
   onOpenFile(cb: (path: string) => void): () => void;
+  /** Another app of the phone shares something, to be written about. */
+  onShare(cb: (shared: T.Shared) => void): () => void;
   onOpenThread(cb: (threadId: number | null) => void): () => void;
   /** A task's notification was clicked. */
   onOpenTask(cb: (taskId: number) => void): () => void;
@@ -493,9 +497,9 @@ async function load(): Promise<Api> {
     const m = await import('./web');
     return m.createWebApi();
   }
-  if (inTauri && (__TARGET__ === 'desktop' || __TARGET__ === 'phone')) {
+  if (inTauri && __SHELL__) {
     const m = await import('./tauri');
-    return m.createTauriApi();
+    return m.createTauriApi(__TARGET__ === 'phone' ? (await import('./phone')).phoneApi : undefined);
   }
   const m = await import('./mock');
   return m.createMockApi();

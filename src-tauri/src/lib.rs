@@ -78,7 +78,16 @@ fn shell_commands(invoke: Invoke) -> bool {
         #[cfg(desktop)]
         desk::accounts_elsewhere,
         commands::account_add_oauth,
+        #[cfg(desktop)]
         commands::stash_file,
+        #[cfg(mobile)]
+        system::files::file_begin,
+        #[cfg(mobile)]
+        system::files::file_piece,
+        #[cfg(mobile)]
+        system::files::file_place,
+        #[cfg(mobile)]
+        system::files::file_keep,
         commands::attachment_open,
         commands::file_part_open,
         #[cfg(desktop)]

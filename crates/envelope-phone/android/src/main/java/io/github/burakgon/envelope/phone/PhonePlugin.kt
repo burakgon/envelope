@@ -2,6 +2,7 @@ package io.github.burakgon.envelope.phone
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import app.tauri.annotation.Command
@@ -9,8 +10,10 @@ import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.io.File
 import kotlin.concurrent.thread
 
 @InvokeArg
@@ -33,6 +36,17 @@ internal class OpenArgs {
 internal class FileArgs {
     lateinit var file: String
     var mime: String? = null
+}
+
+@InvokeArg
+internal class KeepArgs {
+    var files: Array<String> = emptyArray()
+}
+
+@InvokeArg
+internal class FetchArgs {
+    lateinit var url: String
+    lateinit var to: String
 }
 
 @InvokeArg
@@ -63,6 +77,7 @@ internal class TouchArgs {
 @InvokeArg
 internal class DressArgs {
     var dark = false
+    var auto = true
 }
 
 /**
@@ -80,7 +95,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
 
     init {
         Trust.begin(app.applicationContext)
-        pressed(app.intent)
+        given(app.intent)
     }
 
     override fun load(webView: WebView) {
@@ -89,14 +104,26 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     override fun onNewIntent(intent: Intent) {
-        if (!browser.cameBack(intent)) pressed(intent)
+        if (!browser.cameBack(intent)) given(intent)
     }
 
-    /** The app was opened with a notification. */
-    private fun pressed(intent: Intent) {
-        val about = intent.getStringExtra(Notices.ABOUT) ?: return
-        intent.removeExtra(Notices.ABOUT)
-        Ear.say("pressed", "about" to about, "action" to "")
+    /** What the app was opened with: a notification, or what another app shares. */
+    private fun given(intent: Intent) {
+        val about = intent.getStringExtra(Notices.ABOUT)
+        if (about != null) {
+            intent.removeExtra(Notices.ABOUT)
+            return Ear.say("pressed", "about" to about, "action" to "")
+        }
+        // Turned round or made anew, the window still has what it came with.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val shared = shared(intent) ?: return
+        intent.action = Intent.ACTION_MAIN
+        Ear.say(
+            "shared",
+            "subject" to (intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: ""),
+            "text" to (intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: ""),
+            "files" to JSArray(shared.map(Uri::toString)),
+        )
     }
 
     override fun onResume() {
@@ -153,10 +180,18 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun keep(invoke: Invoke) {
-        val args = invoke.parseArgs(FileArgs::class.java)
-        files.keep(args.file, args.mime) { kept, why ->
+        val all = invoke.parseArgs(KeepArgs::class.java).files.map(::File)
+        files.keep(all) { kept, why ->
             if (why != null) invoke.reject(why)
             else invoke.resolve(JSObject().put("kept", kept))
+        }
+    }
+
+    @Command
+    fun fetch(invoke: Invoke) {
+        val args = invoke.parseArgs(FetchArgs::class.java)
+        apart(invoke) {
+            JSObject().put("file", files.fetch(Uri.parse(args.url), File(args.to)).path)
         }
     }
 
@@ -233,12 +268,20 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun dress(invoke: Invoke) {
-        page.dress(invoke.parseArgs(DressArgs::class.java).dark)
+        val args = invoke.parseArgs(DressArgs::class.java)
+        page.dress(args.dark, args.auto)
         invoke.resolve()
     }
 
     @Command
     fun shaped(invoke: Invoke) {
         page.shaped { invoke.resolve(it) }
+    }
+
+    /** There is something to see. */
+    @Command
+    fun shown(invoke: Invoke) {
+        Curtain.up()
+        invoke.resolve()
     }
 }

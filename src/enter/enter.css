@@ -26,9 +26,9 @@
 .enter .e-hint { font-size: 13px; line-height: 19px; color: var(--t3); text-wrap: pretty; }
 
 /* One column in the middle: the picture, what it is, and what one does. */
-.enter .e-first { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; min-height: 100dvh; padding: 24px 20px 32px; text-align: center; }
+.enter .e-first { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; min-height: 100dvh; padding: calc(24px + var(--e-top, 0px)) calc(20px + var(--e-right, 0px)) calc(32px + var(--e-bottom, 0px)) calc(20px + var(--e-left, 0px)); text-align: center; }
 .enter .e-first.e-peeks { min-height: calc(100dvh - 84px); }
-.enter .e-scene { width: min(900px, 100vw, calc(44vh * 16 / 9)); aspect-ratio: 16 / 9; margin-bottom: 8px; }
+.enter .e-scene { width: min(900px, 100% + 40px, 44vh * 16 / 9); aspect-ratio: 16 / 9; margin-bottom: 8px; }
 .enter .e-scene canvas { display: block; width: 100%; height: 100%; }
 .enter .e-step { display: grid; justify-items: center; width: min(400px, 100%); animation: enter-comes .42s var(--out) backwards; }
 @keyframes enter-comes { from { opacity: 0; transform: translateY(12px); } }
@@ -72,5 +72,10 @@
 /* Somebody was in, and what they were writing lies behind this. */
 .enter.e-again { position: fixed; inset: 0; z-index: 3000; overflow: auto; }
 @media (prefers-reduced-motion: reduce) { .enter .e-step { animation-duration: .01s; } }
-@media (max-width: 599px) { .enter .e-first { padding: 12px 20px max(24px, env(safe-area-inset-bottom)); } .enter .e-scene { width: min(100vw, calc(38vh * 16 / 9)); } .enter h1 { font-size: 25px; line-height: 32px; } }
-@media (max-height: 620px) { .enter .e-scene { width: min(100vw, calc(30vh * 16 / 9)); } }
+@media (max-width: 599px) { .enter .e-first { padding-top: calc(12px + var(--e-top, 0px)); padding-bottom: max(24px, var(--e-bottom, 0px) + 10px, env(safe-area-inset-bottom)); } .enter .e-scene { width: min(100% + 40px, 38vh * 16 / 9); } .enter h1 { font-size: 25px; line-height: 32px; } }
+@media (max-height: 620px) { .enter .e-scene { width: min(100% + 40px, 30vh * 16 / 9); } }
+
+/* A phone that is unfolded: the picture on one page, and what one does on the other (edges.ts). */
+.enter[data-folds="up"] .e-first { grid-template-columns: calc(var(--fold) - var(--e-left, 0px)) minmax(0, 1fr); column-gap: var(--gap); align-items: center; padding-left: var(--e-left, 0px); padding-right: var(--e-right, 0px); }
+.enter[data-folds="across"] .e-first { grid-template-rows: calc(var(--fold) - var(--e-top, 0px)) minmax(0, 1fr); row-gap: var(--gap); align-content: stretch; align-items: center; padding-top: var(--e-top, 0px); }
+.enter:is([data-folds="up"], [data-folds="across"]) .e-scene { width: min(100%, 60vh * 16 / 9); margin: 0; } .enter[data-folds="up"] .e-step { width: min(400px, 100% - 40px); }

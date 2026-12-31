@@ -9,7 +9,7 @@
 /* Begin PBXBuildFile section */
 		1F6512C773665EFBE92828C5 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2654FE69E4FB70272C16410E /* WebKit.framework */; };
 		257564F23A4A546FA3E893CB /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 9F932FE47421C944D0578911 /* assets */; };
-		2A2B312466BF874875CF5BEA /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = FBE7FCD632BF7306210A9D69 /* LaunchScreen.storyboard */; };
+		2B3D4D604976FC64CC16880B /* Envelope.icon in Resources */ = {isa = PBXBuildFile; fileRef = B522744AC781F956DEB7B889 /* Envelope.icon */; };
 		461D64AEEDE4B2980DEB2F00 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DFD6F865451A04A4B9D4AD2E /* QuartzCore.framework */; };
 		5354E3497D89364D7AE38765 /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A201D239200CB3C058E09C45 /* libapp.a */; };
 		7C1233263B553761287AC4E8 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 6B45806203A0836AE3E28AB5 /* main.mm */; };
@@ -79,12 +79,14 @@
 		ACCFE3B07107CCC01F98360D /* icon.rs */ = {isa = PBXFileReference; path = icon.rs; sourceTree = "<group>"; };
 		AD3446EA095CDAE8974E8D00 /* elsewhere.rs */ = {isa = PBXFileReference; path = elsewhere.rs; sourceTree = "<group>"; };
 		AE3CDEA4B892686CD4051C13 /* tests.rs */ = {isa = PBXFileReference; path = tests.rs; sourceTree = "<group>"; };
+		B522744AC781F956DEB7B889 /* Envelope.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = Envelope.icon; sourceTree = "<group>"; };
 		C4F5829893031F693FE6B3B2 /* desktop.rs */ = {isa = PBXFileReference; path = desktop.rs; sourceTree = "<group>"; };
 		C681AB8E6635710531755C1E /* here.rs */ = {isa = PBXFileReference; path = here.rs; sourceTree = "<group>"; };
 		C7184E62FA7DD24D145DCB1D /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
 		CCAFB7C482E89834407E75DB /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
 		CDEFFBEEC7DE0C3E46CE04F8 /* signals.rs */ = {isa = PBXFileReference; path = signals.rs; sourceTree = "<group>"; };
 		D784A8E65AC73C7FEE0B303C /* main_window.rs */ = {isa = PBXFileReference; path = main_window.rs; sourceTree = "<group>"; };
+		D94DDA50BC5DC830B5AAB618 /* files.rs */ = {isa = PBXFileReference; path = files.rs; sourceTree = "<group>"; };
 		DFD6F865451A04A4B9D4AD2E /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
 		E0EDB57174A2214678A1D63C /* envelope_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = envelope_iOS.entitlements; sourceTree = "<group>"; };
 		E1704B62EB1C2256E9D13898 /* badge.rs */ = {isa = PBXFileReference; path = badge.rs; sourceTree = "<group>"; };
@@ -93,7 +95,6 @@
 		F2554A0639DD367CD7D259B9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F629AE8B4770EBCAEC22D3EC /* mod.rs */ = {isa = PBXFileReference; path = mod.rs; sourceTree = "<group>"; };
 		F85E31113D76BB9E8FF4C279 /* appimage.rs */ = {isa = PBXFileReference; path = appimage.rs; sourceTree = "<group>"; };
-		FBE7FCD632BF7306210A9D69 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		FC92FD95B51E9F062DB763DB /* main_window.rs */ = {isa = PBXFileReference; path = main_window.rs; sourceTree = "<group>"; };
 		FD32D97E27D38AA23D13850B /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
 		FFADC593B6B4732417724A29 /* desk.rs */ = {isa = PBXFileReference; path = desk.rs; sourceTree = "<group>"; };
@@ -188,6 +189,15 @@
 			path = ../../src;
 			sourceTree = "<group>";
 		};
+		65D43848C18286EBBB089CF9 /* icons */ = {
+			isa = PBXGroup;
+			children = (
+				B522744AC781F956DEB7B889 /* Envelope.icon */,
+			);
+			name = icons;
+			path = ../../../packaging/icons;
+			sourceTree = "<group>";
+		};
 		6977FEBD2E42C3146E9D9DE6 /* tests */ = {
 			isa = PBXGroup;
 			children = (
@@ -209,9 +219,9 @@
 			children = (
 				9F932FE47421C944D0578911 /* assets */,
 				F2554A0639DD367CD7D259B9 /* Assets.xcassets */,
-				FBE7FCD632BF7306210A9D69 /* LaunchScreen.storyboard */,
 				BE771B40C41736067BCCB132 /* envelope_iOS */,
 				E8F79F1D0CFDBF3359B42093 /* Externals */,
+				65D43848C18286EBBB089CF9 /* icons */,
 				F456CA7FA3CA0A3243539A3A /* Sources */,
 				5C5CF90F5C309040BE1CA85F /* src */,
 				B85A4312D14B48008D19B327 /* Frameworks */,
@@ -278,6 +288,7 @@
 			children = (
 				294CA885E8D43B6FCEDA2A00 /* badge.rs */,
 				C4F5829893031F693FE6B3B2 /* desktop.rs */,
+				D94DDA50BC5DC830B5AAB618 /* files.rs */,
 				2B505B2F8534BD7B6AEC1321 /* keep.rs */,
 				FC92FD95B51E9F062DB763DB /* main_window.rs */,
 				F629AE8B4770EBCAEC22D3EC /* mod.rs */,
@@ -371,7 +382,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				85845F0DEA7CBDAB2C2772B7 /* Assets.xcassets in Resources */,
-				2A2B312466BF874875CF5BEA /* LaunchScreen.storyboard in Resources */,
+				2B3D4D604976FC64CC16880B /* Envelope.icon in Resources */,
 				257564F23A4A546FA3E893CB /* assets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -484,7 +495,7 @@
 				ARCHS = (
 					arm64,
 				);
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Envelope;
 				CODE_SIGN_ENTITLEMENTS = envelope_iOS/envelope_iOS.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_BITCODE = NO;
@@ -515,7 +526,7 @@
 				ARCHS = (
 					arm64,
 				);
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Envelope;
 				CODE_SIGN_ENTITLEMENTS = envelope_iOS/envelope_iOS.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_BITCODE = NO;

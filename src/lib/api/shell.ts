@@ -40,7 +40,7 @@ export function subscribe<P>(event: string, cb: (payload: P) => void, target?: s
 }
 
 /** What the desktop app adds to these (`tauri.ts`). */
-type Shell = Omit<Api, 'cloud' | 'info' | 'addOAuthAccount' | 'attachmentOpen' | 'setSetting' | 'onEvent'>;
+export type Shell = Omit<Api, 'cloud' | 'info' | 'addOAuthAccount' | 'attachmentOpen' | 'setSetting' | 'onEvent'>;
 
 /** The windows and files of this computer, and the engine's commands over `command`. */
 export function shellApi(command: Call): Shell {
@@ -51,6 +51,7 @@ export function shellApi(command: Call): Shell {
     ...engine,
     isDemo: false,
     platform: 'desktop',
+    windowed: true,
     ready: () => invoke('app_ready'),
     updates: {
       find: (look) => invoke('newer_release', { look }),
@@ -99,6 +100,7 @@ export function shellApi(command: Call): Shell {
     onMailto: (cb) => subscribe<string>('mailto', cb),
     onWebcal: (cb) => subscribe<string>('webcal', cb),
     onOpenFile: (cb) => subscribe<string>('open-file', cb),
+    onShare: (cb) => subscribe<T.Shared>('share', cb),
     onOpenThread: (cb) => subscribe<number | null>('open-thread', cb),
     onOpenTask: (cb) => subscribe<number>('open-task', cb),
     onOpenEvent: (cb) => subscribe<{ id: number; start: number }>('open-event', cb),

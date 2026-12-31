@@ -18,6 +18,7 @@ export default defineConfig(({ mode }) => ({
   clearScreen: false,
   define: {
     __TARGET__: JSON.stringify(target(mode)),
+    __SHELL__: JSON.stringify(['desktop', 'phone'].includes(target(mode))),
     __VERSION__: JSON.stringify(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version),
   },
   server: {

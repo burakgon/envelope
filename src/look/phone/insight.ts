@@ -3,11 +3,11 @@ import { at, time } from '../app';
 import { calm, run } from '../kit/clock';
 import { Spring, mix } from '../kit/spring';
 import { EDGE, SIZE } from './deck';
-import { onkeys, safe } from './safe';
+import { foot, onkeys, safe } from './safe';
 
 const root = document.documentElement;
 /** Where the drops will be when the keyboard has come. */
-const floor = () => at.H - (safe.keys.to ? 10 + safe.keys.to : Math.max(safe.bottom - 8, 12)) - SIZE;
+const floor = () => at.H - (safe.keys.to ? 10 + safe.keys.to : foot()[0]) - SIZE;
 let going = 0;
 function glide(b: HTMLElement, by: number) {
   const from = b.scrollTop;

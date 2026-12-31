@@ -37,6 +37,7 @@ export class Slot {
   drop(key: string) {
     this.all.get(key)?.classList.remove('in-knob', 'on');
     this.all.delete(key);
+    if (this.at === key) this.at = '';
   }
   get = (key: string) => this.all.get(key);
   turn(key: string, way = 0) {

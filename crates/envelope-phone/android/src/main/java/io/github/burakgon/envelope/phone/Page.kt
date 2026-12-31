@@ -1,5 +1,6 @@
 package io.github.burakgon.envelope.phone
 
+import android.app.UiModeManager
 import android.graphics.Rect
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -119,6 +120,7 @@ internal class Page(private val app: AppCompatActivity) {
             put("folds", JSArray(folds.map { box(it.bounds, at, density) }))
             put("half", folds.any { it.state == FoldingFeature.State.HALF_OPENED })
             angle?.let { put("angle", it.toDouble()) }
+            put("bends", hinge != null)
         }
     }
 
@@ -129,8 +131,19 @@ internal class Page(private val app: AppCompatActivity) {
         put("h", bounds.height() / density)
     }
 
-    /** Dark or light as Envelope is: the clock and the bar below on it. */
-    fun dress(dark: Boolean) {
+    /**
+     * Dark or light as Envelope is: the clock and the bar below on it, and
+     * what the phone shows the next time before there is a page. `auto`: as
+     * the phone is.
+     */
+    fun dress(dark: Boolean, auto: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            app.getSystemService(UiModeManager::class.java)?.setApplicationNightMode(
+                if (auto) UiModeManager.MODE_NIGHT_AUTO
+                else if (dark) UiModeManager.MODE_NIGHT_YES
+                else UiModeManager.MODE_NIGHT_NO
+            )
+        }
         val bars = WindowCompat.getInsetsController(app.window, app.window.decorView)
         bars.isAppearanceLightStatusBars = !dark
         bars.isAppearanceLightNavigationBars = !dark

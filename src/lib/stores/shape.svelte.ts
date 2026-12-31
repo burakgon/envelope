@@ -25,6 +25,8 @@ export interface Told {
   half?: boolean;
   /** How far it is open: 0 is shut, 180 is flat. */
   angle?: number;
+  /** It is one that can be unfolded, whichever way it is now. */
+  bends?: boolean;
 }
 
 class Shape {
@@ -40,10 +42,11 @@ class Shape {
   angle = $state(NaN);
   /** The phone says it, not the page. */
   told = $state(false);
-  /** It can be unfolded, and is. Such a phone stays one, however large it is now. */
-  get opens() {
-    return !!this.bar || this.folds.length > 0;
-  }
+  /**
+   * It can be unfolded. Such a phone stays one, however large it is now: also for the moment in which it says that it
+   * is shut and is still as large as before.
+   */
+  bends = $state(false);
 }
 export const shape = new Shape();
 
@@ -59,6 +62,8 @@ export function told(s: Told, itself = true) {
   was = key(s);
   shape.told ||= itself;
   shape.angle = s.angle ?? NaN;
+  // A phone stays the one it is. A window can go to another screen.
+  shape.bends = (itself && shape.bends) || !!s.bends || !!s.bar || !!s.folds?.length || s.angle !== undefined;
   if (again) {
     Object.assign(shape, { top: s.top, right: s.right, bottom: s.bottom, left: s.left, bar: s.bar ?? null, under: s.under ?? 0, half: !!s.half });
     shape.folds = s.folds ?? [];

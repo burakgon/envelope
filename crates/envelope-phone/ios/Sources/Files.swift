@@ -23,12 +23,12 @@ final class Files: NSObject, QLPreviewControllerDataSource, UIDocumentPickerDele
     (shown ?? URL(filePath: "/")) as NSURL
   }
 
-  /// Asks where to, and puts a copy there.
-  func keep(_ file: URL, show: (UIViewController) -> Bool) async -> Bool {
+  /// Asks where to, and puts copies there.
+  func keep(_ files: [URL], show: (UIViewController) -> Bool) async -> Bool {
     choice?.resume(returning: false)
     choice = nil
     return await withCheckedContinuation { done in
-      let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+      let picker = UIDocumentPickerViewController(forExporting: files, asCopy: true)
       picker.delegate = self
       choice = done
       if !show(picker) { chosen(false) }

@@ -6,7 +6,7 @@
 #[cfg(target_os = "android")]
 mod trust;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,13 @@ pub enum Said {
     /// The phone lets Envelope look for mail while nobody looks at it, until
     /// it has [`Phone::looked`].
     Look { turn: u32 },
+    /// Another app shares something, to be written about: a text, and the
+    /// addresses of files that [`Phone::fetch`] reads.
+    Shared {
+        subject: String,
+        text: String,
+        files: Vec<String>,
+    },
     /// Where a server can send what happens while Envelope does not run, or
     /// why nowhere.
     Push { to: Option<PushTo>, why: Option<String> },
@@ -220,15 +227,36 @@ impl Phone {
         self.ask("show", Shown { file, mime }).await
     }
 
-    /// Asks where a file should go, and puts it there. False when the person
-    /// thought better of it.
-    pub async fn keep(&self, file: &Path, mime: Option<&str>) -> Result<bool, Stopped> {
+    /// Asks where these files should go, and puts them there. False when the
+    /// person thought better of it.
+    pub async fn keep(&self, files: &[PathBuf]) -> Result<bool, Stopped> {
+        #[derive(Serialize)]
+        struct Files<'a> {
+            files: &'a [PathBuf],
+        }
         #[derive(Deserialize)]
         struct Kept {
             kept: bool,
         }
-        let kept: Kept = self.ask("keep", Shown { file, mime }).await?;
+        let kept: Kept = self.ask("keep", Files { files }).await?;
         Ok(kept.kept)
+    }
+
+    /// Reads a file that another app hands over, into the folder `to`, and
+    /// answers with where it is there.
+    #[cfg(target_os = "android")]
+    pub async fn fetch(&self, url: &str, to: &Path) -> Result<PathBuf, Stopped> {
+        #[derive(Serialize)]
+        struct Fetch<'a> {
+            url: &'a str,
+            to: &'a Path,
+        }
+        #[derive(Deserialize)]
+        struct Fetched {
+            file: PathBuf,
+        }
+        let fetched: Fetched = self.ask("fetch", Fetch { url, to }).await?;
+        Ok(fetched.file)
     }
 
     // ----- notifications ---------------------------------------------------------

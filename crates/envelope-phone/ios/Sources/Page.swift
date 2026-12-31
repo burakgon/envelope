@@ -10,6 +10,8 @@ final class Page {
   private let hand = Hand()
   /// The interface was given the shape, and is told how it changes.
   private var told = false
+  /// What iOS shows while it starts an app, until there is a page to see.
+  private var curtain: UIView?
 
   init(web: WKWebView, ear: Ear) {
     self.web = web
@@ -17,6 +19,16 @@ final class Page {
     shape = view
     view.frame = web.bounds
     web.addSubview(view)
+    let curtain = UIView(frame: web.bounds)
+    curtain.backgroundColor = UIColor(named: "Ground")
+    curtain.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    web.addSubview(curtain)
+    self.curtain = curtain
+    // Whoever waits for so long would rather see that something is wrong.
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(5))
+      self?.appear()
+    }
     // The interface scrolls what it scrolls itself.
     web.scrollView.isScrollEnabled = false
     web.scrollView.bounces = false
@@ -37,6 +49,14 @@ final class Page {
   }
 
   var window: UIWindow? { web?.window }
+
+  func appear() {
+    guard let curtain else { return }
+    self.curtain = nil
+    UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
+      curtain.alpha = 0
+    } completion: { _ in curtain.removeFromSuperview() }
+  }
 
   private func tell(_ shape: Shape) {
     guard told, let json = try? JSONEncoder().encode(shape) else { return }
