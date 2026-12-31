@@ -316,7 +316,8 @@ await step('loaded again, everything stands where it stood: the list, a letter i
   await page.mouse.wheel(0, 400);
   await page.waitForTimeout(400);
   await again('the list');
-  await page.mouse.click(620, 480);
+  // What lies where depends on the hour: a letter, wherever one is in full view.
+  await page.mouse.click(620, await page.evaluate(() => [...document.querySelectorAll('.list .row.letter')].map((r) => r.getBoundingClientRect()).find((r) => r.top > 160 && r.bottom < innerHeight - 60).top + 30));
   await w.sees(`${PAGE} h1`);
   await page.waitForTimeout(700);
   await again('a letter is open');

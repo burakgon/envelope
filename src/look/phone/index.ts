@@ -177,6 +177,13 @@ function undress() {
 }
 room.beside = () => at.phone && quiet(900);
 room.way = (from) => (at.phone && plan.side && from.closest('.deck .knob') ? outward() : null);
+/** Half open on the table it has a screen above the fold and one below it, and a card stays on the one it comes out of.
+    Where the keyboard lies there is none. */
+room.part = (y) => {
+  if (!at.phone || !plan.stands) return null;
+  const below: [number, number] = [plan.mid + 6, room.low];
+  return y > plan.mid && innerHeight - below[0] - below[1] > 240 ? below : [room.top, innerHeight - plan.floor + 6];
+};
 /** The drops stand below one another now, or beside each other. */
 let stood = '';
 function turned() {

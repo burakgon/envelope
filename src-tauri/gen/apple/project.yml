@@ -59,8 +59,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.13.0
-        CFBundleVersion: "0.13.0"
+        CFBundleShortVersionString: 0.14.0
+        CFBundleVersion: "0.14.0"
     entitlements:
       path: envelope_iOS/envelope_iOS.entitlements
     scheme:

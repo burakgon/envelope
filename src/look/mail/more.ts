@@ -304,6 +304,8 @@ export function more(el: HTMLElement, r: Row, all = false) {
   const c = menu(el, [
     ...(phone || all ? [] : often),
     ...(draft ? [{ label: t('message.editDraft'), hint: '↵', icon: I.pen, does: () => app.ondraft(l) }] : []),
+    // On a narrow page there is no room for the star itself.
+    ...(phone && !draft && !page.star.getClientRects().length ? [{ label: t(l.ear ? 'threadList.unstar' : 'threadList.star'), icon: I.star, does: () => app.star(r) }] : []),
     ...(labelled(l) ? [{ label: t(mail.byLabel(account(l.to).real) ? 'threadList.labelMenu' : 'threadList.categorizeMenu'), hint: 'L', icon: I.tagged, does: () => labels(el, [l]) }] : []),
     ...(draft || trash || spam ? [] : [{ label: t(l.mute ? 'reader.unmute' : 'reader.mute'), hint: 'M', icon: l.mute ? I.bells : I.mute, does: () => app.mute(r) }]),
     ...(draft ? [] : [

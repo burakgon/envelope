@@ -7,7 +7,7 @@
 
 # Envelope
 
-**A fast, beautiful mail and calendar app for Linux, macOS, the browser and your phone.**
+**A fast, beautiful mail and calendar app for Linux, macOS, Android and the browser.**
 
 Gmail, Microsoft 365, Outlook.com, Exchange, iCloud, Yahoo, Fastmail and any IMAP server — with your day right beside your mail,<br>
 tasks, instant search, a key for everything and optional AI that runs on the provider *you* choose.<br>
@@ -39,7 +39,7 @@ Desktop mail has long meant choosing between powerful-but-dated and pretty-but-s
 - **A key for everything.** Gmail-style shortcuts (`j`/`k`, `e`, `#`, `r`, `c`, `g i` …), Space to read on, and one field (`/` or `Ctrl K`) that finds letters, people, events and settings, and does what the mouse can.
 - **A real calendar.** Three days, week, month and list, drag to create, move and make longer, recurring events with "this / following / all" edits, invitations with conflict detection, guests' free times, subscriptions and reminders — synced both ways with CalDAV, Google Calendar, Microsoft 365 and Exchange.
 - **Tasks where your mail is.** Turn a letter into a task with one key, type "call Maya tomorrow 3pm !" and get a due time and a star, and see what's due in your calendar — synced with Google Tasks, Microsoft To Do, Exchange and CalDAV.
-- **On every device.** You add your mail accounts and calendars once, and have them in the apps for Linux and macOS, in every browser and on your phone. What you scheduled goes out while they are all off.
+- **On every device.** You add your mail accounts and calendars once, and have them in the apps for Linux, macOS and Android, and in every browser. What you scheduled goes out while they are all off.
 - **Private by design.** No telemetry and no advertising. The server keeps a copy of your mail, encrypted with a key of your own. It has to be able to open that copy to do its work, so this is not end-to-end encryption ([what that means](#where-your-mail-is)), and you can [run the server yourself](#running-the-server-yourself). Remote images and trackers are blocked until you allow them, what strangers write never becomes part of the app's own page, and OpenPGP encryption sets itself up with Autocrypt.
 - **AI you control.** Summaries, suggested replies, writing help, translation and "ask your inbox" — using OpenRouter, OpenAI, Anthropic, Google Gemini, Groq, Mistral or any OpenAI-compatible endpoint. Off until you turn it on, and your API keys are kept encrypted.
 - **Agents with the rights you give them.** Claude, ChatGPT and others can work with your mailbox: read, sort, write drafts, look after the calendar. You tick what each one may do, sending is off unless you turn it on, and you see what it did. [More about agents](#agents).
@@ -142,7 +142,7 @@ You sign in to one Envelope account, with a passkey, Google or Microsoft. New ac
 - Window buttons of its own on Linux (or the desktop's, if you prefer), those of the system on a Mac, and lists that stay fluid in very large mailboxes.
 - **In your language:** English, Deutsch, Español, Français, Italiano, Polski, Português (Brasil), Türkçe, 日本語 and 简体中文, with dates and times to match — more are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-### In the browser and on your phone
+### On your phone and in the browser
 
 <p align="center">
   <img src="docs/screenshots/phone.webp" alt="Envelope on four phones: the inbox, an invitation with its hour, the day pulled up over half the inbox, and the week" width="100%">
@@ -150,8 +150,10 @@ You sign in to one Envelope account, with a passkey, Google or Microsoft. New ac
 
 - The same app as on the desktop. On a phone what you need most lies at the bottom, where the thumb is. The strip in the middle is your day, folded up: pull it up as far as you want to see of it, all the way for the calendar.
 - **With your fingers:** pull a letter to the right to have it back later, to the left to archive it, or hold it for everything else and to carry it into an hour. Pull an open letter down to go back, or past its end for the next one. Pinch the calendar from a day to a month.
+- **On a phone that folds** there is room for two things: your mail on the left, and on the right what you open. When nothing is open, your day unfolds there together with the phone. Half open on the table, your mail is above the fold and your day below it. Where a phone has its clock at the side, what you press stands there as well.
 - On a tablet it is the interface of the desktop, with all of that.
-- **As an app:** choose *Install Envelope* in the menu on a phone; on an iPhone or iPad it shows the two steps in the Share menu. On a computer, use your browser's own command, where it has one.
+- **Envelope for Android** tells you of new mail while it is closed, takes what you share from other apps into a message, and opens addresses, invitations, contacts and saved messages.
+- **From the browser to the Home Screen:** choose *Install Envelope* in the menu on a phone; on an iPhone or iPad it shows the two steps in the Share menu. On a computer, use your browser's own command, where it has one.
 - **Notifications** for new mail, reminders and tasks that are due, also while Envelope is closed, with Archive and Mark as Read where the system shows buttons. iPhones and iPads allow them once Envelope is on the Home Screen.
 - **On a device of your own** Envelope keeps the lists and conversations you opened, so that it starts at once and works offline: reading, sorting and drafts, which are sent to the server when you're back. On any other device it keeps nothing, and signs you out when the browser closes.
 - **Your devices** are listed in Settings, and you can sign any of them out from there. What such a device kept is deleted when Envelope is next opened on it with a connection.
@@ -219,7 +221,8 @@ A mailbox on the server can take up to 2 GB; attachments you only read don't cou
 
 > Envelope is young — expect rough edges, and please [report them](https://github.com/burakgon/envelope/issues).
 
-- **In the browser and on your phone:** open [envelope.bgnresearch.com](https://envelope.bgnresearch.com). To create an account you need an invitation for now.
+- **In the browser**, on a computer or a phone: open [envelope.bgnresearch.com](https://envelope.bgnresearch.com). To create an account you need an invitation for now.
+- **On Android** (10 or newer): open [Envelope-Android.apk](https://github.com/burakgon/envelope/releases/latest/download/Envelope-Android.apk) on the phone. It isn't from a shop, so Android asks whether your browser may install apps.
 - **On Linux:** the app is one file for every distribution (glibc 2.35 or newer, so from Ubuntu 22.04, Debian 12 and Fedora 36 on). Put it where it can stay:
 
   ```sh

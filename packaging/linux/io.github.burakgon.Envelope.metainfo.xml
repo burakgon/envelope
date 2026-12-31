@@ -97,6 +97,11 @@
     <color type="primary" scheme_preference="dark">#1c1c1c</color>
   </branding>
   <releases>
+    <release version="0.14.0" date="2026-12-31">
+      <description>
+        <p>Envelope is an app for Android, too, and at home on phones that fold. A notification of new mail shows how the message begins, and letters that are only written on a page of their own keep off its edge.</p>
+      </description>
+    </release>
     <release version="0.13.0" date="2026-12-31">
       <description>
         <p>Whoever runs an Envelope server can let people invite others: the settings make a link that lets one person in, and show who has come with it.</p>

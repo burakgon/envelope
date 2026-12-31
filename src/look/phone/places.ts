@@ -13,7 +13,7 @@ import { accounts, t, you, type Id } from '../world';
 import * as boxes from '../mail/boxes';
 import type { Place } from '../side';
 import { onme } from '../me';
-import { outward } from './plan';
+import { outward, plan } from './plan';
 
 const { side } = app;
 type Way = [Place, MessageKey, Own];
@@ -37,7 +37,9 @@ export function places(from: HTMLElement) {
     return h(`button.whose-one${app.lens === id ? '.on' : ''}`, { type: 'button', 'data-slide': '', onclick: () => (card.shut(), app.through(id)) }, h('span.badge-in', null, badge(a), n ? h('small', null, n) : null), h('span', null, a?.name ?? 'All'));
   });
   const above = who.length ? h('div.whose-row', null, who) : undefined;
-  const card = menu(from, [...MAIL.map(line), ...MORE.map(line).map((x, i) => (i ? x : { ...x, line: true })), ...newer(), { label: you.name, body: h('span.me-line', null, face('you', 28), h('span', null, you.name), h('i', { html: I.gear })), line: true, does: () => onme(from) }], { w: Math.min(312, widest() - 4), way: outward(), align: 'start', above, r: 27 });
+  // Where it is low they stand side by side, or one wouldn't see all of them.
+  const low = !plan.halves || plan.stands;
+  const card = menu(from, [...MAIL.map(line), ...MORE.map(line).map((x, i) => (i || low ? x : { ...x, line: true })), ...newer(), { label: you.name, body: h('span.me-line', null, face('you', 28), h('span', null, you.name), h('i', { html: I.gear })), line: true, does: () => onme(from) }], { w: Math.min(low ? 420 : 312, widest() - 4), way: outward(), align: 'start', above, r: 27, pairs: low ? MAIL.length + MORE.length : 0 });
   card.content.classList.add('places-menu');
   [...card.content.querySelectorAll('.item')].forEach((el, i) => el.classList.toggle('here', [...MAIL, ...MORE][i]?.[0] === app.box()));
   return card;

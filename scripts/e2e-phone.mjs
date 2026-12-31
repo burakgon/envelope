@@ -3,7 +3,8 @@
 // finger would miss.
 //
 //   bun run build:demo && bun run e2e:phone
-//   PARTS=phone              only what a finger does there; `tablet` is a finger on a large screen, `screens` what everything looks like
+//   PARTS=phone              only what a finger does there; `folds` are phones that fold, `tablet` is a finger on a large screen,
+//                            `screens` what everything looks like
 //   ONLY="archive|writes"    only the scenes with one of these words in their name
 //   URL=http://127.0.0.1:5173/
 //
@@ -12,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { Thumb } from './thumb.mjs';
 import { serve, walk } from './walk.mjs';
 
-const wanted = process.env.PARTS?.split(',') ?? ['phone', 'tablet', 'screens'];
+const wanted = process.env.PARTS?.split(',') ?? ['phone', 'folds', 'tablet', 'screens'];
 const scenes = (await Promise.all(wanted.map((p) => import(`./scenes/${p}.mjs`)))).flatMap((m) => m.default);
 const site = process.env.URL ? null : await serve(process.env.DIST ?? fileURLToPath(new URL('../dist-demo', import.meta.url)));
 const failed = await walk(process.env.URL ?? site.url, scenes, {

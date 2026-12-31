@@ -6,7 +6,7 @@ import { draw, h } from './kit/dom';
 import { hear } from './kit/ears';
 import { I } from './kit/icons';
 import { after, calm, now, run } from './kit/clock';
-import { Card, grown, over, room, widest } from './kit/card';
+import { Card, grown, over, room, rooms, widest } from './kit/card';
 import { Spring, clamp, mix, type Feel } from './kit/spring';
 import { fly, middle } from './kit/fly';
 import { badge } from './kit/lens';
@@ -295,7 +295,8 @@ export function choose(from: HTMLElement, a: Account, take: (sign: string) => vo
   // On a phone what one has pressed becomes it. At a desk it hangs below that or stands on it, and is as high as it can be there.
   const f = from.getBoundingClientRect();
   const [low, high] = [innerHeight - room.low - f.bottom, f.top - room.top];
-  const most = () => Math.min(hand ? 620 : 462, hand ? innerHeight - room.top - room.low : Math.max(low, high) - 6);
+  const tall = () => innerHeight - rooms(f.top + f.height / 2).reduce((a, b) => a + b);
+  const most = () => Math.min(hand ? 620 : 462, hand ? tall() : Math.max(low, high) - 6);
   const sizes = () => {
     view = most() - FIND;
     bed.style.height = `${view}px`;
