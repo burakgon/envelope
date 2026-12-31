@@ -608,7 +608,7 @@ export function createCache(o: CacheOptions): Cache {
 
   type Wanted = { id: number; command: string }[];
   let next: Wanted = [];
-  /** What stands beside the list one looks at (its bundles, what comes back later): after that. */
+  /** What stands beside the list one looks at (its bundles, what comes back later, the drafts that are counted): after that. */
   let beside: Wanted = [];
   let preparing = false;
   let rows: number[] = [];
@@ -618,7 +618,8 @@ export function createCache(o: CacheOptions): Cache {
 
   function aheadOf(items: T.ThreadSummary[], { mailbox, filter, messages }: T.ThreadQuery) {
     const wanted = items.slice(0, FIRST).map(({ id }) => ({ id, command: messages ? 'message' : 'thread' }));
-    if (mailbox.kind === 'snoozed' || mailbox.kind === 'followUp' || (filter?.category && filter.category !== 'people')) {
+    const begun = mailbox.kind === 'unified' ? mailbox.role === 'drafts' : mailbox.kind === 'folder' && roleOf(mailbox.id) === 'drafts';
+    if (mailbox.kind === 'snoozed' || mailbox.kind === 'followUp' || begun || (filter?.category && filter.category !== 'people')) {
       beside = [...beside.filter((x) => !wanted.some((w) => w.id === x.id)), ...wanted];
       return prepare(next);
     }

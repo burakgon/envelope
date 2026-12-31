@@ -299,12 +299,13 @@ await walk([
       await look(why);
       await inReach(`${why},`);
     }
-    // And by its strip one can. It lies at the side of the display, and macOS holds it there until it is pulled far enough.
+    // And by its strip one can. It lies at the side of the display, where macOS holds it until it is pulled far enough, and
+    // draws it a few points towards what is near.
     const from = await seen('main');
     await hand('drag', from.x + from.width / 2, from.y + 12, from.x + from.width / 2 - 180, from.y + 62);
     await sleep(400);
     const to = await seen('main');
-    if (Math.abs(to.x - from.x + 180) > 4 || Math.abs(to.y - from.y - 50) > 4) throw new Error(`dragged from ${from.x}, ${from.y} to ${to.x}, ${to.y}`);
+    if (Math.abs(to.x - from.x + 180) > 24 || Math.abs(to.y - from.y - 50) > 24) throw new Error(`dragged from ${from.x}, ${from.y} to ${to.x}, ${to.y}`);
   }],
   ['the menu for a letter', async () => {
     const one = 'Interview loop';
