@@ -1,0 +1,2 @@
+// DEVELOPMENT_TEAM, where scripts/release-ios.sh has written it.
+#include? "team.xcconfig"

@@ -145,4 +145,6 @@ pub fn relabel(app: &AppHandle) {
     .map(|(id, key, english)| (id, strings::get(key, english)));
     let sorts = named.each_ref().map(|(id, name)| Sort { id, name });
     phone(app).sorts(&sorts);
+    #[cfg(target_os = "ios")]
+    phone(app).words(&strings::of_notifications());
 }

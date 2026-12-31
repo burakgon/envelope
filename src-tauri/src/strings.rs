@@ -92,6 +92,16 @@ pub fn remember(strings: HashMap<String, String>) {
     }
 }
 
+/// Those of notifications.
+#[cfg(target_os = "ios")]
+pub fn of_notifications() -> HashMap<String, String> {
+    let all = table().read().map(|t| t.clone()).unwrap_or_default();
+    let sorts = ["native.notify.", "native.reminder.", "native.task."];
+    all.into_iter()
+        .filter(|(key, _)| sorts.iter().any(|sort| key.starts_with(sort)))
+        .collect()
+}
+
 /// The text for `key`, or `english` when there is no translation.
 pub fn get(key: &str, english: &str) -> String {
     table()

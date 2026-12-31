@@ -1,3 +1,4 @@
+import Told
 import UserNotifications
 
 struct Note: Decodable, Sendable {
@@ -44,7 +45,7 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate, Sendable {
 
   /// What there is to see at the moment, by what each is about.
   func shown() async -> [String] {
-    await UNUserNotificationCenter.current().deliveredNotifications().map(\.request.identifier)
+    await UNUserNotificationCenter.current().deliveredNotifications().map(\.request.about)
   }
 
   func show(_ note: Note) async throws {
@@ -78,8 +79,22 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate, Sendable {
     center.setNotificationCategories(all)
   }
 
-  func take(back about: [String]) {
-    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: about)
+  /// The buttons of those that the server sends.
+  func name(_ words: Words) async {
+    await put(
+      [
+        .init(action: "archive", text: words.say("notify.archive", "Archive")),
+        .init(action: "read", text: words.say("notify.markRead", "Mark as Read")),
+      ], of: "mail")
+    await put(
+      [.init(action: "complete", text: words.say("task.complete", "Mark as Done"))], of: "tasks")
+  }
+
+  func take(back about: [String]) async {
+    let center = UNUserNotificationCenter.current()
+    let there = await center.deliveredNotifications().map(\.request)
+    center.removeDeliveredNotifications(
+      withIdentifiers: there.filter { about.contains($0.about) }.map(\.identifier))
   }
 
   func badge(_ count: Int) async throws {
@@ -91,16 +106,30 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate, Sendable {
   ) async {
     let action = response.actionIdentifier
     if action == UNNotificationDismissActionIdentifier { return }
-    let about = response.notification.request.content.userInfo["about"] as? String ?? ""
+    let request = response.notification.request
     let itself = action == UNNotificationDefaultActionIdentifier
-    ear.say(Said(what: "pressed", about: about, action: itself ? "" : action))
+    if !itself, let slip = request.content.userInfo["slip"] as? String {
+      return await Post.act(action, slip: slip)
+    }
+    ear.say(Said(what: "pressed", about: request.about, action: itself ? "" : action))
   }
 
   /// The shell shows none that nobody needs. What it shows while Envelope is
-  /// in front, a reminder, is meant to be seen.
+  /// in front, a reminder, is meant to be seen. Mail that the server was still
+  /// telling of is in the list already.
   func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification
   ) async -> UNNotificationPresentationOptions {
-    [.banner, .list, .sound]
+    let request = notification.request
+    let late =
+      request.trigger is UNPushNotificationTrigger && request.content.threadIdentifier == "mail"
+    return late ? [] : [.banner, .list, .sound]
+  }
+}
+
+extension UNNotificationRequest {
+  /// What it is about, as the shell wrote it.
+  var about: String {
+    content.userInfo["about"] as? String ?? identifier
   }
 }

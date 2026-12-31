@@ -1,4 +1,5 @@
 import Tauri
+import Told
 import UIKit
 import WebKit
 
@@ -10,6 +11,15 @@ struct Said: Encodable, Sendable {
   var about: String? = nil
   var action: String? = nil
   var turn: Int? = nil
+  var to: PushTo? = nil
+  var why: String? = nil
+}
+
+/// Where a server can send notifications, as browsers say it.
+struct PushTo: Encodable, Sendable {
+  let endpoint: String
+  let p256dh: String
+  let auth: String
 }
 
 /// What the shell asks of the phone, by the names it has in lib.rs, and what
@@ -19,6 +29,7 @@ final class PhonePlugin: Plugin, @unchecked Sendable {
   private let ear = Ear()
   @MainActor private lazy var browser = Browser()
   @MainActor private lazy var files = Files()
+  @MainActor private lazy var post = Post(ear: ear)
   private let notices: Notices
   private let background: Background
   private let reach: Reach
@@ -142,8 +153,8 @@ final class PhonePlugin: Plugin, @unchecked Sendable {
 
   struct About: Decodable { let about: [String] }
 
-  @objc func unnotify(_ invoke: Invoke) throws {
-    notices.take(back: try invoke.parseArgs(About.self).about)
+  @objc func unnotify(_ invoke: Invoke) async throws {
+    await notices.take(back: try invoke.parseArgs(About.self).about)
     invoke.resolve()
   }
 
@@ -154,8 +165,26 @@ final class PhonePlugin: Plugin, @unchecked Sendable {
     invoke.resolve()
   }
 
-  /// Apple's own way needs a key of the makers of Envelope on the server.
-  @objc func push(_ invoke: Invoke) {
+  /// The key is for browsers: Apple has its own way to know the server.
+  struct Push: Decodable {
+    let key: String?
+    let server: String
+  }
+
+  @objc @MainActor func push(_ invoke: Invoke) async throws {
+    let push = try invoke.parseArgs(Push.self)
+    if push.key == nil { post.end() } else { post.begin(server: push.server) }
+    invoke.resolve()
+  }
+
+  struct Say: Decodable { let words: [String: String] }
+
+  /// What notifications say in the language of the interface, for those that
+  /// come while the shell does not run.
+  @objc func words(_ invoke: Invoke) async throws {
+    let words = try invoke.parseArgs(Say.self).words
+    await notices.name(Words(words))
+    try Kept.words.write(words)
     invoke.resolve()
   }
 
