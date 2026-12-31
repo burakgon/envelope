@@ -311,18 +311,19 @@ export function prepareHtml(raw: string, opts: PrepareOptions): PreparedEmail {
     for (const style of styles) style.remove();
     const body = html.querySelector('body') ?? html;
     const page = wholePage(html, body, opts, designed);
+    const edge = designed && isWritten(body) ? EDGE : 0;
     if (opts.collapseQuotes) collapseQuotes(body);
     const content = html.ownerDocument.createDocumentFragment();
     content.append(...body.childNodes);
-    return { ...found, designed, styles, page, content };
+    return { ...found, designed, edge, styles, page, content };
   };
 
   const first = build();
-  const { designed } = first;
+  const { designed, edge } = first;
   // Let go of once it is shown: a frame that is moved about loads again, and then it is made again.
   let next: typeof first | null = first;
   return {
-    shell: shell(designed, opts),
+    shell: shell(designed, edge, opts),
     fill(doc) {
       // Its policy holds, or nothing of the message goes in.
       if (!doc.querySelector('meta[http-equiv="Content-Security-Policy"]')) throw new Error('The page for a message came without its policy');
@@ -401,13 +402,30 @@ function policy(allowRemote: boolean): string {
 let shells = 0;
 
 /** The page a message is put into. Numbered: each message gets one of its own, also after one that looks the same. */
-function shell(designed: boolean, opts: PrepareOptions): string {
+function shell(designed: boolean, edge: number, opts: PrepareOptions): string {
   return ownPage(
     `<!DOCTYPE html><html data-page="${++shells}"><head><meta charset="utf-8">` +
       `<meta http-equiv="Content-Security-Policy" content="${policy(opts.allowRemote)}">` +
       `<meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off">` +
-      `<style>${baseCss(opts.dark, designed, opts.darkenDesigned)}</style></head><body class="${designed ? 'designed' : 'plain'}"></body></html>`,
+      `<style>${baseCss(opts.dark, designed, edge, opts.darkenDesigned)}</style></head><body class="${designed ? 'designed' : 'plain'}"></body></html>`,
   );
+}
+
+/** The margin of a page that is only written on, unless the message says another. */
+const EDGE = 12;
+/**
+ * Whether a page of a message's own is only written on: the words would stand at its very edge. What is laid out begins with a
+ * table, or with a box on a ground of its own, and goes from edge to edge.
+ */
+function isWritten(body: HTMLElement): boolean {
+  let at: HTMLElement = body;
+  for (;;) {
+    if ([...at.childNodes].some((n) => n.nodeType === 3 && n.textContent?.trim())) return true;
+    const [first, second] = at.children as HTMLCollectionOf<HTMLElement>;
+    if (!first || /^(?:table|center)$/.test(first.localName) || first.hasAttribute('bgcolor') || first.style.background || first.style.backgroundColor) return false;
+    if (second || !/^(?:div|section|article|main)$/.test(first.localName)) return true;
+    at = first;
+  }
 }
 
 function isDesigned(root: HTMLElement): boolean {
@@ -478,7 +496,7 @@ function collapseQuotes(body: HTMLElement) {
   wrapper.parentElement?.insertBefore(toggle, wrapper);
 }
 
-function baseCss(dark: boolean, designed: boolean, darken: boolean): string {
+function baseCss(dark: boolean, designed: boolean, edge: number, darken: boolean): string {
   const textColor = dark ? '#e6e6eb' : '#1d1e24';
   const linkColor = dark ? '#a99cff' : '#5b48e8';
   const quoteBorder = dark ? '#3a3b44' : '#d6d8de';
@@ -489,7 +507,7 @@ function baseCss(dark: boolean, designed: boolean, darken: boolean): string {
   return `
 :root{color-scheme:${scheme};}
 html,body{margin:0;padding:0;}
-${designed ? '/* Unless the message says otherwise, as most newsletters do. */ body{margin:12px;}' : ''}
+body{margin:${edge}px;}
 body{font:14px/1.6 'Inter Variable',Inter,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif;word-wrap:break-word;overflow-wrap:anywhere;
   ${adaptPlain ? `color:${textColor};background:transparent;` : 'color:#1d1e24;background:#ffffff;'}
   -webkit-font-smoothing:antialiased;}

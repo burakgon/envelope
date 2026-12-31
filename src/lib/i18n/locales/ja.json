@@ -2015,6 +2015,7 @@
   "look.lens.changes": "{count, plural, other {オフライン、変更 # 件}}",
   "look.lens.changesToo": "{count, plural, other {オフライン、変更 # 件}}",
   "look.letter.notHere": "残りはまだこのデバイスにありません。オンラインに戻るとすぐに読み込まれます。",
+  "look.letter.gone": "このスレッドはもうありません。ほかのデバイスで削除された可能性があります。",
   "look.find.helper": "アシスタントに探してもらう",
   "look.set.left": "メールを左に引いたとき",
   "look.set.leftText": "右に引くと、あとで戻ってきます",

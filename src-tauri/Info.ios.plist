@@ -11,12 +11,14 @@
 	<array>
 		<string>fetch</string>
 	</array>
-	<!-- What iOS says when somebody puts a photo into a letter with the camera. -->
+	<!-- What iOS says before the camera, the microphone or the photos are used for a letter. In the other languages it stands in
+	     gen/apple/envelope_iOS/InfoPlist.xcstrings. -->
 	<key>NSCameraUsageDescription</key>
-	<string>Take a photo and put it into a message.</string>
-	<!-- All that is encrypted is encrypted as everybody does it (TLS). -->
-	<key>ITSAppUsesNonExemptEncryption</key>
-	<false/>
+	<string>Take a photo or a video and put it into a message.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record the sound of a video that you put into a message.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save a picture from a message to your photos.</string>
 	<!-- Letters, invitations and cards in files. iOS puts a copy into Envelope's own folder. -->
 	<key>CFBundleDocumentTypes</key>
 	<array>

@@ -2015,6 +2015,7 @@
   "look.lens.changes": "{count, plural, one {Offline, # alteração} other {Offline, # alterações}}",
   "look.lens.changesToo": "{count, plural, one {offline, # alteração} other {offline, # alterações}}",
   "look.letter.notHere": "O resto ainda não está neste dispositivo. Será carregado assim que você voltar a ficar online.",
+  "look.letter.gone": "Esta conversa não está mais aqui. Ela pode ter sido excluída em outro dispositivo.",
   "look.find.helper": "Deixar o assistente buscar",
   "look.set.left": "Puxar uma mensagem para a esquerda",
   "look.set.leftText": "Para a direita, ela volta mais tarde",

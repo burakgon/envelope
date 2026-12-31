@@ -2015,6 +2015,7 @@
   "look.lens.changes": "{count, plural, one {Offline, # zmiana} few {Offline, # zmiany} many {Offline, # zmian} other {Offline, # zmiany}}",
   "look.lens.changesToo": "{count, plural, one {offline, # zmiana} few {offline, # zmiany} many {offline, # zmian} other {offline, # zmiany}}",
   "look.letter.notHere": "Reszty nie ma jeszcze na tym urządzeniu. Wczyta się, gdy tylko wrócisz do trybu online.",
+  "look.letter.gone": "Tego wątku już tu nie ma. Mógł zostać usunięty na innym urządzeniu.",
   "look.find.helper": "Niech poszuka asystent",
   "look.set.left": "Przesunięcie wiadomości w lewo",
   "look.set.leftText": "Przesunięta w prawo wróci później",

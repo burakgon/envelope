@@ -2015,6 +2015,7 @@
   "look.lens.changes": "{count, plural, one {Çevrimdışı, # değişiklik} other {Çevrimdışı, # değişiklik}}",
   "look.lens.changesToo": "{count, plural, one {çevrimdışı, # değişiklik} other {çevrimdışı, # değişiklik}}",
   "look.letter.notHere": "Gerisi henüz bu cihazda değil. Yeniden çevrimiçi olduğunuzda yüklenir.",
+  "look.letter.gone": "Bu konuşma artık burada değil. Başka bir cihazda silinmiş olabilir.",
   "look.find.helper": "Asistan arasın",
   "look.set.left": "İletiyi sola çekince",
   "look.set.leftText": "Sağa çekince sonra geri gelir",

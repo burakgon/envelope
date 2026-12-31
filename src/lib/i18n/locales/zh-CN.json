@@ -2015,6 +2015,7 @@
   "look.lens.changes": "{count, plural, other {离线，# 项更改}}",
   "look.lens.changesToo": "{count, plural, other {离线，# 项更改}}",
   "look.letter.notHere": "其余内容尚未保存到此设备。恢复联网后会立即加载。",
+  "look.letter.gone": "此会话已不在这里，可能已在其他设备上删除。",
   "look.find.helper": "让助手来找",
   "look.set.left": "向左拉邮件时",
   "look.set.leftText": "向右拉则稍后回来",

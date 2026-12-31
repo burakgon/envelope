@@ -1,6 +1,6 @@
 name: Release
 
-# Builds Envelope for Linux and macOS into a draft, which only maintainers see. Start it by hand on main, try the
+# Builds Envelope for Linux, macOS and Android into a draft, which only maintainers see. Start it by hand on main, try the
 # files, then publish the draft: that makes the tag, and every Envelope that was not installed by something else
 # replaces itself with the new one. Pushing the tag first starts it as well.
 #
@@ -189,9 +189,42 @@ jobs:
           path: out/macos.json
           retention-days: 1
 
+  # One file for every Android phone. The key comes in once it is built, for the signing alone.
+  android:
+    name: Android
+    needs: look
+    if: needs.look.outputs.out == 'no' || inputs.try
+    runs-on: ubuntu-24.04
+    environment: ${{ (!inputs.try || inputs.sign) && 'release' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/android
+        with:
+          targets: aarch64-linux-android armv7-linux-androideabi
+      - run: bun tauri android build --apk --target aarch64 armv7 --ci
+      - name: Sign it
+        if: ${{ !inputs.try || inputs.sign }}
+        env:
+          ENVELOPE_ANDROID_KEY: ${{ secrets.ENVELOPE_ANDROID_KEY }}
+          ENVELOPE_ANDROID_KEY_PASSWORD: ${{ secrets.ENVELOPE_ANDROID_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: scripts/release-android.sh out
+      - name: Put it into the draft
+        if: ${{ !inputs.try }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$(jq -r .version src-tauri/tauri.conf.json)" out/Envelope-Android.apk --clobber
+      - if: ${{ !inputs.try || inputs.sign }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: said-android
+          path: out/android.json
+          retention-days: 1
+
   latest:
     name: What Envelopes read of it
-    needs: [appimage, mac]
+    needs: [appimage, mac, android]
     if: ${{ !inputs.try || inputs.sign }}
     runs-on: ubuntu-24.04
     steps:
@@ -201,9 +234,9 @@ jobs:
           merge-multiple: true
       # Envelopes up to 0.10 look for the AppImage at the top.
       - run: |
-          jq -s '.[0] + { macos: .[1] }' linux.json macos.json >latest.json
-          jq 'del(.signature, .macos.signature)' latest.json
-          jq -e '[.version, .size, .signature, .macos.size, .macos.signature, .macos.needs] | all' latest.json
+          jq -s '.[0] + { macos: .[1], android: .[2] }' linux.json macos.json android.json >latest.json
+          jq 'del(.signature, .macos.signature, .android.signature)' latest.json
+          jq -e '[.version, .size, .signature, (.macos, .android | .size, .signature, .needs)] | all' latest.json
       - name: Put it into the draft
         if: ${{ !inputs.try }}
         env:
