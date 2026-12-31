@@ -173,6 +173,15 @@ const running = () =>
       return [];
     }
   });
+/** How many AppImages are mounted: each has a process that sees to it, also one whose file nobody can see any more. */
+const mounted = () =>
+  readdirSync('/proc').filter((pid) => {
+    try {
+      return /^\d+$/.test(pid) && readlinkSync(`/proc/${pid}/exe`).startsWith(file);
+    } catch {
+      return false;
+    }
+  }).length;
 const drivers = [];
 class App {
   async open() {
@@ -321,6 +330,7 @@ try {
       await until(() => tray.log.includes(`Envelope ${later.version}`), () => tray.log.slice(-3000), 10);
       if (!readFileSync(`/proc/${now}/cmdline`, 'utf8').includes('--minimized')) throw new Error('it is not in the tray');
       equal(content(), content(later.file), 'the file');
+      await until(() => mounted() === 1, () => `${mounted()} are mounted`, 10);
       await until(() => !kept().trial, () => `still on trial: ${JSON.stringify(kept())}`, 15);
       await end(now);
     });

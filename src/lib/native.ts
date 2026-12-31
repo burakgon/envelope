@@ -18,7 +18,8 @@ export function touch(ms = 8) {
 /** That something is done, or could not be. */
 export const feels = (how: 'done' | 'no') => void (native && ask('touch', { kind: how }).catch(() => {}));
 
-/** The clock, the keyboard and whatever the phone shows by itself are dark or light as Envelope is. */
+/** The clock, the keyboard and whatever the phone shows by itself are dark or light as Envelope is. The pages before the
+    app are dark whatever one has chosen (`data-night`): there only the clock goes by them. */
 function dress() {
   let theme = 'system';
   try {
@@ -26,14 +27,15 @@ function dress() {
   } catch {
     /* as the phone is */
   }
-  void ask('dress', { dark: document.documentElement.dataset.theme !== 'light', auto: theme === 'system' }).catch(() => {});
+  const { theme: now, night } = document.documentElement.dataset;
+  void ask('dress', { dark: now !== 'light', auto: theme === 'system', night: now !== 'light' || night !== undefined }).catch(() => {});
 }
 
 /** Before anything is laid out: what the window is like. */
 export async function begins(): Promise<void> {
   if (!native) return;
   dress();
-  new MutationObserver(dress).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+  new MutationObserver(dress).observe(document.documentElement, { attributeFilter: ['data-theme', 'data-night'] });
   // Without an answer the page knows the edges, at least.
   await ask<Told>('shaped').then((s) => heard(s), (e) => console.warn('envelope: the phone does not say what shape it has', e));
 }

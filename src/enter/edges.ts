@@ -4,7 +4,8 @@ import { look, onshape, shape } from '../lib/stores/shape.svelte';
 
 /**
  * Keeps a page clear of both. Its styles have the edges as lengths, and `data-folds` says how the fold goes through it:
- * `up` where there are two pages, `across` where the phone stands half open on a table.
+ * `up` where there are two pages, `across` where the phone stands half open on a table. As long as the page is there the
+ * phone knows that what lies below its clock is dark.
  */
 export function edges(el: HTMLElement) {
   let keys = 0;
@@ -25,8 +26,10 @@ export function edges(el: HTMLElement) {
   addEventListener('resize', lay);
   const off = onshape(lay);
   const quiet = onkeyboard((high) => ((keys = high), lay()));
+  document.documentElement.dataset.night = '';
   return {
     destroy: () => {
+      delete document.documentElement.dataset.night;
       removeEventListener('resize', lay);
       off();
       quiet();

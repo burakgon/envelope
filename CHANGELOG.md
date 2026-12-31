@@ -4,6 +4,10 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+- On Linux, the file of an earlier version stayed on the disk after every update, until the computer was turned off.
+- On an Android phone with the light theme, the clock could not be read above the page to sign in.
+
 ## [0.17.0] — 2027-01-01
 
 Whatever you do every day is a button you can see, on every screen.
