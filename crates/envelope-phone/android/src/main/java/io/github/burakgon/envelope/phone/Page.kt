@@ -58,6 +58,10 @@ internal class Page(private val app: AppCompatActivity) {
         web.isHorizontalScrollBarEnabled = false
         // Text is as large as the interface says, which has a setting for it.
         web.settings.textZoom = 100
+        // What is typed on a keyboard of one's own is for the page from the
+        // start, before a finger was on it, and chooses nothing in it.
+        web.settings.setNeedInitialFocus(false)
+        web.requestFocus()
         ViewCompat.setOnApplyWindowInsetsListener(app.window.decorView) { view, now ->
             insets = now
             look()
