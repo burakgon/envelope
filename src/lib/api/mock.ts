@@ -1045,6 +1045,7 @@ export function createMockApi(): Api {
     },
     revealPath: async () => {},
     attachmentUrl: () => '',
+    sentUrl: () => '',
     inlineUrl: () => '',
 
     // Quick add puts Alex's tasks in Reminders (iCloud), which keeps times and importance.

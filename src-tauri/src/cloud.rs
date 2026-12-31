@@ -24,6 +24,7 @@ use envelope_client::{Page, Pages};
 use envelope_model::FileInfo;
 use envelope_model::{
     Account, CallError, EngineEvent, Folder, FolderRole, NotifyMode, ThreadPage, ThreadSummary,
+    mime_of,
 };
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
@@ -629,6 +630,14 @@ impl Cloud {
         version: Option<&str>,
     ) -> Result<Cached> {
         self.inner.client.inline(message, cid, version).await
+    }
+
+    /// A file somebody chose on this computer, which the server now calls
+    /// `path`.
+    pub fn sent(&self, path: &str) -> Option<Cached> {
+        let path = self.inner.client.sent(path)?;
+        let mime = mime_of(&path).into();
+        Some(Cached { path, mime })
     }
 
     /// A picture or file that was pasted or dropped, sent to the server.

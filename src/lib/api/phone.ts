@@ -49,7 +49,7 @@ export function phoneApi(command: Call): Shell {
       await invoke('file_keep', { path: written });
     }
     return answer as never;
-  });
+  }, FILES);
   const pick = async (multiple: boolean, accept?: string) => {
     const paths: string[] = [];
     // Android knows few of the kinds of files by their ends, and would not show the others.
@@ -75,8 +75,6 @@ export function phoneApi(command: Call): Shell {
     pickSavePath: place,
     pickFolder: () => place(null),
     revealPath: async () => {},
-    attachmentUrl: (id) => `${FILES}/file/${id}`,
-    inlineUrl: (message, cid) => `${FILES}/inline/${message}/${encodeURIComponent(cid)}`,
 
     setDecorations: async () => {},
     window: {

@@ -1401,6 +1401,10 @@ async fn files_of_this_computer_go_where_commands_need_them() {
     assert_eq!(infos[1]["filename"], "b.eml");
     assert_eq!(infos.as_array().unwrap().len(), 2);
     assert_eq!(seen.lock()[&here("a.eml")], (3, 3));
+    // It is still here, to be looked at.
+    let sent = |path| test.client.sent(path);
+    assert_eq!(sent("upload:u2/b.eml"), Some(here("b.eml").into()));
+    assert_eq!(sent("upload:u3/b.eml"), None);
 
     let said = run(
         "folder_import",

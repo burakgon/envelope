@@ -7,7 +7,7 @@ export type Call = <T>(command: string, args?: Record<string, unknown>) => Promi
 type ShellKey =
   | 'isDemo' | 'platform' | 'windowed' | 'cloud' | 'ready' | 'info' | 'updates' | 'busy' | 'main' | 'autostart' | 'mailLinks'
   | 'accountsElsewhere' | 'addOAuthAccount' | 'pickFiles' | 'pickSavePath' | 'pickFolder' | 'pickFile' | 'stashFile'
-  | 'attachmentOpen' | 'revealPath' | 'attachmentUrl' | 'inlineUrl' | 'setSetting' | 'setDecorations' | 'setNativeStrings' | 'openUrl'
+  | 'attachmentOpen' | 'revealPath' | 'attachmentUrl' | 'inlineUrl' | 'sentUrl' | 'setSetting' | 'setDecorations' | 'setNativeStrings' | 'openUrl'
   | 'onEvent' | 'onMailto' | 'onWebcal' | 'onOpenFile' | 'onShare' | 'onOpenThread' | 'onOpenTask' | 'onOpenEvent' | 'onAsked'
   | 'window' | 'windows';
 
