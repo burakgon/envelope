@@ -5,7 +5,7 @@ import { calm } from './clock';
 const bends = /\bChrome\/\d/.test(navigator.userAgent);
 // The app on Linux runs in WebKitGTK: base.css has something for it.
 if (/Linux/.test(navigator.userAgent) && /AppleWebKit/.test(navigator.userAgent) && !/Chrom|Android/.test(navigator.userAgent)) document.documentElement.dataset.engine = 'gtk';
-const GLASS = '.round, .pill, .find, .toast, .reply, .quick button, .seg, .lens';
+const GLASS = '.round, .pill, .find, .toast, .reply, .replies-one, .quick button, .seg, .lens';
 const [RIM, FAR] = [12, 14];
 
 /** Red is how far to the side, green how far up or down: flat in the middle, steep at the edge, as a drop is. */

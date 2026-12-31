@@ -174,6 +174,10 @@ export class Said {
       this.fill(this.m);
     });
   }
+  /** What it wants to know stands before what it says. */
+  asks(el: HTMLElement) {
+    this.box.before(el);
+  }
   /** Without folding anything itself: whoever opens several does that for all of them. */
   opens() {
     if (this.shut) (this.shut = false), this.draw();

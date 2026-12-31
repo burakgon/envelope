@@ -28,7 +28,7 @@ function steps(): Step[] {
   if (!at.phone && !nav.shell) return [];
   const all: Step[] = above.map((away) => ({ away, leans: (k: number) => carded()?.leans(k) })).reverse();
   if (at.phone && day.k.to > day.home) all.push({ away: () => day.to(day.home), leans: sinks(day.k.to) });
-  if (pick.picked().length) all.push({ away: () => pick.clear() });
+  if (pick.picks()) all.push({ away: () => pick.clear() });
   if (open.to) {
     const leans = at.phone ? folds : undefined;
     // The browser may have drawn the way back already: then nothing has to go there a second time.

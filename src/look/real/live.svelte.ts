@@ -25,6 +25,7 @@ import * as boxes from '../mail/boxes';
 import { flying } from '../mail/desk';
 import { says as calendars } from '../time/which';
 import { heard as heard_, signs } from '../me';
+import * as again from '../mail/again';
 import { arrange, told } from '../mail/desks';
 import { unlocks } from '../mail/lock';
 import { List } from '../mail/list';
@@ -218,6 +219,7 @@ export function connect() {
   });
   app.side.lens.oncheck = () => void check();
   opened(check);
+  again.looks(check);
   app.side.lens.looked = () => (dayOf(looked) ? '' : clock(minOf(looked)));
   void book.calendars().then(calendars);
   // The time goes on, and at midnight every day gets another number.

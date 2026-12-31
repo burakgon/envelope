@@ -266,12 +266,18 @@ class Finder {
   /** What there is to see. As long as nobody has answered it is what one has here that says it, and of the last answer
    *  whatever may still be meant. */
   private letters(): Letter[] {
-    if (this.answered) return boxes.of('find');
+    if (this.answered) return this.still(boxes.of('find'));
     const last = this.put && this.meant.startsWith(this.put) && boxes.here('find').known ? boxes.of('find') : [];
     if (parts(this.meant).says.length) return last;
     const { words } = this;
     const had = new Set(last);
     return [...last, ...boxes.seen((l) => !had.has(l) && words.every((w) => starts(shows(l), w)))].sort((a, b) => b.row.lastDate - a.row.lastDate);
+  }
+  /** What lies open was found, and stays, also when it has just gone where nobody looks for it. */
+  private still(some: Letter[]): Letter[] {
+    const l = app.open.to && !app.other ? app.page.letter : null;
+    const at = !l || some.includes(l) ? -1 : list.rows.filter((r) => r.letter && !r.gone).findIndex((r) => r.letter === l);
+    return at < 0 ? some : [...some.slice(0, at), l!, ...some.slice(at)];
   }
   private rows(): Row[] {
     const letters = this.letters();

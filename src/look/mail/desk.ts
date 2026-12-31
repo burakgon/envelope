@@ -111,6 +111,7 @@ export abstract class Desk {
   readonly ear: Ear = new Ear({ who: () => this.who(), title: () => bare(this.c?.data.subject ?? ''), account: () => String(this.c?.data.accountId ?? ''), quiet: () => this.offers.some || this.quiet() });
   readonly marks = h('div.marks', { 'data-parts': 'pop' });
   readonly dots = big('dots', t('common.more'), I.more, (el) => this.more(el));
+  readonly letters = big('letters', t('composer.formatting'), I.letters, (el) => void format(this.pen, el));
   readonly clock = big('clock', t('composer.sendLater'), I.later, (el) => this.later(el));
   /** The calendar goes back to what it was about. */
   protected quiet() {
@@ -195,7 +196,8 @@ export abstract class Desk {
     const d = this.c?.data;
     const quoted = !!this.tail && d?.mode !== 'forward';
     menu(from, [
-      { label: t('composer.formatting'), icon: I.letters, does: () => void format(this.pen, from) },
+      // Between the drops of a phone there is no room for its button.
+      ...(this.offers.button.getClientRects().length ? [] : [{ label: t('look.offer.name'), icon: I.free, does: () => void this.offers.find() }]),
       { label: t('composer.templates'), icon: I.sheet, does: () => this.texts(from) },
       ...(ui.settings.aiEnabled ? [{ label: t('composer.writeWithAi'), icon: I.spark, does: () => void this.helps(from) }] : []),
       { label: t('composer.importance'), icon: I.bang, line: true, hint: d?.importance ? t(d.importance > 0 ? 'importance.highShort' : 'importance.lowShort') : undefined, does: () => this.matters(from) },

@@ -22,7 +22,7 @@ const { list, time, page } = app;
 
 const several = (n: number, dot: HTMLElement): Item[] => [
   { label: t('threadList.selectedCount', { count: n }), head: h('i', { html: I.count }) },
-  { label: t('threadList.archive'), hint: 'E', icon: I.archive, does: () => pick.archive() },
+  { label: app.putsAs(pick.written())[1], hint: 'E', icon: app.putsAs(pick.written())[0], does: () => pick.archive() },
   { label: t('look.later'), hint: 'H', icon: I.later, does: () => pick.later(dot, 'start') },
   { label: t('threadList.move'), hint: 'V', icon: I.shelf, does: () => void pick.move(dot) },
   { label: t(pick.waits() ? 'threadList.markRead' : 'message.markUnread'), hint: 'U', icon: I.dot, does: () => void pick.unread() },

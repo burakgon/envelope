@@ -24,8 +24,8 @@ wide.push({
   pull: (f, way) => {
     const r = list.find(f.y);
     // One of several that were picked takes the others along.
-    if (way === 'x') return r?.letter && (!pick.picked().length || pick.picked().includes(r)) ? pull.grip(r) : null;
-    if (r?.letter && f.el.closest('.face') && pick.picked().length) return pick.paint(r);
+    if (way === 'x') return r?.letter && (!pick.picks() || pick.picked().includes(r)) ? pull.grip(r) : null;
+    if (r?.letter && f.el.closest('.face') && pick.picks()) return pick.paint(r);
     return letters.grip();
   },
   hold: (f) => {
@@ -57,7 +57,7 @@ wide.push({ on: (el) => !el.closest('.list, .cal :is(.field, .long), .text, .sel
 list.el.addEventListener('click', (e) => {
   if (at.phone || !thumb(e)) return;
   const r = list.find(e.clientY);
-  if (!r?.letter || !((e.target as Element).closest('.face') || pick.picked().length)) return;
+  if (!r?.letter || !((e.target as Element).closest('.face') || pick.picks())) return;
   e.stopImmediatePropagation();
   pick.tap(r);
 }, true);

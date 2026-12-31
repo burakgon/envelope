@@ -178,7 +178,8 @@ await step('reading, and back', async () => {
 
 await step('answering', async () => {
   await w.open(await nth(1));
-  await w.click('.deck .reply .words');
+  await w.click('.deck .replies .main');
+  await w.sees('.deck .reply.on');
   await w.type('Thank you, see you then.');
   await look('answer');
   await w.click('.reply .send');
@@ -194,7 +195,7 @@ await step('the calendar, with something new in it', async () => {
   await w.day();
   await look('calendar');
   await w.click('.knob.right .new');
-  await w.sees('.cal .ev input');
+  await w.sees('.card .framed .name');
   await w.type('Dentist');
   await look('event');
   await w.key('Enter');
@@ -260,11 +261,10 @@ await step('it opens again, and without a network too', async () => {
   await w.gone('.head', off);
 }, 'rest');
 
-/** The menu of what is one's own, at the foot of the places. */
+/** The places, and what else there is to do: to put the app on the phone, for one. */
 const own = async () => {
   await w.click('.knob.left .places');
-  await w.click('.places-menu .me-line');
-  await w.sees('.card .seg');
+  await w.sees('.places-menu .item');
   await w.wait(350);
 };
 await step('the keyboard does not cover the field it is for', async () => {

@@ -10,7 +10,7 @@ import { calm, now, run } from '../kit/clock';
 import { Spring, clamp, mix, smooth } from '../kit/spring';
 import type { Box } from '../kit/liquid';
 import { face } from '../kit/face';
-import { formatCount, intlLocale, type MessageKey } from '../../lib/i18n';
+import { intlLocale, type MessageKey } from '../../lib/i18n';
 import { shape } from '../../lib/stores/shape.svelte';
 import { NOW, clock, dated, people, t, today } from '../world';
 import { colourOf, mine, type Note } from '../time/book';
@@ -31,19 +31,19 @@ const [TOP, LOW] = [66, 22];
 const brief = (m: number) => clock(m).replace(/[^\p{Nd}:.]/gu, '');
 const pct = (m: number) => clamp((m - DAWN) / (DUSK - DAWN)) * 100;
 
-/** How many days one sees. In their column there is only room for the number. */
-const SCALES: [MessageKey, number][] = [['calendar.view.day', 1], ['look.cal.three', 3], ['calendar.view.week', 7], ['calendar.view.month', 31]];
+/** How much of the days one sees. */
+const SCALES: MessageKey[] = ['calendar.view.day', 'look.cal.three', 'calendar.view.week', 'calendar.view.month'];
 
 class Day {
   constructor() {
-    SCALES.forEach(([name], i) => this.scales.button(i).setAttribute('aria-label', t(name)));
+    SCALES.forEach((name, i) => this.scales.button(i).setAttribute('aria-label', t(name)));
   }
   /** 0: folded, 1: half a page, 2: all of it. */
   readonly k = new Spring(0, [21, 0.9]);
   /** What is on the ruler swings after it, as something that weighs a little. */
   readonly q = new Spring(0, [21, 0.9]);
   private pulled = false;
-  readonly scales = new Seg(SCALES.map(([name, n]) => [h('b', null, formatCount(n)), h('span', null, t(name))]), (i) => (app.at.place === 'calendar' || app.go('calendar'), time.look_(i)), 0);
+  readonly scales = new Seg(SCALES.map((name) => [h('span', null, t(name))]), (i) => (app.at.place === 'calendar' || app.go('calendar'), time.look_(i)), 0);
   private icon = h('i.date-of', { html: I.calendar(today.getDate()) });
   private what = h('b');
   private when = h('small');

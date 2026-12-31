@@ -12,6 +12,7 @@ import { prose } from '../real/borrow.svelte';
 import { people, t, type Letter } from '../world';
 import { paragraphs } from './helper';
 import { reply } from './desks';
+import { replies } from './replies';
 
 const { page } = app;
 /** Shorter than that one reads it oneself. */
@@ -104,9 +105,9 @@ page.gist = (l) => (lies(l), place);
 // ---------- What one could answer ----------
 
 const quick = h('div.quick');
-const ideas = h('button.icon.ideas', { type: 'button', title: t('aiSummary.suggestReplies'), 'aria-label': t('aiSummary.suggestReplies'), html: I.spark, onpointerdown: (e: Event) => (e.preventDefault(), e.stopPropagation()), onclick: () => void suggests() });
+const ideas = h('button.round.ideas', { type: 'button', title: t('aiSummary.suggestReplies'), 'aria-label': t('aiSummary.suggestReplies'), html: I.spark, onpointerdown: (e: Event) => (e.preventDefault(), e.stopPropagation()), onclick: () => void suggests() });
 page.foot.prepend(quick);
-reply.el.append(ideas);
+replies.beside(ideas);
 let asked: { l: Letter; run: AiRun } | null = null;
 function forget() {
   asked?.run.cancel();
@@ -141,7 +142,7 @@ async function suggests() {
 function about(l: Letter, other: boolean) {
   if (other) forget();
   else if (now?.l !== l) lies(l);
-  ideas.hidden = !ai.ready || !!people[l.who]?.machine;
+  replies.offers(ai.ready && !people[l.who]?.machine);
 }
 const [opens, fills] = [page.onopen, page.onfill];
 page.onopen = (l) => (opens(l), about(l, true));

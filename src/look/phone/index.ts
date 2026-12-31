@@ -11,6 +11,7 @@ import { reply, writer } from '../mail/desks';
 import { finder } from '../mail/find';
 import { pull } from '../mail/later';
 import * as pick from '../mail/pick';
+import { begin as newcomer, drop } from '../people';
 import * as boxes from '../mail/boxes';
 import { hand } from '../time/hand';
 import { button as sieve } from '../mail/sieve';
@@ -36,6 +37,7 @@ import { Spring, mix } from '../kit/spring';
 import { run } from '../kit/clock';
 import type { Row } from '../mail/list';
 import { carded, room } from '../kit/card';
+import { legible } from '../kit/legible';
 import { win } from '../kit/win';
 import { t } from '../world';
 import { set } from '../set';
@@ -49,8 +51,9 @@ void leafed;
 const home: [HTMLElement, ParentNode, Node | null][] = [];
 const bring = (el: HTMLElement, to: ParentNode, before: Node | null = null) => (home.push([el, el.parentNode!, el.nextSibling]), to.insertBefore(el, before));
 /** Where a letter lies beside the list it has a drop of its own for that. */
-const [archive, archive2] = [0, 1].map(() => h('button.to-archive', { type: 'button', 'aria-label': t('threadList.archive'), onclick: () => (pick.picked().length ? pick.archive() : app.archive(list.cur)) }, h('i', { html: I.archive })));
+const [archive, archive2] = [0, 1].map(() => h('button.to-archive', { type: 'button', 'aria-label': t('threadList.archive'), onclick: () => (pick.picks() ? pick.picked().length && pick.archive() : app.archive(list.cur)) }, h('i', { html: I.archive })));
 const adds = h('button.adds-one', { type: 'button', 'aria-label': t('tasks.shortcuts.newTask'), onclick: () => {
+  if (app.box() === 'people') return newcomer();
   const el = list.el.querySelector<HTMLInputElement>('.add input');
   if (!el) return;
   // What can't be seen can't be written in, and it is on its way already.
@@ -60,6 +63,7 @@ const adds = h('button.adds-one', { type: 'button', 'aria-label': t('tasks.short
   app.wake();
 } }, h('i', { html: I.plus }));
 const search = h('button.round.seek', { type: 'button', 'aria-label': t('common.search'), html: I.search, onclick: () => app.go('find') });
+const gear = h('button.round.gears', { type: 'button', 'aria-label': t('settings.title'), html: I.gear, onclick: () => app.go('settings') });
 /** So long as some are taken, one can take all of them. */
 const whole = h('button.pill.takes-all', { type: 'button', onclick: () => pick.everything() }, t('threadList.selectAll'));
 const seekday = h('button.round.seek-day', { type: 'button', 'aria-label': t('common.search'), html: I.search, onclick: () => (day.open(day.home), app.go('find')) });
@@ -106,19 +110,19 @@ const suits = () => {
   if (id === suited) return;
   suited = id;
   titled.classList.remove('no-number');
-  const now = +titled.style.getPropertyValue('--fits') || 1;
-  const need = name.scrollWidth / now;
-  const beside = many?.textContent ? many.scrollWidth + 8 : 0;
-  const less = (wide - beside) / need;
-  if (less < 0.84) titled.classList.add('no-number');
-  const fits = Math.max(0.78, Math.min(1, less < 0.84 ? wide / need : less));
-  if (Math.abs(fits - now) > 0.004) titled.style.setProperty('--fits', fits > 0.996 ? '1' : fits.toFixed(3));
+  const says = (x: number) => (titled.style.setProperty('--fits', x.toFixed(3)), name.scrollWidth);
+  const need = says(1);
+  let room = wide - (many?.textContent ? many.scrollWidth + 8 : 0);
+  if (room / need < 0.84) titled.classList.add('no-number'), (room = wide);
+  // Small letters stand further apart, so once doesn't have to be enough.
+  for (let [x, i, has] = [1, 0, need]; has >= room && x > 0.72 && i < 4; i++) has = says((x = Math.max(0.72, (x * (room - 1)) / has)));
 };
 new MutationObserver(suits).observe(titled, { childList: true, subtree: true, characterData: true });
 new ResizeObserver(([e]) => ((wide = Math.round(e.contentRect.width)), suits())).observe(titled);
 const several = h('div.several-acts');
 deck.right.add('archive', archive);
 deck.right.add('adds', adds);
+drop.is = deck.right.el;
 deck.more.add('archive', archive2);
 deck.mid.add('scales', day.scales.el);
 deck.mid.add('several', several);
@@ -141,7 +145,7 @@ function dress() {
   side.lens.dress(titled);
   bring(side.lens.el, head, head.firstChild);
   head.prepend(out);
-  head.append(search, whole);
+  head.append(search, gear, whole);
   heads();
   time.right.append(aslist, seekday);
   for (const [k, el] of [['pen', app.write], ['plus', time.new], ['send', writer.go]] as const) bring(el, deck.right.el), deck.right.add(k, el);
@@ -150,8 +154,8 @@ function dress() {
   bring(page.foot, deck.el);
   bring(reply.ear.el, page.foot);
   time.scale = day.scales;
-  time.steps = [1, 3, 7];
-  day.scales.go([1, 3, 7].indexOf(time.views), true);
+  time.onphone = true;
+  day.scales.go(time.steps.indexOf(time.views), true);
   side.icon = (p) => deck.icon(p);
   page.still = true;
   greets(true);
@@ -188,13 +192,14 @@ function undress() {
   for (const [el, into, next] of home.reverse()) into.insertBefore(el, next?.parentNode === into ? next : null);
   home.length = 0;
   search.remove();
+  gear.remove();
   whole.remove();
   seekday.remove();
   aslist.remove();
   deck.el.remove();
   for (const el of [head, list.el, app.empty, page.el, page.crown, page.bar, time.el, app.toast.el]) el.removeAttribute('style');
   time.scale = scale;
-  time.steps = [3, 7];
+  time.onphone = false;
   time.off = { x: 0, y: 0 };
   time.under_ = 0;
   time.weekH = 60;
@@ -229,8 +234,11 @@ function turned() {
   c.toggle('stands', plan.stands);
   // Where a page is narrow a letter has fewer things beside its name.
   c.toggle('brief', plan.page.w < 430);
+  c.toggle('narrow', plan.page.w < 375);
   const { scales } = day;
   scales.el.classList.toggle('up', !!plan.side);
+  // In a column there is little room beside each other.
+  legible([...scales.el.querySelectorAll('span')], scales.el, 9.5);
   requestAnimationFrame(() => scales.at >= 0 && scales.go(scales.at, true));
   words = '';
 }
@@ -274,6 +282,7 @@ let seen = '';
 let words = '';
 function tell() {
   const n = pick.picked().length;
+  const many = pick.picks();
   // Beside the mail the day is only there. Whoever wants more of it than that is in the calendar.
   day.settles();
   const { home } = day;
@@ -282,12 +291,13 @@ function tell() {
   const { other } = app;
   const letter = open.to && !other && page.letter;
   const talks = letter && !page.foot.classList.contains('none');
-  const now = cal ? 'calendar' : n ? 'several' : writer.on && other ? 'write' : other && open.to ? 'sheet' : letter ? (talks ? 'letter' : 'read') : app.box() === 'find' ? 'find' : 'list';
+  const now = cal ? 'calendar' : many ? 'several' : writer.on && other ? 'write' : other && open.to ? 'sheet' : letter ? (talks ? 'letter' : 'read') : app.box() === 'find' ? 'find' : 'list';
   const wide = talks && !cal && reply.el.classList.contains('on');
   const two = plan.pages > 1;
   /** All of them stand in one line, and what one writes in needs it. */
   const lone = !plan.side && !two;
-  const id = `${now} ${wide} ${app.box()} ${n} ${two} ${plan.side} ${home}`;
+  const id = `${now} ${wide} ${app.box()} ${many && n} ${two} ${plan.side} ${home}`;
+  for (const el of [archive, archive2]) app.putter(el, many ? pick.written() : page.letter ? [page.letter] : []);
   if (id === words) return;
   words = id;
   const deeper = ['list', 'find', 'letter', 'read', 'sheet'];
@@ -297,7 +307,8 @@ function tell() {
   // Beside the list a letter is shut where it lies, and what one can do everywhere stays where it was.
   const open_ = two && (letter || now === 'sheet');
   const box = app.box();
-  const list_ = box === 'todo' ? 'adds' : 'pen';
+  const list_ = box === 'todo' || box === 'people' ? 'adds' : 'pen';
+  adds.setAttribute('aria-label', t(box === 'people' ? 'contacts.newContact' : 'tasks.shortcuts.newTask'));
   deck.want = open_ && now !== 'several' && now !== 'calendar' ? (box === 'find' ? 'back' : 'places') : { calendar: 'mail', several: 'close', write: 'close', sheet: 'back', letter: 'back', read: 'back', find: 'back', list: 'places' }[now];
   deck.look(-way);
   const right = { calendar: 'plus', several: 'archive', write: 'send', sheet: 'pen', letter: two ? list_ : 'archive', read: two ? list_ : 'archive', find: 'pen', list: list_ }[now];
@@ -312,18 +323,20 @@ function tell() {
   const line = wide && !plan.side;
   deck.l.go(line && lone ? 0 : 1);
   deck.r.go(line || (now === 'find' && lone) ? 0 : 1);
-  deck.x.go(two && letter && !n && !cal && !line ? 1 : 0);
-  deck.m.go(cal || n ? 1 : 0);
+  deck.x.go(two && letter && !many && !cal && !line ? 1 : 0);
+  deck.m.go(cal || many ? 1 : 0);
   deck.p.go(now === 'write' || now === 'find' ? 1 : 0);
   deck.foot.list.go(now === 'find' ? 1 : 0);
   deck.foot.page.go(now === 'write' || now === 'letter' || (now === 'find' && !two) ? 1 : 0);
   day.shown.go(now === 'calendar' ? 1 : now === 'several' || (lone ? now === 'letter' || now === 'write' || now === 'find' : !plan.side && now === 'find') ? 0 : 1);
   page.foot.classList.toggle('here', now === 'letter');
-  if (n) whole.textContent = n < list.letters.filter((r) => r.kind === 'letter').length ? t('threadList.selectAll') : t('look.pick.none');
-  if (n) several.replaceChildren(h('b', null, `${n}`), ...([['later', t('look.later'), (el: HTMLElement) => pick.later(el)], ['shelf', t('threadList.move'), (el: HTMLElement) => pick.move(el)], ['dot', pick.waits() ? t('phone.read') : t('phone.unread'), () => pick.unread()], ['trash', t('common.delete'), () => pick.archive('trash')]] as const).map(([i, name, f]) => h('button.several-act', { type: 'button', onclick: (e: Event) => f(e.currentTarget as HTMLElement) }, h('i', { html: I[i] }), h('span', null, name))));
+  if (many) whole.textContent = n < list.letters.filter((r) => r.kind === 'letter').length ? t('threadList.selectAll') : t('look.pick.none');
+  several.classList.toggle('none', !n);
+  deck.right.el.classList.toggle('none', many && !n);
+  if (many) several.replaceChildren(h('b', null, `${n}`), ...([['later', t('look.later'), (el: HTMLElement) => pick.later(el)], ['shelf', t('threadList.move'), (el: HTMLElement) => pick.move(el)], ['dot', pick.waits() ? t('phone.read') : t('phone.unread'), () => pick.unread()], ['trash', t('common.delete'), () => pick.archive('trash')]] as const).map(([i, name, f]) => h('button.several-act', { type: 'button', onclick: (e: Event) => f(e.currentTarget as HTMLElement) }, h('i', { html: I[i] }), h('span', null, name))));
 }
 deck.back.addEventListener('click', () => (open.to && plan.pages < 2 ? app.shut() : app.go(app.mailbox())));
-deck.close.addEventListener('click', () => (pick.picked().length ? pick.clear() : writer.puts()));
+deck.close.addEventListener('click', () => (pick.picks() ? pick.clear() : writer.puts()));
 deck.mail.addEventListener('click', () => day.to(day.home));
 deck.places.addEventListener('click', () => places(deck.left.el));
 day.strip.addEventListener('click', () => day.to(2));
@@ -335,6 +348,7 @@ app.small.gulp = () => day.gulp();
 app.small.turn = (r, way) => stage.turn(r, way);
 app.small.tell = () => at.phone && tell();
 app.small.pen = () => deck.last();
+app.small.long = () => deck.long();
 app.small.roll = roll;
 app.small.choose = choose;
 app.small.mine = () => (day.k.to > 0 ? null : pieces.mine());
@@ -563,10 +577,10 @@ zones.push({
     glows();
     if (covered()) return null;
     const r = f.el.closest('.list') ? list.find(f.y) : null;
-    if (way === 'x') return r?.letter && !pick.picked().length ? pull.grip(r) : r?.look?.leaves && f.dx < 0 ? puts(r) : f.dx > 0 && !app.isMail(app.box()) && !pick.picked().length ? backs() : null;
+    if (way === 'x') return r?.letter && !pick.picks() ? pull.grip(r) : r?.look?.leaves && f.dx < 0 ? puts(r) : f.dx > 0 && !app.isMail(app.box()) && !pick.picks() ? backs() : null;
     quits();
     if (!open.to) list.leave();
-    if (r?.letter && f.el.closest('.face') && pick.picked().length) return pick.paint(r);
+    if (r?.letter && f.el.closest('.face') && pick.picks()) return pick.paint(r);
     mouth.at(f.x);
     return letters.grip();
   },
@@ -579,7 +593,7 @@ zones.push({
     return r.letter && day.half && (!open.to || plan.pages > 1) ? lift(r, f, menu) : menu();
   },
 });
-addEventListener('pointerup', () => (glows(), at.phone && !open.to && after(160, () => open.to || open.x > 0.01 || at.place === 'calendar' || pick.picked().length || list.leave())));
+addEventListener('pointerup', () => (glows(), at.phone && !open.to && after(160, () => open.to || open.x > 0.01 || at.place === 'calendar' || pick.picks() || list.leave())));
 
 // What lies open
 /** Where one was in it when the finger came down: only from there it goes on beyond. */
@@ -644,7 +658,7 @@ zones.push({
 list.el.addEventListener('click', (e) => {
   if (!at.phone) return;
   const r = list.find(e.clientY);
-  if (!r?.letter || !((e.target as Element).closest('.face') || pick.picked().length)) return;
+  if (!r?.letter || !((e.target as Element).closest('.face') || pick.picks())) return;
   e.stopImmediatePropagation();
   pick.tap(r);
   tick();

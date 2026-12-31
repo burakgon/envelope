@@ -24,6 +24,8 @@ const WHAT: Record<string, [SceneName, MessageKey, MessageKey | '']> = {
   later: ['wait', 'look.none.later', 'look.none.laterText'],
   starred: ['stars', 'look.none.starred', 'look.none.starredText'],
   spam: ['nobody', 'look.none.spam', ''],
+  drafts: ['nowhere', 'look.none.drafts', 'look.none.draftsText'],
+  trash: ['nowhere', 'look.none.trash', ''],
   todo: ['done', 'look.none.todo', 'look.none.todoText'],
   people: ['nobody', 'look.none.people', 'look.none.peopleText'],
   find: ['nowhere', 'look.none.find', ''],
@@ -158,10 +160,9 @@ app.onEmpty((n) => {
     after(calm() ? 0 : 240, () => now === was && !shown && end());
     return;
   }
-  const kind = lies === 'folder' && boxes.shelf.key === 'spam' ? 'spam' : lies;
   if (its) return void (says(its.name, its.title, its.text, its.does), tells(its));
-  const [name, title, words] = sifted ? (boxes.sifts() === 1 && boxes.sieve.unread ? (['caught', 'look.none.unread', ''] as const) : (['nowhere', 'look.none.sifted', ''] as const)) : WHAT[kind] ?? WHAT.else;
-  const more = (app.at.phone && HAND[kind]) || words;
+  const [name, title, words] = sifted ? (boxes.sifts() === 1 && boxes.sieve.unread ? (['caught', 'look.none.unread', ''] as const) : (['nowhere', 'look.none.sifted', ''] as const)) : WHAT[lies] ?? WHAT.else;
+  const more = (app.at.phone && HAND[lies]) || words;
   const art = says(name, app.lens && lies === 'inbox' ? t('look.none.inboxOf', { name: account(app.lens).name }) : t(title), more ? t(more) : '', sifted ? [t('look.sieve.all'), clear] : helps ? [t('look.find.helper'), () => (empty.querySelector('button')!.classList.add('busy'), void finder.help())] : undefined);
   if (name !== 'caught') return;
   if (calm()) return void art.dawn.jump(1);

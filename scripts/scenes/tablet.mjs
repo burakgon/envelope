@@ -165,7 +165,7 @@ export default [
       await w.hold(at, null, 640);
       await w.to(at[0], at[1] + 50, 200);
       await w.up();
-      await w.sees('.cal .ev input');
+      await w.sees('.card .framed .name');
       await w.type('Gardening');
       await w.key('Enter');
       await w.toast('In your calendar');
@@ -252,7 +252,8 @@ export default [
     async run(w) {
       await w.click('.row.letter .sub', 'Q4 roadmap');
       await w.sees('.page:not(.writer) h1', 'Q4 roadmap');
-      await w.click('.page .reply .words');
+      await w.click('.page .replies .main');
+      await w.sees('.page .reply.on');
       await w.type('On my way');
       await w.page.setViewportSize({ width: 834, height: 1194 });
       await w.wait(500);

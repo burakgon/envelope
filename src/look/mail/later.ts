@@ -68,9 +68,11 @@ app.page.state = (l) => {
     if (state === 'sending' || state === 'checking') return h('div.rests', null, h('i', { html: I.send }), h('span', null, t(state === 'sending' ? 'outbox.sending' : 'outbox.checking')));
     if (wrong || error) return h('div.rests.wrong', null, h('i', { html: wrong ? I.info : I.offline }), h('span', null, state === 'unsure' ? t('outbox.unsure') : wrong ? (l.first ? t('outbox.notSent', { error: l.first }) : t('outbox.notSentUnknown')) : t('outbox.waiting', { when: clock(l.min) })), soft(t('common.edit'), () => app.ondraft(l)), soft(t(state === 'unsure' ? 'outbox.sendAgain' : 'outbox.tryAgain'), () => void boxes.sendNow(l)));
   }
+  // What lies where nobody looks for it says so, and leads out of there.
+  if (l.box === 'spam' || l.box === 'trash') return h('div.rests.put-away', null, h('i', { html: l.box === 'spam' ? I.shieldline : I.trash }), h('span', null, t(l.box === 'spam' ? 'mailbox.junk' : 'mailbox.trash')), soft(app.putsAs([l])[1], () => app.archive(row(), 'inbox')));
   if (!w || l.box !== 'later') return null;
   // "Comes back tomorrow, 08:00": the time is where the language puts it.
-  const time = h('button.at-when', { type: 'button', title: `${t('look.ask.other')}  H`, onclick: (e: Event) => { const r = row(); r && ask(e.currentTarget as HTMLElement, r, undefined, 'start'); } }, when(w.day, w.min), h('i', { html: I.down }));
+  const time = h('button.at-when', { type: 'button', title: `${t('look.ask.other')}  H`, 'aria-label': t('look.ask.other'), onclick: (e: Event) => { const r = row(); r && ask(e.currentTarget as HTMLElement, r, undefined, 'start'); } }, when(w.day, w.min), h('i', { html: I.down }));
   return h('div.rests', null, h('i', { html: l.goes ? I.send : I.later }), h('span', null, woven(l.goes ? 'look.done.goes' : 'look.done.back', { when: time })), l.goes ? soft(t('common.edit'), () => app.ondraft(l)) : null, l.goes ? soft(t('outbox.sendNow'), () => void boxes.sendNow(l)) : soft(t('look.later.now'), () => app.archive(row(), 'inbox')));
 };
 
@@ -161,7 +163,7 @@ class Pull {
     this.lay = time.day;
     this.words.textContent = this.small.textContent = '';
     const l = this.row!.letter!;
-    this.goes = l.outbox || l.row.id < 0 || l.box === 'drafts' ? null : l.box === 'archive' ? 'inbox' : l.box === 'trash' ? 'archive' : set.left;
+    this.goes = l.outbox || l.row.id < 0 || l.box === 'drafts' ? null : app.puts(l) === 'inbox' && (l.box !== 'spam' || set.left === 'archive') ? 'inbox' : set.left;
     if (this.goes) draw(this.box, LEFT[this.goes]);
     list.busy = true;
     // While one reads, the letter that lies open keeps its flap.

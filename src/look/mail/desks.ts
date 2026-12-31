@@ -42,7 +42,7 @@ function tells() {
   const some = writer.on ? [] : waiting();
   app.write.classList.toggle('draft', some.length > 0);
   const says = t(some.length ? 'common.continue' : 'aiCompose.write');
-  if (word.textContent !== says) word.textContent = says;
+  if (word.textContent !== says) (word.textContent = says), app.write.setAttribute('aria-label', says);
 }
 writer.onturn = tells;
 const says = (c: ComposerState) => {
@@ -85,7 +85,7 @@ compose.putAway = (d) => {
   const r = l && list.rows.find((x) => x.letter === l && !x.gone);
   if (!l || !r) return false;
   if (l.box === 'archive' || l.box === 'trash' || l.box === 'spam') return true;
-  const back = app.within(() => app.archive(r));
+  const back = app.within(() => app.archive(r, 'archive'));
   if (!last || !same(last.d, d)) return true;
   last.backs.push(back);
   if (!tripOf(d)?.w) app.toast.say(last.id, () => (last!.words = t('look.write.archived', { name: last!.name })));
@@ -148,6 +148,7 @@ async function goes(l: Letter) {
   if (now) await compose.editMessage(now);
 }
 app.drafted((l) => void coming(() => goes(l)));
+reply.onforward = (l) => void answers.forward(l);
 page.ondraft = (m) => void coming(() => compose.editMessage(m));
 // What one has begun to answer is kept where one shuts the letter, too.
 app.onfold.push(() => reply.leave());

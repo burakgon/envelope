@@ -7,7 +7,7 @@ const inside = [{ x: 455, y: 0, w: 40, h: 669 }];
 const across = [{ x: 0, y: 455, w: 669, h: 40 }];
 const down = (h, ...at) => at.map((x) => ({ x, y: 0, w: 0, h }));
 /** Its size, and what it says of itself. */
-const PHONES = {
+export const PHONES = {
   'a Duo, closed': [[466, 678], { ...DUO, under: 174, angle: 0 }],
   'a Duo, open': [[951, 669], { ...DUO, under: 124, folds: inside, angle: 180 }],
   'a Duo, half open': [[951, 669], { ...DUO, under: 124, folds: inside, half: true, angle: 102 }],
@@ -17,7 +17,7 @@ const PHONES = {
   'a phone with two folds': [[1080, 790], { top: 36, right: 0, bottom: 24, left: 0, folds: down(790, 360, 720), angle: 180 }],
   'a phone held sideways': [[852, 393], { top: 0, right: 59, bottom: 21, left: 59 }],
 };
-const as = (name) => ({ size: PHONES[name][0], at: `?shape=${encodeURIComponent(JSON.stringify(PHONES[name][1]))}` });
+export const as = (name) => ({ size: PHONES[name][0], at: `?shape=${encodeURIComponent(JSON.stringify(PHONES[name][1]))}` });
 /** It is folded or unfolded, with all that one has open. */
 const turns = async (w, name) => {
   const [size, shape] = PHONES[name];
@@ -25,7 +25,7 @@ const turns = async (w, name) => {
   await w.page.evaluate((shape) => postMessage({ shape }), shape);
   await w.wait(900);
 };
-const two = (name) => /, open|half|two/.test(name);
+export const two = (name) => /, open|half|two/.test(name);
 
 /** What one can press and what one reads keeps off the clock, off the bar at the foot and off a fold that isn't flat. */
 const free = (w, name, what) =>

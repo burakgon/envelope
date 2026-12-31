@@ -4,6 +4,38 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.17.0] — 2027-01-01
+
+Whatever you do every day is a button you can see, on every screen.
+
+### Added
+- Below every message there are buttons to reply, to reply to all and to forward it. Above it, beside archiving, one deletes it, and where there is room another moves it to a folder.
+- The settings have a button of their own: at the bottom of the side bar, and at the top of every page on a phone.
+- Drafts, Spam and Trash stand in the side bar with the other places. On a phone, ☰ leads to all of them.
+- What lies in Spam, in the trash or in the archive comes back with a button: *Not spam*, or *Move back to the inbox*. It is where the one for archiving is otherwise, and a message in Spam or in the trash also says below its subject where it is.
+- A button beside the filter looks for new mail.
+- *Select several*, in the menu of the filter and in that of a message, lets you choose messages one after the other, or all of them with one press.
+- A new event opens at once with everything there is to say about it, and with a button that adds it to your calendar.
+- *New contact* in People asks for a name and an address. On a phone it is the + at the bottom right.
+- The large calendar can show a single day (D). Three days are now on X.
+- Beside the mail, arrows lead to the week before and the one after.
+- While you write, *Aa* opens everything for bold, lists and colours, and an answer below a message can be thrown away with a button, too.
+- On a phone, an event and a task that lie open in the calendar have a button that closes them.
+- On a Mac there is a menu *Message*, with the keys you know from Mail.
+
+### Changed
+- What an invitation asks you stands above its text, so that you can answer without looking for the buttons.
+- Beside the clock of an iPhone Duo, the views of the calendar say what they are.
+- Empty drafts and an empty trash say so.
+
+### Fixed
+- On a Mac the window could come back with its top behind the menu bar, where you could neither move nor close it, for example after you quit in full screen or worked with another display. It opens where you can take hold of it, and comes back into sight by itself.
+- In a small window, the large calendar keeps all of its buttons in every language.
+- A conversation opens only as far down as it has to, so that you still see what it is about.
+- The button for archiving did nothing with a message that was in the archive already.
+- Whatever you had chosen stays chosen when a new message arrives in the conversation.
+- Screen readers no longer read out the key together with the name of a button, and say the names of places also where only their number is written.
+
 ## [0.16.0] — 2026-12-31
 
 Everything moves more smoothly, on every system.
@@ -519,7 +551,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/burakgon/envelope/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/burakgon/envelope/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/burakgon/envelope/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/burakgon/envelope/compare/v0.14.0...v0.15.0

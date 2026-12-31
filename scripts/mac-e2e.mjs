@@ -9,7 +9,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { APP, ID, agrees, answer, choose, ended, equal, front, hand, js, labels, look, main, notices, out, page, processes, put, repo, root, run, seen, service, signIn, sleep, start, ui, until, walk, windows } from './mac/app.mjs';
+import { APP, ID, agrees, answer, choose, ended, equal, front, hand, js, labels, look, main, notices, out, page, processes, put, repo, room, root, run, seen, service, signIn, sleep, start, ui, until, walk, windows } from './mac/app.mjs';
 
 const FIRST = 'New onboarding flow';
 /** How large a page is for itself: smaller, the larger all of it is. */
@@ -19,6 +19,15 @@ async function light() {
   const [x, y, w, h] = (await ui('get {position, size} of (first button of window 1 whose subrole is "AXCloseButton")')).split(',').map(Number);
   const [left, top] = (await ui('get position of window 1')).split(',').map(Number);
   return { x: x + w / 2 - left, y: y + h / 2 - top };
+}
+/** One can take the window: its strip and its lights are below the menu bar, and all of it is on the display. */
+async function inReach(when) {
+  const [w, free] = [await seen('main'), await room()];
+  const on = w.y >= free.y - 1 && w.x >= free.x - 1 && w.x + w.width <= free.x + free.width + 1 && w.y + w.height <= free.high + 1;
+  if (!on) throw new Error(`${when} the window is at ${w.x}, ${w.y} and ${w.width} by ${w.height}, and there is room at ${free.x}, ${free.y} for ${free.width} by ${free.height}`);
+  const { x, y } = await light();
+  if (Math.abs(x - 18) > 2 || Math.abs(y - 17) > 2) throw new Error(`${when} the lights are at ${x}, ${y} in the strip`);
+  return w;
 }
 const notes = join(root, 'files');
 mkdirSync(notes);
@@ -191,7 +200,7 @@ await walk([
     await sleep(500);
   }],
   ['the menus', async () => {
-    for (const [i, name] of ['Envelope', 'File', 'Edit', 'View', 'Window', 'Help'].entries()) {
+    for (const [i, name] of ['Envelope', 'File', 'Edit', 'View', 'Message', 'Window', 'Help'].entries()) {
       const bar = await ui(`get {position, size} of menu bar item ${i + 2} of menu bar 1`);
       const [x, y, w, h] = bar.split(',').map(Number);
       await hand('click', x + w / 2, y + h / 2);
@@ -262,6 +271,63 @@ await walk([
     if ((await full()) === 'true') await choose('View', 'Exit Full Screen');
     await until(async () => (await full()) === 'false', 'it stays in full screen');
     await sleep(1500);
+  }],
+  ['quit in full screen, it comes back where one can take it', async () => {
+    const was = await seen('main');
+    await choose('View', 'Enter Full Screen');
+    await until(async () => (await seen('main')).width > was.width, 'it does not fill the screen');
+    await sleep(1800);
+    await hand('key', 'cmd+q');
+    await ended();
+    await start();
+    await main.sees('.row.letter .sub', FIRST, 40);
+    await sleep(1500);
+    await look('after a full screen');
+    const now = await inReach('quit in full screen,');
+    for (const side of ['x', 'y', 'width', 'height']) if (Math.abs(now[side] - was[side]) > 1) throw new Error(`its ${side} was ${was[side]} and is ${now[side]}`);
+  }],
+  ['kept in a place where nobody can take it, it comes out of there', async () => {
+    const { high, wide } = await room();
+    for (const [why, x, y] of [['below the menu bar', 0, 0], ['beyond the right side', wide - 90, 120], ['below the display', 200, high - 10], ['on a display that is gone', -2400, 300]]) {
+      await hand('key', 'cmd+q');
+      await ended();
+      // As AppKit writes it down: from the bottom left, and then the display it was on.
+      await run('defaults', 'write', ID, 'NSWindow Frame main', `${x} ${high - y - 820} 1280 820 0 0 ${wide} ${high} `);
+      await start();
+      await main.sees('.row.letter .sub', FIRST, 40);
+      await sleep(900);
+      await look(why);
+      await inReach(`${why},`);
+    }
+    // And by its strip one can. It lies at the side of the display, and macOS holds it there until it is pulled far enough.
+    const from = await seen('main');
+    await hand('drag', from.x + from.width / 2, from.y + 12, from.x + from.width / 2 - 180, from.y + 62);
+    await sleep(400);
+    const to = await seen('main');
+    if (Math.abs(to.x - from.x + 180) > 4 || Math.abs(to.y - from.y - 50) > 4) throw new Error(`dragged from ${from.x}, ${from.y} to ${to.x}, ${to.y}`);
+  }],
+  ['the menu for a letter', async () => {
+    const one = 'Interview loop';
+    await main.click('.row.letter .sub', one);
+    await main.sees('.page:not(.writer) h1', one);
+    await sleep(700);
+    await choose('Message', 'Reply');
+    await main.sees('.page:not(.writer) .reply.on');
+    await hand('type', 'From the menu');
+    await sleep(400);
+    await look('answered from the menu', 'main');
+    // Whoever writes means what is written, and not the letter behind it.
+    await choose('Message', 'Archive');
+    await sleep(600);
+    await main.sees('.page:not(.writer) h1', one);
+    await hand('key', 'escape');
+    await sleep(500);
+    await choose('Message', 'Archive');
+    await main.gone('.row.letter .sub', one);
+    await hand('key', 'cmd+z');
+    await main.sees('.row.letter .sub', one);
+    await hand('key', 'escape');
+    await sleep(500);
   }],
   ['links and files from elsewhere', async () => {
     await away();

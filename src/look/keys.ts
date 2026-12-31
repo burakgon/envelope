@@ -1,5 +1,5 @@
 // What the keys do.
-import { api } from '../lib/api';
+import { api, type AskedOfLetter } from '../lib/api';
 import { compose } from '../lib/stores/compose.svelte';
 import { dialogs } from '../lib/stores/dialogs.svelte';
 import { mail } from '../lib/stores/mail.svelte';
@@ -10,7 +10,7 @@ import * as a from './app';
 import { at, list, open, page, time } from './app';
 import { ask as later } from './mail/later';
 import { answers } from './mail/desks';
-import { folders, labelled, labels, more, print } from './mail/more';
+import { folders, labelled, labels, more, print, puts } from './mail/more';
 import { open as open_ } from './me';
 import * as pick from './mail/pick';
 import * as sieve from './mail/sieve';
@@ -21,7 +21,7 @@ import { accounts, t } from './world';
 
 let chord = 0;
 /** G and then where to. */
-const TO: Record<string, Place> = { i: 'inbox', l: 'later', s: 'starred', t: 'sent', a: 'archive', c: 'calendar', k: 'todo', p: 'people' };
+const TO: Record<string, Place> = { i: 'inbox', l: 'later', s: 'starred', t: 'sent', d: 'drafts', a: 'archive', '!': 'spam', '#': 'trash', c: 'calendar', k: 'todo', p: 'people' };
 const typing = (el: HTMLElement) => !!el.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
 /** What one can do in a window of its own: whatever one does with one letter. */
 const ALONE = /^(?:[ npeyshbmtvlzrafuc;+=\-!#.FNP]|Page(?:Up|Down)|Home|End|Delete|Escape|ContextMenu|F10)$/;
@@ -57,6 +57,18 @@ export function keys(e: KeyboardEvent) {
   if ((k === 'Enter' || k === ' ') && el.closest?.('button, a, select')) return;
   if (does(e, k)) e.preventDefault();
 }
+/** What the menu of a Mac does with a letter, by the key that does the same. */
+const LETTER: Record<AskedOfLetter, string> = { reply: 'r', replyAll: 'a', forward: 'f', archive: 'e', later: 'h', move: 'v', star: 's', unread: 'u', junk: '!', trash: '#' };
+export const isOfLetter = (what: string): what is AskedOfLetter => what in LETTER;
+/** Whoever is writing doesn't mean the letter behind it. */
+export const ofLetter = (what: AskedOfLetter) => {
+  if (dialogs.current || typing(document.activeElement as HTMLElement) || at.place === 'calendar') return;
+  // A key takes a letter out of the archive again. In a menu the same word can only mean one of the two.
+  const to = what === 'archive' ? 'archive' : what === 'junk' ? 'spam' : null;
+  if (!to) return void does(new KeyboardEvent('keydown', { key: LETTER[what] }), LETTER[what]);
+  if (pick.picked().length) pick.archive(to);
+  else if (row()) a.archive(row(), to);
+};
 /** A new letter. From a window of its own it gets one, too. */
 const writes = () => void (at.alone ? api.windows.open('compose', null, t('composer.titleNewMessage')).catch((e) => toasts.error(errorMessage(e))) : compose.new());
 const row = () => (list.cur && !list.cur.gone && list.cur.letter && (list.flap.on.to || open.to) ? list.cur : null);
@@ -67,7 +79,6 @@ function does(e: KeyboardEvent, k: string): boolean {
   if (chord && performance.now() - chord < 900) {
     chord = 0;
     if (k === 'm') return a.go(a.box()), true;
-    if (k === 'd') return a.goShelf({ key: 'drafts', name: t('mailbox.drafts') }), true;
     if (k === 'o') return a.onfolder(a.side.ways.get('folder')!), true;
     if (TO[k]) return a.go(TO[k]), true;
   }
@@ -97,10 +108,11 @@ function does(e: KeyboardEvent, k: string): boolean {
   if (calendar) {
     if (k === 't') time.today();
     else if (k === 'n') time.onnew();
-    else if (k === 'd' || k === 'x') time.scale.pick(0);
-    else if (k === 'w') time.scale.pick(1);
-    else if (k === 'm') time.scale.pick(2);
-    else if (k === 'a') time.scale.pick(3);
+    else if (k === 'd') time.scale.pick(0);
+    else if (k === 'x') time.scale.pick(1);
+    else if (k === 'w') time.scale.pick(2);
+    else if (k === 'm') time.scale.pick(3);
+    else if (k === 'a') time.scale.pick(4);
     else return false;
     return true;
   }
@@ -153,10 +165,14 @@ function does(e: KeyboardEvent, k: string): boolean {
   else if (k === 't') void a.todo(r);
   else if (k === 'h' || k === 'b') at_('later') && later(at_('later')!, r);
   else if (k === '.') at_('more') && more(at_('more')!, r);
-  else if (k === 'v') at_('more') && folders(at_('more')!, (s) => a.archive(r, s.folder ? 'folder' : (s.key as 'inbox'), s.folder ? s : undefined), [l]);
+  else if (k === 'v') {
+    // A narrow letter has no button of its own for it.
+    const from = [at_('move'), at_('more')].find((x) => x?.matches('.icon')) ?? at_('more');
+    if (from) folders(from, (s) => puts(r, s), [l]);
+  }
   else if (k === 'l') labelled(l) && at_('more') && labels(at_('more')!, [l]);
   else if (k === 'F' || k === 'f') void answers.forward(l);
-  else if (k === 'r' || k === 'a') void answers.reply(l, k === 'a');
+  else if (k === 'r' || k === 'a') void answers.reply(l, k === 'a' || null);
   else return false;
   return true;
 }

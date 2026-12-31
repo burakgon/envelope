@@ -48,7 +48,7 @@ const event = async (w) => {
   if (w.o.size[0] > 800) await w.click('.day-sheet .grow');
   else await w.day();
   await w.click('.knob.right .new');
-  await w.sees('.cal .ev input');
+  await w.sees('.card .framed .name');
   await w.type('Dentist');
   await w.key('Enter');
   await w.toast('In your calendar');
@@ -65,7 +65,8 @@ const places = {
   },
   'an answer': async (w, above) => {
     await letter(w, 'Q4 roadmap');
-    await w.click('.deck .reply .words');
+    await w.click('.deck .replies .main');
+    await w.sees('.deck .reply.on');
     await w.type('Hello');
     await above();
     // What one answers stays in sight above it.

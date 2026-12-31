@@ -1,6 +1,6 @@
 // The window: what there is, where it stands, and how it goes from one state to the other. Everything that can be pressed
 // ends up in here.
-import { h } from './kit/dom';
+import { h, mark, type Own } from './kit/dom';
 import { say } from './kit/bed';
 import { I } from './kit/icons';
 import { after, calm, film, run } from './kit/clock';
@@ -49,16 +49,20 @@ export const time = new Time(wake);
 export const toast = new Toast();
 export const name = h('b.title', { id: 'place' });
 export const tally = h('span.tally');
-export const write = h('button.write', { type: 'button', title: `${t('aiCompose.write')}  C` }, h('i', { html: I.pen }), h('span', null, t('aiCompose.write')));
+export const write = h('button.write', { type: 'button', title: `${t('aiCompose.write')}  C`, 'aria-label': t('aiCompose.write') }, h('i', { html: I.pen }), h('span', null, t('aiCompose.write')));
 export const head = h('header.head', null, h('div.names', null, name, tally), write);
 /** How wide the list has to be for all the words above it. Next to a page the buttons have only their signs where it isn't. */
 let said_ = 0;
+/** … and for the name of the place alone, beside three signs. */
+let named_ = 0;
 const worded = () => {
   if (said_) return said_;
   const was = head.className;
-  head.classList.remove('slim', 'thin');
+  head.classList.remove('slim', 'thin', 'less');
   const [names, ...others] = [...head.children] as HTMLElement[];
-  for (const el of [...names.children, ...others.filter((x) => !x.matches('.sieved'))] as HTMLElement[]) if (el.offsetWidth) said_ += el.offsetWidth + 9;
+  const long = (all: Element[]) => (all as HTMLElement[]).reduce((n, el) => n + (el.offsetWidth ? el.offsetWidth + 9 : 0), 0);
+  named_ = long([...names.children].filter((x) => !x.matches('.sieved'))) + 22 + 3 * 32 + 2 * 9 + 16;
+  said_ = long([...names.children, ...others]);
   head.className = was;
   // Its margins are 22 and 16, and the list is 16 narrower.
   return (said_ += 14);
@@ -76,9 +80,9 @@ export const open = new Spring(0, [22, 0.92]);
 export const tall = new Spring(0, [27, 0.86]);
 /** How wide the calendar is. */
 export const wide = new Spring(0, [20, 0.94]);
-export const at = { W: 0, H: 0, /** What lies above everything where the frame of the window is ours. */ roof: 0, phone: false, /** A window of its own: there is one sheet in it, and nothing else. */ alone: false, side: 216, strip: 0, slim: 368, full: 0, place: 'inbox' as Place, pane: { x: 0, y: 0, w: 0, h: 0, r: 14 } as Shape, sheet: { x: 0, y: 0, w: 0, h: 0, r: 12 } as Shape };
+export const at = { W: 0, H: 0, /** What lies above everything where the frame of the window is ours. */ roof: 0, phone: false, /** A finger on a large screen. */ broad: false, /** A window of its own: there is one sheet in it, and nothing else. */ alone: false, side: 216, strip: 0, slim: 368, full: 0, place: 'inbox' as Place, pane: { x: 0, y: 0, w: 0, h: 0, r: 14 } as Shape, sheet: { x: 0, y: 0, w: 0, h: 0, r: 12 } as Shape };
 /** Where there is only room for one thing at a time, phone/ says where everything stands. */
-export const small = { size: () => {}, draw: () => false as boolean, calendar: (_: boolean) => {}, /** Whether one sees the calendar. */ seen: () => false, /** One presses on any hour there. */ choose: (_: Note, __: (w: When) => void, ___: () => void) => {}, /** Days and hours that are rolled along with a finger. */ roll: null as null | ((now: () => Note, put: (n: Partial<Note>) => void) => { el: HTMLElement; tell: () => void }), /** Where something will lie in it, as long as it is on its way there. */ spot: (_: number, __: number): (() => Spot) => () => ({ x: 0, y: 0, s: 1 }), /** It lies there. */ gulp: () => {}, turn: (_: Row, __: number) => {}, /** What is at the bottom goes with where one is, right now. */ tell: () => {}, /** Where one writes from. */ pen: (): Shape => ({ x: 0, y: 0, w: 0, h: 0, r: 0 }), /** Shows the day a letter speaks of. `true`: one hasn't seen it before. */ ask: (_: HTMLElement): boolean => false, /** The appointment in the letter that asks for it. */ mine: (): HTMLElement | null => null, /** A letter that has just come and says so goes back. */ hush: () => {} };
+export const small = { size: () => {}, draw: () => false as boolean, /** How long the line below a letter is once everything has come to rest. */ long: () => 0, calendar: (_: boolean) => {}, /** Whether one sees the calendar. */ seen: () => false, /** One presses on any hour there. */ choose: (_: Note, __: (w: When) => void, ___: () => void) => {}, /** Days and hours that are rolled along with a finger. */ roll: null as null | ((now: () => Note, put: (n: Partial<Note>) => void) => { el: HTMLElement; tell: () => void }), /** Where something will lie in it, as long as it is on its way there. */ spot: (_: number, __: number): (() => Spot) => () => ({ x: 0, y: 0, s: 1 }), /** It lies there. */ gulp: () => {}, turn: (_: Row, __: number) => {}, /** What is at the bottom goes with where one is, right now. */ tell: () => {}, /** Where one writes from. */ pen: (): Shape => ({ x: 0, y: 0, w: 0, h: 0, r: 0 }), /** Shows the day a letter speaks of. `true`: one hasn't seen it before. */ ask: (_: HTMLElement): boolean => false, /** The appointment in the letter that asks for it. */ mine: (): HTMLElement | null => null, /** A letter that has just come and says so goes back. */ hush: () => {} };
 /** What is on the sheet when it is not a letter. */
 export let other: { el: HTMLElement; of?: () => Id | null; row?: boolean; place: (s: Shape, full: number, clear: number, tall?: number) => void; shut: () => void } | null = null;
 export const put = (o: typeof other) => {
@@ -149,7 +153,8 @@ export function size() {
   edges();
   at.W = win.w;
   at.phone = ui.phone;
-  app.classList.toggle('broad', fingers.matches && !at.phone);
+  at.broad = fingers.matches && !at.phone;
+  app.classList.toggle('broad', at.broad);
   const [top, round] = at.phone ? [0, -1] : roofed();
   // On a tablet it is the clock that stands up there.
   const high = at.phone ? 0 : Math.max(top, shape.top);
@@ -332,7 +337,9 @@ function draw() {
   head.style.transform = `translate3d(${L}px,${top}px,0)`;
   head.style.width = `${(lw + inset * 2).toFixed(1)}px`;
   // What one looks for needs room to be read.
-  head.classList.toggle('slim', !thin && open.to > 0.5 && slim < (lies === 'find' ? 460 : Math.max(330, worded())));
+  const short = !thin && open.to > 0.5 && slim < (lies === 'find' ? 460 : Math.max(330, worded()));
+  head.classList.toggle('slim', short);
+  head.classList.toggle('less', short && slim + inset * 2 < named_);
   head.classList.toggle('thin', thin && open.to > 0.5);
   head.style.opacity = list.el.style.opacity = String(there);
   // Beside an answer nobody says any more that there is nothing.
@@ -398,8 +405,8 @@ function draw() {
 
 // ---------- Places ----------
 
-const NAMES: Partial<Record<Place, MessageKey>> = { inbox: 'mailbox.inbox', later: 'look.later', starred: 'mailbox.starred', sent: 'mailbox.sent', archive: 'mailbox.archive' };
-export type Mails = 'inbox' | 'later' | 'starred' | 'sent' | 'archive' | 'folder';
+const NAMES: Partial<Record<Place, MessageKey>> = { inbox: 'mailbox.inbox', later: 'look.later', starred: 'mailbox.starred', drafts: 'mailbox.drafts', sent: 'mailbox.sent', archive: 'mailbox.archive', spam: 'mailbox.junk', trash: 'mailbox.trash' };
+export type Mails = 'inbox' | 'later' | 'starred' | 'drafts' | 'sent' | 'archive' | 'spam' | 'trash' | 'folder';
 /** Places that have no letters in them, but people, things to do, settings. Each says for itself what is in it. */
 export interface Where { name: string; rows: () => Row[]; n: () => number; /** There is nothing at all in it, and nothing one could have asked for. */ bare?: () => boolean; /** What its title says, if that is another number. */ many?: () => number; open: (r: Row, way: number) => void; shut?: () => void; /** What one can narrow it down to, what one has chosen, and all of it again. */ ask?: (from: HTMLElement) => Card; chosen?: () => { id: string; name: string; look?: HTMLElement; off: () => void }[]; clear?: () => void; /** What of that one finds again when one comes back (stay.ts). */ stays?: () => unknown; returns?: (part: unknown) => void }
 export const wheres = new Map<Place, Where>();
@@ -431,7 +438,7 @@ const inOrder = (b: Mails) => {
   const i = all.findIndex((x) => x.row.lastDate < l.row.lastDate);
   return [...all.slice(0, i < 0 ? all.length : i), l, ...(i < 0 ? [] : all.slice(i))];
 };
-/** Some of the folders are none: drafts, spam, what was thrown away. */
+/** Some of the folders are none: all there is, those that matter to one. */
 export const kind = (b: Mails): boxes.Box => (b === 'folder' && !boxes.shelf.folder ? (boxes.shelf.key as boxes.Box) : b);
 /** Between which rows a letter belongs that comes back. */
 function placeOf(l: Letter, b: Mails) {
@@ -448,13 +455,13 @@ function placeOf(l: Letter, b: Mails) {
   while (k > 0 && over(rows[k - 1])) k--;
   return k;
 }
-/** What a folder says about itself, above and below what is in it. */
-let abouts = (all: Row[]) => all;
+/** What a place says about itself, above and below what is in it. */
+let abouts = (all: Row[], _: boxes.Box) => all;
 export const shelved = (f: typeof abouts) => (abouts = f);
 /** A row that is no letter, but something of its own. */
 export const free = (key: string, el: HTMLElement, tall: number) => new Row('free', key, undefined, '', [], el, tall);
 export function rows(b: Mails): Row[] {
-  const all = b === 'folder' ? abouts(letters_(b)) : letters_(b);
+  const all = abouts(letters_(b), kind(b));
   const { known, away } = boxes.here(b);
   if (away && !known && all.length) all.unshift(List.device());
   const here = guests.filter((g) => !g.look?.only || g.look.only === b);
@@ -480,6 +487,9 @@ function letters_(b: Mails): Row[] {
 /** Who says something about how much there is. */
 export const oncount: (() => void)[] = [];
 export function count() {
+  // Where a letter lies now, its button may lead somewhere else.
+  if (page.letter) page.putter(page.letter);
+  list.onover(list.over);
   if (at.alone) return;
   const its = wheres.get(lies);
   const own = lies === 'find' ? search.n() : (its?.many ?? its?.n)?.();
@@ -492,6 +502,7 @@ export function count() {
   side.count('inbox', u);
   document.title = u ? `(${formatCount(u)}) Envelope` : 'Envelope';
   side.count('later', boxes.many('later'));
+  side.count('drafts', boxes.many('drafts'));
   side.count('todo', wheres.get('todo')?.n() ?? 0);
   for (const id of [null, ...accounts.map((x) => x.id)]) side.lens.count(id, boxes.waiting(id));
   // As long as nobody knows what is in there, nobody says that there is nothing.
@@ -557,7 +568,7 @@ export function go(p: Place) {
       wheres.get(lies)?.shut?.();
       lies = p;
       if (isMail(p)) mailed = p;
-      if (p !== 'folder') side.name('folder', t('sidebar.folders'));
+      if (p !== 'folder') side.name('folder', !at.phone && side.row(p) === 'folder' ? nameOf(p) : t('sidebar.folders'));
       if (isMail(p) || p === 'find') boxes.standing(isMail(p) ? kind(p) : 'find');
       list.fill(rowsOf(p), way);
       head.classList.toggle('finds', p === 'find');
@@ -575,6 +586,7 @@ export function go(p: Place) {
 /** Opens one of the folders. */
 export function goShelf(s: boxes.Shelf) {
   if (at.alone) return;
+  if (s.key in NAMES) return go(s.key as Place);
   const same = boxes.shelf.key === s.key;
   Object.assign(boxes.shelf, { to: undefined, folder: undefined }, s);
   if (at.place === 'folder') {
@@ -826,8 +838,21 @@ export function rises(l: Letter) {
   if (note) time.book.drop(note.id);
   return () => note && time.book.put(note);
 }
+/** Where the button that puts a letter away takes it. What has been put away already comes back with the same one. */
+export const puts = (l: Letter): 'archive' | 'inbox' => (l.box === 'archive' || l.box === 'trash' || l.box === 'spam' ? 'inbox' : 'archive');
+/** Which sign it has for that, and what it is called. */
+export const putsAs = (some: Letter[]): [Own, string] =>
+  some.length && some.every((l) => puts(l) === 'inbox') ? [I.tray, t(some.every((l) => l.box === 'spam') ? 'threadList.notSpam' : 'look.lead.inbox')] : [I.archive, t('threadList.archive')];
+/** That button is about these from now on. */
+export function putter(el: HTMLElement, some: Letter[]) {
+  const [icon, says] = putsAs(some);
+  if (el.getAttribute('aria-label') === says) return;
+  el.setAttribute('aria-label', says);
+  if (el.title) el.title = `${says}  E`;
+  el.querySelector('svg')!.replaceWith(mark(icon));
+}
 /** Into the archive, or into another box. `shelf`: into which folder. */
-export function archive(r: Row | null = list.cur, to: keyof typeof GOES = 'archive', shelf?: boxes.Shelf) {
+export function archive(r: Row | null = list.cur, to: keyof typeof GOES = r?.letter ? puts(r.letter) : 'archive', shelf?: boxes.Shelf) {
   if (r?.kind === 'bundle' && to === 'archive') return sweep(r);
   if (!r?.letter || r.gone) return;
   const l = r.letter;
@@ -838,7 +863,7 @@ export function archive(r: Row | null = list.cur, to: keyof typeof GOES = 'archi
   if (l.box === to && (to !== 'folder' || before === shelf?.key)) return;
   const again = l.box === 'later' ? rises(l) : () => {};
   const { back, step } = boxes.move(l, to, shelf);
-  const into: Place = to === 'archive' || to === 'inbox' ? to : 'folder';
+  const into: Place = to;
   const goal = middle(side.icon(into), 0.3);
   side.gape(into);
   // Whoever has thrown it to the left sees it go on to the left, and fall down there.
@@ -846,12 +871,16 @@ export function archive(r: Row | null = list.cur, to: keyof typeof GOES = 'archi
   leave(r, () => goal, thrown ? { bend: 58, feel: [13, 1], land: () => side.gulp(into) } : { bend: at.phone ? 40 : -34, land: () => side.gulp(into) });
   if (thrown) r.dx.go(-list.w - 40, [22, 1]);
   const next = leaves(r);
+  // What was found stays, and says where it lies now.
+  const tells = () => page.letter === l && open.to && page.restate();
+  tells();
   count();
   did(`${to}${shelf?.key ?? ''}`, (n) => (to === 'folder' ? t('look.done.folder', { count: n, folder: shelf!.name }) : t(GOES[to], { count: n })), () => {
     back();
     again();
     side.gape(into), after(120, () => side.gulp(into));
     returns(r, n, from, goal, next);
+    tells();
   }, undefined, step);
 }
 /** From the trash nothing comes back, so one is asked first. */
@@ -1050,6 +1079,8 @@ export { draw as film };
 film.ends.push(() => at.W && (draw(), carded()?.along()));
 side.onmail = () => go(mailed);
 side.onplace = (p) => (p === 'folder' ? onfolder(side.ways.get('folder')!) : go(p));
+page.putter = (l) => putter(page.bar.querySelector<HTMLElement>('.archive')!, [l]);
+list.onover = (r) => r && putter(list.tools.querySelector<HTMLElement>('.archive')!, r.letter ? [r.letter] : []);
 list.onopen = (r) => show(r, list.cur && r !== list.cur ? Math.sign(r.y - list.cur.y) : 0);
 /** The same for a window of its own: whoever begins it says what lies in it (alone.ts). */
 export function single() {

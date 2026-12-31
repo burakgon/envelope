@@ -161,8 +161,12 @@ export class Row {
     if (!l || !made || this.drawn === looks(l)) return;
     this.drawn = looks(l);
     const f = face(l.who, 32);
+    // One of several that are taken stays taken.
+    const taken = made.face!.querySelector('.checked');
+    if (taken) f.classList.add('turned');
     if (made.face!.className !== f.className || made.face!.textContent !== f.textContent || made.face!.style.getPropertyValue('--who') !== f.style.getPropertyValue('--who')) {
       f.style.transform = made.face!.style.transform;
+      if (taken) f.append(taken);
       made.face!.replaceWith(f);
       made.face = f;
     }
@@ -408,11 +412,13 @@ export class List {
   /** Whoever works with the keys doesn't mean what the pointer happens to lie on. */
   private keys = false;
   onopen = (_: Row) => {};
+  /** The pointer is over that one now. */
+  onover = (_: Row | null) => {};
   onact = (_: string, __: Row, ___: HTMLElement) => {};
 
   constructor(readonly wake: () => void) {
     wakes = wake;
-    for (const [id, name, key, icon] of [['archive', t('threadList.archive'), 'E', I.archive], ['later', t('look.later'), 'H', I.later], ['star', t('threadList.star'), 'S', I.star]] as const)
+    for (const [id, name, key, icon] of [['archive', t('threadList.archive'), 'E', I.archive], ['trash', t('common.delete'), '#', I.trash], ['later', t('look.later'), 'H', I.later], ['star', t('threadList.star'), 'S', I.star]] as const)
       this.tools.append(h(`button.icon.${id}`, { type: 'button', tabIndex: -1, title: `${name}  ${key}`, 'aria-label': name, html: icon, onclick: (e: Event) => (e.stopPropagation(), this.over && this.onact(id, this.over, e.currentTarget as HTMLElement)) }));
     this.el.append(this.tools);
     // Tab leads here: then one is at the first one of them.
@@ -565,6 +571,7 @@ export class List {
     this.over?.el.classList.remove('over');
     this.over = r;
     r?.el.classList.add('over');
+    this.onover(r);
     this.tools.classList.toggle('on', !!r && (r.kind === 'letter' || r.kind === 'bundle'));
     this.nears(r);
     // Of a bundle one can only put away all of it.

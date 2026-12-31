@@ -25,7 +25,6 @@ import { sheet, stayed, type Piece } from './me/kit';
 import { locks } from './me/locks';
 import { looks, themes } from './me/looks';
 import { at, reading, writing } from './me/mail';
-import { begins as begins_, offered } from './install';
 import { news } from './me/news';
 import { privacy } from './me/privacy';
 import * as said from './me/senders';
@@ -138,15 +137,13 @@ others.push(() => pages().map((p) => ({ id: `set ${p.id}`, name: p.name, sub: t(
 
 // ---------- The menu at the bottom ----------
 
-/** What is one's own: how it looks, settings, being away. */
-export function onme(from: HTMLElement) {
+/** What is one's own: how it looks, being away. */
+function onme(from: HTMLElement) {
   menu(from, [
-    { label: t('settings.title'), hint: ',', icon: I.gear, does: () => app.go('settings') },
     { label: t('look.away.title'), icon: I.sun, does: () => open('away') },
     { label: t('settings.tab.accounts'), hint: String(accounts.length), icon: I.letter, does: () => open('accounts') },
-    ...(offered() ? [{ label: t('phone.install'), icon: I.mobile, does: begins_ }] : []),
-    ...(app.at.phone ? [] : [{ label: t('settings.tab.shortcuts'), hint: '?', icon: I.keys, does: () => open('keys') }]),
-  ], { w: app.at.phone ? 280 : 248, way: ['up'], align: 'start', above: h('div.above', null, themes().el) });
+    { label: t('settings.tab.shortcuts'), hint: '?', icon: I.keys, does: () => open('keys') },
+  ], { w: 248, way: ['up'], align: 'start', above: h('div.above', null, themes().el) });
 }
 side.onme = () => onme(side.me);
 side.lens.onmanage = () => (mine.open(null), open('accounts'));

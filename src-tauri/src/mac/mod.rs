@@ -97,6 +97,7 @@ pub fn build(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
 pub fn starting(app: &AppHandle) {
     menu::put(app);
     window::waits_to_quit(app);
+    window::stay_in_sight();
     notify::listen(app);
     signals::stay_awake();
     #[cfg(debug_assertions)]
@@ -171,10 +172,11 @@ pub fn ended() {}
 /// It ends for another one to start. What it has on the screen goes with it.
 pub fn makes_room() {}
 
-/// What is remembered of the main window. In full screen it would be seen
-/// before there is anything in it.
+/// What is remembered of the main window here: nothing. macOS does that itself
+/// (`window::keeps_its_place`), and in full screen what the plugin would note is
+/// the corner of the display, where nobody can reach a window.
 pub fn kept_of_the_window() -> StateFlags {
-    StateFlags::all() - StateFlags::VISIBLE - StateFlags::DECORATIONS - StateFlags::FULLSCREEN
+    StateFlags::empty()
 }
 
 /// The frame of a window: the system's, with nothing of it but the three
@@ -192,6 +194,9 @@ pub fn set_frame(_: &WebviewWindow, _: bool) {}
 
 /// A window was made, and is not shown yet.
 pub fn window_made(window: &WebviewWindow) {
+    if window.label() == main_window::LABEL {
+        window::keeps_its_place(window);
+    }
     window::strip_takes_the_first_click(window);
     print::from(window);
     frames::window_made(window);

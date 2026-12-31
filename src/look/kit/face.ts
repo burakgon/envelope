@@ -26,6 +26,8 @@ export function face(id: Id, size = 34, cls = '') {
   return el;
 }
 /** Somebody of whom one only knows what they are called. */
-export const called = (name: string, size = 34) => h('span.face', { 'aria-hidden': 'true', style: { '--s': `${size}px`, '--who': colourOf(name.toLowerCase()) } }, [...initials({ name, email: '' })][0] ?? '?');
+export const called = (name: string, size = 34) => unlike(name, name, size);
+/** Somebody who isn't here yet, in the colour they are going to have. */
+export const unlike = (name: string, by: string, size: number) => h('span.face', { 'aria-hidden': 'true', style: { '--s': `${size}px`, '--who': colourOf(by.toLowerCase()) } }, [...initials({ name, email: '' })][0] ?? '?');
 const letter = (p: Person) => [...initials({ name: p.name, email: p.mail })][0] ?? '?';
 export const faces = (ids: Id[], size = 20, most = 4) => h('span.faces', null, ids.slice(0, most).map((x) => face(x, size)));

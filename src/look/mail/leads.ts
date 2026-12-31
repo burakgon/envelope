@@ -44,13 +44,13 @@ const things = (): Lead[] => [
   does('event', t('palette.newEvent'), t('look.lead.event'), I.plus, () => large(() => time.onnew()), `${t('palette.kw.newEvent')} appointment meeting schedule add`, 'C'),
   place('inbox', t('mailbox.inbox'), I.inbox, 'G I', 'inbox'),
   place('later', t('look.later'), I.clock, 'G L', `${t('mailbox.snoozed')} ${t('mailbox.outbox')} ${t('mailbox.scheduled')} later snoozed scheduled outbox`),
-  place('starred', t('mailbox.starred'), I.star, 'G S', 'starred favourites'),
-  place('sent', t('mailbox.sent'), I.send, 'G T', 'sent'),
+  place('starred', t('mailbox.starred'), I.stars, 'G S', 'starred favourites'),
+  place('sent', t('mailbox.sent'), I.sent, 'G T', 'sent'),
   place('archive', t('mailbox.archive'), I.box, 'G A', 'archive done'),
   place('todo', t('look.todo'), I.todo, 'G K', `${t('tasks.palette.kwTasks')} to do tasks checklist`),
   place('people', t('search.people'), I.humans, 'G P', `${t('palette.kw.contacts')} contacts address book`),
   place('calendar', t('sidebar.modeCalendar'), I.days, '0', 'calendar'),
-  ...(([['look.cal.three', 'D'], ['calendar.view.week', 'W'], ['calendar.view.month', 'M'], ['look.cal.list', 'A']] as const).map(([name, key], i): Lead => does(`cal${i}`, t(name), t('look.lead.view'), i > 2 ? I.rows : I.days, () => large(() => (i > 2 ? time.list(true) : time.scale.pick(i))), `view ${['day', 'week', 'month', 'agenda schedule upcoming'][i]} ${t('calendar.view.agenda')}`, key))),
+  ...(([['calendar.view.day', 'D'], ['look.cal.three', 'X'], ['calendar.view.week', 'W'], ['calendar.view.month', 'M'], ['look.cal.list', 'A']] as const).map(([name, key], i): Lead => does(`cal${i}`, t(name), t('look.lead.view'), i > 3 ? I.rows : I.days, () => large(() => (i > 3 ? time.list(true) : time.scale.pick(i))), `view ${['day', 'three days', 'week', 'month', 'agenda schedule upcoming'][i]} ${t('calendar.view.agenda')}`, key))),
   does('today', t('time.today'), t('look.lead.view'), I.calendar(new Date().getDate()), () => large(() => time.today()), 'today now', 'T'),
   ui.isDark
     ? does('light', t('palette.lightTheme'), t('look.lead.looks'), I.look, () => theme('light'), `${t('palette.kw.theme')} theme light day mode`)
@@ -70,11 +70,11 @@ interface Shown { shelf: boxes.Shelf; icon: Own; sub: string; words: string; /**
 function folders(): Shown[] {
   const own = (key: string, name: string, icon: Own, words: string): Shown => ({ shelf: { key, name }, icon, sub: t('look.lead.place'), words, at: key === 'spam' ? 'junk' : key });
   return [
-    own('drafts', t('mailbox.drafts'), I.pen, 'drafts'),
+    own('drafts', t('mailbox.drafts'), I.drafts, 'drafts'),
     own('all', t('mailbox.all'), I.file, 'all mail everything'),
     ...(vips.list.length ? [own('vip', t('mailbox.vip'), I.stars16, 'vip important')] : []),
-    own('spam', t('mailbox.junk'), I.shieldline, 'spam junk'),
-    own('trash', t('mailbox.trash'), I.trash, 'trash bin deleted'),
+    own('spam', t('mailbox.junk'), I.junk, 'spam junk'),
+    own('trash', t('mailbox.trash'), I.bin, 'trash bin deleted'),
     ...boxes.shelves().map((s): Shown => ({ shelf: s, icon: s.folder!.kind === 'label' ? I.tagged : I.folder, sub: accounts.length > 1 ? account(s.to!).name : t('sidebar.folders'), words: s.folder!.path, at: s.folder!.path })),
   ];
 }
@@ -92,7 +92,7 @@ export function abouts(l: Letter | null): Lead[] {
   const about = (id: string, name: string, icon: Own, f: (r: Row) => void, words: string, key?: string) => does(`on ${id}`, name, l.subject, icon, on(f), words, key);
   const p = people[l.who];
   return [
-    l.box === 'archive' ? about('inbox', t('look.lead.inbox'), I.inbox, (r) => app.archive(r, 'inbox'), 'inbox back unarchive') : about('archive', t('palette.archiveConversation'), I.box, (r) => app.archive(r), 'archive done', 'E'),
+    app.puts(l) === 'archive' ? about('archive', t('palette.archiveConversation'), I.box, (r) => app.archive(r, 'archive'), 'archive done', 'E') : about('inbox', t('look.lead.inbox'), I.inbox, (r) => app.archive(r, 'inbox'), 'inbox back unarchive restore', 'E'),
     about('trash', t('palette.deleteConversation'), I.trash, (r) => app.archive(r, 'trash'), 'delete remove bin', '#'),
     about('star', t('palette.toggleStar'), I.star, (r) => app.star(r), 'star flag favourite', 'S'),
     about('unread', t('look.lead.unread'), I.dot, (r) => app.unreadAgain(r), 'mark unread', 'U'),

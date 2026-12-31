@@ -5,10 +5,15 @@ use std::sync::OnceLock;
 use objc2::runtime::{AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationTerminateReply, NSBackingStoreType, NSEvent, NSView, NSWindow,
-    NSWindowButton, NSWindowStyleMask,
+    NSApplication, NSApplicationDidBecomeActiveNotification,
+    NSApplicationDidChangeScreenParametersNotification, NSApplicationTerminateReply,
+    NSBackingStoreType, NSEvent, NSScreen, NSView, NSWindow, NSWindowButton,
+    NSWindowDidExitFullScreenNotification, NSWindowDidMoveNotification, NSWindowStyleMask,
+    NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
 };
-use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_foundation::{
+    NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString, ns_string,
+};
 use tauri::utils::TitleBarStyle;
 use tauri::{AppHandle, LogicalPosition, Manager, WebviewWindow, WebviewWindowBuilder, Wry};
 
@@ -63,6 +68,121 @@ fn lights() -> LogicalPosition<f64> {
         STRIP / 2.0 + light.origin.y - light.size.height / 2.0
     });
     LogicalPosition::new(FROM_LEFT, *high)
+}
+
+/// macOS remembers where the main window is and how large, as it does for every
+/// other app. It knows what a full screen is, and what to do once a display
+/// isn't there any more.
+pub fn keeps_its_place(window: &WebviewWindow) {
+    let Some(main) = MainThreadMarker::new() else {
+        return;
+    };
+    let Ok(window) = window.ns_window() else {
+        return;
+    };
+    // SAFETY: the window is there, and this is the main thread.
+    let window = unsafe { &*window.cast::<NSWindow>() };
+    let name = ns_string!("main");
+    // One that was let go of may still be there, and only one can have the name.
+    for other in NSApplication::sharedApplication(main).windows() {
+        if other.frameAutosaveName().isEqualToString(name) {
+            other.setFrameAutosaveName(&NSString::new());
+        }
+    }
+    if !window.setFrameUsingName(name) {
+        window.center();
+    }
+    window.setFrameAutosaveName(name);
+    in_sight(window, main);
+}
+
+/// Keeps every window where one can take it, whatever happens to it or around
+/// it: other displays, another space, the way out of a full screen or back from
+/// the zoom. Not while somebody has it in the hand.
+pub fn stay_in_sight() {
+    let look = block2::RcBlock::new(|_: std::ptr::NonNull<NSNotification>| {
+        if NSEvent::pressedMouseButtons() != 0 {
+            return;
+        }
+        if let Some(main) = MainThreadMarker::new() {
+            for window in NSApplication::sharedApplication(main).windows() {
+                // A sheet hangs from another one, and goes with that.
+                let own = window.styleMask().contains(NSWindowStyleMask::Titled);
+                if own && window.isVisible() && !window.isSheet() {
+                    in_sight(&window, main);
+                }
+            }
+        }
+    });
+    let here = NSNotificationCenter::defaultCenter();
+    let spaces = NSWorkspace::sharedWorkspace().notificationCenter();
+    // SAFETY: AppKit's own notifications, told on the main thread. Envelope
+    // listens as long as it runs.
+    unsafe {
+        for (center, what) in [
+            (&here, NSApplicationDidChangeScreenParametersNotification),
+            (&here, NSApplicationDidBecomeActiveNotification),
+            (&here, NSWindowDidMoveNotification),
+            (&here, NSWindowDidExitFullScreenNotification),
+            // In the space of a full screen there is no menu bar, so a window
+            // that comes up meanwhile may be put where it is on all others.
+            (&spaces, NSWorkspaceActiveSpaceDidChangeNotification),
+        ] {
+            let _ =
+                center.addObserverForName_object_queue_usingBlock(Some(what), None, None, &look);
+        }
+    }
+}
+
+/// Moves a window whose strip can't be reached: one that lies below the menu
+/// bar can be neither shut nor moved.
+fn in_sight(window: &NSWindow, main: MainThreadMarker) {
+    if window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+        return;
+    }
+    let frame = window.frame();
+    if NSScreen::screens(main)
+        .iter()
+        .any(|s| reaches(frame, room(&s)))
+    {
+        return;
+    }
+    if let Some(screen) = window.screen().or_else(|| NSScreen::mainScreen(main)) {
+        window.setFrame_display(reachable(frame, room(&screen)), true);
+    }
+}
+
+/// What of a display is free for windows. The menu bar takes some of it, but
+/// not while there is a full screen: then there is still the camera.
+fn room(screen: &NSScreen) -> NSRect {
+    let (all, mut free) = (screen.frame(), screen.visibleFrame());
+    let over = free.max().y - (all.max().y - screen.safeAreaInsets().top);
+    if over > 0.0 {
+        free.size.height -= over;
+    }
+    free
+}
+
+/// So much of its strip is enough to take a window by.
+const GRASP: f64 = 160.0;
+
+/// Whether one can take the window that lies here. (`y` goes up.)
+fn reaches(window: NSRect, room: NSRect) -> bool {
+    let (from, to) = (window.min(), window.max());
+    let near = 1.0;
+    to.x.min(room.max().x) - from.x.max(room.min().x) >= GRASP
+        && to.y <= room.max().y + near
+        && to.y - STRIP >= room.min().y - near
+}
+
+/// The nearest place where one can, and no larger than there is room.
+fn reachable(window: NSRect, room: NSRect) -> NSRect {
+    let width = window.size.width.min(room.size.width);
+    let height = window.size.height.min(room.size.height);
+    let within = |at: f64, from: f64, to: f64| at.min(to).max(from);
+    let left = within(window.min().x, room.min().x, room.max().x - width);
+    let top = within(window.max().y, room.min().y + height, room.max().y);
+    NSRect::new(NSPoint::new(left, top - height), NSSize::new(width, height))
 }
 
 /// A window that is behind others can be dragged by its strip, as by a title
@@ -142,4 +262,43 @@ unsafe extern "C-unwind" fn may_quit(
         });
     });
     NSApplicationTerminateReply::TerminateLater
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+        NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+    }
+
+    /// A display of 1728 by 1117 whose menu bar is 37 high.
+    fn free() -> NSRect {
+        rect(0.0, 0.0, 1728.0, 1080.0)
+    }
+
+    #[test]
+    fn a_window_below_the_menu_bar_comes_out() {
+        // Where full screen had left it: at the corner of the display.
+        let lost = rect(0.0, 237.0, 1400.0, 880.0);
+        assert!(!reaches(lost, free()));
+        let found = reachable(lost, free());
+        assert_eq!(found, rect(0.0, 200.0, 1400.0, 880.0));
+        assert!(reaches(found, free()));
+    }
+
+    #[test]
+    fn one_that_can_be_reached_stays_where_it_is() {
+        // Partly over an edge, and below the Dock: as one likes.
+        assert!(reaches(rect(1400.0, -300.0, 1400.0, 880.0), free()));
+        assert!(reaches(rect(-1200.0, 100.0, 1400.0, 880.0), free()));
+        assert!(reaches(rect(100.0, 200.0, 1400.0, 880.0), free()));
+    }
+
+    #[test]
+    fn one_of_a_larger_display_fits_again() {
+        let large = rect(-2560.0, 900.0, 2560.0, 1400.0);
+        assert!(!reaches(large, free()));
+        assert_eq!(reachable(large, free()), free());
+    }
 }

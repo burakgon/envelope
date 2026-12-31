@@ -27,7 +27,7 @@ function places(rows: Row[]) {
   if (all.some((l) => l.box !== 'inbox')) map.set('inbox', () => (many ? pick.put({ key: 'inbox', name: '' }) : app.archive(r, 'inbox')));
   map.set('later', (way) => (many ? pick.later(way, 'start') : ask(way, r, undefined, 'start')));
   if (all.some((l) => !l.ear)) map.set('starred', () => rows.forEach((x) => x.letter!.ear || app.star(x)));
-  if (all.some((l) => l.box !== 'archive')) map.set('archive', () => (many ? pick.archive() : app.archive(r)));
+  for (const b of ['archive', 'spam', 'trash'] as const) if (side.row(b) === b && all.some((l) => l.box !== b)) map.set(b, () => (many ? pick.archive(b) : app.archive(r, b)));
   map.set('folder', (way) => (many ? pick.move(way) : void folders(way, (s) => puts(r, s), all)));
   if (!many) map.set('todo', () => void app.todo(r));
   return map;
@@ -54,7 +54,7 @@ class Carry {
     if (now !== this.over_) {
       this.over_?.way.classList.remove('takes-in');
       now?.way.classList.add('takes-in');
-      if (this.over_?.place === 'archive') side.shut();
+      if (this.over_) side.shut();
       if (now) side.gape(now.place);
       this.over_ = now;
     }
@@ -99,7 +99,7 @@ class Carry {
     const [to, [r]] = [this.over_, this.rows];
     if (!to || !this.el) return this.away(), false;
     const does = this.can.get(to.place)!;
-    const stays = to.place !== 'inbox' && to.place !== 'archive';
+    const stays = to.place === 'later' || to.place === 'starred' || to.place === 'folder' || to.place === 'todo';
     // What flies off from here begins where the hand was.
     r.held = { x: this.x.x, y: this.y.x, s: this.s.x };
     this.ends();

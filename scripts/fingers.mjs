@@ -14,7 +14,7 @@ export function small(large = false) {
     // An appointment is as tall as it is long, and a day of the small month has a seventh of the width. A date or a link
     // stands in the middle of what somebody has written.
     // Beside a field and a switch all of the line is for them.
-    if (el.matches('.to input, .onoff .switch, .ev, .ev input, .cal .long *, .when, .text a, .said a, .prose a, .months button, .own-words, .own-words *')) continue;
+    if (el.matches('.to input, .onoff .switch, .ev, .cal .long *, .when, .text a, .said a, .prose a, .months button, .own-words, .own-words *')) continue;
     const r = el.getBoundingClientRect();
     const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
     if (r.width < 1 || r.height < 1 || x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue;

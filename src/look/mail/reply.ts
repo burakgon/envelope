@@ -1,5 +1,6 @@
-// The line below a letter, in which one answers. It gets as high as what one writes, and when that goes out the words go up
-// from it and lie down as the last ones of the conversation. What one has begun waits in its line until one comes back.
+// The line below a letter, in which one answers. The button that is pressed (replies.ts) becomes it. It gets as high as what
+// one writes, and when that goes out the words go up from it and lie down as the last ones of the conversation. What one has
+// begun waits in its line until one comes back.
 import { api } from '../../lib/api';
 import type { Address, DraftAttachment, DraftInput, MessageView } from '../../lib/api/types';
 import { compose, quoteText, type ComposerState } from '../../lib/stores/compose.svelte';
@@ -19,15 +20,16 @@ import { face } from '../kit/face';
 import { Folds } from '../kit/folds';
 import { I } from '../kit/icons';
 import type { Box } from '../kit/liquid';
-import { Spring } from '../kit/spring';
+import { Spring, clamp, smooth } from '../kit/spring';
 import { sight } from '../kit/sight';
 import { net } from '../net';
 import { set } from '../set';
 import { beside, brief, listed, people, person, t, type Id, type Letter } from '../world';
 import * as boxes from './boxes';
-import { Desk, leaves, returned, tripOf, type Mark, type Trip } from './desk';
+import { big, Desk, leaves, returned, tripOf, type Mark, type Trip } from './desk';
 import { Files, lets } from './files';
 import { pictured } from './post';
+import { replies } from './replies';
 import { flight } from './write';
 
 const { page, side, list } = app;
@@ -68,6 +70,8 @@ const boxOf = (el: HTMLElement): Box => {
 /** More faces than that, and the rest are only counted until one wants to see them. */
 const MANY = 7;
 
+const LONGER: [number, number] = [30, 0.86];
+const SWELLS: [number, number] = [21, 0.8];
 /** Something one has begun to write, and gone away from. */
 interface Begun { id?: () => number | null; m?: MessageView; says: string }
 /** Something one has sent, as long as it isn't among the messages of the conversation. */
@@ -88,9 +92,15 @@ class Reply extends Desk {
   private within = h('div.within', null, this.whom, this.marks, this.pen.el, this.files.el);
   protected folds: Folds = new Folds(this.within, () => this.fit());
   readonly go = h('button.send.round', { type: 'button', title: `${t('common.send')}  ${chord('Ctrl Enter')}`, 'aria-label': t('common.send'), html: I.up, onclick: () => void this.send() });
-  private acts = h('div.acts', null, this.files.button, this.offers.button, this.dots, this.ear.el, this.clock);
-  readonly el = h('div.reply', { role: 'group', 'aria-label': t('threadList.reply') }, this.within, this.begun, this.acts, this.go);
-  private h = new Spring(48, [30, 0.86]);
+  private acts = h('div.acts', null, big('trash', t('composer.discardDraft'), I.trash, () => this.throws()), this.files.button, this.letters, this.offers.button, this.dots, this.ear.el, this.clock);
+  /** The button it was, so long as one still sees it. */
+  private button = h('div.was-one', { 'aria-hidden': 'true' });
+  readonly el = h('div.reply', { role: 'group', 'aria-label': t('threadList.reply') }, this.within, this.begun, this.acts, this.go, this.button);
+  private h = new Spring(40, LONGER);
+  /** 0: it is a button. 1: it is a line, as long as there is room. */
+  private k = new Spring(0, SWELLS);
+  /** Which of the buttons it comes from, and goes back to. */
+  private from = replies.one.reply;
   /** One has changed something about it since it lies here. */
   private touched = false;
   /** Whether it has failed to begin. It is said once, not at every key. */
@@ -103,13 +113,17 @@ class Reply extends Desk {
 
   constructor() {
     super();
-    page.foot.append(this.el);
+    page.foot.append(replies.el, this.el);
+    replies.onpress = (w) => (w === 'forward' ? this.l && this.onforward(this.l) : void this.begin(w === 'all'));
     page.el.append(lets());
     Files.over(page.el, () => (page.foot.classList.contains('none') || app.other ? null : this.files));
     begins(this.el, (e) => {
       if (e.button || (e.target as Element).closest(this.pen.begun ? 'button, .own-words, .file, .mark' : 'button, .file, .mark')) return;
       e.preventDefault();
-      this.lies ? void this.begin() : this.pen.focus(true);
+      if (this.lies) void this.begin();
+      // While it folds back it is its button again.
+      else if (!this.el.classList.contains('on')) void this.begin(this.from === replies.one.all);
+      else this.pen.focus(true);
     });
     this.el.addEventListener('keydown', (e) => {
       if (e.defaultPrevented) return;
@@ -151,6 +165,7 @@ class Reply extends Desk {
   private faces(more = false) {
     const some = this.all.length > 1 ? this.all : [];
     const seen = more || some.length <= MANY + 1 ? some : some.slice(0, MANY);
+    replies.many(some.length > 0);
     this.whom.replaceChildren(...seen.map(({ id, a, in: as }) => {
       const on = this.to.has(id);
       const says = `${as === 'to' ? '' : `${t(as === 'cc' ? 'composer.cc' : 'composer.bcc')}: `}${people[id].name === a.email ? a.email : `${people[id].name} (${a.email})`}`;
@@ -192,6 +207,7 @@ class Reply extends Desk {
     this.l = l;
     this.m = null;
     this.failed = 0;
+    this.from = replies.one.reply;
     this.lies = this.kept.get(talk(l)) ?? null;
     this.lays = true;
     this.pen.stop();
@@ -207,7 +223,7 @@ class Reply extends Desk {
     const begun = l.messages?.findLast((m) => m.flags.draft && !this.dead(m));
     if (begun && !this.lies) this.lies = { m: begun, says: begun.body ? htmlToText(cut(begun.body.html ?? '')[0]).trim() || begun.body.text || '' : begun.snippet };
     this.asks();
-    this.answers(!l.outbox && l.box !== 'drafts' && !!this.at && (!!this.lies || !people[l.who]?.machine));
+    this.answers(!l.outbox && l.box !== 'drafts' && !!this.at);
     this.rests();
   }
   private dies() {
@@ -218,7 +234,7 @@ class Reply extends Desk {
     const x = this.over.get(m.threadId);
     return !!x && (x.ids.has(m.id) || (Date.now() - x.at < 180_000 && m.date < x.at + 3000));
   }
-  /** Whether there is a line at all. Nobody reads what one writes to a machine. */
+  /** Whether there is anything to answer. */
   private answers(on: boolean) {
     page.foot.classList.toggle('none', !on);
     this.fit(true);
@@ -353,6 +369,8 @@ class Reply extends Desk {
     this.lays = false;
     this.touched = false;
     this.seen = { focus: c.focus, anew: c.anew };
+    // It comes back as the line it was.
+    this.k.jump(1);
     this.shows();
     this.on();
     this.offers.lie(true);
@@ -361,7 +379,8 @@ class Reply extends Desk {
   }
   /** What was typed while the letter was still opening goes in here, too. */
   private writesOn() {
-    // On a phone it has to be there first: what can't be seen can't be written in.
+    // It has to be there first: what can't be seen can't be written in.
+    this.on();
     app.small.tell();
     this.pen.focus();
     this.pen.types(takeAhead());
@@ -443,8 +462,17 @@ class Reply extends Desk {
     });
   }
   private on() {
-    this.el.classList.add('on');
+    const { el } = this;
+    if (el.classList.contains('on')) return;
+    el.classList.add('on');
     page.foot.classList.add('writes');
+    // What is in it is as wide from the first moment on as it will be.
+    app.small.tell();
+    el.style.setProperty('--full', `${app.at.phone ? app.small.long() : Math.min(640, replies.el.offsetWidth)}px`);
+    if (this.k.x > 0.3) return;
+    if (!this.from.offsetParent) this.from = replies.of(null);
+    this.button.classList.toggle('main', this.from.classList.contains('main'));
+    this.button.replaceChildren(h('span', null, ...[...this.from.children].map((x) => x.cloneNode(true) as HTMLElement)));
   }
   /** Nothing is written in it, and nobody is in it. */
   private off(now = false) {
@@ -495,26 +523,55 @@ class Reply extends Desk {
     // the last line or two may still have been behind the one they press.
     const { body } = page;
     if (now || this.h.still(0.05)) this.follows = !now && body.scrollTop + body.clientHeight > body.scrollHeight - (app.at.phone ? 110 : 12);
-    const hh = page.foot.classList.contains('none') ? 0 : on ? Math.min(Math.max(200, page.el.offsetHeight - 220), Math.max(96, this.within.scrollHeight + 50)) : 48;
-    now ? this.h.jump(hh) : this.h.go(hh);
+    const line = on || !!this.lies;
+    const hh = page.foot.classList.contains('none') ? 0 : on ? Math.min(Math.max(200, page.el.offsetHeight - 220), Math.max(96, this.within.scrollHeight + 50)) : this.lies ? Math.max(48, replies.high) : replies.high;
+    // A button swells, a line only gets longer.
+    const by = !now && (+line !== this.k.to || !this.k.still(0.02)) ? SWELLS : LONGER;
+    now ? (this.h.jump(hh), this.k.jump(+line)) : (this.h.go(hh, by), this.k.go(+line, by));
     app.rise.go(16 + hh + this.lifted);
     app.wake();
     this.step(0);
     run(this.step);
   }
+  private grown = -1;
+  /** On its way between the button and the line. The room for both can be another one meanwhile. */
+  private grows() {
+    const { el, from } = this;
+    const moves = !this.k.still(0.002);
+    const k = moves ? clamp(this.k.x) : this.k.to;
+    // At its first moment it is the button already, or one would see all of the line in between.
+    const between = moves && k < 1;
+    if (k === this.grown && between === el.classList.contains('grows')) return;
+    this.grown = k;
+    const { style } = el;
+    if (between) {
+      const [x, w] = [from.offsetLeft, from.offsetWidth];
+      this.button.style.setProperty('--w', `${w}px`);
+      style.width = `calc(${(w * (1 - k)).toFixed(1)}px + ${k.toFixed(4)} * min(100%, var(--most)))`;
+      style.marginLeft = `calc(${(x * (1 - k)).toFixed(1)}px + ${k.toFixed(4)} * max(0px, (100% - var(--most)) / 2))`;
+      style.setProperty('--was', (1 - smooth(0.06, 0.5, k)).toFixed(3));
+      style.setProperty('--in', smooth(0.34, 0.9, k).toFixed(3));
+    } else style.width = style.marginLeft = '';
+    el.classList.toggle('grows', between);
+    replies.gives(between || k > 0 ? k : null, from);
+  }
   private step = (dt: number) => {
     this.h.step(dt);
+    this.k.step(dt);
+    this.grows();
     this.el.style.height = `${this.h.x.toFixed(1)}px`;
     page.foot.style.setProperty('--high', this.el.style.height);
     page.inner.style.paddingBottom = `calc(${(this.h.x + this.lifted + (app.at.phone ? 104 : 46)).toFixed(0)}px + var(--keys, 0px))`;
     if (this.follows) page.body.scrollTop = page.body.scrollHeight;
-    return !this.h.still(0.05);
+    return !this.h.still(0.05) || !this.k.still(0.002);
   };
   protected more_(): Item[] {
-    return [
-      { label: t('look.write.whole'), icon: I.sheet, line: !this.tail, does: () => void this.whole() },
-      ...(this.c && (this.some || this.c.draftId !== null) ? [{ label: t('composer.discardDraft'), icon: I.trash, line: true, does: () => this.c && void compose.discard(this.c.key) }] : []),
-    ];
+    return [{ label: t('look.write.whole'), icon: I.sheet, line: !this.tail, does: () => void this.whole() }];
+  }
+  /** One doesn't want it any more. When nothing has been said yet it is only the buttons one wants back. */
+  private throws() {
+    if (this.c && (this.some || this.c.draftId !== null)) void compose.discard(this.c.key);
+    else this.pen.blur(), (document.activeElement as HTMLElement | null)?.blur();
   }
   /** One wants all of the room there is, and to say more about whom it goes to. */
   private async whole() {
@@ -530,11 +587,14 @@ class Reply extends Desk {
 
   // ---------- What others ask of it ----------
 
+  onforward = (_: Letter) => {};
+
   /** One answers now: only whoever wrote it, or everybody. `m`: a certain message. */
   async begin(all: boolean | null = null, m: MessageView | null = null) {
     const { l } = this;
     if (!l || l.outbox) return;
     page.foot.classList.remove('none');
+    if (this.k.x < 0.3) this.from = replies.of(all);
     const other = m && m.id !== page.last()?.id ? m : null;
     if (this.lies) await this.ready();
     if (this.l !== l) return;

@@ -8,6 +8,7 @@
 .broad :not(.rail) > .two-ways.seg { height: 46px; border-radius: 23px; } .broad :not(.rail) > .two-ways.seg :is(button, .drop) { height: 42px; border-radius: 21px; }
 .broad .find { height: 42px; border-radius: 21px; } .broad .way { height: 42px; border-radius: 13px; } .broad .rail :is(.find, .way) { height: 44px; } .broad .rail .find { width: 44px; margin-left: 5px; border-radius: 22px; } .broad .me { height: 46px; }
 .broad .item { height: 44px; border-radius: 12px; } .broad .menu.many .item { height: 42px; }
+.broad .replies-one { height: 44px; padding: 0 18px 0 16px; border-radius: 22px; font-size: 15px; } .broad .was-one { font-size: 15px; } .broad :is(.replies-one, .was-one) svg { width: 19px; height: 19px; } .broad .replies-one.only-sign { width: 44px; padding: 0; } .broad .replies .ideas { width: 44px; height: 44px; border-radius: 22px; }
 .broad .extra { height: 38px; padding: 0 15px 0 12px; border-radius: 19px; } .broad .whom-one { height: 38px; padding: 0 14px 0 6px; border-radius: 19px; } .broad .soft { height: 40px; border-radius: 20px; }
 /* Whoever has no pointer mostly has no keys either. The page Shortcuts still tells them. */
 @media not all and (any-pointer: fine) { .broad :is(.item, .find, .toast) kbd { display: none; } }
