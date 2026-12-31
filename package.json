@@ -18,6 +18,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "check:all": "bun scripts/check.mjs",
     "i18n:check": "bun scripts/i18n-check.mjs",
+    "smooth:check": "bun scripts/smooth-check.mjs",
     "tauri": "tauri",
     "screenshots": "bun scripts/screenshots.mjs",
     "e2e": "bun scripts/e2e.mjs",

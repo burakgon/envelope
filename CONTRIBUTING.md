@@ -82,6 +82,7 @@ cargo clippy --workspace --all-targets
 cargo fmt --all
 bun run check                       # svelte-check / TypeScript
 bun run i18n:check                  # translation catalogs
+bun run smooth:check                # nothing in the styles that makes what moves stutter
 bun run build:demo && bun run e2e   # walks through the main screens of the demo in Chromium
 
 # end-to-end tests against the local server (resets .devserver state)
@@ -155,6 +156,7 @@ For how the pieces fit together, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.m
 ## Guidelines
 
 - **Fast paths stay fast.** Anything on the path from a keypress to pixels must not wait on the network. Update the UI optimistically and queue the change; the engine does the same towards the mail servers.
+- **What moves moves at every picture.** Measure what a movement needs before it begins, not in between: a size asked for after a style was changed has the whole page laid out in the middle of a picture. No `:has()` and no `[style]` in a stylesheet, and no blur behind something that isn't seen; `bun run smooth:check` says why, and finds them.
 - **No telemetry, no third-party services** beyond the user's own mail, calendar and (opt-in) AI providers. The server uses a few more to run and to send notifications to browsers; a new one is a decision to talk about first, and belongs on the privacy page.
 - **On a server, everything typed or received is a stranger's.** Make connections with `envelope-net`, open files with `Engine::local_file`, and share nothing between people by a number that is only good in one database. Keep mail, addresses and names out of the logs.
 - Match the style of the code around you; keep comments for the *why*.
