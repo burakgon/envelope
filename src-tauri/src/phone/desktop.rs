@@ -1,19 +1,13 @@
 //! Links and files: what the phone does with them, and which it hands over.
 
-use std::path::Path;
-#[cfg(target_os = "android")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use envelope_client::Failure;
 use envelope_phone::{Stopped, phone};
-#[cfg(target_os = "android")]
 use serde_json::json;
-use tauri::AppHandle;
-#[cfg(target_os = "android")]
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
 
 use crate::main_window;
-#[cfg(target_os = "android")]
 use crate::state::AppState;
 
 use super::windows;
@@ -50,13 +44,33 @@ pub async fn show_page(app: &AppHandle, page: String) -> Result<(), Failure> {
     }
 }
 
-/// iOS hands over a link, or a file.
+/// iOS hands over links, and copies of files. It does not say what for: a
+/// letter, an invitation or a card is there to be read, and anything else goes
+/// into a new message.
 #[cfg(target_os = "ios")]
-pub fn opened(app: &AppHandle, url: &url::Url) {
-    match url.to_file_path() {
-        Ok(path) if url.scheme() == "file" => main_window::deliver(app, "open-file", path),
-        _ => link(app, url.as_str()),
+pub fn opened(app: &AppHandle, urls: Vec<url::Url>) {
+    let (mut send, mut missed) = (Vec::new(), 0);
+    for url in urls {
+        if url.scheme() != "file" {
+            link(app, url.as_str());
+            continue;
+        }
+        match super::files::take(&app.state::<AppState>().paths, &url) {
+            Some(path) if is_read(&path) => main_window::deliver(app, "open-file", path),
+            Some(path) => send.push(path),
+            None => missed += 1,
+        }
     }
+    if !send.is_empty() || missed > 0 {
+        deliver_shared(app, "mailto:", &send, missed);
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn is_read(file: &Path) -> bool {
+    let kind = file.extension().map(|kind| kind.to_ascii_lowercase());
+    let kind = kind.as_ref().and_then(|kind| kind.to_str());
+    matches!(kind, Some("eml" | "ics" | "ical" | "vcf" | "vcard"))
 }
 
 /// A link that Envelope is there for.
@@ -96,7 +110,6 @@ pub fn shared(app: &AppHandle, letter: String, files: Vec<String>) {
 }
 
 /// `missed`: how many files the other app did not let Envelope read.
-#[cfg(target_os = "android")]
 fn deliver_shared(app: &AppHandle, letter: &str, files: &[PathBuf], missed: usize) {
     let shared = json!({ "letter": letter, "files": files, "missed": missed });
     main_window::deliver(app, "share", shared);

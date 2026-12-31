@@ -71,11 +71,7 @@ pub fn run() {
         // Android's come as a [`Said`]: here nothing tells a file to open from
         // one to send.
         #[cfg(target_os = "ios")]
-        RunEvent::Opened { urls } => {
-            for url in urls {
-                desktop::opened(app, &url);
-            }
-        }
+        RunEvent::Opened { urls } => desktop::opened(app, urls),
         RunEvent::Exit => {
             if let Some(state) = app.try_state::<AppState>() {
                 state.close();

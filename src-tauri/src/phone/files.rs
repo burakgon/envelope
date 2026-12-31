@@ -53,6 +53,19 @@ pub fn room(paths: &Paths) -> PathBuf {
     fresh(&chosen(paths))
 }
 
+/// Takes the copy that iOS made for Envelope out of the folder for those.
+#[cfg(target_os = "ios")]
+pub fn take(paths: &Paths, copy: &url::Url) -> Option<PathBuf> {
+    let copy = copy.to_file_path().ok()?;
+    let room = room(paths);
+    let file = room.join(copy.file_name()?);
+    std::fs::create_dir_all(&room)
+        .and_then(|()| std::fs::rename(&copy, &file))
+        .inspect_err(|e| tracing::warn!("could not take what was handed over: {e}"))
+        .ok()?;
+    Some(file)
+}
+
 /// Begins a chosen file, and answers with where it is going to be.
 #[tauri::command]
 pub async fn file_begin(state: State<'_, AppState>, name: String) -> R<PathBuf> {
