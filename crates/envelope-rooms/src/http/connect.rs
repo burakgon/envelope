@@ -1,6 +1,7 @@
 //! Adding a Google or Microsoft account, or a mailbox that is shared with one:
 //! `POST /api/connect/{provider}` starts the sign-in, and the provider sends
-//! the person back to `GET /connect/callback`.
+//! the person back to `GET /connect/callback`. How it stands says
+//! `GET /api/connect/{state}`.
 
 use std::sync::Arc;
 
@@ -8,7 +9,7 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use envelope_api::CallError;
-use envelope_cloud::Error;
+use envelope_cloud::{Error, TO_PHONE};
 use envelope_core::oauth::Provider;
 use envelope_core::shared::SharedMailbox;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header};
@@ -31,6 +32,9 @@ pub(super) struct Begin {
     hint: Option<String>,
     /// A mailbox at Microsoft 365 that is shared with that account, to add.
     mailbox: Option<SharedMailbox>,
+    /// Envelope asks on a phone, where the page goes back to it.
+    #[serde(default)]
+    phone: bool,
 }
 
 /// `POST /api/connect/{provider}`
@@ -69,12 +73,28 @@ pub(super) async fn begin(
             e => e.into(),
         })?;
     let begun = json!({ "url": sign_in.url, "state": sign_in.state });
-    inner.sign_ins.begin(&caller.who, sign_in)?;
+    inner.sign_ins.begin(&caller.who, sign_in, ask.phone)?;
     let with = With {
         held: caller.request,
         stalls: inner.timing.stalls,
     };
     answer::json(&begun, with)
+}
+
+/// `GET /api/connect/{state}`: what the event says, once there is something.
+pub(super) async fn stands(
+    State(inner): State<Arc<Inner>>,
+    caller: Caller,
+    Path(state): Path<String>,
+) -> Result<Response, Refused> {
+    let stands = inner.sign_ins.stands(&state, caller.who.user);
+    let stands = stands.ok_or_else(|| Error::NotFound("There is no such sign-in.".into()))?;
+    let message = stands.unwrap_or_else(|back| json!({ "state": state, "back": back }));
+    let with = With {
+        held: caller.request,
+        stalls: inner.timing.stalls,
+    };
+    answer::json(&message, with)
 }
 
 /// What the provider sends the person back with.
@@ -93,7 +113,7 @@ pub(super) async fn callback(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    let failed = |e: CallError| page(&json!({ "state": back.state, "err": e }));
+    let failed = |e: CallError| page(&json!({ "state": back.state, "err": e }), false);
     let over = || {
         CallError::new(
             "invalid",
@@ -107,8 +127,8 @@ pub(super) async fn callback(
             return failed(CallError::new("network", e.to_string()));
         }
     };
-    let sign_in = match inner.sign_ins.take(&back.state, who.as_ref()) {
-        Found::Yes(sign_in) => sign_in,
+    let (sign_in, phone) = match inner.sign_ins.take(&back.state, who.as_ref()) {
+        Found::Yes(sign_in, phone) => (sign_in, phone),
         Found::No => return failed(over()),
         Found::SignInFirst => {
             let here = uri.path_and_query().map_or(CALLBACK, |p| p.as_str());
@@ -122,6 +142,7 @@ pub(super) async fn callback(
 
     // A task of its own: the person may close the window by now.
     let state = back.state.clone();
+    let here = inner.clone();
     let done = tokio::spawn(async move {
         let room = inner.enter(user).await?;
         let result = match (back.code, back.error.as_deref()) {
@@ -148,22 +169,19 @@ pub(super) async fn callback(
             Ok(account) => json!({ "state": back.state, "ok": account }),
             Err(e) => json!({ "state": back.state, "err": e }),
         };
+        inner.sign_ins.over(&back.state, &message);
         // For an app, and for a browser that keeps the windows apart.
         room.hub.publish("connect", &message);
         Ok::<Value, Error>(message)
     });
-    match done.await {
-        Ok(Ok(message)) => page(&message),
-        Ok(Err(e)) => {
-            let kind = e.kind();
-            let e = CallError::new(kind, e.to_string());
-            page(&json!({ "state": state, "err": e }))
-        }
-        Err(_) => page(&json!({
-            "state": state,
-            "err": CallError::new("error", "Something went wrong."),
-        })),
-    }
+    let e = match done.await {
+        Ok(Ok(message)) => return page(&message, phone),
+        Ok(Err(e)) => CallError::new(e.kind(), e.to_string()),
+        Err(_) => CallError::new("error", "Something went wrong."),
+    };
+    let message = json!({ "state": state, "err": e });
+    here.sign_ins.over(&state, &message);
+    page(&message, phone)
 }
 
 fn go_to(address: &str) -> Response {
@@ -193,9 +211,9 @@ fn in_script(value: &Value) -> String {
 
 /// The page the person comes back to. It has a sign and no words: the window
 /// that opened it speaks their language. Then it closes itself, or goes back
-/// to the app when that was in this tab; where a browser does not let it, the
-/// name leads back.
-fn page(message: &Value) -> Response {
+/// to the app when that was in this tab or is on this `phone`; where a browser
+/// does not let it, the name leads back.
+fn page(message: &Value, phone: bool) -> Response {
     let nonce = Uuid::new_v4().simple();
     let good = message.get("ok").is_some();
     let (color, sign) = if good {
@@ -206,6 +224,7 @@ fn page(message: &Value) -> Response {
     let mut message = message.clone();
     message["type"] = "envelope-connect".into();
     let message = in_script(&message);
+    let home = if phone { TO_PHONE } else { "/" };
     let html = format!(
         r##"<!doctype html>
 <html><head><meta charset="utf-8"><title>Envelope</title>
@@ -217,7 +236,7 @@ main {{ display: grid; justify-items: center; gap: 18px }}
 svg {{ width: 56px; height: 56px; fill: none; stroke: {color}; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }}
 a {{ color: light-dark(#505050, #ababab); text-decoration: none }}
 </style></head>
-<body><main><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{sign}"/></svg><a href="/">Envelope</a></main>
+<body><main><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{sign}"/></svg><a href="{home}">Envelope</a></main>
 <script nonce="{nonce}">
 const message = {message};
 history.replaceState(null, '', '{CALLBACK}');
@@ -233,7 +252,7 @@ try {{
   here = JSON.parse(sessionStorage.getItem('envelope.connect'))?.state === message.state;
   if (here) sessionStorage.setItem('envelope.connected', JSON.stringify(message));
 }} catch {{}}
-if (here) location.replace('/');
+if (here || {phone}) location.replace(here ? '/' : '{home}');
 else setTimeout(() => window.close(), 250);
 </script></body></html>"##
     );

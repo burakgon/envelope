@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+#[cfg(desktop)]
+use envelope_client::Failure;
 use tauri::AppHandle;
 
 use crate::system;
@@ -32,6 +34,16 @@ pub fn open_link(app: &AppHandle, link: &str) -> Result<(), String> {
     let url = checked_link(link)?;
     system::desktop::launch(app, url)
 }
+
+/// Shows a page in the browser, where nobody knows when the person leaves it.
+#[cfg(desktop)]
+pub async fn show_page(app: &AppHandle, page: String) -> Result<(), Failure> {
+    open_link(app, &page).map_err(|e| Failure::new("error", e))?;
+    std::future::pending().await
+}
+
+#[cfg(mobile)]
+pub use system::desktop::show_page;
 
 /// Opens a file, or a folder, with the default app for it.
 #[cfg(desktop)]

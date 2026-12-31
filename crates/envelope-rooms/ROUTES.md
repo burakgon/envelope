@@ -177,6 +177,11 @@ A mailbox at Microsoft 365 that is shared with the person opens with an account 
 `null` as long as Microsoft has not asked them whether Envelope may open such mailboxes. Then it is this route, with the same
 `mailbox` and the address of their account as the `hint`.
 
+A phone lets an app hear nothing while that page is in front of it. Envelope there begins with `"phone": true`, the page goes
+back to it (`io.github.burakgon.envelope:/signed-in`), and it asks how it stands: `GET /api/connect/{state}` → what the event
+says, or `{"state":"…","back":false}` as long as nothing came of it (`true`: the person is back from the provider, and the account
+is being added). 404 when there is no such sign-in of theirs, or not any more.
+
 The provider comes back to `GET /connect/callback`, a page that shows a check mark or a cross, says how it went, and closes
 itself:
 

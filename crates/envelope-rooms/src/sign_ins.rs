@@ -12,6 +12,7 @@ use std::time::Duration;
 use envelope_cloud::{Error, Result, Via, Who};
 use envelope_core::oauth::SignIn;
 use parking_lot::Mutex;
+use serde_json::Value;
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -27,21 +28,35 @@ struct Pending {
     user: Uuid,
     /// The browser session it was started in; `None` for an app.
     session: Option<Uuid>,
-    sign_in: SignIn,
+    /// Envelope waits for it on a phone, and the page goes back there.
+    phone: bool,
+    stands: Stands,
     until: Instant,
+}
+
+/// How far a sign-in has come.
+enum Stands {
+    /// The person is at the provider's page.
+    Away(Box<SignIn>),
+    /// They came back, and the account is being added.
+    Back,
+    /// What came of it. A phone lets no app hear anything that nobody looks at,
+    /// so Envelope there asks once it is in front again.
+    Over(Value),
 }
 
 /// What an answer is worth.
 pub(crate) enum Found {
-    /// Its sign-in, which is over with this.
-    Yes(Box<SignIn>),
+    /// Its sign-in, which can be taken once, and whether it goes back to a phone.
+    Yes(Box<SignIn>, bool),
     /// There is one, but nobody is signed in in this browser.
     SignInFirst,
     No,
 }
 
 impl SignIns {
-    pub fn begin(&self, who: &Who, sign_in: SignIn) -> Result<()> {
+    /// `phone`: an app says that it is on one.
+    pub fn begin(&self, who: &Who, sign_in: SignIn, phone: bool) -> Result<()> {
         let session = match who.via {
             Via::Browser(session) => Some(session),
             Via::App(_) => None,
@@ -62,7 +77,8 @@ impl SignIns {
             Pending {
                 user: who.user,
                 session,
-                sign_in,
+                phone: phone && session.is_none(),
+                stands: Stands::Away(Box::new(sign_in)),
                 until: now + LASTS,
             },
         );
@@ -73,7 +89,7 @@ impl SignIns {
     /// browser. It can be taken once.
     pub fn take(&self, state: &str, who: Option<&Who>) -> Found {
         let mut all = self.0.lock();
-        let Some(pending) = all.get(state).filter(|p| p.until > Instant::now()) else {
+        let Some(pending) = all.get_mut(state).filter(|p| p.until > Instant::now()) else {
             return Found::No;
         };
         let Some(who) = who else {
@@ -92,10 +108,34 @@ impl SignIns {
             );
             return Found::No;
         }
-        match all.remove(state) {
-            Some(pending) => Found::Yes(Box::new(pending.sign_in)),
-            None => Found::No,
+        match std::mem::replace(&mut pending.stands, Stands::Back) {
+            Stands::Away(sign_in) => Found::Yes(sign_in, pending.phone),
+            earlier => {
+                pending.stands = earlier;
+                Found::No
+            }
         }
+    }
+
+    /// Keeps what came of one, for whoever asks.
+    pub fn over(&self, state: &str, message: &Value) {
+        if let Some(pending) = self.0.lock().get_mut(state) {
+            pending.stands = Stands::Over(message.clone());
+        }
+    }
+
+    /// How one of this person's stands: what came of it, or whether they are
+    /// back from the provider.
+    pub fn stands(&self, state: &str, user: Uuid) -> Option<std::result::Result<Value, bool>> {
+        let all = self.0.lock();
+        let pending = all
+            .get(state)
+            .filter(|p| p.user == user && p.until > Instant::now())?;
+        Some(match &pending.stands {
+            Stands::Away(_) => Err(false),
+            Stands::Back => Err(true),
+            Stands::Over(message) => Ok(message.clone()),
+        })
     }
 
     pub fn forget(&self, user: Uuid) {

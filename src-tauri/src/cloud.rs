@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -30,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{broadcast, mpsc};
 
 #[cfg(desktop)]
 use crate::elsewhere::{self, FoundAccount};
@@ -58,6 +59,8 @@ const TOGETHER: Duration = Duration::from_millis(1500);
 const OVER: i64 = 10 * 60_000;
 /// The server lets a sign-in with a provider take this long.
 const CONNECT: Duration = Duration::from_secs(10 * 60 + 30);
+/// Adding the account takes no longer than so many seconds once they are back.
+const ADDING: u64 = 60;
 
 /// Where a mailbox can be connected by signing in there.
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -87,7 +90,7 @@ struct Inner {
     live: AtomicBool,
     /// Sign-ins with Google or Microsoft that are under way in the browser,
     /// by the server's name for them.
-    connects: Mutex<HashMap<String, oneshot::Sender<Result<Box<RawValue>>>>>,
+    connects: Connects,
     missed: Mutex<Option<Missed>>,
     /// Files whose upload the person gives up, by their path.
     given_up: broadcast::Sender<String>,
@@ -398,15 +401,19 @@ impl Cloud {
     }
 
     /// Connects a Google or Microsoft mailbox. The person signs in on the page
-    /// that `open` shows them, in a browser where they are signed in to
-    /// Envelope too; how it ended comes with the events.
-    pub async fn connect(
+    /// that `show` shows them, in a browser where they are signed in to
+    /// Envelope too; how it ended comes with the events. `show` is through when
+    /// they have left that page, where one can know.
+    pub async fn connect<F>(
         &self,
         provider: Provider,
         hint: Option<String>,
         mailbox: Option<Value>,
-        open: impl FnOnce(&str) -> Result<(), String> + Send,
-    ) -> Result<Box<RawValue>> {
+        show: impl FnOnce(String) -> F,
+    ) -> Result<Box<RawValue>>
+    where
+        F: Future<Output = Result<()>>,
+    {
         #[derive(Deserialize)]
         struct Asked {
             url: String,
@@ -416,7 +423,7 @@ impl Cloud {
             Provider::Google => "google",
             Provider::Microsoft => "microsoft",
         };
-        let body = json!({ "hint": hint, "mailbox": mailbox });
+        let body = json!({ "hint": hint, "mailbox": mailbox, "phone": cfg!(mobile) });
         let asked = self
             .inner
             .client
@@ -427,22 +434,61 @@ impl Cloud {
             )
             .await?;
         let Asked { url, state } = parse(&asked)?;
-        let (done, answer) = oneshot::channel();
-        self.inner.connects.lock().insert(state.clone(), done);
+        let (told, mut hears) = mpsc::unbounded_channel();
+        self.inner.connects.lock().insert(state.clone(), told);
         let _over = Over {
             connects: &self.inner.connects,
-            state,
+            state: state.clone(),
         };
-        open(&url).map_err(|e| Failure::new("error", e))?;
-        match tokio::time::timeout(CONNECT, answer).await {
-            Ok(Ok(result)) => result,
-            // What the server said meanwhile is gone.
-            Ok(Err(_)) => Err(Failure::new(
-                "network",
-                "The connection was lost. Look at the list of accounts, and try again.",
-            )),
-            Err(_) => Err(Failure::new("cancelled", "The sign-in took too long.")),
+        let mut page = pin!(show(url));
+        let mut late = pin!(tokio::time::sleep(CONNECT));
+        loop {
+            tokio::select! {
+                Some(told) = hears.recv() => match told {
+                    Some(result) => return result,
+                    // What the server said meanwhile is gone.
+                    None => match self.stands(&state).await.map(Stands::end) {
+                        Some(Some(result)) => return result,
+                        Some(None) => {}
+                        None => return Err(Failure::new(
+                            "network",
+                            "The connection was lost. Look at the list of accounts, and try again.",
+                        )),
+                    },
+                },
+                gone = &mut page => break gone?,
+                () = &mut late => {
+                    return Err(Failure::new("cancelled", "The sign-in took too long."));
+                }
+            }
         }
+        // The person has left the page: done with it, or not.
+        for asked in 0..ADDING {
+            let stands = self.stands(&state).await;
+            // A server that does not know may still say it with the events.
+            let waits = stands.as_ref().map_or(asked < 2, |now| now.back);
+            if let Some(result) = stands.and_then(Stands::end) {
+                return result;
+            }
+            if !waits {
+                break;
+            }
+            let told = tokio::time::timeout(Duration::from_secs(1), hears.recv());
+            if let Ok(Some(Some(result))) = told.await {
+                return result;
+            }
+        }
+        Err(Failure::new("cancelled", "Cancelled"))
+    }
+
+    /// How a sign-in with a provider stands. `None` when the server cannot say.
+    async fn stands(&self, state: &str) -> Option<Stands> {
+        let path = format!("/api/connect/{state}");
+        let stands = self.inner.client.request("GET", &path, None).await;
+        let stands = stands.and_then(|json| parse(&json));
+        stands
+            .inspect_err(|e| tracing::debug!("cannot ask how a sign-in stands: {e}"))
+            .ok()
     }
 
     // ----- commands ----------------------------------------------------------
@@ -700,7 +746,9 @@ impl Cloud {
                     self.together(Some(since));
                 }
                 // How a sign-in with a provider ended may be among it.
-                inner.connects.lock().clear();
+                for waits in inner.connects.lock().values() {
+                    let _ = waits.send(None);
+                }
                 self.tell(Told::Reset);
                 badge::refresh(&inner.app);
             }
@@ -804,23 +852,13 @@ impl Cloud {
 
     /// A sign-in with Google or Microsoft ended, in some browser.
     fn connected(&self, json: &str) {
-        #[derive(Deserialize)]
-        struct Ended {
-            state: String,
-            ok: Option<Box<RawValue>>,
-            err: Option<CallError>,
-        }
-        let Ok(ended) = serde_json::from_str::<Ended>(json) else {
+        let Ok(ended) = serde_json::from_str::<Stands>(json) else {
             return tracing::warn!("the end of a sign-in that makes no sense");
         };
-        let Some(waiting) = self.inner.connects.lock().remove(&ended.state) else {
-            return;
-        };
-        let _ = waiting.send(match (ended.ok, ended.err) {
-            (Some(account), _) => Ok(account),
-            (None, Some(err)) => Err(err.into()),
-            (None, None) => Err(Failure::new("error", "The sign-in did not work.")),
-        });
+        if let Some(waits) = self.inner.connects.lock().get(&ended.state) {
+            let nothing = || Err(Failure::new("error", "The sign-in did not work."));
+            let _ = waits.send(Some(ended.end().unwrap_or_else(nothing)));
+        }
     }
 
     /// The server has ended the session: from another device, or for want of
@@ -1010,9 +1048,35 @@ fn parse<T: DeserializeOwned>(text: &str) -> Result<T> {
     })
 }
 
+/// Who waits for a sign-in with a provider, by the server's name for it. They
+/// hear the account, or what went wrong, or `None`: something was missed.
+type Connects = Mutex<HashMap<String, mpsc::UnboundedSender<Option<Result<Box<RawValue>>>>>>;
+
+/// How a sign-in with a provider stands, in the server's words.
+#[derive(Deserialize)]
+struct Stands {
+    state: String,
+    /// The person is back from the provider.
+    #[serde(default)]
+    back: bool,
+    ok: Option<Box<RawValue>>,
+    err: Option<CallError>,
+}
+
+impl Stands {
+    /// What came of it, once there is something.
+    fn end(self) -> Option<Result<Box<RawValue>>> {
+        match (self.ok, self.err) {
+            (Some(account), _) => Some(Ok(account)),
+            (None, Some(err)) => Some(Err(err.into())),
+            (None, None) => None,
+        }
+    }
+}
+
 /// Forgets a sign-in with a provider that nobody waits for any more.
 struct Over<'a> {
-    connects: &'a Mutex<HashMap<String, oneshot::Sender<Result<Box<RawValue>>>>>,
+    connects: &'a Connects,
     state: String,
 }
 
