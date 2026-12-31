@@ -56,6 +56,11 @@ internal class Page(private val app: AppCompatActivity) {
         web.overScrollMode = View.OVER_SCROLL_NEVER
         web.isVerticalScrollBarEnabled = false
         web.isHorizontalScrollBarEnabled = false
+        // As many pictures a second as the screen can show, while something
+        // moves. The system is thrifty with what it doesn't move itself.
+        if (Build.VERSION.SDK_INT >= 35) {
+            web.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+        }
         // Text is as large as the interface says, which has a setting for it.
         web.settings.textZoom = 100
         // What is typed on a keyboard of one's own is for the page from the

@@ -7,6 +7,7 @@ pub mod badge;
 pub mod desktop;
 #[cfg(debug_assertions)]
 mod driver;
+mod frames;
 pub mod instance;
 mod menu;
 mod moving;
@@ -193,6 +194,7 @@ pub fn set_frame(_: &WebviewWindow, _: bool) {}
 pub fn window_made(window: &WebviewWindow) {
     window::strip_takes_the_first_click(window);
     print::from(window);
+    frames::window_made(window);
 }
 
 /// The main window comes on screen.

@@ -13,6 +13,9 @@
 		<string>fetch</string>
 		<string>remote-notification</string>
 	</array>
+	<!-- What moves may do so at 120 pictures a second (Frames.swift). -->
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<!-- All encryption here is of a standard kind, and of that Apple wants no papers. In the App Store of France it would want one. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>

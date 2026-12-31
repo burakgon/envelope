@@ -7,6 +7,7 @@ import WebKit
 final class Page {
   private weak var web: WKWebView?
   private var shape: ShapeView?
+  private var frames: Frames?
   private let hand = Hand()
   private let pin = Pin()
   /// The interface was given the shape, and is told how it changes.
@@ -16,6 +17,7 @@ final class Page {
 
   init(web: WKWebView, ear: Ear) {
     self.web = web
+    frames = Frames(web)
     let view = ShapeView { [weak self] shape in self?.tell(shape) }
     shape = view
     view.frame = web.bounds
@@ -46,8 +48,16 @@ final class Page {
     ] {
       center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         ear.say(Said(what: "front", yes: yes))
-        if yes { MainActor.assumeIsolated { self?.listen() } }
+        if yes {
+          MainActor.assumeIsolated {
+            self?.listen()
+            self?.frames?.look()
+          }
+        }
       }
+    }
+    center.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) {
+      [weak self] _ in MainActor.assumeIsolated { self?.frames?.look() }
     }
     for name in [
       UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification,
