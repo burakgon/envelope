@@ -11,6 +11,7 @@ import { deleteSearch, renameSearch } from '../../lib/stores/searches.svelte';
 import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
 import { ui, type MailRule, type RuleAction } from '../../lib/stores/ui.svelte';
 import { vips } from '../../lib/stores/vips.svelte';
+import { loads } from '../../lib/utils/pictures';
 import { printMessage } from '../../lib/utils/print';
 import * as app from '../app';
 import { draw, h } from '../kit/dom';
@@ -268,7 +269,7 @@ function waiting(el: HTMLElement, r: Row): Item[] {
 /** On paper, or into a file as which one can keep it. */
 export function print(l = page.letter) {
   const m = l === page.letter ? page.last() : l?.messages?.at(-1);
-  if (m) printMessage(m, ui.settings.loadRemoteImages === 'always' || (!!m.from && ui.settings.trustedSenders.includes(m.from.email.toLowerCase())));
+  if (m) printMessage(m, loads(m, l?.box === 'spam'));
   else if (l) void boxes.read(l).then(() => l.messages?.length && print(l));
 }
 export function more(el: HTMLElement, r: Row, all = false) {
@@ -345,7 +346,7 @@ page.onmore = (s, from, l) => {
       { label: t('message.markUnread'), icon: I.dot, line: !ai.ready, does: () => void unread(m, l) },
     ]),
     { label: t('look.letter.details'), icon: I.info, line: true, does: () => s.details() },
-    { label: t('message.print'), icon: I.print, does: () => printMessage(m, ui.settings.loadRemoteImages === 'always' || (!!m.from && trusts(m.from.email.toLowerCase()))) },
+    { label: t('message.print'), icon: I.print, does: () => printMessage(m, loads(m, l.box === 'spam')) },
     { label: t('message.saveAs'), icon: I.save, does: () => void s.save() },
   ], { w: 248, way: ['down', 'left', 'up'], align: from.classList.contains('spot') ? 'start' : 'end' });
 };
@@ -433,7 +434,7 @@ export function person(id: Id, el: HTMLElement, l: Letter | null = page.letter) 
       ? h('div.says-so', null,
           line(t('look.about.inbox'), !saidOf('past', email), (on) => say('past', email, !on)),
           line(t('look.about.loud'), !saidOf('quiet', email), (on) => say('quiet', email, !on)),
-          line(t('look.about.pictures'), ui.settings.loadRemoteImages === 'always' || trusts(email), (on) => ui.set('trustedSenders', on ? [...new Set([...ui.settings.trustedSenders, email])] : ui.settings.trustedSenders.filter((x) => x !== email))))
+          ui.settings.loadRemoteImages === 'always' ? null : line(t('look.about.pictures'), trusts(email), (on) => ui.set('trustedSenders', on ? [...new Set([...ui.settings.trustedSenders, email])] : ui.settings.trustedSenders.filter((x) => x !== email))))
       : h('div.two', null,
           h('button.soft', { type: 'button', onclick: go(() => answers.write(id)) }, h('i', { html: I.pen }), t('aiCompose.write')),
           h('button.soft', { type: 'button', onclick: go(() => app.whom(id)) }, h('i', { html: I.about }), t('look.about.all'))),

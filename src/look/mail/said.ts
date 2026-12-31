@@ -8,6 +8,7 @@ import { errorMessage, gaveUp, toasts } from '../../lib/stores/toasts.svelte';
 import { ui } from '../../lib/stores/ui.svelte';
 import { displayName, fileName, longDate, messageDate, previewText } from '../../lib/utils/format';
 import { textToHtml, written } from '../../lib/utils/html';
+import { loads } from '../../lib/utils/pictures';
 import { saved } from '../../lib/utils/saved';
 import { face } from '../kit/face';
 import { h } from '../kit/dom';
@@ -42,7 +43,6 @@ const keeps = (el: HTMLElement) => {
     both.append(w, end);
   }
 };
-const trusts = (m: MessageView) => !!m.from && ui.settings.trustedSenders.includes(m.from.email.toLowerCase());
 /** What is inside, once it could be opened. Null: it is locked. */
 function inside(m: MessageView, o: OpenedMessage | null): MessageView | null {
   if (o?.body) return { ...m, body: o.body, attachments: isContained(m) ? o.attachments : m.attachments };
@@ -128,7 +128,7 @@ export class Said {
     this.fill(m);
   }
   private fill(m: MessageView, after?: HTMLElement) {
-    const remote = this.allowed || trusts(m) || ui.settings.loadRemoteImages === 'always';
+    const remote = this.allowed || loads(m, this.l.box === 'spam');
     const files = m.attachments.filter((a) => !a.inline).map(pieceOf);
     const below = files.length ? pieces(files) : null;
     if (m.tooLarge) return void this.box.append(h('p.remark', null, t('message.tooLarge')), ...(below ? [below] : []));

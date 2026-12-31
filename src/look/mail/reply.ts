@@ -11,6 +11,7 @@ import { takeAhead } from '../../lib/utils/ahead';
 import { messageDate } from '../../lib/utils/format';
 import { htmlToText } from '../../lib/utils/html';
 import { chord } from '../../lib/utils/keys';
+import { quotes } from '../../lib/utils/pictures';
 import * as app from '../app';
 import { card, source, type Item } from '../kit/card';
 import { after, calm, run } from '../kit/clock';
@@ -345,7 +346,7 @@ class Reply extends Desk {
     const [body, tail] = cut(d.html);
     this.lays = true;
     this.tail = tail;
-    this.pen.begin(body, ui.settings.loadRemoteImages === 'always' ? undefined : (compose.signatureOf(d) ?? ''));
+    this.pen.begin(body, quotes(d, this.m ?? page.last(), l.box === 'spam') ? undefined : (compose.signatureOf(d) ?? ''));
     if (typed) this.pen.put(typed);
     this.filed([...d.attachments]);
     this.addressed(d);

@@ -725,7 +725,7 @@
   "settings.notifications.sound": "声音",
   "settings.notifications.soundDesc": "收到新邮件、日程提醒和到期任务的通知时，播放桌面提示音。",
   "settings.privacy.remoteImages": "远程图片",
-  "settings.privacy.remoteImagesDesc": "从网络加载的图片可能会让发件人得知你阅读邮件的时间和地点。",
+  "settings.privacy.remoteImagesDesc": "从网络加载的图片可能会让发件人得知你阅读邮件的时间和地点。垃圾邮件和加密邮件中的图片始终会先询问你。",
   "settings.privacy.askFirst": "先询问",
   "settings.privacy.alwaysLoad": "始终加载",
   "settings.privacy.trackingPixels": "跟踪像素",

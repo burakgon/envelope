@@ -725,7 +725,7 @@
   "settings.notifications.sound": "Ses",
   "settings.notifications.soundDesc": "Yeni posta, etkinlik anımsatıcıları ve zamanı gelen görevler için bildirimlerde masaüstünün sesleri çalınır.",
   "settings.privacy.remoteImages": "Uzak görseller",
-  "settings.privacy.remoteImagesDesc": "İnternetten yüklenen görseller, postalarını ne zaman ve nerede okuduğunuzu gönderenlere bildirebilir.",
+  "settings.privacy.remoteImagesDesc": "İnternetten yüklenen görseller, postalarını ne zaman ve nerede okuduğunuzu gönderenlere bildirebilir. Spam’de ve şifreli iletilerde her zaman önce size sorulur.",
   "settings.privacy.askFirst": "Önce sor",
   "settings.privacy.alwaysLoad": "Her zaman yükle",
   "settings.privacy.trackingPixels": "İzleme pikselleri",

@@ -725,7 +725,7 @@
   "settings.notifications.sound": "Sound",
   "settings.notifications.soundDesc": "Play the desktop’s sounds with notifications of new mail, event reminders and tasks that come due.",
   "settings.privacy.remoteImages": "Remote images",
-  "settings.privacy.remoteImagesDesc": "Images loaded from the internet can tell senders when and where you read their mail.",
+  "settings.privacy.remoteImagesDesc": "Images loaded from the internet can tell senders when and where you read their mail. In spam and encrypted messages they always wait for you.",
   "settings.privacy.askFirst": "Ask first",
   "settings.privacy.alwaysLoad": "Always load",
   "settings.privacy.trackingPixels": "Tracking pixels",

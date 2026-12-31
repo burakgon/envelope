@@ -725,7 +725,7 @@
   "settings.notifications.sound": "Ton",
   "settings.notifications.soundDesc": "Spielt die Töne des Desktops zu Benachrichtigungen über neue E-Mails, Terminerinnerungen und fällige Aufgaben ab.",
   "settings.privacy.remoteImages": "Externe Bilder",
-  "settings.privacy.remoteImagesDesc": "Aus dem Internet geladene Bilder können Absendern verraten, wann und wo Sie ihre E-Mails lesen.",
+  "settings.privacy.remoteImagesDesc": "Aus dem Internet geladene Bilder können Absendern verraten, wann und wo Sie ihre E-Mails lesen. Im Spam und in verschlüsselten Nachrichten warten sie immer auf Sie.",
   "settings.privacy.askFirst": "Vorher fragen",
   "settings.privacy.alwaysLoad": "Immer laden",
   "settings.privacy.trackingPixels": "Tracking-Pixel",

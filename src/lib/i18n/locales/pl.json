@@ -725,7 +725,7 @@
   "settings.notifications.sound": "Dźwięk",
   "settings.notifications.soundDesc": "Odtwarzaj dźwięki pulpitu przy powiadomieniach o nowej poczcie, przypomnieniach o wydarzeniach i zadaniach, których termin mija.",
   "settings.privacy.remoteImages": "Obrazy zdalne",
-  "settings.privacy.remoteImagesDesc": "Obrazy wczytywane z internetu mogą zdradzić nadawcom, kiedy i gdzie czytasz ich wiadomości.",
+  "settings.privacy.remoteImagesDesc": "Obrazy wczytywane z internetu mogą zdradzić nadawcom, kiedy i gdzie czytasz ich wiadomości. W spamie i w wiadomościach zaszyfrowanych zawsze najpierw pytamy.",
   "settings.privacy.askFirst": "Najpierw pytaj",
   "settings.privacy.alwaysLoad": "Zawsze wczytuj",
   "settings.privacy.trackingPixels": "Piksele śledzące",

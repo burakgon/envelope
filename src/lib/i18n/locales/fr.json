@@ -725,7 +725,7 @@
   "settings.notifications.sound": "Son",
   "settings.notifications.soundDesc": "Joue les sons du bureau avec les notifications de nouveaux messages, de rappels d’événements et de tâches arrivées à échéance.",
   "settings.privacy.remoteImages": "Images distantes",
-  "settings.privacy.remoteImagesDesc": "Les images chargées depuis Internet peuvent indiquer aux expéditeurs quand et où vous lisez leurs messages.",
+  "settings.privacy.remoteImagesDesc": "Les images chargées depuis Internet peuvent indiquer aux expéditeurs quand et où vous lisez leurs messages. Dans le spam et les messages chiffrés, on vous demande toujours d’abord.",
   "settings.privacy.askFirst": "Demander d’abord",
   "settings.privacy.alwaysLoad": "Toujours charger",
   "settings.privacy.trackingPixels": "Pixels espions",

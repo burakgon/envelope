@@ -10,6 +10,7 @@ import { parseAddresses } from '../../lib/utils/compose';
 import { composing } from '../../lib/utils/format';
 import { written } from '../../lib/utils/html';
 import { chord } from '../../lib/utils/keys';
+import { quotes } from '../../lib/utils/pictures';
 import { quiet } from '../../lib/utils/trusted';
 import * as app from '../app';
 import { after, calm } from '../kit/clock';
@@ -60,7 +61,8 @@ export function passed(tail: string, d: DraftInput): { el: HTMLElement; end: () 
   const says = (i: number) => (lines[i] ?? '').replace(/^[^:：]*[:：]\s*/, '').trim();
   const by = parseAddresses(says(1))[0];
   const who = by ? person(by) : 'nobody';
-  const w = written(rest.innerHTML, { allowRemote: ui.settings.loadRemoteImages === 'always' || (!!by && ui.settings.trustedSenders.includes(by.email.toLowerCase())), inlineUrl: () => '', dark: ui.isDark, darkenDesigned: false, collapseQuotes: true });
+  const remote = quotes(d, by && { from: by, crypto: null });
+  const w = written(rest.innerHTML, { allowRemote: remote, inlineUrl: () => '', dark: ui.isDark, darkenDesigned: false, collapseQuotes: true });
   const top = h('header', null, by ? face(who, 24) : null, h('b', null, who === 'you' ? t('message.senderMe') : by ? people[who].name : says(1)), h('small', null, says(2)));
   if (!w.designed) return { el: h('div.passed', null, top, h('div.text', null, rebuild(w.body))), end: () => {} };
   const sheet = h('div.framed');
@@ -263,7 +265,7 @@ export class Writer extends Desk {
     this.known = [this.to.all, this.cc.all, this.bcc.all];
     this.copies(d.cc.length + d.bcc.length > 0);
     fill(this.about, d.subject);
-    this.pen.begin(body, ui.settings.loadRemoteImages === 'always' ? undefined : (compose.signatureOf(d) ?? ''));
+    this.pen.begin(body, quotes(d) ? undefined : (compose.signatureOf(d) ?? ''));
     this.filed([...d.attachments]);
     this.from.begin((d.mode ?? 'new') !== 'new' || c.draftId !== null || !!app.lens);
     this.along();

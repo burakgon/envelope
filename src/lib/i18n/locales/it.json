@@ -725,7 +725,7 @@
   "settings.notifications.sound": "Suono",
   "settings.notifications.soundDesc": "Riproduce i suoni del desktop con le notifiche di nuova posta, promemoria degli eventi e attività in scadenza.",
   "settings.privacy.remoteImages": "Immagini remote",
-  "settings.privacy.remoteImagesDesc": "Le immagini caricate da Internet possono rivelare ai mittenti quando e dove leggi la loro posta.",
+  "settings.privacy.remoteImagesDesc": "Le immagini caricate da Internet possono rivelare ai mittenti quando e dove leggi la loro posta. Nello spam e nei messaggi cifrati te lo chiediamo sempre prima.",
   "settings.privacy.askFirst": "Chiedi prima",
   "settings.privacy.alwaysLoad": "Carica sempre",
   "settings.privacy.trackingPixels": "Pixel di tracciamento",

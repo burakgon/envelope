@@ -725,7 +725,7 @@
   "settings.notifications.sound": "Som",
   "settings.notifications.soundDesc": "Toca os sons do sistema com as notificações de e-mails novos, lembretes de eventos e tarefas que vencem.",
   "settings.privacy.remoteImages": "Imagens remotas",
-  "settings.privacy.remoteImagesDesc": "Imagens carregadas da internet podem revelar aos remetentes quando e onde você leu os e-mails deles.",
+  "settings.privacy.remoteImagesDesc": "Imagens carregadas da internet podem revelar aos remetentes quando e onde você leu os e-mails deles. No spam e em mensagens criptografadas, sempre perguntamos antes.",
   "settings.privacy.askFirst": "Perguntar antes",
   "settings.privacy.alwaysLoad": "Sempre carregar",
   "settings.privacy.trackingPixels": "Pixels de rastreamento",

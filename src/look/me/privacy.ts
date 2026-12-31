@@ -10,7 +10,7 @@ export function privacy(go: (id: string) => void) {
   const some = ui.settings.trustedSenders.length;
   return [
     title(t('settings.tab.privacy')),
-    one<'ask' | 'always'>(t('settings.privacy.remoteImages'), t('settings.privacy.remoteImagesDesc'), [['ask', t('settings.privacy.askFirst')], ['always', t('settings.privacy.alwaysLoad')]], ui.settings.loadRemoteImages === 'always' ? 'always' : 'ask', (v) => ui.set('loadRemoteImages', v)),
+    one<'ask' | 'always'>(t('settings.privacy.remoteImages'), t('settings.privacy.remoteImagesDesc'), [['always', t('settings.privacy.alwaysLoad')], ['ask', t('settings.privacy.askFirst')]], ui.settings.loadRemoteImages === 'always' ? 'always' : 'ask', (v) => ui.set('loadRemoteImages', v)),
     some ? row(t('settings.privacy.trustedSenders'), t('settings.privacy.trustedSendersDesc', { count: some }), press(t('look.set.show'), () => go('senders'))) : null,
     row(t('settings.privacy.trackingPixels'), t('settings.privacy.trackingPixelsDesc'), h('span.is-so', null, h('i', { html: I.tick }), t('settings.privacy.alwaysOn'))),
     row(t('settings.tab.encryption'), t('look.set.locksText'), press(t('look.set.show'), () => go('encryption'))),
