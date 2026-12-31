@@ -1,5 +1,6 @@
 // A finger, and what it may do. Whatever lies below it says which way it can be pulled. As soon as the finger has gone a
 // little in one direction it belongs to whoever wants that one, until it lets go. A mouse counts as a finger here.
+import { touch } from '../../lib/native';
 import { at } from '../app';
 import { after, run } from '../kit/clock';
 import { thumb } from '../kit/dom';
@@ -32,8 +33,7 @@ export const zones: Zone[] = [];
 /** The ones for a large screen (finger.ts). There a mouse is a mouse. */
 export const wide: Zone[] = [];
 const counts = (e: PointerEvent) => at.phone || thumb(e);
-/** One feels that something has clicked, where the phone can do that. */
-export const tick = (ms = 8) => void navigator.vibrate?.(ms);
+export const tick = touch;
 
 const SLOP = 7;
 const HOLD = 360;

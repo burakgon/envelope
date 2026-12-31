@@ -17,6 +17,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
+import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import kotlinx.coroutines.launch
 
@@ -27,7 +28,7 @@ import kotlinx.coroutines.launch
 internal class Page(private val app: AppCompatActivity) {
     private var web: WebView? = null
     private var insets: WindowInsetsCompat? = null
-    private var fold: FoldingFeature? = null
+    private var folds = emptyList<FoldingFeature>()
     private var angle: Float? = null
     private var last = ""
     private var told = false
@@ -59,7 +60,7 @@ internal class Page(private val app: AppCompatActivity) {
         web.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> look() }
         app.lifecycleScope.launch {
             WindowInfoTracker.getOrCreate(app).windowLayoutInfo(app).collect { info ->
-                fold = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull()
+                folds = info.displayFeatures.filterIsInstance<FoldingFeature>()
                 look()
             }
         }
@@ -102,7 +103,7 @@ internal class Page(private val app: AppCompatActivity) {
         web?.evaluateJavascript("window.onshape?.($text)", null)
     }
 
-    /** `Shape` of the interface (src/look/phone/shape.ts), in its pixels. */
+    /** `Told` of the interface (src/lib/stores/shape.svelte.ts), in its pixels. */
     private fun shape(): JSObject? {
         val web = web?.takeIf { it.width > 0 } ?: return null
         val density = app.resources.displayMetrics.density.toDouble()
@@ -111,18 +112,12 @@ internal class Page(private val app: AppCompatActivity) {
             WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
         )
         return JSObject().apply {
-            put("kind", "android")
-            put("w", web.width / density)
-            put("h", web.height / density)
             put("top", (edges?.top ?: 0) / density)
             put("right", (edges?.right ?: 0) / density)
             put("bottom", (edges?.bottom ?: 0) / density)
             put("left", (edges?.left ?: 0) / density)
-            fold?.let { fold ->
-                put("fold", box(fold.bounds, at, density))
-                put("half", fold.state == FoldingFeature.State.HALF_OPENED)
-                put("apart", fold.isSeparating)
-            }
+            put("folds", JSArray(folds.map { box(it.bounds, at, density) }))
+            put("half", folds.any { it.state == FoldingFeature.State.HALF_OPENED })
             angle?.let { put("angle", it.toDouble()) }
         }
     }

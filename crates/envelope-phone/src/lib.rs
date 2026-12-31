@@ -102,9 +102,10 @@ impl From<PluginInvokeError> for Stopped {
 #[derive(Clone)]
 pub struct Phone(PluginHandle<Wry>);
 
-/// Tauri's plugin, which has to be there before [`phone`] is asked for.
+/// Tauri's plugin, which has to be there before [`phone`] is asked for. What the
+/// interface may ask of it is found by the name of this crate.
 pub fn plugin() -> TauriPlugin<Wry> {
-    tauri::plugin::Builder::new("phone")
+    tauri::plugin::Builder::new(env!("CARGO_PKG_NAME"))
         .setup(|app, api| {
             #[cfg(target_os = "ios")]
             let handle = api.register_ios_plugin(init_plugin_phone)?;

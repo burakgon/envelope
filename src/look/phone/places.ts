@@ -5,14 +5,15 @@ import { h, type Own } from '../kit/dom';
 import { I } from '../kit/icons';
 import { badge } from '../kit/lens';
 import { face } from '../kit/face';
-import { menu, type Item } from '../kit/card';
+import { menu, widest, type Item } from '../kit/card';
 import { type MessageKey } from '../../lib/i18n';
 import { accounts, t, you, type Id } from '../world';
 import * as boxes from '../mail/boxes';
 import type { Place } from '../side';
 import { onme } from '../me';
+import { outward } from './plan';
 
-const { side, at } = app;
+const { side } = app;
 type Way = [Place, MessageKey, Own];
 const MAIL: Way[] = [['inbox', 'mailbox.inbox', I.inbox], ['later', 'look.later', I.clock], ['starred', 'mailbox.starred', I.stars], ['sent', 'mailbox.sent', I.sent], ['archive', 'mailbox.archive', I.box], ['folder', 'sidebar.folders', I.folder]];
 const MORE: Way[] = [['todo', 'look.todo', I.todo], ['people', 'search.people', I.humans]];
@@ -28,7 +29,7 @@ export function places(from: HTMLElement) {
     return h(`button.whose-one${app.lens === id ? '.on' : ''}`, { type: 'button', 'data-slide': '', onclick: () => (card.shut(), app.through(id)) }, h('span.badge-in', null, badge(a), n ? h('small', null, n) : null), h('span', null, a?.name ?? 'All'));
   });
   const above = who.length ? h('div.whose-row', null, who) : undefined;
-  const card = menu(from, [...MAIL.map(line), ...MORE.map(line).map((x, i) => (i ? x : { ...x, line: true })), { label: you.name, body: h('span.me-line', null, face('you', 28), h('span', null, you.name), h('i', { html: I.gear })), line: true, does: () => onme(from) }], { w: Math.min(312, at.W - 28), way: ['up'], align: 'start', above, r: 27 });
+  const card = menu(from, [...MAIL.map(line), ...MORE.map(line).map((x, i) => (i ? x : { ...x, line: true })), { label: you.name, body: h('span.me-line', null, face('you', 28), h('span', null, you.name), h('i', { html: I.gear })), line: true, does: () => onme(from) }], { w: Math.min(312, widest() - 4), way: outward(), align: 'start', above, r: 27 });
   card.content.classList.add('places-menu');
   [...card.content.querySelectorAll('.item')].forEach((el, i) => el.classList.toggle('here', [...MAIL, ...MORE][i]?.[0] === app.box()));
   return card;

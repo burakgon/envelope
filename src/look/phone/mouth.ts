@@ -4,6 +4,7 @@ import * as app from '../app';
 import { h } from '../kit/dom';
 import { after, calm, now, run } from '../kit/clock';
 import { Spring, clamp, mix, smooth } from '../kit/spring';
+import { plan } from './plan';
 import { below, mouth } from './stage';
 import { rubber, tick } from './touch';
 
@@ -26,7 +27,9 @@ const FAR = 92;
 let holds = false;
 let armed = false;
 let waits = false;
-export const at_ = (px: number) => x.go(clamp(px / at.W, 0.16, 0.84));
+/** Where there is only one page it goes across all of the phone. */
+const across = () => (plan.pages > 1 ? plan.page.x : at.W);
+export const at_ = (px: number) => x.go(clamp(px / across(), 0.16, 0.84));
 export { at_ as at };
 export function pull(over: number) {
   if (waits) return;
@@ -73,15 +76,16 @@ export function draw() {
   const on = y.x > 0.4;
   el.style.visibility = on ? 'visible' : 'hidden';
   if (!on) return;
-  const W = at.W;
+  const W = across();
   const top = below();
   const hh = y.x;
   // While it waits it breathes.
   const air = waits && !calm() ? Math.sin(now() / 190) * 4 * up.x : 0;
-  const id = `${hh.toFixed(1)} ${x.x.toFixed(3)} ${up.x.toFixed(3)} ${air.toFixed(1)} ${app.lens} ${top}`;
+  const id = `${hh.toFixed(1)} ${x.x.toFixed(3)} ${up.x.toFixed(3)} ${air.toFixed(1)} ${app.lens} ${top} ${W}`;
   if (id === was) return;
   was = id;
   el.style.transform = `translate3d(0,${top}px,0)`;
+  el.style.width = `${W}px`;
   el.style.height = `${hh.toFixed(1)}px`;
   svg.setAttribute('viewBox', `0 -40 ${W} ${Math.max(1, hh + 80)}`);
   svg.style.height = `${hh + 80}px`;

@@ -47,9 +47,9 @@ final class Page {
   /// The shape of the window, waited for at the very start.
   func shaped() async -> Shape? {
     for _ in 0..<60 {
-      if let shape = shape?.shape, shape.w > 0 {
+      if let shape, shape.known {
         told = true
-        return shape
+        return shape.shape
       }
       try? await Task.sleep(for: .milliseconds(16))
     }
@@ -57,10 +57,10 @@ final class Page {
     return shape?.shape
   }
 
-  /// Dark or light as Envelope is, whatever the phone is: the clock, the
-  /// keyboard, the system's sheets.
-  func dress(dark: Bool) {
-    window?.overrideUserInterfaceStyle = dark ? .dark : .light
+  /// Dark or light as Envelope is: the clock, the keyboard, the system's
+  /// sheets. `auto`: as the phone is, which the page then follows, too.
+  func dress(dark: Bool, auto: Bool) {
+    window?.overrideUserInterfaceStyle = auto ? .unspecified : dark ? .dark : .light
   }
 
   func touch(_ kind: String) {

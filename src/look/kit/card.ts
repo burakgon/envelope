@@ -59,7 +59,9 @@ const stops = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('a[href]
 /** On a phone what one touches grows into what there is to know about it. */
 export const grown = (w: number, home?: () => HTMLElement | null) => ({ w, way: ['over'] as Way[], grows: true, pad: 0, r: 9, home });
 /** What of the window isn't there for a card. */
-export const room = { top: 10, low: 10, /** One has pressed beside it. */ beside: () => {} };
+export const room = { top: 10, low: 10, left: 0, right: 0, /** One has pressed beside it. */ beside: () => {}, /** Where it has to go, if what was pressed says so. */ way: (_: HTMLElement): Way[] | null => null };
+/** The widest there can be on a phone. */
+export const widest = () => innerWidth - room.left - room.right - 24;
 /** Much of how something looks comes from where it stands. A copy that lies somewhere else has to be told. */
 const LOOKS = ['display', 'gap', 'alignItems', 'justifyContent', 'padding', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'textAlign'] as const;
 const alike = (it: Element, copy: HTMLElement | SVGElement) => {
@@ -142,12 +144,12 @@ export class Card {
     let hh = this.high();
     // What a menu says can be read to its end, if there is room for that.
     const over_ = Math.max(0, ...[...content.querySelectorAll<HTMLElement>(':scope.menu .item:not(.own) > span')].map((x) => x.scrollWidth - x.clientWidth));
-    if (over_) (w = Math.min(innerWidth - 24, Math.round(w * 1.5), w + over_ + 1)), (content.style.width = `${w}px`), (hh = this.high());
-    const m = 10;
-    const fits = (way: Way) => (way === 'over' ? true : way === 'down' ? f.y + f.h + hh < innerHeight - room.low : way === 'up' ? f.y - hh > room.top : way === 'left' ? f.x - w > m : f.x + f.w + w < innerWidth - m);
-    const ways = opt.way ?? ['down', 'up'];
+    if (over_) (w = Math.min(widest(), Math.round(w * 1.5), w + over_ + 1)), (content.style.width = `${w}px`), (hh = this.high());
+    const [m, W] = [10 + room.left, innerWidth - room.right];
+    const fits = (way: Way) => (way === 'over' ? true : way === 'down' ? f.y + f.h + hh < innerHeight - room.low : way === 'up' ? f.y - hh > room.top : way === 'left' ? f.x - w > m : f.x + f.w + w < W - 10);
+    const ways = (opt.way?.[0] !== 'over' && room.way(from)) || (opt.way ?? ['down', 'up']);
     const way = ways.find(fits) ?? ways[0];
-    const along = (a: number, size: number, big: number, room: number) => clamp(opt.align === 'end' ? a + size - big : opt.align === 'middle' ? a + size / 2 - big / 2 : a, m, room - big - m);
+    const along = (a: number, size: number, big: number, from: number, to: number) => clamp(opt.align === 'end' ? a + size - big : opt.align === 'middle' ? a + size / 2 - big / 2 : a, from, Math.max(from, to - big));
     this.solid = !!opt.solid;
     this.up = way === 'up';
     this.free = !!opt.grows;
@@ -157,11 +159,11 @@ export class Card {
     this.goal =
       way === 'over'
         ? opt.grows
-          ? { x: clamp(f.x + f.w / 2 - w / 2, m, innerWidth - w - m), y: clamp(f.y, room.top, Math.max(room.top, innerHeight - hh - room.low)), w, h: hh, r: 24 }
-          : { x: clamp(f.x - (opt.shift?.[0] ?? 0), 4, innerWidth - w - 4), y: clamp(f.y - (opt.shift?.[1] ?? 0), 4, Math.max(4, innerHeight - hh - 4)), w, h: hh, r: 18 }
+          ? { x: clamp(f.x + f.w / 2 - w / 2, m, Math.max(m, W - w - 10)), y: clamp(f.y, room.top, Math.max(room.top, innerHeight - hh - room.low)), w, h: hh, r: 24 }
+          : { x: clamp(f.x - (opt.shift?.[0] ?? 0), m - 6, Math.max(m - 6, W - w - 4)), y: clamp(f.y - (opt.shift?.[1] ?? 0), 4, Math.max(4, innerHeight - hh - 4)), w, h: hh, r: 18 }
         : way === 'down' || way === 'up'
-        ? { x: along(f.x, f.w, w, innerWidth), y: way === 'down' ? Math.max(room.top, Math.min(f.y + f.h - 1, innerHeight - hh - room.low)) : Math.max(room.top, f.y - hh + 1), w, h: hh, r: over.closest('.phone') ? 22 : 14 }
-        : { x: clamp(way === 'left' ? f.x - w + 1 : f.x + f.w - 1, m, innerWidth - w - m), y: along(f.y, f.h, hh, innerHeight), w, h: hh, r: 14 };
+        ? { x: along(f.x, f.w, w, m, W - 10), y: way === 'down' ? Math.max(room.top, Math.min(f.y + f.h - 1, innerHeight - hh - room.low)) : Math.max(room.top, f.y - hh + 1), w, h: hh, r: over.closest('.phone') ? 22 : 14 }
+        : { x: clamp(way === 'left' ? f.x - w + 1 : f.x + f.w - 1, m, Math.max(m, innerWidth - w - 10)), y: along(f.y, f.h, hh, room.top, innerHeight - room.low), w, h: hh, r: over.closest('.phone') ? 22 : 14 };
     const g = this.goal;
     this.wish = g.y;
     this.c = new Spring(g.y, NEAR);
@@ -558,7 +560,7 @@ export function menu(from: HTMLElement, all: Item[], opt: MenuLook = {}) {
     c.shut();
     it.does?.();
   };
-  const w = hand && !opt.solid ? Math.min(innerWidth - 24, Math.round((opt.w ?? 224) * 1.18)) : opt.w ?? 224;
+  const w = hand && !opt.solid ? Math.min(widest(), Math.round((opt.w ?? 224) * 1.18)) : opt.w ?? 224;
   const c = new Card(from, el, { w, way: opt.way, align: opt.align, pad: opt.pad, r: opt.r, solid: opt.solid, shift: opt.shift, copy: !opt.solid && !opt.bare });
   // Whoever hears the page instead of seeing it is told what they are at. A text one is writing in keeps the caret.
   const had = document.activeElement as HTMLElement | null;

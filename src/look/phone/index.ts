@@ -1,5 +1,5 @@
 // The same app on a phone. Nothing is missing and nothing is a second time: every piece is the one from the desk, it only
-// stands somewhere else and is meant for a thumb.
+// stands somewhere else and is meant for a thumb. Where that is depends on the phone, and on how it is held (plan.ts).
 import { follows } from './back';
 import * as app from '../app';
 import { h } from '../kit/dom';
@@ -15,10 +15,12 @@ import * as boxes from '../mail/boxes';
 import { hand } from '../time/hand';
 import { button as sieve } from '../mail/sieve';
 import { says as calendars } from '../time/which';
-import { deck } from './deck';
+import { SIZE, deck } from './deck';
 import { day } from './day';
+import { lay, outward, plan } from './plan';
 import * as stage from './stage';
 import { fits, look as measure, onkeys, safe } from './safe';
+import { onshape, shape } from '../../lib/stores/shape.svelte';
 import { page as leafed } from '../app';
 import './leaf';
 import { Glide, asks, pace, quiet, rubber, tick, zones, type Grip } from './touch';
@@ -33,7 +35,6 @@ import './insight';
 import { Spring, mix } from '../kit/spring';
 import { run } from '../kit/clock';
 import type { Row } from '../mail/list';
-import { EDGE, SIZE } from './deck';
 import { carded, room } from '../kit/card';
 import { t } from '../world';
 import { set } from '../set';
@@ -46,7 +47,8 @@ void leafed;
 /** Where every piece came from, so that it goes back there when the window gets wide again. */
 const home: [HTMLElement, ParentNode, Node | null][] = [];
 const bring = (el: HTMLElement, to: ParentNode, before: Node | null = null) => (home.push([el, el.parentNode!, el.nextSibling]), to.insertBefore(el, before));
-const archive = h('button.to-archive', { type: 'button', 'aria-label': t('threadList.archive'), onclick: () => (pick.picked().length ? pick.archive() : app.archive(list.cur)) }, h('i', { html: I.archive }));
+/** Where a letter lies beside the list it has a drop of its own for that. */
+const [archive, archive2] = [0, 1].map(() => h('button.to-archive', { type: 'button', 'aria-label': t('threadList.archive'), onclick: () => (pick.picked().length ? pick.archive() : app.archive(list.cur)) }, h('i', { html: I.archive })));
 const adds = h('button.adds-one', { type: 'button', 'aria-label': t('tasks.shortcuts.newTask'), onclick: () => {
   const el = list.el.querySelector<HTMLInputElement>('.add input');
   if (!el) return;
@@ -59,16 +61,16 @@ const adds = h('button.adds-one', { type: 'button', 'aria-label': t('tasks.short
 const search = h('button.round.seek', { type: 'button', 'aria-label': t('common.search'), html: I.search, onclick: () => app.go('find') });
 /** So long as some are taken, one can take all of them. */
 const whole = h('button.pill.takes-all', { type: 'button', onclick: () => pick.everything() }, t('threadList.selectAll'));
-const seekday = h('button.round.seek-day', { type: 'button', 'aria-label': t('common.search'), html: I.search, onclick: () => (day.open(0), app.go('find')) });
+const seekday = h('button.round.seek-day', { type: 'button', 'aria-label': t('common.search'), html: I.search, onclick: () => (day.open(day.home), app.go('find')) });
 /** The free hours fold away, and what there is lies one below the other. */
 const aslist = h('button.round.as-list', { type: 'button', 'aria-label': t('look.day.list'), 'aria-pressed': 'false', html: I.rows, onclick: () => {
   tick();
-  if (at.place === 'calendar') return time.list(!time.listed);
+  if (at.place === 'calendar' || (day.rests && !plan.stands)) return time.list(!time.listed);
   // Half a page is for the hours. The list has all of it.
   set.list = true;
   day.to(2);
 } });
-time.room = () => (at.phone ? at.H - safe.top - 210 : time.view);
+time.room = () => (at.phone ? deck.free('page') - safe.top - 140 : time.view);
 time.onlist = (on) => aslist.setAttribute('aria-pressed', String(on));
 const titled = h('div.titled');
 /** The longest names of places ("Boîte de réception") are said a little smaller, and without the number if that isn't enough. */
@@ -89,6 +91,7 @@ new ResizeObserver(suits).observe(titled);
 const several = h('div.several-acts');
 deck.right.add('archive', archive);
 deck.right.add('adds', adds);
+deck.more.add('archive', archive2);
 deck.mid.add('scales', day.scales.el);
 deck.mid.add('several', several);
 let dressed = false;
@@ -110,8 +113,8 @@ function dress() {
   head.append(search, whole);
   time.right.append(aslist, seekday);
   for (const [k, el] of [['pen', app.write], ['plus', time.new], ['send', writer.go]] as const) bring(el, deck.right.el), deck.right.add(k, el);
-  bring(writer.acts, deck.mid.el), deck.mid.add('acts', writer.acts);
-  bring(finder.el, deck.mid.el), deck.mid.add('finder', finder.el);
+  bring(writer.acts, deck.pen.el), deck.pen.add('acts', writer.acts);
+  bring(finder.el, deck.pen.el), deck.pen.add('finder', finder.el);
   bring(page.foot, deck.el);
   bring(reply.ear.el, page.foot);
   time.scale = day.scales;
@@ -121,6 +124,7 @@ function dress() {
   page.still = true;
   greets(true);
   list.hand(true);
+  turned();
   day.fresh(true, at.place === 'calendar');
   time.wide(at.place === 'calendar' ? set.few : 1, at.place === 'calendar', true);
   anew();
@@ -143,7 +147,7 @@ function undress() {
   unfollow();
   app.app.classList.remove('phone');
   for (const k of ['pen', 'plus', 'send']) deck.right.drop(k);
-  for (const k of ['acts', 'finder']) deck.mid.drop(k);
+  for (const k of ['acts', 'finder']) deck.pen.drop(k);
   side.lens.dress(null);
   head.querySelector('.names')!.prepend(...titled.childNodes);
   for (const [el, into, next] of home.reverse()) into.insertBefore(el, next?.parentNode === into ? next : null);
@@ -170,15 +174,56 @@ function undress() {
   anew();
 }
 room.beside = () => at.phone && quiet(900);
+room.way = (from) => (at.phone && plan.side && from.closest('.deck .knob') ? outward() : null);
+/** The drops stand below one another now, or beside each other. */
+let stood = '';
+function turned() {
+  const now = `${plan.side} ${plan.pages} ${plan.stands}`;
+  if (now === stood) return;
+  stood = now;
+  const { classList: c } = app.app;
+  c.toggle('railed', !!plan.side);
+  c.toggle('paged', plan.pages > 1);
+  c.toggle('stands', plan.stands);
+  // Where a page is narrow a letter has fewer things beside its name.
+  c.toggle('brief', plan.page.w < 430);
+  const { scales } = day;
+  scales.el.classList.toggle('up', !!plan.side);
+  requestAnimationFrame(() => scales.at >= 0 && scales.go(scales.at, true));
+  words = '';
+}
+let laid = '';
+/** Whoever has unfolded the phone goes on where they were. What had come out of a drop has gone back into it. */
+function lays() {
+  measure();
+  lay(at.W, at.H, stage.bent.x);
+  const vars = { top: safe.top, foot: safe.bottom, 'to-left': safe.left, 'to-right': at.W - plan.right, mails: plan.list.w, page: plan.page.w };
+  for (const [k, v] of Object.entries(vars)) app.app.style.setProperty(`--${k}`, `${v.toFixed(1)}px`);
+  Object.assign(room, { top: safe.top + 2, low: safe.keys.to ? safe.keys.to + 10 : Math.max(10, safe.bottom - 14), left: plan.left, right: at.W - plan.right });
+  const now = `${at.W} ${at.H} ${plan.side} ${plan.pages} ${plan.stands} ${plan.right}`;
+  if (now === laid) return;
+  laid = now;
+  if (!dressed) return;
+  carded()?.shut();
+  turned();
+  // It is another page now, not one that is on its way.
+  if (app.open.to) app.open.jump(1), app.tall.jump(1);
+  day.settles(true);
+}
 app.small.size = () => {
   const was = dressed;
-  if (at.phone || dressed) fits(at.phone);
-  if (at.phone) measure(), app.app.style.setProperty('--top', `${safe.top}px`), app.app.style.setProperty('--foot', `${safe.bottom}px`);
-  Object.assign(room, at.phone ? { top: safe.top + 2, low: safe.keys.to ? safe.keys.to + 10 : Math.max(10, safe.bottom - 14) } : { top: 10, low: 10 });
+  if (at.phone || dressed) fits();
+  stage.bent.go(at.phone && shape.half ? 1 : 0);
+  if (at.phone) lays();
+  else Object.assign(room, { left: 0, right: 0 });
   if (at.phone === dressed) return;
+  laid = '';
   at.phone ? dress() : undress();
+  if (at.phone) lays();
   if (was !== dressed) calendars();
 };
+
+onshape(() => at.phone && day.unfolds(shape.angle));
 
 // ---------- What the three drops are for right now ----------
 
@@ -187,46 +232,66 @@ let seen = '';
 let words = '';
 function tell() {
   const n = pick.picked().length;
+  // Beside the mail the day is only there. Whoever wants more of it than that is in the calendar.
+  day.settles();
+  const { home } = day;
   // The ruler has to be out of the way before anything else comes to where it was.
-  const cal = day.k.to > 0 ? day.k.x > 0.36 || calm() : day.k.x > 0.62;
+  const cal = day.k.to > home ? day.k.x > home + 0.36 || calm() : scene === 'calendar' && day.k.x > home + 0.62;
   const { other } = app;
   const letter = open.to && !other && page.letter;
   const talks = letter && !page.foot.classList.contains('none');
   const now = cal ? 'calendar' : n ? 'several' : writer.on && other ? 'write' : other && open.to ? 'sheet' : letter ? (talks ? 'letter' : 'read') : app.box() === 'find' ? 'find' : 'list';
   const wide = talks && !cal && reply.el.classList.contains('on');
-  const id = `${now} ${wide} ${app.box()} ${n}`;
+  const two = plan.pages > 1;
+  /** All of them stand in one line, and what one writes in needs it. */
+  const lone = !plan.side && !two;
+  const id = `${now} ${wide} ${app.box()} ${n} ${two} ${plan.side} ${home}`;
   if (id === words) return;
   words = id;
   const deeper = ['list', 'find', 'letter', 'read', 'sheet'];
   const way = deeper.indexOf(now) >= 0 && deeper.indexOf(scene) >= 0 ? Math.sign(deeper.indexOf(now) - deeper.indexOf(scene)) : 0;
   scene = now;
   app.app.dataset.scene = now;
-  deck.want = { calendar: 'mail', several: 'close', write: 'close', sheet: 'back', letter: 'back', read: 'back', find: 'back', list: 'places' }[now];
+  // Beside the list a letter is shut where it lies, and what one can do everywhere stays where it was.
+  const open_ = two && (letter || now === 'sheet');
+  const box = app.box();
+  const list_ = box === 'todo' ? 'adds' : 'pen';
+  deck.want = open_ && now !== 'several' && now !== 'calendar' ? (box === 'find' ? 'back' : 'places') : { calendar: 'mail', several: 'close', write: 'close', sheet: 'back', letter: 'back', read: 'back', find: 'back', list: 'places' }[now];
   deck.look(-way);
-  deck.right.turn({ calendar: 'plus', several: 'archive', write: 'send', sheet: 'pen', letter: 'archive', read: 'archive', find: 'pen', list: app.box() === 'todo' ? 'adds' : 'pen' }[now]);
-  deck.right.el.classList.toggle('push', now !== 'letter' && now !== 'read' && now !== 'several');
-  deck.mid.turn({ calendar: 'scales', several: 'several', write: 'acts', find: 'finder' }[now as 'find'] ?? '');
-  deck.l.go(wide ? 0 : 1);
-  deck.r.go(wide || now === 'find' ? 0 : 1);
-  deck.m.go(['calendar', 'several', 'write', 'find'].includes(now) ? 1 : 0);
-  day.shown.go(['list', 'sheet', 'read', 'calendar'].includes(now) ? 1 : 0);
+  const right = { calendar: 'plus', several: 'archive', write: 'send', sheet: 'pen', letter: two ? list_ : 'archive', read: two ? list_ : 'archive', find: 'pen', list: list_ }[now];
+  deck.right.turn(right);
+  deck.right.el.classList.toggle('push', right !== 'archive');
+  deck.more.turn('archive');
+  deck.mid.turn({ calendar: 'scales', several: 'several' }[now as 'several'] ?? '');
+  deck.pen.turn({ write: 'acts', find: 'finder' }[now as 'find'] ?? '');
+  deck.tall = now === 'several' ? 236 : 190;
+  // The one who writes has the whole line. In a column nobody is in the way of that.
+  const line = wide && !plan.side;
+  deck.l.go(line && lone ? 0 : 1);
+  deck.r.go(line || (now === 'find' && lone) ? 0 : 1);
+  deck.x.go(two && letter && !n && !cal && !line ? 1 : 0);
+  deck.m.go(cal || n ? 1 : 0);
+  deck.p.go(now === 'write' || now === 'find' ? 1 : 0);
+  deck.foot.list.go(now === 'find' ? 1 : 0);
+  deck.foot.page.go(now === 'write' || now === 'letter' || (now === 'find' && !two) ? 1 : 0);
+  day.shown.go(now === 'calendar' ? 1 : now === 'several' || (lone ? now === 'letter' || now === 'write' || now === 'find' : !plan.side && now === 'find') ? 0 : 1);
   page.foot.classList.toggle('here', now === 'letter');
   if (n) whole.textContent = n < list.letters.filter((r) => r.kind === 'letter').length ? t('threadList.selectAll') : t('look.pick.none');
   if (n) several.replaceChildren(h('b', null, `${n}`), ...([['later', t('look.later'), (el: HTMLElement) => pick.later(el)], ['shelf', t('threadList.move'), (el: HTMLElement) => pick.move(el)], ['dot', pick.waits() ? t('phone.read') : t('phone.unread'), () => pick.unread()], ['trash', t('common.delete'), () => pick.archive('trash')]] as const).map(([i, name, f]) => h('button.several-act', { type: 'button', onclick: (e: Event) => f(e.currentTarget as HTMLElement) }, h('i', { html: I[i] }), h('span', null, name))));
 }
-deck.back.addEventListener('click', () => (open.to ? app.shut() : app.go(app.box() === 'find' ? app.mailbox() : 'inbox')));
+deck.back.addEventListener('click', () => (open.to && plan.pages < 2 ? app.shut() : app.go(app.box() === 'find' ? app.mailbox() : 'inbox')));
 deck.close.addEventListener('click', () => (pick.picked().length ? pick.clear() : writer.puts()));
-deck.mail.addEventListener('click', () => day.to(0));
+deck.mail.addEventListener('click', () => day.to(day.home));
 deck.places.addEventListener('click', () => places(deck.left.el));
 day.strip.addEventListener('click', () => day.to(2));
 day.el.querySelector('.grab')!.addEventListener('click', () => day.half && day.to(2));
-app.small.calendar = (on) => day.k.to === (on ? 2 : 0) || day.open(on ? 2 : 0);
+app.small.calendar = (on) => day.k.to === (on ? 2 : day.home) || day.open(on ? 2 : day.home);
 app.small.seen = () => day.k.to > 0;
 app.small.spot = (d, m) => day.spot(d, m);
 app.small.gulp = () => day.gulp();
 app.small.turn = (r, way) => stage.turn(r, way);
 app.small.tell = () => at.phone && tell();
-app.small.pen = () => ({ x: at.W - EDGE - SIZE, y: deck.y, w: SIZE, h: SIZE, r: SIZE / 2 });
+app.small.pen = () => deck.last();
 app.small.roll = roll;
 app.small.choose = choose;
 app.small.mine = () => (day.k.to > 0 ? null : pieces.mine());
@@ -254,7 +319,7 @@ app.small.ask = (el) => {
   const b = page.body;
   const r = el.getBoundingClientRect();
   const low = Math.min(r.bottom, r.top + 90);
-  const by = low - (day.mid - 44);
+  const by = low - (plan.floor - 44);
   if (by > 0) {
     const from = b.scrollTop;
     const k = new Spring(0, [21, 1]).go(1);
@@ -273,12 +338,12 @@ app.small.draw = () => {
   deck.count(boxes.unread('inbox'));
   // What one is told stands above whatever is highest there.
   const { classList: foot } = page.foot;
-  stage.raise(!foot.contains('here') ? 12 : reply.el.classList.contains('on') ? 12 + Math.max(0, parseFloat(reply.el.style.height) - SIZE) + (reply.ear.el.classList.contains('on') ? 52 : 0) : quick.childElementCount ? 62 : 12);
+  stage.raise(!foot.contains('here') || plan.pages > 1 ? 12 : reply.el.classList.contains('on') ? 12 + Math.max(0, parseFloat(reply.el.style.height) - SIZE) + (reply.ear.el.classList.contains('on') ? 52 : 0) : quick.childElementCount ? 62 : 12);
   const live = stage.draw();
   mouth.draw();
   pieces.draw();
   if (asked && asked !== page.letter) (asked = null), (page.inner.style.minHeight = '');
-  else if (asked && !day.k.to) lowers();
+  else if (asked && day.k.to <= day.home) lowers();
   return live;
 };
 app.also.push((dt) => {
@@ -349,8 +414,12 @@ zones.push({ on: '.note [data-takes]', pull: (f, way) => {
     },
   };
 } });
-// The day is pulled up out of its drop, and down again by its head.
-zones.push({ on: '.next-up, .grab, .day-sheet header, .day-sheet .days', pull: (f, way) => way === 'y' && day.pull() });
+// The day is pulled up out of its drop, and down again by its head. Out of the column, and out of a page of its own, it
+// comes to the side.
+zones.push({ on: '.next-up, .grab, .day-sheet header, .day-sheet .days', pull: (f, way) => {
+  const aside = way === 'x' && (day.rests || (!!plan.side && !f.el.closest('.days')));
+  return aside ? day.pull('x') : way === 'y' && !(day.rests && !plan.stands) && day.pull();
+} });
 
 zones.push({
   on: '.day-sheet .field, .day-sheet .long, .day-sheet .days',
@@ -403,6 +472,8 @@ const puts = (r: Row): Grip => ({
     app.wake();
   },
 });
+/** The letter lies where the list was. Beside it the list goes on as before. */
+const covered = () => open.to && plan.pages < 2;
 zones.push({
   on: '.list, .mail > .empty, .head',
   down: (f) => {
@@ -414,13 +485,13 @@ zones.push({
   },
   pull: (f, way) => {
     glows();
-    if (open.to) return null;
+    if (covered()) return null;
     const r = f.el.closest('.list') ? list.find(f.y) : null;
     if (way === 'x') return r?.letter && !pick.picked().length ? pull.grip(r) : r?.look?.leaves && f.dx < 0 ? puts(r) : null;
     // Whoever looks through what was found doesn't need the keyboard any more.
     const on = document.activeElement as HTMLElement | null;
     if (on?.matches('.finder input, .add input')) on.blur();
-    list.leave();
+    if (!open.to) list.leave();
     if (r?.letter && f.el.closest('.face') && pick.picked().length) return pick.paint(r);
     mouth.at(f.x);
     return letters.grip();
@@ -431,7 +502,7 @@ zones.push({
     if (!r || f.el.closest('.finder, input')) return null;
     if (r.letter && f.el.closest('.face')) return pick.paint(r);
     const menu = () => (list.take(r), asks(f));
-    return r.letter && day.half && !open.to ? lift(r, f, menu) : menu();
+    return r.letter && day.half && (!open.to || plan.pages > 1) ? lift(r, f, menu) : menu();
   },
 });
 addEventListener('pointerup', () => (glows(), at.phone && !open.to && after(160, () => open.to || open.x > 0.01 || at.place === 'calendar' || pick.picked().length || list.leave())));

@@ -1,6 +1,6 @@
-// Everything one presses with the thumb: three drops of glass at the bottom. They never go anywhere. To the left is where
-// one is, or where one came from; in the middle what one most likely wants next; to the right what one is here to do. What
-// is in them changes with what is above them.
+// Everything one presses with the thumb: three drops of glass. They never go anywhere. The first is where one is, or where
+// one came from; in the middle what one most likely wants next; the last what one is here to do. What is in them changes
+// with what is above them. They stand beside each other at the foot, or below the clock where the clock has a column.
 import * as app from '../app';
 import { draw, h, type Own } from '../kit/dom';
 import { I } from '../kit/icons';
@@ -10,11 +10,14 @@ import type { Box } from '../kit/liquid';
 import type { Place } from '../side';
 import { formatCount } from '../../lib/i18n';
 import { t } from '../world';
+import { plan } from './plan';
 import { safe } from './safe';
 
 export const SIZE = 54;
 export const GAP = 8;
 export const EDGE = 14;
+/** So much one of them takes, with what is between it and the next. */
+const EACH = SIZE + GAP;
 const ICONS: Partial<Record<Place, Own>> = { inbox: I.inbox, later: I.clock, starred: I.stars, sent: I.sent, archive: I.box, folder: I.folder, todo: I.todo, people: I.humans, find: I.search, settings: I.gear, calendar: I.mail };
 
 /** One of the drops. What was in it gets small, and what comes gets large in the same place. */
@@ -51,14 +54,22 @@ export class Slot {
 
 class Deck {
   readonly left = new Slot('left');
+  /** One more, where there is room for it: what one does with the letter that lies open beside the list. */
+  readonly more = new Slot('more');
   readonly mid = new Slot('mid');
+  /** What one writes in. It is as long as its page, whatever the others do. */
+  readonly pen = new Slot('line');
   readonly right = new Slot('right');
-  readonly el = h('div.deck', null, h('i.dusk'), this.left.el, this.mid.el, this.right.el);
-  /** How much of the two at the sides is there. What is in the middle takes their room. */
+  readonly el = h('div.deck', null, h('i.dusk'), this.left.el, this.more.el, this.mid.el, this.pen.el, this.right.el);
+  /** How much of each is there. What is in the middle takes the room of the others. */
   readonly l = new Spring(1, [30, 0.84]);
   readonly r = new Spring(1, [30, 0.84]);
+  readonly x = new Spring(0, [30, 0.84]);
   readonly m = new Spring(1, [32, 0.9]);
-  /** Its upper edge. */
+  readonly p = new Spring(0, [32, 0.9]);
+  /** Where the drops stand in a column the foot of a page is free, unless one writes there. */
+  readonly foot = { list: new Spring(0, [30, 1]), page: new Spring(0, [30, 1]) };
+  /** The upper edge of what stands at the foot. */
   y = 0;
   /** 1: it has made room for what is below it. */
   aside = 0;
@@ -109,37 +120,75 @@ class Deck {
     this.un.textContent = unread ? formatCount(unread) : '';
   }
   step(dt: number) {
-    for (const s of [this.l, this.r, this.m]) s.step(dt);
-    return ![this.l.still(0.001), this.r.still(0.001), this.m.still(0.001)].every(Boolean);
+    const all = [this.l, this.r, this.x, this.m, this.p, this.foot.list, this.foot.page];
+    for (const s of all) s.step(dt);
+    return !all.every((s) => s.still(0.001));
   }
-  /** Where the one in the middle is. */
+  /** The first of them, the last one, and the one more. */
+  private first = (): Box => (plan.side ? this.at_(plan.rail.top) : this.at_(this.y, plan.left + EDGE));
+  last = (): Box => (plan.side ? this.at_(this.y) : this.at_(this.y, plan.right - EDGE - SIZE));
+  private other = (): Box => (plan.side ? this.at_(plan.rail.top + this.l.x * EACH) : this.at_(this.y, plan.page.x + plan.page.w - EDGE - SIZE - this.beside * EACH));
+  /** Whether the last of them stands on the page with the letter, too. */
+  private get beside() {
+    return plan.pages > 2 ? 0 : this.r.x;
+  }
+  private at_ = (y: number, x = plan.rail.x - SIZE / 2): Box => ({ x, y, w: SIZE, h: SIZE, r: SIZE / 2 });
+  /** Where the one in the middle is: the folded day, or what one can do instead. */
   middle(): Box {
-    const x = EDGE + this.l.x * (SIZE + GAP);
-    return { x, y: this.y, w: app.at.W - x - EDGE - this.r.x * (SIZE + GAP), h: SIZE, r: SIZE / 2 };
+    if (plan.side) {
+      const y = plan.rail.top + (this.l.x + this.x.x) * EACH;
+      return { ...this.at_(y), h: this.y + SIZE - this.r.x * EACH - y };
+    }
+    const x = plan.left + EDGE + this.l.x * EACH;
+    // Unfolded it belongs to the mail on the left page.
+    const end = plan.pages > 1 ? plan.list.x + plan.list.w - EDGE : plan.right - EDGE - this.r.x * EACH;
+    return { ...this.at_(this.y, x), w: end - x };
   }
+  /** The line at the foot of a page. */
+  line(of: 'list' | 'page'): Box {
+    if (!plan.side && (plan.pages < 2 || of === 'list')) return this.middle();
+    const { x, w } = plan[of];
+    return { ...this.at_(this.y, x + EDGE), w: w - 2 * EDGE - (plan.side ? 0 : (this.beside + this.x.x) * EACH) };
+  }
+  /** How long it is in the column, what one can do instead of the day. It stands close to the thumb. */
+  tall = SIZE;
+  private hub(): Box {
+    const b = this.middle();
+    if (!plan.side) return b;
+    const h = Math.min(b.h, this.tall);
+    return { ...b, y: b.y + b.h - h, h };
+  }
+  /** Down to where one sees what is on a page. */
+  free = (of: 'list' | 'page') => (plan.side ? mix(plan.rail.low, this.y, this.foot[of].x) : this.y);
   /** Whoever writes in a card doesn't need them: they stay below the keyboard. */
   stays = false;
   place() {
-    const { W, H } = app.at;
-    const low = Math.max(safe.bottom - 8, 12);
+    const { H } = app.at;
+    const { side, page } = plan;
     const keys = this.stays ? 0 : safe.keys.x;
-    this.y = H - mix(low, 10, clamp(keys / 80)) - keys - SIZE;
-    const b = this.middle();
-    const here = this.aside;
+    this.y = mix(plan.rail.low, H - 10, clamp(keys / 80)) - keys - SIZE;
+    const here = side ? 0 : this.aside;
     const away = here * 26;
-    const put = (el: HTMLElement, x: number, w: number, k: number, from: number) => {
+    const put = (el: HTMLElement, b: Box, k: number, from: number) => {
       const s = el.style;
-      s.transform = `translate3d(${x.toFixed(2)}px,${(this.y + away).toFixed(2)}px,0) translateX(${((1 - k) * from).toFixed(2)}px) scale(${mix(0.3, 1, k).toFixed(4)})`;
-      s.width = `${w.toFixed(1)}px`;
+      const off = ((1 - k) * from).toFixed(2);
+      s.transform = `translate3d(${b.x.toFixed(2)}px,${(b.y + away).toFixed(2)}px,0) translate(${side ? 0 : off}px,${side ? off : 0}px) scale(${mix(0.3, 1, k).toFixed(4)})`;
+      s.width = `${b.w.toFixed(1)}px`;
+      s.height = `${b.h.toFixed(1)}px`;
       s.opacity = k > 0.999 && !here ? '' : String(clamp(k * 1.5 - 0.3) * (1 - here));
       s.visibility = k < 0.05 || here > 0.98 ? 'hidden' : '';
     };
-    put(this.left.el, EDGE, SIZE, this.l.x, -18);
-    put(this.right.el, W - EDGE - SIZE, SIZE, this.r.x, 18);
-    put(this.mid.el, b.x, b.w, this.m.x, 0);
+    put(this.left.el, this.first(), this.l.x, -18);
+    put(this.more.el, this.other(), this.x.x, side ? -18 : 18);
+    put(this.right.el, this.last(), this.r.x, 18);
+    put(this.mid.el, this.hub(), this.m.x, 0);
+    put(this.pen.el, this.line(this.pen.at === 'finder' ? 'list' : 'page'), this.p.x, 0);
+    const b = this.line('page');
     const s = this.el.style;
-    s.setProperty('--l', `${b.x.toFixed(1)}px`);
-    s.setProperty('--r', `${(W - b.x - b.w).toFixed(1)}px`);
+    s.setProperty('--px', `${page.x.toFixed(1)}px`);
+    s.setProperty('--pw', `${page.w.toFixed(1)}px`);
+    s.setProperty('--l', `${(b.x - page.x).toFixed(1)}px`);
+    s.setProperty('--r', `${(page.x + page.w - b.x - b.w).toFixed(1)}px`);
     s.setProperty('--low', `${(H - this.y - SIZE - away).toFixed(1)}px`);
   }
 }

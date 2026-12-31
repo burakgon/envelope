@@ -13,7 +13,7 @@ const { at, open } = app;
 function steps(): (() => void)[] {
   if (!at.phone) return [];
   const all = [...above].reverse();
-  if (day.k.to > 0) all.push(() => day.to(0));
+  if (day.k.to > day.home) all.push(() => day.to(day.home));
   if (pick.picked().length) all.push(() => pick.clear());
   if (open.to) {
     // The browser may have drawn the way back already: then nothing has to go there a second time.

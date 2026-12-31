@@ -54,12 +54,14 @@ export function lift(r: Row, f0: Finger, only: () => void): Grip {
     for (const s of [k, x, y]) s.step(dt);
     place();
     if (moved) {
-      const top = day.box().y + 70;
+      const b = day.box();
+      const [top, low] = [b.y + 70, deck.free('page') - 22];
+      const there = px > b.x && py > top - 40;
       // Held at an edge, the day goes on.
-      const by = py > deck.y - 22 ? py - deck.y + 22 : py > top - 40 && py < top + 12 ? py - top - 12 : 0;
+      const by = !there ? 0 : py > low ? py - low : py < top + 12 ? py - top - 12 : 0;
       edge = by ? edge + dt : 0;
       if (by && w && edge > (by < 0 ? 0.42 : 0.14)) time.sy.jump(clamp(time.sy.x + clamp(by, -40, 40) * dt * 12, 0, time.max));
-      const u = py > top - 40 ? time.under(px, py - 22) : null;
+      const u = there ? time.under(px, py - 22) : null;
       // It can't come back in the past.
       tell(u && u.day >= 0 ? { day: u.day, min: clamp(Math.round(u.min / 15) * 15, u.day ? 0 : soonest(), 1425), name: dayName(u.day) } : null);
       app.wake();

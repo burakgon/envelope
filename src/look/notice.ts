@@ -5,7 +5,7 @@ import * as app from './app';
 import { h, type Own } from './kit/dom';
 import { hear } from './kit/ears';
 import { after, calm } from './kit/clock';
-import { Card } from './kit/card';
+import { Card, widest } from './kit/card';
 import { face } from './kit/face';
 import { I } from './kit/icons';
 import * as boxes from './mail/boxes';
@@ -54,7 +54,7 @@ function show(l: Letter, from: HTMLElement) {
   const el = h(`div.comes-in${beside ? '.beside' : ''}`, { role: 'status' },
     h('button.who-is', { type: 'button', onclick: () => (card.shut(), void letter(l)) }, beside ? null : face(l.who, 32), h('span', null, h('b', null, people[l.who].name), h('small', null, h('em', null, l.subject), ' ', l.first))),
     act(I.box, t('threadList.archive'), () => away(l)), act(I.tick, t('message.markRead'), () => read(l)));
-  const card = (last = new Card(from, el, { w: app.at.phone ? app.at.W - 28 : beside ? 312 : 348, way: app.at.phone ? ['up'] : ['right', 'left'], r: app.at.phone ? 27 : beside ? 20 : 12, pad: beside ? 5 : 0, quiet: true }));
+  const card = (last = new Card(from, el, { w: app.at.phone ? Math.min(widest() - 4, 400) : beside ? 312 : 348, way: app.at.phone ? ['up'] : ['right', 'left'], r: app.at.phone ? 27 : beside ? 20 : 12, pad: beside ? 5 : 0, quiet: true }));
   // It goes by itself, but not while somebody is looking at it.
   let on = false;
   let end = after(6500, () => card.shut());

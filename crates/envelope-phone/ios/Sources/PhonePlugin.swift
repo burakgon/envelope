@@ -13,7 +13,8 @@ struct Said: Encodable, Sendable {
 }
 
 /// What the shell asks of the phone, by the names it has in lib.rs, and what
-/// the interface asks of it directly.
+/// the interface asks of it directly. What is `async` also `throws`: Tauri
+/// waits for an error of each, and would find something else in its place.
 final class PhonePlugin: Plugin, @unchecked Sendable {
   private let ear = Ear()
   @MainActor private lazy var browser = Browser()
@@ -74,7 +75,7 @@ final class PhonePlugin: Plugin, @unchecked Sendable {
     }
   }
 
-  @objc @MainActor func leave(_ invoke: Invoke) async {
+  @objc @MainActor func leave(_ invoke: Invoke) async throws {
     browser.leave()
     invoke.resolve()
   }
@@ -107,7 +108,7 @@ final class PhonePlugin: Plugin, @unchecked Sendable {
     invoke.resolve(["kept": kept])
   }
 
-  @objc func askToNotify(_ invoke: Invoke) async {
+  @objc func askToNotify(_ invoke: Invoke) async throws {
     await notices.ask()
     invoke.resolve()
   }
@@ -157,15 +158,19 @@ final class PhonePlugin: Plugin, @unchecked Sendable {
     invoke.resolve()
   }
 
-  struct Dress: Decodable { let dark: Bool }
+  struct Dress: Decodable {
+    let dark: Bool
+    let auto: Bool
+  }
 
   @objc @MainActor func dress(_ invoke: Invoke) async throws {
-    page?.dress(dark: try invoke.parseArgs(Dress.self).dark)
+    let dress = try invoke.parseArgs(Dress.self)
+    page?.dress(dark: dress.dark, auto: dress.auto)
     invoke.resolve()
   }
 
   /// The shape of the window, once it has one.
-  @objc @MainActor func shaped(_ invoke: Invoke) async {
+  @objc @MainActor func shaped(_ invoke: Invoke) async throws {
     invoke.resolve(await page?.shaped() ?? Shape())
   }
 }

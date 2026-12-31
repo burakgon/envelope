@@ -1,7 +1,7 @@
 import UIKit
 
-/// The window as the interface lays itself out in it (src/look/phone/shape.ts),
-/// in points.
+/// The window as the interface lays itself out in it
+/// (src/lib/stores/shape.svelte.ts), in points.
 struct Shape: Encodable, Equatable {
   struct Box: Encodable, Equatable {
     var x = 0.0
@@ -15,8 +15,6 @@ struct Shape: Encodable, Equatable {
     }
   }
 
-  var w = 0.0
-  var h = 0.0
   /// What is not ours at each edge, for the system or for a round corner.
   var top = 0.0
   var right = 0.0
@@ -28,19 +26,19 @@ struct Shape: Encodable, Equatable {
   /// How far down the system's own part of that column goes.
   var under = 0.0
   /// Where the screen folds, if it does.
-  var fold: Box?
+  var folds: [Box] = []
   /// It stands half open.
   var half = false
   /// How far it is open, from 0 to 180 degrees.
   var angle: Double?
-  /// iPad and iPhone, for what they have no other word for.
-  var kind = "ios"
 }
 
 /// Lies over the page, unseen, and follows how the window changes.
 final class ShapeView: UIView {
   private let tell: (Shape) -> Void
   private(set) var shape = Shape()
+  /// It has been looked at.
+  private(set) var known = false
   private var angle: Double?
   private var half = false
 
@@ -79,17 +77,16 @@ final class ShapeView: UIView {
   /// Says how the window is, if that is not how it was.
   func look() {
     guard window != nil, bounds.width > 0 else { return }
+    known = true
     var now = Shape()
-    (now.w, now.h) = (bounds.width, bounds.height)
     (now.top, now.right) = (safeAreaInsets.top, safeAreaInsets.right)
     (now.bottom, now.left) = (safeAreaInsets.bottom, safeAreaInsets.left)
     now.angle = angle
     if #available(iOS 27.1, *) {
       column(&now)
-      if let fold = reservedRegions(kind: .division, options: .includeInactive).first {
-        now.fold = Shape.Box(fold.frame)
-        now.half = half && fold.isActive
-      }
+      let folds = reservedRegions(kind: .division, options: .includeInactive)
+      now.folds = folds.map { Shape.Box($0.frame) }
+      now.half = half && folds.contains(where: \.isActive)
     }
     guard now != shape else { return }
     shape = now
@@ -109,9 +106,9 @@ final class ShapeView: UIView {
     // The edge is known a moment before the insets follow.
     guard width > 0 else { return }
     now.bar = right ? "right" : "left"
-    let strip = CGRect(x: right ? now.w - width : 0, y: 0, width: width, height: now.h)
+    let strip = CGRect(x: right ? bounds.width - width : 0, y: 0, width: width, height: bounds.height)
     let taken = reservedRegions(kind: .occlusion).map(\.frame)
-      .filter { $0.intersects(strip) && $0.minY < now.h / 2 }
+      .filter { $0.intersects(strip) && $0.minY < bounds.height / 2 }
     now.under = Double(taken.map(\.maxY).max() ?? 0)
   }
 }

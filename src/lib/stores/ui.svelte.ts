@@ -2,6 +2,7 @@ import { MediaQuery } from 'svelte/reactivity';
 import { api } from '../api';
 import type { SortOrder } from '../api';
 import { setLanguage, t, type LanguageSetting } from '../i18n';
+import { shape } from './shape.svelte';
 import { toasts } from './toasts.svelte';
 import { mac } from '../utils/keys';
 import { zoomPercent, zoomStep } from '../utils/zoom';
@@ -200,11 +201,11 @@ function windowOf(): { kind: WindowKind; id: number | null } {
 
 /**
  * A phone, or a window as small as one: narrow, or a touch screen as low as a phone held sideways. (One that is wider
- * than any of them is a tablet whose keyboard is open.) The desktop app never is one, however small its window or large
- * its zoom.
+ * than any of them is a tablet whose keyboard is open.) One that is unfolded stays a phone, however large it is then. The
+ * desktop app never is one, however small its window or large its zoom.
  */
 const PHONE = '(max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 960px)';
-const small = () => __TARGET__ !== 'desktop' && typeof matchMedia !== 'undefined' && matchMedia(PHONE).matches;
+const small = () => __TARGET__ !== 'desktop' && typeof matchMedia !== 'undefined' && (matchMedia(PHONE).matches || shape.opens);
 
 class Ui {
   /** This window, and the conversation or draft it is for. */
@@ -234,7 +235,7 @@ class Ui {
 
   /** One thing at a time, and three drops to hold on to (look/phone). */
   get phone(): boolean {
-    return __TARGET__ !== 'desktop' && this.narrow.current;
+    return __TARGET__ !== 'desktop' && (this.narrow.current || shape.opens);
   }
 
   async load() {

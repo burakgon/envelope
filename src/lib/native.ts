@@ -1,0 +1,39 @@
+// The app of a phone: what the interface asks of the phone itself, and what it hears of it (crates/envelope-phone).
+
+import { invoke } from '@tauri-apps/api/core';
+import { told as heard, type Told } from './stores/shape.svelte';
+
+/** In the app of a phone. That one can also be made with the mailbox of the demo, to look at it. */
+export const native = __TARGET__ === 'phone' || (__TARGET__ === 'demo' && typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window);
+export const ios = native && import.meta.env.TAURI_ENV_PLATFORM === 'ios';
+
+const ask = <T>(what: string, args: Record<string, unknown> = {}) => invoke<T>(`plugin:envelope-phone|${what}`, args);
+
+/** One feels that something has clicked, where the phone can do that. `ms`: how much. */
+export function touch(ms = 8) {
+  if (!native) return void navigator.vibrate?.(ms);
+  void ask('touch', { kind: ms < 7 ? 'tick' : ms < 10 ? 'light' : 'firm' }).catch(() => {});
+}
+
+/** That something is done, or could not be. */
+export const feels = (how: 'done' | 'no') => void (native && ask('touch', { kind: how }).catch(() => {}));
+
+/** The clock, the keyboard and whatever the phone shows by itself are dark or light as Envelope is. */
+function dress() {
+  let theme = 'system';
+  try {
+    theme = localStorage.getItem('envelope.theme') || theme;
+  } catch {
+    /* as the phone is */
+  }
+  void ask('dress', { dark: document.documentElement.dataset.theme !== 'light', auto: theme === 'system' }).catch(() => {});
+}
+
+/** Before anything is laid out: what the window is like. */
+export async function begins(): Promise<void> {
+  if (!native) return;
+  dress();
+  new MutationObserver(dress).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+  // Without an answer the page knows the edges, at least.
+  await ask<Told>('shaped').then((s) => heard(s), (e) => console.warn('envelope: the phone does not say what shape it has', e));
+}

@@ -30,6 +30,7 @@ import { mail as mailStore } from '../lib/stores/mail.svelte';
 import { tasks } from '../lib/stores/tasks.svelte';
 import { errorMessage, toasts } from '../lib/stores/toasts.svelte';
 import { ui } from '../lib/stores/ui.svelte';
+import { look as edges, onshape } from '../lib/stores/shape.svelte';
 import { safe } from './phone/safe';
 
 export const EDGE = 8;
@@ -129,7 +130,10 @@ export function strip(now = false) {
 /** One presses with a finger here, not with a pointer. */
 const fingers = matchMedia('(pointer: coarse)');
 fingers.addEventListener('change', () => size());
+// The phone itself is another one now: open, shut, turned around.
+onshape((again) => at.W && (again ? size() : wake()));
 export function size() {
+  edges();
   at.W = innerWidth;
   at.H = innerHeight - (ui.phone ? 0 : Math.round(safe.keys.to));
   at.phone = ui.phone;
