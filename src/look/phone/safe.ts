@@ -8,7 +8,7 @@ export const safe = { top: 0, bottom: 0, left: 0, right: 0, /** How high the key
     it, and we make room for it ourselves. */
 const meta = document.querySelector<HTMLMetaElement>('meta[name=viewport]');
 export function fits() {
-  const says = 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual';
+  const says = 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual' + (__TARGET__ === 'phone' ? ', user-scalable=no' : '');
   if (meta && meta.content !== says) meta.content = says;
 }
 export function look() {

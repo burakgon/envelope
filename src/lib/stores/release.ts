@@ -23,12 +23,17 @@ export const shown = (writing: Writing[] = []): object => ({ ...itself?.here(), 
 
 /** Where the app is, kept in this tab for when the page is loaded again (a phone drops it whenever it needs the memory). */
 const PLACE = 'envelope.place';
+/** A phone ends an app that nobody looks at, and the tab with it. Whoever comes back after an hour starts in the inbox. */
+const SHELL = __TARGET__ === 'phone';
+const LASTS = 3_600_000;
+const kept = SHELL ? localStorage : sessionStorage;
 
 /** Where the app was before the page was loaded again; null where it starts anew. */
 export function keptPlace(): unknown {
   if (__TARGET__ === 'desktop' || !(ui.phone || api.platform === 'web')) return null;
   try {
-    return JSON.parse(sessionStorage.getItem(PLACE) ?? 'null');
+    const place = JSON.parse(kept.getItem(PLACE) ?? 'null') as { left?: number } | null;
+    return SHELL && Date.now() - (place?.left ?? 0) > LASTS ? null : place;
   } catch {
     return null;
   }
@@ -41,12 +46,13 @@ export function keepPlace(): () => void {
     if (!itself || !(ui.phone || api.platform === 'web')) return;
     const writing = compose.list.flatMap((c) => (c.draftId === null ? [] : [{ draft: c.draftId, minimized: c.minimized }]));
     try {
-      sessionStorage.setItem(PLACE, JSON.stringify(shown(writing)));
+      kept.setItem(PLACE, JSON.stringify(SHELL ? { ...shown(writing), left: Date.now() } : shown(writing)));
     } catch {
       /* no room, or not allowed: it starts in the inbox */
     }
   };
-  const hidden = () => document.hidden && write();
+  // A draft may only now get its number, by which the next page finds it.
+  const hidden = () => document.hidden && (write(), void compose.saveNow().then(write));
   window.addEventListener('pagehide', write);
   document.addEventListener('visibilitychange', hidden);
   return () => {

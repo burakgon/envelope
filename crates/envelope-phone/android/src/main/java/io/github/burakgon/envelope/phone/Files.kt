@@ -123,6 +123,24 @@ internal class Files(private val app: AppCompatActivity) {
             ?: "application/octet-stream"
 }
 
+/**
+ * What another app wants written, as a `mailto:` link. Whom it is for, the
+ * subject and the text come in the link itself or beside it.
+ */
+internal fun letter(intent: Intent): String {
+    val link = intent.data?.takeIf { it.scheme == "mailto" }?.toString() ?: "mailto:"
+    val more = buildList {
+        for ((name, extra) in listOf(
+            "to" to Intent.EXTRA_EMAIL, "cc" to Intent.EXTRA_CC, "bcc" to Intent.EXTRA_BCC,
+        )) intent.getStringArrayExtra(extra)?.forEach { add(name to it) }
+        intent.getStringExtra(Intent.EXTRA_SUBJECT)?.let { add("subject" to it) }
+        intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let { add("body" to it.toString()) }
+    }
+    if (more.isEmpty()) return link
+    val said = more.joinToString("&") { (name, value) -> "$name=${Uri.encode(value)}" }
+    return "$link${if ('?' in link) "&" else "?"}$said"
+}
+
 /** The files that an app shares with this one; null when it shares nothing. */
 internal fun shared(intent: Intent): List<Uri>? {
     val stream = Intent.EXTRA_STREAM

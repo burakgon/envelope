@@ -496,6 +496,7 @@
   "compose.attachTitle": "Manca un allegato?",
   "compose.attachMessage": "Il messaggio menziona «{word}», ma non c’è nessun allegato.",
   "compose.attach": "Allega",
+  "compose.shareMissed": "{count, plural, one {L’altra app non ha permesso a Envelope di leggere il file.} other {L’altra app non ha permesso a Envelope di leggere # file.}}",
   "compose.sendAnyway": "Invia comunque",
   "compose.editAddresses": "Modifica",
   "compose.checkAddressesTitle": "{count, plural, one {Indirizzo da verificare} other {Indirizzi da verificare}}",

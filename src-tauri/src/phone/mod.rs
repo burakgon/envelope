@@ -34,7 +34,11 @@ pub fn run() {
         .init();
     tracing::info!("Envelope {}", env!("CARGO_PKG_VERSION"));
 
-    let app = tauri::Builder::default()
+    let app = tauri::Builder::default();
+    // iOS ends the page of an app that is short of memory, and not the app.
+    #[cfg(target_os = "ios")]
+    let app = app.on_web_content_process_terminate(|page| main_window::reload(page.app_handle()));
+    let app = app
         .plugin(envelope_phone::plugin())
         .register_asynchronous_uri_scheme_protocol("att", protocol::handle)
         .setup(|app| {
@@ -57,9 +61,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Envelope could not start");
     app.run(|app, event| match event {
+        // Android's come as a [`Said`]: here nothing tells a file to open from
+        // one to send.
+        #[cfg(target_os = "ios")]
         RunEvent::Opened { urls } => {
             for url in urls {
-                desktop::opened(app, url);
+                desktop::opened(app, &url);
             }
         }
         RunEvent::Exit => {
@@ -78,11 +85,14 @@ fn hear(app: &AppHandle, said: Said) {
         Said::Network { available } => crate::signals::network_changed(app, available),
         Said::Pressed { about, action } => notify::pressed(app, &about, &action),
         Said::Look { turn } => signals::look(app, turn),
-        Said::Shared {
-            subject,
-            text,
-            files,
-        } => desktop::shared(app, subject, text, files),
+        Said::Link { link } => desktop::link(app, &link),
+        #[cfg(target_os = "android")]
+        Said::File { file } => desktop::file(app, file),
+        #[cfg(target_os = "android")]
+        Said::Shared { letter, files } => desktop::shared(app, letter, files),
+        // iOS gives a copy, not something to read (`RunEvent::Opened`).
+        #[cfg(target_os = "ios")]
+        Said::File { .. } | Said::Shared { .. } => {}
         Said::Push { .. } => {}
     }
 }

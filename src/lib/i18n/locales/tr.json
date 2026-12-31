@@ -496,6 +496,7 @@
   "compose.attachTitle": "Bir ek mi unutuldu?",
   "compose.attachMessage": "İletide “{word}” geçiyor ama ekli dosya yok.",
   "compose.attach": "Dosya ekle",
+  "compose.shareMissed": "{count, plural, one {Diğer uygulama, Envelope’un dosyayı okumasına izin vermedi.} other {Diğer uygulama, Envelope’un # dosyayı okumasına izin vermedi.}}",
   "compose.sendAnyway": "Yine de gönder",
   "compose.editAddresses": "Düzenle",
   "compose.checkAddressesTitle": "{count, plural, one {Adresi kontrol edin} other {Adresleri kontrol edin}}",

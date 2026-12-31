@@ -1,6 +1,7 @@
 package io.github.burakgon.envelope.phone
 
 import android.app.Activity
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.webkit.WebView
@@ -107,23 +108,30 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         if (!browser.cameBack(intent)) given(intent)
     }
 
-    /** What the app was opened with: a notification, or what another app shares. */
+    /** What the app was opened with: a notification, a link, a file, or what another app shares. */
     private fun given(intent: Intent) {
         val about = intent.getStringExtra(Notices.ABOUT)
         if (about != null) {
             intent.removeExtra(Notices.ABOUT)
             return Ear.say("pressed", "about" to about, "action" to "")
         }
-        // Turned round or made anew, the window still has what it came with.
+        // Among the apps that were used last, the window still has what it once came with.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        val shared = shared(intent) ?: return
+        val action = intent.action
+        val link = intent.data?.takeIf { action == Intent.ACTION_VIEW || action == Intent.ACTION_SENDTO }
+        val shared = shared(intent)
+        when {
+            link?.scheme == ContentResolver.SCHEME_CONTENT -> Ear.say("file", "file" to link.toString())
+            link?.scheme in setOf("webcal", "webcals") -> Ear.say("link", "link" to link.toString())
+            link?.scheme == "mailto" || shared != null -> Ear.say(
+                "shared",
+                "letter" to letter(intent),
+                "files" to JSArray(shared.orEmpty().map(Uri::toString)),
+            )
+            else -> return
+        }
+        // Once is enough: turned round, the window has the same again.
         intent.action = Intent.ACTION_MAIN
-        Ear.say(
-            "shared",
-            "subject" to (intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: ""),
-            "text" to (intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: ""),
-            "files" to JSArray(shared.map(Uri::toString)),
-        )
     }
 
     override fun onResume() {

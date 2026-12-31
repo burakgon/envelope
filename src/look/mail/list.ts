@@ -301,6 +301,9 @@ export class Row {
     const a = clamp(this.there.x);
     this.el.style.transform = `translate3d(${this.dx.x.toFixed(2)}px,${y.toFixed(2)}px,0)`;
     this.el.style.opacity = a < 0.999 ? String(clamp(a * 1.7 - 0.7)) : '';
+    // Whoever listens to the page is told where a row is by its box. It has its last height at once, and so is not laid
+    // out anew on the way there.
+    if (this.words) say(this.el, 'height', `${this.at(this.k.to).toFixed(0)}px`);
     // What has something of its own in it needs to know how wide it is.
     if (!this.words) return void (this.own && say(this.el, 'width', `${w.toFixed(1)}px`));
     const k = this.k.x;

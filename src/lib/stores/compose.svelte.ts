@@ -228,7 +228,7 @@ class Compose {
     return this.list[this.list.length - 1];
   }
 
-  new(prefill: Partial<DraftInput> = {}) {
+  new(prefill: Partial<DraftInput> = {}): ComposerState | undefined {
     if (mail.accounts.length === 0) {
       ui.open('addAccount');
       return;
@@ -239,7 +239,7 @@ class Compose {
       return;
     }
     const data = this.withSignature({ ...emptyDraft(prefill.accountId ?? this.defaultAccount()), ...prefill });
-    this.open(data);
+    return this.open(data);
   }
 
   /** A `mailto:` link, followed in a message or from another app (or `--compose`, and New message in the tray). */
@@ -248,11 +248,15 @@ class Compose {
   }
 
   /** Something shared from another app of the phone: what it says, and the files it brings. */
-  async fromShare({ subject, text, files }: Shared) {
+  async fromShare({ letter, files, missed }: Shared) {
+    if (missed) toasts.error(t('compose.shareMissed', { count: missed }));
+    if (missed && !files.length && letter === 'mailto:') return;
     try {
       const all = files.length ? await api.fileInfo(files) : [];
       const attachments = all.map((f) => ({ filename: f.filename, mimeType: f.mimeType, size: f.size, path: f.path }));
-      this.new({ ...mailtoDraft(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`), attachments });
+      const c = this.new({ ...mailtoDraft(letter), attachments });
+      // Nothing else has it any more, so it is saved like something one has written.
+      if (c && (files.length || letter !== 'mailto:')) this.changed(c.key);
     } catch (e) {
       toasts.error(errorMessage(e));
     }
@@ -363,14 +367,17 @@ class Compose {
   }
 
   /** Saves what is being written at once: the app may not be there a second from now. */
-  saveNow() {
+  saveNow(): Promise<unknown> {
+    const going: Promise<unknown>[] = [this.leaving];
     for (const [key, timer] of this.timers) {
       clearTimeout(timer);
       const c = this.get(key);
       // Not after the one under way: rather a second draft than a lost sentence.
-      if (c && this.since.has(key)) void this.write(c, false);
+      if (c && this.since.has(key)) going.push(this.write(c, false));
     }
+    return (this.leaving = Promise.all(going));
   }
+  private leaving: Promise<unknown> = Promise.resolve();
 
   /** Saves a composer's draft (also once it is closed); `upload` stores it on the server too. */
   private async store(c: ComposerState, upload: boolean) {

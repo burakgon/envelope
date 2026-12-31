@@ -380,6 +380,8 @@ function policy(allowRemote: boolean): string {
     'font-src data:',
     "form-action 'none'",
     "base-uri 'none'",
+    // Phones load nothing that isn't encrypted. Most servers have it encrypted, too.
+    ...(__TARGET__ === 'phone' ? ['upgrade-insecure-requests'] : []),
   ].join('; ');
 }
 

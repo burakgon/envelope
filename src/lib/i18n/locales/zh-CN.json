@@ -496,6 +496,7 @@
   "compose.attachTitle": "是否忘记添加附件？",
   "compose.attachMessage": "邮件中提到了“{word}”，但没有添加附件。",
   "compose.attach": "添加附件",
+  "compose.shareMissed": "{count, plural, other {另一个应用不允许 Envelope 读取 # 个文件。}}",
   "compose.sendAnyway": "仍然发送",
   "compose.editAddresses": "修改",
   "compose.checkAddressesTitle": "{count, plural, other {请检查收件人地址}}",

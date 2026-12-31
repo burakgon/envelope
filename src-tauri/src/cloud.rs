@@ -13,15 +13,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[cfg(not(target_os = "android"))]
 use async_trait::async_trait;
 #[cfg(not(target_os = "android"))]
+use envelope_client::Keep;
+#[cfg(not(target_os = "android"))]
 use envelope_client::Keyring;
 use envelope_client::{Cached, Client, Event, Failure, Server, Setup};
-#[cfg(not(target_os = "android"))]
-use envelope_client::Keep;
 #[cfg(desktop)]
 use envelope_client::{Page, Pages};
+#[cfg(desktop)]
+use envelope_model::FileInfo;
 use envelope_model::{
-    Account, CallError, EngineEvent, FileInfo, Folder, FolderRole, NotifyMode, ThreadPage,
-    ThreadSummary,
+    Account, CallError, EngineEvent, Folder, FolderRole, NotifyMode, ThreadPage, ThreadSummary,
 };
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;

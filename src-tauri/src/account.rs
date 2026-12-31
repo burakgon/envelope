@@ -7,9 +7,9 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::cloud::Cloud;
-use crate::state::AppState;
 #[cfg(desktop)]
 use crate::desktop;
+use crate::state::AppState;
 use crate::{main_window, system, windows};
 
 pub type R<T> = Result<T, Failure>;

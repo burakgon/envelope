@@ -126,7 +126,8 @@ pub fn open(app: &AppHandle, kind: Kind, id: Option<i64>, title: &str) -> tauri:
 /// Whether somebody looks at the main window. One in the tray or minimized
 /// can still report the focus, depending on the window manager.
 pub fn main_in_front(app: &AppHandle) -> bool {
-    app.get_webview_window("main").is_some_and(|w| looked_at(&w))
+    app.get_webview_window("main")
+        .is_some_and(|w| looked_at(&w))
 }
 
 fn looked_at(window: &tauri::WebviewWindow) -> bool {

@@ -21,7 +21,12 @@ static WAITING: Mutex<Option<Vec<Pending>>> = Mutex::new(Some(Vec::new()));
 
 pub fn start(app: &AppHandle) -> tauri::Result<()> {
     let config = app.config().app.windows.first().cloned();
-    WebviewWindowBuilder::from_config(app, &config.unwrap_or_default())?.build()?;
+    let window = WebviewWindowBuilder::from_config(app, &config.unwrap_or_default())?;
+    // Above the keyboard iOS would put a bar for going through the fields of
+    // a page. This is not a page with a form.
+    #[cfg(target_os = "ios")]
+    let window = window.with_input_accessory_view_builder(|_| None);
+    window.build()?;
     Ok(())
 }
 

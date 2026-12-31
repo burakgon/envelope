@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use envelope_client::Failure;
 use envelope_phone::{Stopped, phone};
+#[cfg(target_os = "android")]
 use serde_json::json;
 use tauri::AppHandle;
 #[cfg(target_os = "android")]
@@ -73,46 +74,56 @@ where
     }
 }
 
-/// The phone hands over a link, or a file.
-pub fn opened(app: &AppHandle, url: url::Url) {
-    match url.scheme() {
-        "mailto" => main_window::deliver(app, "mailto", url.as_str()),
-        "webcal" | "webcals" => main_window::deliver(app, "webcal", url.as_str()),
-        "file" => {
-            if let Ok(path) = url.to_file_path() {
-                main_window::deliver(app, "open-file", path);
-            }
-        }
-        // A file of another app's, which only the phone can read.
-        #[cfg(target_os = "android")]
-        "content" => {
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Some(path) = fetched(&app, url.as_str()).await {
-                    main_window::deliver(&app, "open-file", path);
-                }
-            });
-        }
-        // What a page came back with, which its sign-in hears by itself.
-        scheme => tracing::debug!(scheme, "a link that nobody waits for"),
+/// iOS hands over a link, or a file.
+#[cfg(target_os = "ios")]
+pub fn opened(app: &AppHandle, url: &url::Url) {
+    match url.to_file_path() {
+        Ok(path) if url.scheme() == "file" => main_window::deliver(app, "open-file", path),
+        _ => link(app, url.as_str()),
     }
 }
 
-/// Another app shares something: it becomes a new message.
-pub fn shared(app: &AppHandle, subject: String, text: String, files: Vec<String>) {
+/// A link that Envelope is there for.
+pub fn link(app: &AppHandle, link: &str) {
+    let scheme = link.split(':').next().unwrap_or_default();
+    match scheme.to_ascii_lowercase().as_str() {
+        "mailto" => main_window::deliver(app, "mailto", link),
+        "webcal" | "webcals" => main_window::deliver(app, "webcal", link),
+        // What a page came back with, which its sign-in hears by itself.
+        _ => tracing::debug!(scheme, "a link that nobody waits for"),
+    }
+}
+
+/// Another app has a file opened, which only the phone can read.
+#[cfg(target_os = "android")]
+pub fn file(app: &AppHandle, url: String) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        #[cfg(target_os = "android")]
-        let files = {
-            let mut paths = Vec::new();
-            for url in files {
-                paths.extend(fetched(&app, &url).await);
-            }
-            paths
-        };
-        let shared = json!({ "subject": subject, "text": text, "files": files });
-        main_window::deliver(&app, "share", shared);
+        match fetched(&app, &url).await {
+            Some(path) => main_window::deliver(&app, "open-file", path),
+            None => deliver_shared(&app, "mailto:", &[], 1),
+        }
     });
+}
+
+/// Another app shares something: it becomes a new message.
+#[cfg(target_os = "android")]
+pub fn shared(app: &AppHandle, letter: String, files: Vec<String>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut paths = Vec::new();
+        for url in &files {
+            paths.extend(fetched(&app, url).await);
+        }
+        deliver_shared(&app, &letter, &paths, files.len() - paths.len());
+    });
+}
+
+/// `missed`: how many files the other app did not let Envelope read.
+#[cfg(target_os = "android")]
+fn deliver_shared(app: &AppHandle, letter: &str, files: &[PathBuf], missed: usize) {
+    let shared = json!({ "letter": letter, "files": files, "missed": missed });
+    main_window::deliver(app, "share", shared);
 }
 
 /// Where a file is that another app hands over, once Envelope has it.

@@ -32,16 +32,21 @@ pub enum Said {
     /// The phone lets Envelope look for mail while nobody looks at it, until
     /// it has [`Phone::looked`].
     Look { turn: u32 },
-    /// Another app shares something, to be written about: a text, and the
-    /// addresses of files that [`Phone::fetch`] reads.
-    Shared {
-        subject: String,
-        text: String,
-        files: Vec<String>,
-    },
+    /// A link to follow (Android; iOS tells Tauri of it).
+    Link { link: String },
+    /// Another app has a file opened, which [`Phone::fetch`] reads (Android;
+    /// iOS puts a copy into Envelope's own folder, and tells Tauri).
+    File { file: String },
+    /// Another app shares something, to be written about: a `mailto:` link
+    /// with all that it says, and the addresses of files that
+    /// [`Phone::fetch`] reads.
+    Shared { letter: String, files: Vec<String> },
     /// Where a server can send what happens while Envelope does not run, or
     /// why nowhere.
-    Push { to: Option<PushTo>, why: Option<String> },
+    Push {
+        to: Option<PushTo>,
+        why: Option<String>,
+    },
 }
 
 /// An address for web push (RFC 8030), and the keys that only this phone

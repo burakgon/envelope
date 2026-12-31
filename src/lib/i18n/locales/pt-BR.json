@@ -496,6 +496,7 @@
   "compose.attachTitle": "Falta um anexo?",
   "compose.attachMessage": "A mensagem menciona “{word}”, mas nada foi anexado.",
   "compose.attach": "Anexar",
+  "compose.shareMissed": "{count, plural, one {O outro app não deixou o Envelope ler o arquivo.} other {O outro app não deixou o Envelope ler # arquivos.}}",
   "compose.sendAnyway": "Enviar mesmo assim",
   "compose.editAddresses": "Editar",
   "compose.checkAddressesTitle": "{count, plural, one {Verifique este endereço} other {Verifique estes endereços}}",

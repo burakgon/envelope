@@ -496,6 +496,7 @@
   "compose.attachTitle": "Did you mean to attach a file?",
   "compose.attachMessage": "The message mentions “{word}”, but nothing is attached.",
   "compose.attach": "Attach",
+  "compose.shareMissed": "{count, plural, one {The other app didn’t let Envelope read the file.} other {The other app didn’t let Envelope read # files.}}",
   "compose.sendAnyway": "Send anyway",
   "compose.editAddresses": "Edit",
   "compose.checkAddressesTitle": "{count, plural, one {Check this address} other {Check these addresses}}",

@@ -496,6 +496,7 @@
   "compose.attachTitle": "Une pièce jointe manque-t-elle ?",
   "compose.attachMessage": "Le message mentionne « {word} », mais rien n’est joint.",
   "compose.attach": "Joindre",
+  "compose.shareMissed": "{count, plural, one {L’autre app n’a pas laissé Envelope lire le fichier.} other {L’autre app n’a pas laissé Envelope lire # fichiers.}}",
   "compose.sendAnyway": "Envoyer quand même",
   "compose.editAddresses": "Modifier",
   "compose.checkAddressesTitle": "{count, plural, one {Vérifier cette adresse} other {Vérifier ces adresses}}",

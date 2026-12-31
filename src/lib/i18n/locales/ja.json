@@ -496,6 +496,7 @@
   "compose.attachTitle": "ファイルを添付し忘れていませんか？",
   "compose.attachMessage": "メッセージに「{word}」とありますが、ファイルが添付されていません。",
   "compose.attach": "添付する",
+  "compose.shareMissed": "{count, plural, other {ほかのアプリの # 件のファイルを Envelope で読み取れませんでした。}}",
   "compose.sendAnyway": "このまま送信",
   "compose.editAddresses": "修正する",
   "compose.checkAddressesTitle": "{count, plural, other {アドレスを確認してください}}",

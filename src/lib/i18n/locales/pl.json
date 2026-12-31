@@ -496,6 +496,7 @@
   "compose.attachTitle": "Czy brakuje załącznika?",
   "compose.attachMessage": "Wiadomość wspomina „{word}”, ale nic nie załączono.",
   "compose.attach": "Załącz",
+  "compose.shareMissed": "{count, plural, one {Druga aplikacja nie pozwoliła Envelope odczytać pliku.} few {Druga aplikacja nie pozwoliła Envelope odczytać # plików.} many {Druga aplikacja nie pozwoliła Envelope odczytać # plików.} other {Druga aplikacja nie pozwoliła Envelope odczytać # pliku.}}",
   "compose.sendAnyway": "Wyślij mimo to",
   "compose.editAddresses": "Popraw",
   "compose.checkAddressesTitle": "{count, plural, one {Sprawdź adres} few {Sprawdź adresy} many {Sprawdź adresy} other {Sprawdź adresy}}",

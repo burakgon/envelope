@@ -145,8 +145,8 @@ html, body { height: 100%; margin: 0; overflow: clip; background: var(--night); 
 .sift-sort { padding: 4px 4px 6px; } .sift-sort .seg { width: 100%; } .sift-sort .seg button { flex: 1; padding: 0; text-align: center; font-size: 13px; }
 
 .list { position: absolute; left: 0; top: 0; overflow: clip; outline: none; contain: strict; mask-image: linear-gradient(transparent, #000 10px); }
-.row, .label { position: absolute; left: 0; right: 0; top: 0; visibility: hidden; }
-.row > * { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; }
+.row, .label { position: absolute; left: 0; right: 0; top: 0; visibility: hidden; } .row { pointer-events: none; }
+.row > * { pointer-events: auto; position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; }
 .label { height: 38px; padding: 15px 0 0 58px; font-size: 12.5px; line-height: 18px; font-weight: 520; color: var(--t3); }
 .who { overflow: hidden; font-weight: 520; color: var(--t2); display: flex; gap: 6px; } .who span { overflow: hidden; text-overflow: ellipsis; padding-right: 1px; } .who em { font-weight: 440; color: var(--t3); font-variant-numeric: tabular-nums; }
 .sub { overflow: hidden; text-overflow: ellipsis; color: var(--t2); }
