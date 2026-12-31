@@ -38,14 +38,17 @@ const shown = (__TARGET__ === 'demo' || import.meta.env.DEV) && /[?&](safe|shape
 if (shown) addEventListener('message', (e) => typeof e.data?.keys === 'number' && keys(e.data.keys));
 if (import.meta.env.DEV) Object.assign(window, { __keys: keys });
 const v = window.visualViewport;
+/** What is lower than this is no keyboard, but a bar of the browser that comes and goes. In an app of its own there is none:
+    what lies there is what the system shows for a keyboard one has plugged in. */
+const LEAST = __TARGET__ === 'phone' ? 30 : 90;
 if (v) {
   const see = () => {
     if (shown) return;
     // Zoomed in it says something else.
     if (v.scale > 1.02) return;
     const high = innerHeight - v.height - v.offsetTop;
-    keys(high > 90 ? high : 0);
-    if (high > 90 && (scrollY || v.offsetTop)) scrollTo(0, 0);
+    keys(high > LEAST ? high : 0);
+    if (high > LEAST && (scrollY || v.offsetTop)) scrollTo(0, 0);
   };
   v.addEventListener('resize', see);
   v.addEventListener('scroll', see);

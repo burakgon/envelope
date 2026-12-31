@@ -221,7 +221,7 @@ function lays() {
 }
 app.small.size = () => {
   const was = dressed;
-  if (at.phone || dressed) fits();
+  if (at.phone || dressed || __TARGET__ === 'phone') fits();
   stage.bent.go(at.phone && shape.half ? 1 : 0);
   if (at.phone) lays();
   else Object.assign(room, { left: 0, right: 0 });

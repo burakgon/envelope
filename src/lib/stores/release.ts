@@ -30,7 +30,7 @@ const kept = SHELL ? localStorage : sessionStorage;
 
 /** Where the app was before the page was loaded again; null where it starts anew. */
 export function keptPlace(): unknown {
-  if (__TARGET__ === 'desktop' || !(ui.phone || api.platform === 'web')) return null;
+  if (__TARGET__ === 'desktop' || !(SHELL || ui.phone || api.platform === 'web')) return null;
   try {
     const place = JSON.parse(kept.getItem(PLACE) ?? 'null') as { left?: number } | null;
     return SHELL && Date.now() - (place?.left ?? 0) > LASTS ? null : place;
@@ -43,7 +43,7 @@ export function keptPlace(): unknown {
 export function keepPlace(): () => void {
   if (__TARGET__ === 'desktop') return () => {};
   const write = () => {
-    if (!itself || !(ui.phone || api.platform === 'web')) return;
+    if (!itself || !(SHELL || ui.phone || api.platform === 'web')) return;
     const writing = compose.list.flatMap((c) => (c.draftId === null ? [] : [{ draft: c.draftId, minimized: c.minimized }]));
     try {
       kept.setItem(PLACE, JSON.stringify(SHELL ? { ...shown(writing), left: Date.now() } : shown(writing)));

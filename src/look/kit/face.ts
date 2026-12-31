@@ -1,5 +1,5 @@
 // Who it is: a flat round colour with a letter, or a picture if there is one. Full while something of theirs waits for
-// you, pale when it doesn't. Machines are grey, and have a sign.
+// you, pale when it doesn't. Machines are grey, and have a sign. Whoever hears the page hears the name beside it.
 import { h, mark, type Own } from './dom';
 import { I } from './icons';
 import { colourOf, people, type Id, type Person } from '../world';
@@ -17,7 +17,7 @@ const SIGNS: [RegExp, Own][] = [
 const signOf = (p: Person): Own | null => SIGNS.find(([re]) => re.test(`${p.name} ${p.mail}`))?.[1] ?? (p.paper ? I.paper : null);
 export function face(id: Id, size = 34, cls = '') {
   const p = people[id];
-  const el = h(`span.face${p.machine ? '.machine' : ''}${id === 'you' ? '.you' : ''}${id === 'us' ? '.us' : ''}${cls}`, { style: { '--s': `${size}px`, '--who': p.colour } });
+  const el = h(`span.face${p.machine ? '.machine' : ''}${id === 'you' ? '.you' : ''}${id === 'us' ? '.us' : ''}${cls}`, { 'aria-hidden': 'true', style: { '--s': `${size}px`, '--who': p.colour } });
   if (id === 'us') return el.append(mark(I.logo)), el;
   const sign = p.machine && !p.photo ? signOf(p) : null;
   if (sign) el.append(mark(sign));
@@ -26,6 +26,6 @@ export function face(id: Id, size = 34, cls = '') {
   return el;
 }
 /** Somebody of whom one only knows what they are called. */
-export const called = (name: string, size = 34) => h('span.face', { style: { '--s': `${size}px`, '--who': colourOf(name.toLowerCase()) } }, [...initials({ name, email: '' })][0] ?? '?');
+export const called = (name: string, size = 34) => h('span.face', { 'aria-hidden': 'true', style: { '--s': `${size}px`, '--who': colourOf(name.toLowerCase()) } }, [...initials({ name, email: '' })][0] ?? '?');
 const letter = (p: Person) => [...initials({ name: p.name, email: p.mail })][0] ?? '?';
 export const faces = (ids: Id[], size = 20, most = 4) => h('span.faces', null, ids.slice(0, most).map((x) => face(x, size)));
