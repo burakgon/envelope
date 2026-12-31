@@ -12,8 +12,9 @@ import { fly, middle } from './kit/fly';
 import { badge } from './kit/lens';
 import { called, drawn, find, fits, fromPicture, groups, initials, many, meant, typed } from './kit/signs';
 import { ui } from '../lib/stores/ui.svelte';
-import { formatCount } from '../lib/i18n';
+import { formatCount, type MessageKey } from '../lib/i18n';
 import { relook as wears_ } from './real/accounts';
+import { win } from './kit/win';
 import { accounts, t, type Account } from './world';
 
 /** Everywhere it is told by its icon. `from`: it begins there and runs through the window. */
@@ -34,6 +35,11 @@ export function relook(a: Account, from?: Element | null) {
 
 /** Beside the groups there are one's own. */
 const OWN = 'own';
+const GROUPS: Record<string, MessageKey> = {
+  Work: 'look.sign.work', 'Home and people': 'look.sign.home', 'School and science': 'look.sign.school', 'Making things': 'look.sign.making',
+  Computers: 'look.sign.computers', 'Money and shopping': 'look.sign.money', Fashion: 'look.sign.fashion', Health: 'look.sign.health',
+  'Sport and games': 'look.sign.sport', 'On the way': 'look.sign.way', 'Food and drink': 'look.sign.food', 'Nature and animals': 'look.sign.nature', Shapes: 'look.sign.shapes',
+};
 const FRONT: Feel = [46, 0.86];
 const BACK: Feel = [31, 0.94];
 /** Where it lies and how much of it is there, now and where it came from. */
@@ -183,7 +189,7 @@ export function choose(from: HTMLElement, a: Account, take: (sign: string) => vo
     for (const [g, ids] of want) {
       if (g) {
         let el = heads.get(g);
-        if (!el) heads.set(g, (el = h('small.tokens-head', null, g === OWN ? t('look.sign.own') : g))), field.append(el);
+        if (!el) heads.set(g, (el = h('small.tokens-head', null, g === OWN ? t('look.sign.own') : t(GROUPS[g])))), field.append(el);
         el.classList.remove('off');
         el.style.transform = `translate3d(0,${y}px,0)`;
         y += HEAD;
@@ -294,8 +300,8 @@ export function choose(from: HTMLElement, a: Account, take: (sign: string) => vo
 
   // On a phone what one has pressed becomes it. At a desk it hangs below that or stands on it, and is as high as it can be there.
   const f = from.getBoundingClientRect();
-  const [low, high] = [innerHeight - room.low - f.bottom, f.top - room.top];
-  const tall = () => innerHeight - rooms(f.top + f.height / 2).reduce((a, b) => a + b);
+  const [low, high] = [win.h - room.low - f.bottom, f.top - room.top];
+  const tall = () => win.h - rooms(f.top + f.height / 2).reduce((a, b) => a + b);
   const most = () => Math.min(hand ? 620 : 462, hand ? tall() : Math.max(low, high) - 6);
   const sizes = () => {
     view = most() - FIND;
@@ -339,11 +345,13 @@ export function strip(a: Account, home: () => HTMLElement | null) {
   const pick = (s: string) => h('button.pick', { type: 'button', 'data-id': s, title: called(s), 'aria-label': called(s), html: drawn(s), onclick: (e: Event) => (wear(s), relook(a, e.currentTarget as Element)) });
   const picks = some.map(pick);
   const says = () => {
-    if (!some.includes(a.sign)) {
+    const is = some.indexOf(a.sign);
+    // Where there is room for fewer of them the last ones lie below the edge, out of sight.
+    if (is < 0 || picks[is].offsetTop > picks[0].offsetTop + 8) {
       // A new one comes in front, and the one there was stays next to it, in case one wants it back.
-      const out = picks.pop()!;
+      const [out] = picks.splice(is, 1);
       const step = picks[0].getBoundingClientRect().left - out.getBoundingClientRect().left;
-      some.pop();
+      some.splice(is, 1);
       some.unshift(a.sign), picks.unshift(pick(a.sign));
       picks[1].before(picks[0]);
       out.remove();
@@ -355,5 +363,5 @@ export function strip(a: Account, home: () => HTMLElement | null) {
   wears.set(a.id, wear);
   const more = h('button.soft.more-marks', { type: 'button', 'aria-haspopup': 'dialog', onclick: () => choose(more, a, wear, home) }, h('span', null, t('look.sign.all')), h('i', { html: I.down }));
   says();
-  return h('div.choices', null, picks, more);
+  return h('div.choices.and-more', null, h('div.choices', null, picks), more);
 }

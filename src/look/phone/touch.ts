@@ -92,6 +92,14 @@ const over = (f: Finger, taken = false) => {
     taken ? (g.stop ?? g.end)(f) : g.end(f);
   }
 };
+/** What waits until no finger lies on anything any more. */
+const waiting = new Set<() => void>();
+const lifted = () => {
+  if (fingers.size) return;
+  const all = [...waiting];
+  waiting.clear();
+  for (const f of all) f();
+};
 /** Whoever has only a mouse gets a second finger with Alt. It is always as far on the other side of the middle. */
 let twin: { x: number; y: number } | null = null;
 const other = (x: number, y: number) => ({ x: at.W - x, y: at.H - y });
@@ -196,10 +204,11 @@ addEventListener('pointerup', (e) => {
   if (twin) (twin = null), fingers.delete(-99);
   speed(f, e.timeStamp);
   over(f);
+  lifted();
 }, true);
 addEventListener('pointercancel', (e) => {
   const f = fingers.get(e.pointerId);
-  if (f) over(f, true);
+  if (f) over(f, true), lifted();
 }, true);
 // Where that comes after all, what was pressed has happened. It takes the keys from nobody.
 addEventListener('mousedown', (e) => {
@@ -255,7 +264,7 @@ export class Glide {
   private v = 0;
   private how: 'still' | 'held' | 'runs' | 'home' = 'still';
   private back = new Spring(0, [13, 1]);
-  constructor(readonly s: { get: () => number; set: (y: number, over: number) => void; max: () => number; /** What happens to it beyond its ends when one lets go. `true`: that was it. */ let?: (over: number, v: number) => boolean | void; /** Where it is being sent, when others can send it somewhere, too. */ to?: () => number; feel?: Feel }) {
+  constructor(readonly s: { get: () => number; set: (y: number, over: number) => void; max: () => number; /** Something else has sent it somewhere while it was on its way back from beyond an end. */ leaves?: () => void; /** What happens to it beyond its ends when one lets go. `true`: that was it. */ let?: (over: number, v: number) => boolean | void; /** Where it is being sent, when others can send it somewhere, too. */ to?: () => number; feel?: Feel }) {
     if (s.feel) this.back.feel = s.feel;
   }
   get over() {
@@ -271,10 +280,15 @@ export class Glide {
   /** A finger lies on it. Says whether it was moving. */
   hold() {
     const was = this.how === 'runs' && Math.abs(this.v) > 60;
-    if (this.how !== 'home') this.y = this.s.get();
-    else if (Math.abs(this.over) < 0.5) this.y = this.s.get();
+    const comes = this.how === 'home';
+    const beyond = comes && Math.abs(this.over) >= 0.5;
+    if (!beyond) this.y = this.s.get();
     this.how = 'still';
     this.v = 0;
+    // On its way back it stops below the finger, and goes on as soon as that is gone. A press that pushes nothing would
+    // leave it there otherwise, a little out of its place.
+    if (beyond) waiting.add(() => this.how === 'still' && this.over && (this.home(0), run(this.step)));
+    else if (comes) this.put();
     return was;
   }
   grip(done = () => {}): Grip {
@@ -315,7 +329,10 @@ export class Glide {
   }
   private step = (dt: number) => {
     // Something else has sent it somewhere meanwhile, and that is what one wants now.
-    if (this.s.to && this.how !== 'held' && Math.abs(this.s.to() - this.left) > 0.5) this.how = 'still';
+    if (this.s.to && this.how !== 'held' && Math.abs(this.s.to() - this.left) > 0.5) {
+      if (this.over) this.s.leaves?.();
+      this.how = 'still';
+    }
     if (this.how === 'runs') {
       // As on the phones everybody knows: after a second an eighth of the speed is left.
       const k = 2.05;

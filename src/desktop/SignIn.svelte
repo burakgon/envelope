@@ -60,6 +60,13 @@
     };
   });
 
+  // Without a frame of the system the window's corners are this page's own, and nothing lies behind them.
+  $effect(() => {
+    const page = document.documentElement.classList;
+    page.toggle('e-clear', !framed);
+    return () => page.remove('e-clear');
+  });
+
   async function begin() {
     const address = other ? server.trim() : '';
     step = 'browser';
@@ -142,7 +149,7 @@
 </main>
 
 <style>
-  :global(html:has(main.e-ours), html:has(main.e-ours) body) {
+  :global(html.e-clear, html.e-clear body) {
     background: transparent;
   }
   .enter {

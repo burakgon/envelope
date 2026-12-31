@@ -14,7 +14,7 @@ import { toggle } from '../kit/sheet';
 import { field, fill } from '../mail/text';
 import { month } from '../time/days';
 import { DAY3, accounts, date, dateOf, dayOf, fullDate, onDate, onDay, t, weekday, you, type Account } from '../world';
-import { folds, given, one, part, row, title, words } from './kit';
+import { folds, given, one, opt, part, row, title, words } from './kit';
 
 /** What is known about each account. */
 interface One { info: AutoReplyInfo | null; asked: boolean; error: string }
@@ -156,7 +156,7 @@ export function away() {
     put(dated ? { start: key(0), end: key(4) } : { start: null, end: null });
     fillDays();
   })));
-  const answer = given(() => with_().length > 0, when, days, h('div.opt.of-words', null, says), rest);
+  const answer = given(() => with_().length > 0, when, days, opt('.of-words', null, says), rest);
   /** The answer of an account, to go on with. */
   const take = (r: AutoReply) => {
     mine = { ...r };
@@ -192,8 +192,8 @@ export function away() {
     const small = h('small');
     const knob = toggle(!!of(a).info?.reply.enabled, (on) => turn(a, on), all.length > 1 ? a.name : t('look.away.answer'));
     const el = all.length > 1
-      ? h('div.opt.whole', null, h('div.with-face', null, badge(a), h('div', null, h('b', null, a.name), small)), knob)
-      : h('div.opt.whole', null, h('div', null, h('b', null, t('look.away.answer')), small), knob);
+      ? opt('.whole', null, h('div.with-face', null, badge(a), h('div', null, h('b', null, a.name), small)), knob)
+      : opt('.whole', null, h('div', null, h('b', null, t('look.away.answer')), small), knob);
     el.addEventListener('click', (e) => {
       if (knob.contains(e.target as Node)) return;
       const { info } = of(a);

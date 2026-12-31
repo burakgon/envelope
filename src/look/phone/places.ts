@@ -34,13 +34,12 @@ export function places(from: HTMLElement) {
   const who = all.map((id) => {
     const a = accounts.find((x) => x.id === id) ?? null;
     const n = boxes.waiting(id);
-    return h(`button.whose-one${app.lens === id ? '.on' : ''}`, { type: 'button', 'data-slide': '', onclick: () => (card.shut(), app.through(id)) }, h('span.badge-in', null, badge(a), n ? h('small', null, n) : null), h('span', null, a?.name ?? 'All'));
+    return h(`button.whose-one${app.lens === id ? '.on' : ''}`, { type: 'button', 'data-slide': '', onclick: () => (card.shut(), app.through(id)) }, h('span.badge-in', null, badge(a), n ? h('small', null, n) : null), h('span', null, a?.name ?? t('threadList.tabAll')));
   });
   const above = who.length ? h('div.whose-row', null, who) : undefined;
   // Where it is low they stand side by side, or one wouldn't see all of them.
   const low = !plan.halves || plan.stands;
-  const card = menu(from, [...MAIL.map(line), ...MORE.map(line).map((x, i) => (i || low ? x : { ...x, line: true })), ...newer(), { label: you.name, body: h('span.me-line', null, face('you', 28), h('span', null, you.name), h('i', { html: I.gear })), line: true, does: () => onme(from) }], { w: Math.min(low ? 420 : 312, widest() - 4), way: outward(), align: 'start', above, r: 27, pairs: low ? MAIL.length + MORE.length : 0 });
-  card.content.classList.add('places-menu');
+  const card = menu(from, [...MAIL.map(line), ...MORE.map(line).map((x, i) => (i || low ? x : { ...x, line: true })), ...newer(), { label: you.name, body: h('span.me-line', null, face('you', 28), h('span', null, you.name), h('i', { html: I.gear })), line: true, does: () => onme(from) }], { kind: `.places-menu${low ? '.in-two' : ''}`, w: Math.min(low ? 420 : 312, widest() - 4), way: outward(), align: 'start', above, r: 27, pairs: low ? MAIL.length + MORE.length : 0 });
   [...card.content.querySelectorAll('.item')].forEach((el, i) => el.classList.toggle('here', [...MAIL, ...MORE][i]?.[0] === app.box()));
   return card;
 }

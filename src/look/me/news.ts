@@ -13,7 +13,7 @@ import { I } from '../kit/icons';
 import * as boxes from '../mail/boxes';
 import { person as about } from '../mail/more';
 import { people, person, t } from '../world';
-import { comes, folds, lead, many, small, title, waits } from './kit';
+import { comes, folds, lead, many, opt, small, title, waits } from './kit';
 
 const left = (s: Subscription) => ui.settings.unsubscribed[s.email] != null;
 const leave = (s: Subscription, yes: boolean) => {
@@ -78,7 +78,7 @@ export function news() {
         more,
       ].filter((x): x is HTMLElement => !!x));
     };
-    const el = h('div.opt.of-sender', null, who, does);
+    const el = opt('.of-sender', null, who, does);
     tells.set(first.email, tell);
     tell();
     return el;

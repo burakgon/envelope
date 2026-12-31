@@ -2,20 +2,21 @@
 // subject goes to its own place in the title, and what is written comes in below. Shut, they all go back into their line.
 import { h } from '../kit/dom';
 import { face } from '../kit/face';
+import { first as before, now } from '../kit/clock';
 import { sign } from '../kit/lens';
 import { clamp, mix, smooth } from '../kit/spring';
 import { woven } from '../kit/words';
 import { accounts, big, clock, dayOf, minOf, ownName, t, when as at_, type Letter } from '../world';
 import { geo, named, type Row } from '../mail/list';
-import { at as win, page } from '../app';
+import { at as win, open, page } from '../app';
 import { safe } from './safe';
 
 export const FACE = 40;
 export const LEFT = 16;
-/** Below the camera, before the first line. */
-export const above = () => safe.top + 6;
+/** Below the camera, before the first line: in the middle of what stands beside it (phone.css). */
+export const above = () => safe.top + 12;
 
-interface Word { el: HTMLElement; x: number; y: number; from: number; line: number }
+interface Word { el: HTMLElement; x: number; y: number; w: number; from: number; line: number }
 let words: Word[] = [];
 let small = 1;
 let title: HTMLElement | null = null;
@@ -25,6 +26,13 @@ let when: HTMLElement;
 let sub: HTMLElement;
 let measured = false;
 let was = -1;
+/** How far down in the page the title lies, and how far that is scrolled. */
+let [lies, up] = [0, 0];
+let looked = -1;
+const looks = () => ((lies = title!.offsetTop), (up = page.body.scrollTop), (looked = now()));
+// Before anything else moves as it begins to shut
+before(() => title && was === 1 && open.to < 1 && looks());
+page.body.addEventListener('scroll', () => title && was < 1 && (up = page.body.scrollTop), { passive: true });
 
 let shown: Letter | null = null;
 let read = 0;
@@ -41,7 +49,7 @@ page.onlaid = (l: Letter) => {
     if (title && getComputedStyle(title).direction !== 'rtl')
       title.replaceChildren(...l.subject.split(/\s+/).filter(Boolean).flatMap((w, i) => {
         const el = h('span.w', null, w);
-        words.push({ el, x: 0, y: 0, from: 0, line: 0 });
+        words.push({ el, x: 0, y: 0, w: 0, from: 0, line: 0 });
         return i ? [' ', el] : [el];
       }));
   }
@@ -75,9 +83,9 @@ function measure() {
   let x = 0;
   for (const w of words) {
     w.el.style.transform = '';
-    [w.x, w.y] = [w.el.offsetLeft, w.el.offsetTop];
+    [w.x, w.y, w.w] = [w.el.offsetLeft, w.el.offsetTop, w.el.offsetWidth * small];
     w.from = x;
-    x += w.el.offsetWidth * small + gap;
+    x += w.w + gap;
   }
 }
 /** `k`: 0 it is the row, 1 it is open. `w`: how wide the sheet is. */
@@ -85,11 +93,11 @@ export function morph(k: number, r: Row | null, w: number, shuts: boolean) {
   if (!title) return;
   if (!measured) measure();
   if (k === was && k === 1) return;
+  if (was < 0 || (was === 1 && looked !== now())) looks();
   was = k;
   const done = k > 0.999;
   const s = page.crown.style;
   const top = above();
-  const up = page.body.scrollTop;
   s.transform = done ? '' : `translate3d(${mix(geo.fx - LEFT, 0, k).toFixed(2)}px,${mix(geo.fy - top, 0, k).toFixed(2)}px,0)`;
   const early = 1 - smooth(0.02, 0.3, k);
   first.style.opacity = when.style.opacity = String(early);
@@ -102,10 +110,10 @@ export function morph(k: number, r: Row | null, w: number, shuts: boolean) {
     if (done) return void ((q.el.style.transform = ''), (q.el.style.opacity = ''));
     const e = clamp(k * (1 + 0.012 * Math.min(i, 9)) - 0.012 * Math.min(i, 9), -0.1, 1.2);
     const dx = geo.x + q.from - LEFT - 4 - q.x;
-    const dy = geo.y[1] + 1.4 - (title!.offsetTop + q.y) + up;
+    const dy = geo.y[1] + 1.4 - (lies - up + q.y);
     q.el.style.transform = `translate3d(${(dx * (1 - e)).toFixed(2)}px,${(dy * (1 - e)).toFixed(2)}px,0) scale(${mix(small, 1, e).toFixed(4)})`;
     // What has no room in the row can't be seen there.
-    q.el.style.opacity = q.from + q.el.offsetWidth * small > room ? String(smooth(0.2, 0.8, e)) : '';
+    q.el.style.opacity = q.from + q.w > room ? String(smooth(0.2, 0.8, e)) : '';
   });
   const o = shuts ? smooth(0.55, 0.98, k) : smooth(0.3, 0.86, k);
   for (const e of rest) {

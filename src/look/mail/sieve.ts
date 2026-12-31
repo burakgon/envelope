@@ -52,7 +52,8 @@ function say() {
       if (says.textContent !== name) (says.textContent = name), there.setAttribute('aria-label', t('look.sieve.without', { name }));
       continue;
     }
-    const el = h('button.sieved-one', { type: 'button', 'data-id': id, 'aria-label': t('look.sieve.without', { name }), onclick: () => (off(), apply()) }, asked?.find((x) => x.id === id)?.look ?? (people[id] ? face(id, 18) : null), h('span', null, name), h('i', { html: I.close }));
+    const sight = asked?.find((x) => x.id === id)?.look ?? (people[id] ? face(id, 18) : null);
+    const el = h(`button.sieved-one${sight instanceof Element && sight.matches('.face') ? '.faced' : ''}`, { type: 'button', 'data-id': id, 'aria-label': t('look.sieve.without', { name }), onclick: () => (off(), apply()) }, sight, h('span', null, name), h('i', { html: I.close }));
     chips.append(el);
     if (!calm()) el.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'scale(1.05)', opacity: 1, offset: 0.6 }, { transform: 'none' }], { duration: 260, easing: 'ease-out' });
   }

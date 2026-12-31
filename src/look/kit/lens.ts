@@ -136,7 +136,8 @@ export class Lens {
     const rail = this.el.classList.contains('up') || !!this.titled;
     // The line that is first comes to lie exactly on the button.
     const b = this.el.getBoundingClientRect();
-    const shift: [number, number] = [27 - (from[0].left + from[0].width / 2 - b.left), 30 - (from[0].top + from[0].height / 2 - b.top)];
+    const at = this.titled ? 32 : 0;
+    const shift: [number, number] = [(at || 27) - (from[0].left + from[0].width / 2 - b.left), (at || 30) - (from[0].top + from[0].height / 2 - b.top)];
     const lines = all.map((a, i) => h('span.account', null, badge(a), says(a), i === own ? h('i.is', { html: I.tick }) : null, h('small.n', null, formatCount(this.counts.get(a?.id ?? null) ?? 0).replace(/^\D*0$/, ''))));
     const c = menu(
       this.el,
@@ -144,11 +145,11 @@ export class Lens {
         ...all.map((a, i) => ({ label: a?.name ?? all_(), body: lines[i], does: () => ((this.quiet = true), this.onpick(a?.id ?? null), (this.quiet = false)) })),
         ...accounts.filter((a) => !health.problem(a.real) && ails(a)).map((a) => ({ label: t('accountAlert.signInButton'), hint: a.name, icon: I.lock, does: () => health.fill(a.real) })),
         ...accounts.filter((a) => health.problem(a.real)).map((a) => (health.problem(a.real) === 'signIn' ? { label: t('settings.accounts.signInAgain'), hint: a.name, icon: I.lock, does: () => this.onsignin(a) } : { label: t('accountAlert.details'), hint: a.name, icon: I.info, does: () => void health.details(a.real) })),
-        net.on ? { label: t('look.lens.check'), hint: this.looked(), icon: I.fetch, line: true, does: () => this.oncheck() } : { label: t(net.ours ? 'cloud.unreachableTitle' : 'look.lens.noNet'), says: net.waits ? noNet() : undefined, hint: t('outbox.tryAgain'), icon: I.offline, line: true, does: () => this.oncheck() },
+        net.on ? { label: t('look.lens.check'), hint: this.looked(), icon: I.fetch, line: true, does: () => this.oncheck() } : { label: t('look.lens.noNet'), says: noNet(), hint: t('outbox.tryAgain'), icon: I.offline, line: true, does: () => this.oncheck() },
         { label: t('sidebar.addAccount'), icon: I.plus, does: () => this.onadd() },
         { label: t('look.lens.manage'), icon: I.gear, does: () => this.onmanage() },
       ],
-      { w: Math.max(this.titled ? 316 : 296, this.el.offsetWidth), way: ['over'], pad: 0, r: rail ? 17 : 15, solid: true, shift, onshut: (taken, i) => end(taken && i < all.length ? i : own) },
+      { kind: '.of-accounts', w: Math.max(this.titled ? 316 : 296, this.el.offsetWidth), way: ['over'], pad: 0, r: rail ? 17 : 15, solid: true, shift, onshut: (taken, i) => end(taken && i < all.length ? i : own) },
     );
     this.card = c;
     this.el.classList.add('open');

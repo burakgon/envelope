@@ -5,6 +5,7 @@ import { h } from '../kit/dom';
 import { calm, now, run } from '../kit/clock';
 import { Seg } from '../kit/seg';
 import { Spring, clamp, mix, smooth } from '../kit/spring';
+import { win } from '../kit/win';
 import { today } from '../world';
 import { times } from './tongue';
 import { pattern } from '../../lib/utils/pattern';
@@ -197,7 +198,7 @@ export class Squeeze {
       });
     }
   }
-  private ready(y = innerHeight * 0.36) {
+  private ready(y = win.h * 0.36) {
     if (this.open) return true;
     if (!this.parts.length) this.cut();
     if (!this.parts.length) return false;
@@ -272,7 +273,7 @@ export class Squeeze {
       const y = part.text.offsetTop + mix(bit.at[a].y, bit.at[b].y, e);
       this.body.scrollTop = y - (at - this.body.getBoundingClientRect().top);
     }
-    if (!this.el.hidden && this.seg.el.offsetWidth) {
+    if (!this.el.hidden && this.seg.known) {
       const m = clamp(s, 0, this.most);
       const i = Math.min(this.most - 1, Math.floor(m));
       this.seg.between(m - i, i);

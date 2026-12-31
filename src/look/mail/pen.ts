@@ -17,11 +17,24 @@ import { hear } from '../kit/ears';
 import { I } from '../kit/icons';
 import { Seg } from '../kit/seg';
 import { Spring, clamp, mix } from '../kit/spring';
+import { win } from '../kit/win';
 import { t } from '../world';
 
 /** A picture larger than that makes a letter heavy to send and to open. */
 const HEAVY = 10 * 1024 * 1024;
 const ctrl = (letter: string) => chord(`Ctrl ${letter}`, '+');
+
+/** What one marks has a light ground, and words without a colour of their own would be as light in the dark. Only what one
+ *  sees while one writes says so, not the letter. A rule about `style` could do it, too, but as long as there is one of
+ *  those, Safari's engine compares every rule there is again for whatever moves. */
+const Marked = TextStyle.extend({
+  addMarkView: () => ({ mark, HTMLAttributes }) => {
+    const dom = document.createElement('span');
+    for (const [k, v] of Object.entries(HTMLAttributes)) if (v !== null && v !== undefined) dom.setAttribute(k, String(v));
+    dom.classList.toggle('marked', !!mark.attrs.backgroundColor && !mark.attrs.color);
+    return { dom };
+  },
+});
 
 export interface Hand {
   /** What it is for, as long as nothing is written. */
@@ -68,7 +81,7 @@ export class Pen {
       extensions: [
         StarterKit.configure({ link: { openOnClick: false, autolink: true, linkOnPaste: true, HTMLAttributes: { rel: 'noopener noreferrer' } }, heading: { levels: [1, 2, 3] } }),
         Picture.configure({ inline: true, allowBase64: true, waits, wanted, label: () => t('message.loadImages') }),
-        TextStyle,
+        Marked,
         Color,
         BackgroundColor,
         FontSize,
@@ -286,7 +299,7 @@ class Shape {
     const one = Math.abs(a.top - b.top) < 4;
     const [left, right] = one ? [a.left, b.right] : [a.left, Math.max(a.left, e.view.dom.getBoundingClientRect().right)];
     const w = this.el.offsetWidth || 230;
-    const x = clamp((left + right) / 2, w / 2 + 10, innerWidth - w / 2 - 10);
+    const x = clamp((left + right) / 2, w / 2 + 10, win.w - w / 2 - 10);
     const y = a.top > 70 ? a.top - 26 : b.bottom + 26;
     if (!this.on && this.k.x < 0.1) this.x.jump(x), this.y.jump(y);
     else this.x.go(x), this.y.go(y);

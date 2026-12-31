@@ -20,10 +20,10 @@ const HEAD = 64;
 const chosen = head.querySelector('.sieved')!;
 const sifted = new Spring(0, [28, 0.94]);
 export const below = () => safe.top + HEAD + sifted.x * 42;
-/** A page that is being pulled: down out of its place, or up beyond its end. */
-export const tug = { y: new Spring(0, [27, 0.84]), x: new Spring(0, [27, 0.84]), up: new Spring(0, [27, 0.9]) };
+/** A page that is being pulled: down out of its place, or up beyond its end. `list`: the list, to the right, by whoever goes back. */
+export const tug = { y: new Spring(0, [27, 0.84]), x: new Spring(0, [27, 0.84]), up: new Spring(0, [27, 0.9]), list: new Spring(0, [27, 0.84]) };
 /** The list is being pulled down, and so much one sees of what is above it. */
-export const mouth = { y: 0 };
+export const mouth = { y: 0, x: 0, /** A page lies on it, or is on its way there. */ seen: 1 };
 /** Beyond the end of a letter lies the next one, and one sees whether letting go opens it. */
 export const onward = { row: null as Row | null, k: new Spring(0, [36, 0.82]) };
 /** The page one has just turned over. It goes out as the next one comes in. */
@@ -38,7 +38,8 @@ export function step(dt: number) {
   for (const s of [...all, sifted]) s.step(dt);
   const goes = !bent.still(0.002);
   if (goes) bent.step(dt), lay(at.W, at.H, bent.x);
-  return goes || ![tug.y.still(0.05), tug.x.still(0.05), tug.up.still(0.05), onward.k.still(0.004), sifted.still(0.002)].every(Boolean);
+  tug.list.step(dt);
+  return goes || ![tug.y.still(0.05), tug.x.still(0.05), tug.up.still(0.05), tug.list.still(0.05), onward.k.still(0.004), sifted.still(0.002)].every(Boolean);
 }
 /** Where a row is seen right now, whatever stands open. */
 export const where = (r: Row) => {
@@ -187,15 +188,18 @@ export function draw(): boolean {
     turned?.el.remove(), (turned = null);
   }
   // What is written on the pen's sheet doesn't come out of the list: so the list steps back.
-  const seen = inRow || two ? 1 : 1 - smooth(0.02, 0.5, a);
-  head.style.transform = `translate3d(${mails.x.toFixed(1)}px,${(safe.top + hy).toFixed(2)}px,0)`;
+  const off = tug.list.x;
+  const seen = (inRow || two ? 1 : 1 - smooth(0.02, 0.5, a)) * (1 - smooth(0.24, 0.56, Math.abs(off) / mails.w));
+  mouth.x = off;
+  mouth.seen = two ? 1 : 1 - smooth(0.02, 0.4, a);
+  head.style.transform = `translate3d(${(mails.x + off).toFixed(1)}px,${(safe.top + hy).toFixed(2)}px,0)`;
   head.style.width = `${mails.w.toFixed(1)}px`;
   head.style.visibility = hy < -y0 || seen < 0.02 || (turned && turned.way > 0) ? 'hidden' : 'visible';
   head.style.opacity = list.el.style.opacity = String(seen);
-  list.draw(x0, y0 + mouth.y, wide, Math.max(0, view - mouth.y));
+  list.draw(x0 + off, y0 + mouth.y, wide, Math.max(0, view - mouth.y));
   // What was found besides letters stands above it.
   const used = empty.classList.contains('on') ? list.rows.reduce((m, r) => (r.gone ? m : Math.max(m, r.y + r.full)), 0) : 0;
-  empty.style.transform = `translate3d(${mails.x.toFixed(1)}px,${(y0 + mouth.y + used).toFixed(1)}px,0)`;
+  empty.style.transform = `translate3d(${(mails.x + off).toFixed(1)}px,${(y0 + mouth.y + used).toFixed(1)}px,0)`;
   empty.style.width = `${mails.w.toFixed(1)}px`;
   empty.style.height = `${Math.max(120, Math.min(view, deck.free('list') - y0) - used)}px`;
   empty.style.opacity = String(seen * (two ? 1 : 1 - smooth(0, 0.6, open.x)));

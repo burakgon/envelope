@@ -59,11 +59,11 @@ const kind = (p: Piece) => (/\.([a-z0-9]{1,4})$/i.exec(p.name)?.[1] ?? '').toUpp
 export function chip(p: Piece, out?: () => void) {
   const end = kind(p);
   const thumb = p.src ? h<HTMLImageElement>('img', { src: p.src, alt: '', loading: 'lazy', draggable: false }) : null;
-  const sign = h('i.kind', { html: p.src ? null : I.file }, end && !p.src ? h('em', null, end) : null);
+  const paper = () => (end ? h('i.kind', null, h('em', null, end)) : h('i.kind', { html: I.file }));
   // A picture this computer can't draw is a file like the others.
-  thumb?.addEventListener('error', () => ((p.src = undefined), thumb.replaceWith(h('i.kind', { html: I.file }, end ? h('em', null, end) : null))));
+  thumb?.addEventListener('error', () => ((p.src = undefined), thumb.replaceWith(paper())));
   const act = (name: string, icon: typeof I.close, does: () => void) => h('button.icon', { type: 'button', title: name, 'aria-label': `${name} ${p.name}`, html: icon, onclick: (e: Event) => (e.stopPropagation(), does()) });
-  const el = h('div.file', { role: 'button', tabIndex: 0, title: p.name }, thumb ?? sign, h('span', null, h('b', null, p.name), h('small', null, p.size)), out ? act(t('common.remove'), I.close, out) : p.real || p.does ? act(t('attachment.saveAs'), I.save, () => void save(p)) : null);
+  const el = h('div.file', { role: 'button', tabIndex: 0, title: p.name }, thumb ?? paper(), h('span', null, h('b', null, p.name), h('small', null, p.size)), out ? act(t('common.remove'), I.close, out) : p.real || p.does ? act(t('attachment.saveAs'), I.save, () => void save(p)) : null);
   what.set(el, p);
   el.addEventListener('click', () => opens(el));
   el.addEventListener('keydown', (e) => e.target === el && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), e.stopPropagation(), opens(el)));

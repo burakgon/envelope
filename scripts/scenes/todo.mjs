@@ -51,6 +51,22 @@ export default [
     },
   },
   {
+    // What was still on its way to its place is not waited for any more (walk.mjs: `restless`).
+    name: 'one is typed, one goes elsewhere before it has come, and everything rests',
+    run: async (w) => {
+      await w.place('todo');
+      await w.$('.row.add input, .list input').first().click();
+      await w.type('Water the plants');
+      await w.page.evaluate(() => {
+        const key = (key) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        key('Enter');
+        setTimeout(() => document.querySelector('.way[data-way="inbox"]').click(), 60);
+      });
+      await w.sees('.head .title', 'Inbox');
+      await w.wait(900);
+    },
+  },
+  {
     name: 'one is ticked, and Undo brings it back',
     run: async (w) => {
       await w.place('todo');

@@ -37,12 +37,20 @@ import { From, To, remarks } from './to';
 
 const { list, page, side, time, at } = app;
 
+/** How far the button begins from the right end of what stands above the list. That stays the same however narrow the list
+    gets, and is measured only when it looks different: it is asked for in every picture. */
+let stands = { as: '', by: 0, y: 0, h: 0 };
 const button = (): Box => {
   if (at.phone) return app.small.pen();
-  const w = app.write;
+  const [w, head] = [app.write, app.head];
   const p = at.pane;
+  const as = `${head.className} ${w.className}`;
+  if (as !== stands.as) stands = { as, by: head.offsetWidth - w.offsetLeft, y: w.offsetTop, h: w.offsetHeight };
+  const wide = list.w + 16;
+  // Above the faces it stands in the middle.
+  const x = head.classList.contains('thin') ? (wide - 32) / 2 : wide - stands.by;
   // It goes on under the sheet, so that the upper edges of both are one line.
-  return { x: p.x + w.offsetLeft - 5, y: p.y + w.offsetTop - 5, w: list.w + 13 - w.offsetLeft + Math.min(46, app.open.x * 200), h: w.offsetHeight + 10, r: 14 };
+  return { x: p.x + x - 5, y: p.y + stands.y - 5, w: list.w + 13 - x + Math.min(46, app.open.x * 200), h: stands.h + 10, r: 14 };
 };
 
 /** A letter that goes on to somebody else, as it stands in the new one: whose it is, when it came, and what it says. */
@@ -66,7 +74,7 @@ export function passed(tail: string, d: DraftInput): { el: HTMLElement; end: () 
   const top = h('header', null, by ? face(who, 24) : null, h('b', null, who === 'you' ? t('message.senderMe') : by ? people[who].name : says(1)), h('small', null, says(2)));
   if (!w.designed) return { el: h('div.passed', null, top, h('div.text', null, rebuild(w.body))), end: () => {} };
   const sheet = h('div.framed');
-  const it = frame(sheet, { id: d.replyToMessageId ?? 0, accountId: d.accountId, from: by ?? null, attachments: [], body: { html: rest.innerHTML, text: null } } as unknown as MessageView, false, { stats: () => {}, image: () => {} });
+  const it = frame(sheet, { id: d.replyToMessageId ?? 0, accountId: d.accountId, from: by ?? null, attachments: [], body: { html: rest.innerHTML, text: null } } as unknown as MessageView, remote, { stats: () => {}, image: () => {} });
   return { el: h('div.passed', null, top, sheet), end: () => it.end() };
 }
 
@@ -81,9 +89,9 @@ export class Writer extends Desk {
   private seen = { focus: 0, anew: 0 };
   /** One that is on its way back here. */
   private flying = 0;
-  readonly to = new To(() => this.whose(), () => this.about.focus());
-  readonly cc = new To(() => this.whose(), () => this.bcc.input.focus(), t('composer.cc'));
-  readonly bcc = new To(() => this.whose(), () => this.about.focus(), t('composer.bcc'));
+  readonly to = new To(() => this.whose(), () => this.about.focus(), undefined, (f) => this.eases(f));
+  readonly cc = new To(() => this.whose(), () => this.bcc.input.focus(), t('composer.cc'), (f) => this.eases(f));
+  readonly bcc = new To(() => this.whose(), () => this.about.focus(), t('composer.bcc'), (f) => this.eases(f));
   /** Others may know of it. That is asked for seldom, so there is only a word for it. */
   private others = h('button.copies', { type: 'button', title: beside(t('composer.cc'), t('composer.bcc')), onpointerdown: (e: Event) => e.preventDefault(), onclick: (e: Event) => (e.stopPropagation(), this.copies()) }, t('composer.cc'));
   private lines = [h('div.whose', { 'data-id': 'cc' }, this.cc.el), h('div.whose', { 'data-id': 'bcc' }, this.bcc.el)];
@@ -104,7 +112,7 @@ export class Writer extends Desk {
   readonly acts = h('div.acts', null, big('trash', t('composer.discardDraft'), I.trash, () => this.throws()), this.files.button, this.offers.button, this.dots, this.ear.el, this.clock, this.go);
   readonly foot = h('div.foot', null, this.acts);
   private readonly bed = h('div.bed', null, this.body, this.bar, this.foot);
-  readonly el = h('article.page.writer', { role: 'dialog', 'aria-label': t('composer.titleNewMessage') }, this.bed, lets());
+  readonly el = h('article.page.writer.out-of-sight', { role: 'dialog', 'aria-label': t('composer.titleNewMessage') }, this.bed, lets());
 
   constructor() {
     super();
@@ -209,6 +217,10 @@ export class Writer extends Desk {
     const more = ui.settings.templates.length > all.length;
     const b = (name: string, does: (el: HTMLElement) => void) => h('button', { type: 'button', onpointerdown: (e: Event) => e.preventDefault(), onclick: (e: Event) => does(e.currentTarget as HTMLElement) }, name);
     this.given.replaceChildren(...all.map((x) => b(x.name, () => this.takesText(x))), ...(all.length && more ? [b('…', (el) => this.texts(el))] : []));
+  }
+  /** Whom it goes to may take a line less now, and what is below comes up to it. */
+  private eases(f: () => void) {
+    !this.lays && this.el.style.visibility === 'visible' ? this.folds.change(f) : f();
   }
   /** Two more lines, or none if nobody stands in them. */
   private copies(on = true) {
@@ -362,7 +374,7 @@ export class Writer extends Desk {
   }
   protected more_(): Item[] {
     // A page can't have a second window, nor can a phone; the app can.
-    return !api.windowed || (at.alone && !this.before) ? [] : [{ label: t('composer.popOut'), icon: I.grow, line: true, does: () => this.c && (this.ends(), this.writes(this.c.data), void compose.popOut(this.c.key)) }];
+    return !api.windowed || at.phone || (at.alone && !this.before) ? [] : [{ label: t('composer.popOut'), icon: I.grow, line: true, does: () => this.c && (this.ends(), this.writes(this.c.data), void compose.popOut(this.c.key)) }];
   }
   /** Its lines come in, one after the other. */
   private comes(still = false) {

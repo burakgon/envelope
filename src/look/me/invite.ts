@@ -16,7 +16,7 @@ import { FOLD } from '../kit/folds';
 import { I } from '../kit/icons';
 import { Spring, mix, smooth } from '../kit/spring';
 import { t } from '../world';
-import { comes, copy, folds, hint, lead, link, part, press, title, waits } from './kit';
+import { comes, copy, folds, hint, lead, link, opt, part, press, title, waits } from './kit';
 
 const DAY = 864e5;
 /** The Moon on that day of its half month: 0 full, 14 new. As in the sky it goes from the right. */
@@ -125,7 +125,7 @@ export function invite() {
   // ----- Those there are -----
   const line = (i: CloudInvite, sign: HTMLElement, says: () => string, more: () => string, ...does: HTMLElement[]): Line => {
     const [a, b] = [h('b', null, says()), h('small', null, more())];
-    return { el: h('div.opt', { 'data-id': i.id }, h('i.leads.of-invite', null, sign), h('div', null, a, b), does), says: () => (tell(a, says()), tell(b, more())) };
+    return { el: opt('', { 'data-id': i.id }, h('i.leads.of-invite', null, sign), h('div', null, a, b), does), says: () => (tell(a, says()), tell(b, more())) };
   };
   const back = async (el: HTMLElement, i: CloudInvite) => {
     if (!(await dialogs.confirm({ title: t('look.invite.backTitle'), message: t('look.invite.backText'), confirmLabel: t('look.invite.back') }))) return;

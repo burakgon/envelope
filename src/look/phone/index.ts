@@ -36,6 +36,7 @@ import { Spring, mix } from '../kit/spring';
 import { run } from '../kit/clock';
 import type { Row } from '../mail/list';
 import { carded, room } from '../kit/card';
+import { win } from '../kit/win';
 import { t } from '../world';
 import { set } from '../set';
 
@@ -73,26 +74,48 @@ const aslist = h('button.round.as-list', { type: 'button', 'aria-label': t('look
 time.room = () => (at.phone ? deck.free('page') - safe.top - 140 : time.view);
 time.onlist = (on) => aslist.setAttribute('aria-pressed', String(on));
 const titled = h('div.titled');
+/** The settings are nobody's mail. Where the account stands in every other place one leaves them again. */
+const out = h('button.round.way-out', { type: 'button', 'aria-label': t('common.back'), html: I.back, onclick: () => app.go(app.mailbox()) });
+function heads() {
+  const own = app.box() === 'settings';
+  if (own === head.classList.contains('of-own')) return;
+  head.classList.toggle('of-own', own);
+  side.lens.dress(own ? null : titled);
+  if (own) head.append(titled);
+  if (calm()) return;
+  // What was there gets small, and what comes gets large in the same place, as in the drops.
+  const [was, is] = own ? [side.lens.at(null), out] : [out, side.lens.at(null)];
+  // One that was pushed away is gone already.
+  if (stage.tug.list.x < 60) was.animate([{ opacity: 1, transform: 'none', visibility: 'visible' }, { opacity: 0, transform: 'scale(.55)', visibility: 'visible' }], { duration: 130, easing: 'cubic-bezier(.5,0,.8,.6)' });
+  is.animate([{ opacity: 0, transform: 'scale(.45)' }, { opacity: 1, transform: 'none' }], { duration: 330, delay: 40, easing: 'cubic-bezier(.2,1.45,.4,1)', fill: 'backwards' });
+}
+app.onplaces.push(() => dressed && heads());
 /** Whoever looks through what was found, or takes some of it, doesn't need the keyboard any more. */
 const quits = () => {
   const on = document.activeElement as HTMLElement | null;
   if (on?.matches('.finder input, .add input')) on.blur();
 };
 /** The longest names of places ("Boîte de réception") are said a little smaller, and without the number if that isn't enough. */
+let suited = '';
+let wide = 0;
 const suits = () => {
   const [name, many] = [...titled.children] as HTMLElement[];
-  if (!name || !titled.clientWidth) return;
+  if (!name || !wide) return;
+  // One letter less to read is no reason to measure it again.
+  const id = `${name.textContent} ${many?.textContent?.length ?? 0} ${wide}`;
+  if (id === suited) return;
+  suited = id;
   titled.classList.remove('no-number');
   const now = +titled.style.getPropertyValue('--fits') || 1;
   const need = name.scrollWidth / now;
   const beside = many?.textContent ? many.scrollWidth + 8 : 0;
-  const less = (titled.clientWidth - beside) / need;
+  const less = (wide - beside) / need;
   if (less < 0.84) titled.classList.add('no-number');
-  const fits = Math.max(0.78, Math.min(1, less < 0.84 ? titled.clientWidth / need : less));
+  const fits = Math.max(0.78, Math.min(1, less < 0.84 ? wide / need : less));
   if (Math.abs(fits - now) > 0.004) titled.style.setProperty('--fits', fits > 0.996 ? '1' : fits.toFixed(3));
 };
 new MutationObserver(suits).observe(titled, { childList: true, subtree: true, characterData: true });
-new ResizeObserver(suits).observe(titled);
+new ResizeObserver(([e]) => ((wide = Math.round(e.contentRect.width)), suits())).observe(titled);
 const several = h('div.several-acts');
 deck.right.add('archive', archive);
 deck.right.add('adds', adds);
@@ -117,7 +140,9 @@ function dress() {
   titled.append(head.querySelector('.names .title')!, head.querySelector('.names .tally')!);
   side.lens.dress(titled);
   bring(side.lens.el, head, head.firstChild);
+  head.prepend(out);
   head.append(search, whole);
+  heads();
   time.right.append(aslist, seekday);
   for (const [k, el] of [['pen', app.write], ['plus', time.new], ['send', writer.go]] as const) bring(el, deck.right.el), deck.right.add(k, el);
   bring(writer.acts, deck.pen.el), deck.pen.add('acts', writer.acts);
@@ -157,6 +182,9 @@ function undress() {
   for (const k of ['acts', 'finder']) deck.pen.drop(k);
   side.lens.dress(null);
   head.querySelector('.names')!.prepend(...titled.childNodes);
+  head.classList.remove('of-own');
+  titled.remove();
+  out.remove();
   for (const [el, into, next] of home.reverse()) into.insertBefore(el, next?.parentNode === into ? next : null);
   home.length = 0;
   search.remove();
@@ -187,7 +215,7 @@ room.way = (from) => (at.phone && plan.side && from.closest('.deck .knob') ? out
 room.part = (y) => {
   if (!at.phone || !plan.stands) return null;
   const below: [number, number] = [plan.mid + 6, room.low];
-  return y > plan.mid && innerHeight - below[0] - below[1] > 240 ? below : [room.top, innerHeight - plan.floor + 6];
+  return y > plan.mid && win.h - below[0] - below[1] > 240 ? below : [room.top, win.h - plan.floor + 6];
 };
 /** The drops stand below one another now, or beside each other. */
 let stood = '';
@@ -294,7 +322,7 @@ function tell() {
   if (n) whole.textContent = n < list.letters.filter((r) => r.kind === 'letter').length ? t('threadList.selectAll') : t('look.pick.none');
   if (n) several.replaceChildren(h('b', null, `${n}`), ...([['later', t('look.later'), (el: HTMLElement) => pick.later(el)], ['shelf', t('threadList.move'), (el: HTMLElement) => pick.move(el)], ['dot', pick.waits() ? t('phone.read') : t('phone.unread'), () => pick.unread()], ['trash', t('common.delete'), () => pick.archive('trash')]] as const).map(([i, name, f]) => h('button.several-act', { type: 'button', onclick: (e: Event) => f(e.currentTarget as HTMLElement) }, h('i', { html: I[i] }), h('span', null, name))));
 }
-deck.back.addEventListener('click', () => (open.to && plan.pages < 2 ? app.shut() : app.go(app.box() === 'find' ? app.mailbox() : 'inbox')));
+deck.back.addEventListener('click', () => (open.to && plan.pages < 2 ? app.shut() : app.go(app.mailbox())));
 deck.close.addEventListener('click', () => (pick.picked().length ? pick.clear() : writer.puts()));
 deck.mail.addEventListener('click', () => day.to(day.home));
 deck.places.addEventListener('click', () => places(deck.left.el));
@@ -474,6 +502,7 @@ const letters = new Glide({
   max: () => list.max,
   to: () => list.sy.to,
   let: (over) => mouth.let_(over),
+  leaves: mouth.shuts,
 });
 let glows = () => {};
 /** What lies on top and is no letter is put away to the left. */
@@ -487,6 +516,38 @@ const puts = (r: Row): Grip => ({
     app.wake();
   },
 });
+/** A place that is no mailbox is pushed away to the right, and what comes back is where one was before. */
+const backs = (): Grip => {
+  const x = stage.tug.list;
+  const two = plan.pages > 1;
+  let far = false;
+  const arms = (on: boolean) => {
+    if (on === far) return;
+    far = on;
+    out.classList.toggle('on', on);
+    tick();
+  };
+  const lets = (goes: boolean) => {
+    far = false;
+    out.classList.remove('on');
+    app.wake();
+    // Beside another page there is nowhere it could go.
+    if (!goes || two || calm()) return x.go(0, [27, 0.84]), void (goes && app.go(app.mailbox()));
+    x.go(at.W * 0.62, [24, 1]);
+    after(110, () => {
+      // What has gone doesn't come by once more while the next place comes in.
+      list.fill([]);
+      app.go(app.mailbox());
+      x.jump(-34).go(0, [24, 0.94]);
+      app.wake();
+    });
+  };
+  return {
+    move: (p) => (x.jump(p.dx < 0 ? rubber(p.dx, 60) : two ? rubber(p.dx, 44) : p.dx * 0.72), arms(p.dx > 96), app.wake()),
+    end: (p) => lets(p.dx > 96 || p.vx > 520),
+    stop: () => lets(false),
+  };
+};
 /** The letter lies where the list was. Beside it the list goes on as before. */
 const covered = () => open.to && plan.pages < 2;
 zones.push({
@@ -502,7 +563,7 @@ zones.push({
     glows();
     if (covered()) return null;
     const r = f.el.closest('.list') ? list.find(f.y) : null;
-    if (way === 'x') return r?.letter && !pick.picked().length ? pull.grip(r) : r?.look?.leaves && f.dx < 0 ? puts(r) : null;
+    if (way === 'x') return r?.letter && !pick.picked().length ? pull.grip(r) : r?.look?.leaves && f.dx < 0 ? puts(r) : f.dx > 0 && !app.isMail(app.box()) && !pick.picked().length ? backs() : null;
     quits();
     if (!open.to) list.leave();
     if (r?.letter && f.el.closest('.face') && pick.picked().length) return pick.paint(r);

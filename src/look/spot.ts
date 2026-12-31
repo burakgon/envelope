@@ -25,7 +25,7 @@ const several = (n: number, dot: HTMLElement): Item[] => [
   { label: t('threadList.archive'), hint: 'E', icon: I.archive, does: () => pick.archive() },
   { label: t('look.later'), hint: 'H', icon: I.later, does: () => pick.later(dot, 'start') },
   { label: t('threadList.move'), hint: 'V', icon: I.shelf, does: () => void pick.move(dot) },
-  { label: t(pick.waits() ? 'threadList.markRead' : 'threadList.filterUnread'), hint: 'U', icon: I.dot, does: () => void pick.unread() },
+  { label: t(pick.waits() ? 'threadList.markRead' : 'message.markUnread'), hint: 'U', icon: I.dot, does: () => void pick.unread() },
   { label: t('mailbox.junk'), hint: '!', icon: I.shieldline, line: true, does: () => pick.archive('spam') },
   { label: t('common.delete'), hint: '#', icon: I.trash, does: () => pick.archive('trash') },
 ];

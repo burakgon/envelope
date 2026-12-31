@@ -11,6 +11,8 @@ export function drops(dot: HTMLElement, f: () => void, about: Element | null = n
   f();
   after(60, () => {
     const c = card;
+    // A row reaches as far as the window does. Its list may not.
+    if (about?.matches('.row')) (about as HTMLElement).style.setProperty('--list', `${about.closest('.list')?.clientWidth ?? 0}px`);
     about?.classList.add('meant');
     const done = () => (about?.classList.remove('meant'), after(900, () => dot.remove()));
     if (!c) return done();

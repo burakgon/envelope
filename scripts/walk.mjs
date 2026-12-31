@@ -251,8 +251,25 @@ export async function visit(browser, { size, lang = 'en-US', zone = 'Europe/Ista
       if (this.matches('input, textarea, [contenteditable]') && this !== document.activeElement) console.error(`this can't be written in yet: ${this.parentElement?.className} > ${this.outerHTML.slice(0, 160)}`);
     };
   });
+  // How often the page has asked for one more picture.
+  await context.addInitScript(() => {
+    const { requestAnimationFrame: ask } = window;
+    window.__pictures = 0;
+    window.requestAnimationFrame = (f) => (window.__pictures++, ask.call(window, f));
+  });
   return { context, page };
 }
+/** Whether it goes on being drawn although nothing moves any more: one doesn't see that, but the battery does. */
+const restless = (page) => page.evaluate(async () => {
+  // The two of the house live as long as one sees them.
+  const lives = () => [...document.querySelectorAll('canvas:is(.alive, .sealed)')].some((c) => c.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
+  for (let i = 0; i < 30; i++) {
+    const was = window.__pictures;
+    await new Promise((r) => setTimeout(r, 120));
+    if (window.__pictures === was || lives()) return false;
+  }
+  return true;
+}).catch(() => false);
 /**
  * Without a graphics card, as where the walks mostly run, the surfaces are plain ones. `ENGINE=webkit` walks in the
  * engine of Safari and of the apps for Linux and macOS instead, where a scene does without what only Chromium can do.
@@ -296,6 +313,7 @@ export async function walk(url, scenes, { size = [1440, 900], lang = 'en-US', zo
       await w.wait(300);
       await s.run(w);
       w.sound?.();
+      if (await restless(page)) problems.push('nothing moves any more, and still it is drawn anew all the time');
       for (const f of await astray(page)) problems.push(`Safari has it read out in the wrong place: ${f}`);
       if (problems.length) throw new Error(problems.join('\n     '));
       console.log(`ok   ${s.name}${second ? ', at the second try' : ''}`);

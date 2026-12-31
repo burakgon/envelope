@@ -3,6 +3,7 @@
   import '../enter/enter.css';
   import Icon from '../enter/Icon.svelte';
   import Scopes from '../enter/Scopes.svelte';
+  import { stands } from '../enter/stands';
   import type { Account, AgentScope, CloudSession } from '../lib/api/types';
   import { confirmed } from '../lib/cloud/confirm';
   import { json, type Failure } from '../lib/cloud/http';
@@ -114,7 +115,7 @@
 </script>
 
 {#if !signingIn}
-  <main class="enter">
+  <main class="enter" use:stands>
     <div class="e-asks">
       <!-- The envelope, shut: this is about what is in it. -->
       <svg class="e-shut" width="46" height="34" viewBox="0 0 46 34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1" y="1" width="44" height="32" rx="6" /><path d="m3.500 5 17 13.400a4 4 0 0 0 5 0L42.500 5" /></svg>

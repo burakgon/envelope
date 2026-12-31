@@ -13,21 +13,34 @@ const waits: { at: number; f: () => void }[] = [];
 let t = FILM ? 0 : performance.now();
 let last = t;
 let frame = 0;
+/** How long a picture lasts here, as a rule. A single late one changes little about it, slow ones soon do. */
+let usual = 1000 / 60;
+let begins = true;
 
 /** In a film only the last of many small steps is painted. `ends` paint it. */
 export const film = { last: true, ends: [] as (() => void)[] };
 /** Milliseconds, the same for everybody within one picture. */
 export const now = () => t;
 
+const looks: (() => void)[] = [];
+/** What has to be measured for a picture is measured here, before anything moves for it. Between two things that move the
+    whole page would be laid out once more. */
+export const first = (f: () => void) => void looks.push(f);
+
 function pass(dt: number) {
+  for (const f of looks) f();
   for (const f of [...live]) {
     asked.delete(f);
     if (f(dt, t) === false && !asked.has(f)) live.delete(f);
   }
 }
 function loop(ts: number) {
-  // After a hiccup nothing jumps: it goes on from where it was.
-  const dt = Math.min(1 / 30, Math.max(0.0005, (ts - last) / 1000));
+  const gap = ts - last;
+  if (!begins) usual += (Math.min(gap, 40) - usual) * 0.12;
+  begins = false;
+  // After a hiccup nothing jumps: it goes on from where it was. As a rule there is one as something sets off, when all
+  // that is new gets painted. Then it sets off a little later, and one doesn't see it.
+  const dt = Math.min(1 / 30, (usual * 1.4) / 1000, Math.max(0.0005, gap / 1000));
   t = ts;
   last = ts;
   pass(dt);
@@ -40,6 +53,7 @@ export function run(f: Step) {
   if (FILM || frame) return;
   last = performance.now();
   t = last;
+  begins = true;
   frame = requestAnimationFrame(loop);
 }
 export const stop = (f: Step) => void (live.delete(f), asked.delete(f));

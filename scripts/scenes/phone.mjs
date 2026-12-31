@@ -297,6 +297,97 @@ export default [
     },
   },
   {
+    name: 'one leaves the settings by the button where the account stood, by pulling to the right, and by going back',
+    async run(w) {
+      await w.place('Archive');
+      const goes = {
+        'the button': () => w.click('.head .way-out'),
+        'a pull to the right': () => w.drag([90, 420], [250, 428], 200),
+        'going back': () => w.back(),
+      };
+      for (const [what, does] of Object.entries(goes)) {
+        await w.settings();
+        await w.sees('.head .title', 'Settings');
+        await w.gone('.head .lens');
+        if (what === 'the button') await w.look('the settings');
+        await does();
+        await w.sees('.head .title', 'Archive');
+        await w.sees('.head .lens .badge');
+        await w.gone('.head .way-out');
+        await w.rests();
+        w.is(Math.round((await w.box('.head .title')).x), 70, `where the title is after ${what}`);
+      }
+      // A little is not enough, and a page of the settings leads back to them.
+      await w.settings('Reading');
+      await w.leaves();
+      await w.sees('.head .title', 'Settings');
+      await w.drag([90, 420], [140, 424], 260);
+      await w.wait(400);
+      await w.sees('.head .title', 'Settings');
+      await w.back();
+      await w.sees('.head .title', 'Archive');
+      await w.back();
+      await w.sees('.head .title', 'Inbox');
+    },
+  },
+  {
+    name: 'the accounts open where their button is, and nothing is out of its place',
+    async run(w) {
+      const at = async (selector) => { const b = await w.still(selector); return [b.x, b.y, b.width].map(Math.round); };
+      const tile = await at('.head .lens .pile, .head .lens .badge');
+      const words = (await at('.head .title'))[0];
+      await w.click('.head .lens');
+      await w.sees('.menu.of-accounts .item.own');
+      await w.look('the accounts');
+      const own = await at('.menu.of-accounts .item.own :is(.pile, .badge)');
+      w.is(own, tile, 'the first account’s picture');
+      w.is((await at('.menu.of-accounts .item.own .says-who'))[0], words, 'the first account’s name');
+      await w.click('.menu.of-accounts .item.own', 'Personal');
+      await w.gone('.menu.of-accounts');
+      await w.wait(300);
+      w.is(await at('.head .lens .badge'), tile, 'the picture of the one that was chosen');
+    },
+  },
+  {
+    name: 'what springs back is only held up by a finger, not left where the finger was',
+    async run(w) {
+      await w.place('Starred');
+      await w.wait(500);
+      const was = await lies(w);
+      // The list, pulled down and let go of, is touched on its way back where there is nothing to press.
+      for (const far of [380, 410]) {
+        await w.drag([200, 300], [200, far], 120);
+        await w.down(200, 620);
+        await w.wait(90);
+        await w.up();
+        await w.wait(700);
+        w.is(await lies(w), was, 'the list');
+        await w.gone('.mouth');
+      }
+      // And a row, which opens: what is above the first one doesn't stay on the letter.
+      const [first] = await w.subjects();
+      const [x, y] = await w.middle('.row.letter .sub', first);
+      await w.drag([200, 300], [200, 390], 120);
+      await w.down(x, y + 30);
+      await w.wait(40);
+      await w.up();
+      await w.sees('.page:not(.writer) h1');
+      await w.wait(700);
+      await w.gone('.mouth');
+      await w.leaves();
+      w.is(await lies(w), was, 'the list, after the letter');
+      // The same with a page.
+      await w.settings('Reading');
+      const title = (await w.box('.page h1')).y;
+      await w.drag([200, 300], [200, 350], 200);
+      await w.down(200, 760);
+      await w.wait(90);
+      await w.up();
+      await w.wait(700);
+      w.is(Math.round((await w.box('.page h1')).y), Math.round(title), 'the page');
+    },
+  },
+  {
     name: 'the day comes up out of its drop, half of it or all',
     async run(w) {
       const strip = await w.still('.next-up');

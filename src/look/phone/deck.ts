@@ -177,7 +177,9 @@ class Deck {
       s.width = `${b.w.toFixed(1)}px`;
       s.height = `${b.h.toFixed(1)}px`;
       s.opacity = k > 0.999 && !here ? '' : String(clamp(k * 1.5 - 0.3) * (1 - here));
-      s.visibility = k < 0.05 || here > 0.98 ? 'hidden' : '';
+      const gone = k < 0.05 || here > 0.98;
+      s.visibility = gone ? 'hidden' : '';
+      el.classList.toggle('out-of-sight', gone);
     };
     put(this.left.el, this.first(), this.l.x, -18);
     put(this.more.el, this.other(), this.x.x, side ? -18 : 18);

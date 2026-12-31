@@ -5,6 +5,7 @@
   import Icon from '../enter/Icon.svelte';
   import Provider from '../enter/Provider.svelte';
   import Scene from '../enter/Scene.svelte';
+  import { stands } from '../enter/stands';
   import type { CloudSession, OAuthProvider, SignInMethods } from '../lib/api/types';
   import { json, ownPath, type Failure } from '../lib/cloud/http';
   import { makePasskey, passkeysWork, usePasskey } from '../lib/cloud/passkeys';
@@ -225,7 +226,7 @@
   {/if}
 {/snippet}
 
-<main class="enter" class:e-again={again} class:sign-in-again={again} class:e-asks={step !== 'sign-in'}>
+<main class="enter" class:e-again={again} class:sign-in-again={again} class:e-asks={step !== 'sign-in'} use:stands>
   {#if step === 'create' || step === 'recovery'}
     <button class="e-back" type="button" title={t('common.back')} aria-label={t('common.back')} onclick={() => go('sign-in')}><Icon name="back" /></button>
   {/if}

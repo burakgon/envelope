@@ -15,7 +15,7 @@ import { I } from '../kit/icons';
 import { sign } from '../kit/lens';
 import { field, fill } from '../mail/text';
 import { accounts, beside, t } from '../world';
-import { bool, code, comes, folds, given, hint, lead, link, one, opens, part, picks, press, row, title, waits, words, type Piece } from './kit';
+import { bool, code, comes, folds, given, hint, lead, link, one, opens, opt, part, picks, press, row, title, waits, words, type Piece } from './kit';
 
 const LANGUAGES = ['English', 'Türkçe', 'Deutsch', 'Español', 'Français', 'Italiano', 'Português', 'Nederlands', 'Polski', '日本語', '中文', '한국어', 'Русский'];
 
@@ -124,7 +124,7 @@ function provider(presets: AiPreset[], first: AiConfig): (Piece | Piece[])[] {
     needs,
     row(t('settings.ai.model'), '', model), list,
     one<string | null>(t('settings.ai.language'), '', [[null, t('settings.ai.languageSame')], ...LANGUAGES.map((l) => [l, l] as const)], s.language, (language) => void put({ language })),
-    h('div.opt.of-words', null, h('div', null, h('b', null, t('look.set.style')), h('small', null, t('look.set.styleText'))), style),
+    opt('.of-words', null, h('div', null, h('b', null, t('look.set.style')), h('small', null, t('look.set.styleText'))), style),
     rest, hint(t('settings.ai.privacy')));
   return [
     bool(t('settings.ai.enable'), t('look.set.helperText'), s.enabled, (enabled) => folds.change(() => (void put({ enabled }), all.tell()))),

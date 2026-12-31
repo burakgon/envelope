@@ -63,7 +63,7 @@ function tell() {
       if (bar.classList.contains('on') && !calm()) words.animate([{ transform: `translateY(${up ? 6 : -6}px)`, opacity: 0.2 }, { transform: 'none', opacity: 1 }], { duration: 190, easing: 'cubic-bezier(.2,.9,.25,1)' });
     }
     const wait = some.some((r) => r.letter!.unread);
-    read.title = `${t(wait ? 'threadList.markRead' : 'threadList.filterUnread')}  U`;
+    read.title = `${t(wait ? 'threadList.markRead' : 'message.markUnread')}  U`;
     // Labels are something of one account.
     label.hidden = whole || !labelled(some[0].letter!) || some.some((r) => r.letter!.to !== some[0].letter!.to);
     button('later').hidden = whole;

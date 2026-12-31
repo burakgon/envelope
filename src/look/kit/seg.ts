@@ -12,6 +12,8 @@ export class Seg {
   private b = new Spring(0, LEAD);
   private s = new Spring(0, [30, 0.7]);
   private all: HTMLElement[];
+  /** Where each of them begins and ends. Whoever measures while something has just been changed has the page laid out at once, so it is kept. */
+  private ends: [number, number][] = [];
   at = -1;
   constructor(names: (string | Node[])[], readonly onpick: (i: number, el: HTMLElement) => void, at = -1) {
     this.all = names.map((n, i) => h('button', { type: 'button', onclick: () => this.pick(i) }, n));
@@ -20,8 +22,16 @@ export class Seg {
     // So long as nothing is chosen there is no drop.
     this.drop.style.opacity = '0';
     // It measures itself as soon as it has a size, and again when that changes.
-    const sees = new ResizeObserver(() => this.at >= 0 && this.el.offsetWidth && this.go(this.at, true));
+    const sees = new ResizeObserver(() => this.el.offsetWidth && (this.measures(), this.at >= 0 && this.go(this.at, true)));
     for (const el of [this.el, ...this.all]) sees.observe(el);
+  }
+  private measures() {
+    const v = this.el.classList.contains('up');
+    this.ends = this.all.map((el) => (v ? [el.offsetTop, el.offsetTop + el.offsetHeight] : [el.offsetLeft, el.offsetLeft + el.offsetWidth]));
+  }
+  /** Whether it has been seen yet, and so knows how large it is. */
+  get known() {
+    return this.ends.length > 0;
   }
   pick(i: number) {
     if (i === this.at) return;
@@ -34,8 +44,9 @@ export class Seg {
     this.says();
     const el = this.all[i];
     if (!el) return void (this.s.go(0), run(this.step));
-    const v = this.el.classList.contains('up');
-    const [x, r] = v ? [el.offsetTop, el.offsetTop + el.offsetHeight] : [el.offsetLeft, el.offsetLeft + el.offsetWidth];
+    // As soon as it has a size it goes there by itself.
+    if (!this.known) return;
+    const [x, r] = this.ends[i];
     if (first || now) this.a.jump(x), this.b.jump(r);
     else {
       const right = x > this.a.to;
@@ -50,9 +61,10 @@ export class Seg {
   button = (i: number) => this.all[i];
   /** Between two of them, for something that goes there without a step. */
   between(k: number, i = 0) {
-    const [p, q] = [this.all[i], this.all[i + 1]];
-    this.a.jump(p.offsetLeft + (q.offsetLeft - p.offsetLeft) * k);
-    this.b.jump(p.offsetLeft + p.offsetWidth + (q.offsetLeft + q.offsetWidth - p.offsetLeft - p.offsetWidth) * k);
+    if (!this.known) this.measures();
+    const [p, q] = [this.ends[i], this.ends[i + 1]];
+    this.a.jump(p[0] + (q[0] - p[0]) * k);
+    this.b.jump(p[1] + (q[1] - p[1]) * k);
     this.s.jump(1);
     this.at = i + (k > 0.5 ? 1 : 0);
     this.says();

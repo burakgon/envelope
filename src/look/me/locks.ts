@@ -13,7 +13,7 @@ import { h } from '../kit/dom';
 import { I } from '../kit/icons';
 import { Seg } from '../kit/seg';
 import { t } from '../world';
-import { bool, code, comes, folds, hint, lead, link, many, opens, part, press, row, title, waits, type Piece } from './kit';
+import { bool, code, comes, folds, hint, lead, link, many, opens, opt, part, press, row, title, waits, type Piece } from './kit';
 
 const says = (words: string) => app.toast.say('locks', () => words, false, 2600);
 const day = (ms: number) => dateFormat({ year: 'numeric', month: 'long', day: 'numeric' }).format(ms);
@@ -145,7 +145,7 @@ export function locks() {
         row(t('settings.encryption.passphrases'), t('settings.encryption.passphrasesDesc'), press(t('settings.encryption.forgetNow'), (el) => void run(el, () => api.crypto.lock(), t('settings.encryption.passphrasesForgotten'))))),
       part(t('settings.encryption.othersKeys'),
         many(t('settings.encryption.searchPlaceholder'), async (q) => (await api.crypto.keys(q)).filter((k) => !k.secret), other, (q) => t(q ? 'settings.encryption.noMatchingKeys' : 'settings.encryption.noKeysYet')),
-        h('div.opt', null, h('div', null, h('label.city', null, h('i', { html: I.at }), ask), h('small', null, t('settings.encryption.findHint'))), looks),
+        opt('.by-city', null, h('div', null, h('label.city', null, h('i', { html: I.at }), ask), h('small', null, t('settings.encryption.findHint'))), looks),
         adds),
     ];
   }

@@ -36,8 +36,9 @@ function steps(): Step[] {
     else all.push({ away: () => (app.shut(), nav.drawn && app.fold(true)), leans });
   }
   if (!at.phone && at.place === 'calendar') all.push({ away: () => app.go(app.box()) });
-  const box = app.box();
-  if (box !== 'inbox') all.push({ away: () => app.go(box === 'find' ? app.mailbox() : 'inbox') });
+  // From a place that is no mailbox to the one before, and from there to the inbox.
+  if (!app.isMail(app.box())) all.push({ away: () => app.go(app.mailbox()) });
+  if (app.mailbox() !== 'inbox') all.push({ away: () => app.go('inbox') });
   return all;
 }
 const held: (() => void)[] = [];

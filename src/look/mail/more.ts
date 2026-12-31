@@ -242,7 +242,8 @@ const place = () => {
   if (!app.isMail(b)) return;
   shelfMenu(b === 'folder' ? { ...boxes.shelf } : { key: app.kind(b), name: app.nameOf(b) }, app.name);
 };
-app.name.after(opener);
+// Behind the number, so that there is no hole between that and the name while nobody points at it.
+app.tally.after(opener);
 app.name.addEventListener('click', place);
 const says = () => (opener.hidden = !app.isMail(app.box()));
 app.onplaces.push(says);
@@ -285,7 +286,7 @@ export function more(el: HTMLElement, r: Row, all = false) {
     { label: t('threadList.forward'), hint: '⇧F', icon: I.forward, does: () => void answers.forward(l) },
     { label: t('threadList.move'), hint: 'V', icon: I.shelf, does: () => folders(el, (s) => puts(r, s), [l]) },
     { label: t('look.todo'), hint: 'T', icon: I.check, does: () => void app.todo(r) },
-    { label: t(l.unread ? 'threadList.markRead' : 'threadList.filterUnread'), hint: 'U', icon: I.dot, does: () => app.unreadAgain(r) },
+    { label: phone ? t(l.unread ? 'look.letter.read' : 'look.letter.unread') : t(l.unread ? 'threadList.markRead' : 'message.markUnread'), hint: 'U', icon: I.dot, does: () => app.unreadAgain(r) },
   ];
   // Whoever presses on it with the other button has none of what lies beside it: that, and nothing one needs once a year.
   if (el.classList.contains('spot') && !draft && !all) {
@@ -322,7 +323,7 @@ export function more(el: HTMLElement, r: Row, all = false) {
       { label: t(p.machine ? 'look.about.machine' : 'look.about.person'), icon: I.humans, does: () => person(l.who, el, l) },
       isBlocked(p.mail) ? { label: t('message.unblockSender'), icon: I.shieldline, does: () => unblock(p.mail) } : { label: t('message.blockSender'), icon: I.shieldline, does: () => void blocks(p) },
     ]),
-  ], { w: 240, align: beside ? 'start' : 'end', above: phone && often.length ? h('div.tops', null, often.map((x) => h('button.top', { type: 'button', 'data-slide': '', onclick: () => (c.shut(), x.does!()) }, h('i', { html: x.icon! }), h('span', short(x.label), x.label)))) : undefined });
+  ], { w: phone ? 270 : 240, align: beside ? 'start' : 'end', above: phone && often.length ? h('div.tops', null, often.map((x) => h('button.top', { type: 'button', 'data-slide': '', onclick: () => (c.shut(), x.does!()) }, h('i', { html: x.icon! }), h('span', short(x.label), x.label)))) : undefined });
 }
 page.onwhole = (row) => (app.at.alone ? mail.openWindow(row) : void opens(boxes.letterOf(row)));
 /** Two short words stay in one line. */

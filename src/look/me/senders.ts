@@ -16,7 +16,7 @@ import { toggle } from '../kit/sheet';
 import { sight } from '../kit/sight';
 import { person as about, saidOf, say } from '../mail/more';
 import { account, accounts, listed, people, person, t } from '../world';
-import { bool, folds, lead, link, own, part, picks, press, row, sheet, small, title, words } from './kit';
+import { bool, folds, lead, link, opt, own, part, picks, press, row, sheet, small, title, words } from './kit';
 import { important } from './time';
 
 const upper = (s: string) => s.slice(0, 1).toLocaleUpperCase(intlLocale()) + s.slice(1);
@@ -53,7 +53,7 @@ let everybody = false;
 function sender(email: string) {
   const id = person({ email, name: null });
   const who = h('button.with-face', { type: 'button', onclick: () => about(id, who.firstElementChild as HTMLElement, null) }, face(id, 32), h('div', null, h('b', null, people[id].name), h('small', null, sentence(email))));
-  const el: HTMLElement = h('div.opt.of-sender', { 'data-email': email }, who, press(t('look.set.forget'), () => {
+  const el: HTMLElement = opt('.of-sender', { 'data-email': email }, who, press(t('look.set.forget'), () => {
     const back = forget(email);
     const next = el.nextElementSibling;
     const into = el.parentElement!;

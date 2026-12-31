@@ -10,6 +10,7 @@ export const say = (el: HTMLElement, what: 'width' | 'height' | 'visibility' | '
 export function lies(el: HTMLElement, bed: HTMLElement, s: Omit<Box, 'r'>, full: number, high: number, parts: HTMLElement[], clear: number) {
   const on = s.w > 2 && s.h > 2;
   say(el, 'visibility', on ? 'visible' : 'hidden');
+  el.classList.toggle('out-of-sight', !on);
   if (!on) return;
   el.style.transform = `translate3d(${s.x.toFixed(2)}px,${s.y.toFixed(2)}px,0)`;
   say(el, 'width', `${s.w.toFixed(1)}px`);

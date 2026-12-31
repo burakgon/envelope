@@ -338,6 +338,13 @@ class Day {
   private was = '';
   private tipped = false;
   private between = true;
+  /** How wide the words at the end of the strip are. They are measured only when they are others. */
+  private ends() {
+    const says = this.when.textContent!;
+    if (says !== this.end.says) this.end = { says, w: this.when.offsetWidth };
+    return this.end.w;
+  }
+  private end = { says: '', w: 0 };
   place(): Box {
     const b = this.box();
     const k = this.k.x;
@@ -371,8 +378,8 @@ class Day {
     time.off = { x: b.x, y: b.y };
     time.weekH = mix(0, WEEK, Math.max(c, own * smooth(0.3, 0.86, k)));
     time.under_ = Math.max(0, at.H - deck.free('page') + 6 - (at.H - b.y - b.h));
-    // Beside the list its head stands as high as that of the list.
-    const pad = mix(12, safe.top + 2 * own, all);
+    // Its head stands as high as that of the list.
+    const pad = mix(12, safe.top + 3, all);
     time.el.style.pointerEvents = k > 0.6 ? '' : 'none';
     const q = this.q.x;
     const o = this.opened();
@@ -388,7 +395,7 @@ class Day {
       const all = tips_ ? time.book.day(d).all.filter((e) => !e.allDay && !(e.task && !e.from)) : [];
       const m = deck.middle();
       const ruler = plan.side ? { x: SIZE / 2, y: TOP, w: Math.max(20, m.h - TOP - LOW), up: true } : { x: 51, y: 38.5, w: m.w - 71 };
-      tip(tips_ ? q : 0, { ...ruler, from: DAWN, to: DUSK }, g && g.day === d && tips_ && !all.includes(g) ? [...all, g] : all, d ? null : this.on, this.what, m.w - 79 - this.when.offsetWidth, pad + time.above);
+      tip(tips_ ? q : 0, { ...ruler, from: DAWN, to: DUSK }, g && g.day === d && tips_ && !all.includes(g) ? [...all, g] : all, d ? null : this.on, this.what, m.w - 79 - this.ends(), pad + time.above);
       this.tipped = tips_;
     }
     // First the ruler has the room, then come the hours, and what is on the day is written above it.

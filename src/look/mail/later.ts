@@ -50,7 +50,7 @@ export function ask(from: HTMLElement, r: Row, then: (w: When) => void = (w) => 
     from,
     [
       ...usual().map((w) => ({ label: w.name, hint: says(w), does: () => then(w), enter: () => look(l, w) })),
-      { label: t('look.when.choose'), icon: I.days, line: true, does: () => choose(ghost(l, stops()[0]), then, () => look(l, null)), enter: () => look(l, null) },
+      { label: t('look.when.choose'), line: true, does: () => choose(ghost(l, stops()[0]), then, () => look(l, null)), enter: () => look(l, null) },
     ],
     { w: 224, align, onshut: (taken) => taken || look(l, null) },
   );

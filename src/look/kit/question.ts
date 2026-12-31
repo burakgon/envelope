@@ -5,6 +5,7 @@ import { t } from '../../lib/i18n';
 import { composing } from '../../lib/utils/format';
 import { h } from './dom';
 import { Card, over, source } from './card';
+import { win } from './win';
 
 /** What one has pressed last. */
 let pressed: HTMLElement | null = null;
@@ -17,7 +18,7 @@ addEventListener('pointerdown', (e) => {
 const there = (el: HTMLElement | null) => {
   if (!el?.isConnected) return false;
   const b = el.getBoundingClientRect();
-  return b.width > 2 && b.height > 2 && b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth;
+  return b.width > 2 && b.height > 2 && b.bottom > 0 && b.top < win.h && b.right > 0 && b.left < win.w;
 };
 let now: { ask: Ask; stop: () => void } | null = null;
 /** Something stands there until it is answered. Gives back how it goes again; `left`: somebody has only turned away from it. */
@@ -28,7 +29,7 @@ export function waits(content: HTMLElement, left: () => void): () => void {
   const from = [pressed, source].find(there) ?? null;
   const middle = from ? null : h('i.asks-middle');
   if (middle) over.append(middle);
-  const card = new Card(from ?? middle!, content, { w: 330, way: from ? ['down', 'up', 'right', 'left'] : ['over'], align: from && from.getBoundingClientRect().right > innerWidth * 0.62 ? 'end' : 'start', copy: !!from, shift: [165, 90], pad: from ? 2 : 0 });
+  const card = new Card(from ?? middle!, content, { w: 330, way: from ? ['down', 'up', 'right', 'left'] : ['over'], align: from && from.getBoundingClientRect().right > win.w * 0.62 ? 'end' : 'start', copy: !!from, shift: [165, 90], pad: from ? 2 : 0 });
   card.onshut = left;
   // Nothing one types here is meant for what lies below.
   card.onkey = (e) => e.key.length === 1 && e.key !== ' ';

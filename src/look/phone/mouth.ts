@@ -65,6 +65,14 @@ export function let_(over: number) {
   }));
   return true;
 }
+/** The list has been sent somewhere else meanwhile. */
+export function shuts() {
+  if (waits) return;
+  holds = armed = false;
+  up.go(0);
+  y.go(0, [20, 0.82]);
+  run(step);
+}
 const step = (dt: number) => {
   for (const s of [x, up, y]) s.step(dt);
   app.wake();
@@ -73,7 +81,7 @@ const step = (dt: number) => {
 let was = '';
 export function draw() {
   mouth.y = Math.max(0, y.x);
-  const on = y.x > 0.4;
+  const on = y.x > 0.4 && mouth.seen > 0.02;
   el.style.visibility = on ? 'visible' : 'hidden';
   if (!on) return;
   const W = across();
@@ -81,10 +89,11 @@ export function draw() {
   const hh = y.x;
   // While it waits it breathes.
   const air = waits && !calm() ? Math.sin(now() / 190) * 4 * up.x : 0;
-  const id = `${hh.toFixed(1)} ${x.x.toFixed(3)} ${up.x.toFixed(3)} ${air.toFixed(1)} ${app.lens} ${top} ${W}`;
+  const id = `${hh.toFixed(1)} ${x.x.toFixed(3)} ${up.x.toFixed(3)} ${air.toFixed(1)} ${app.lens} ${top} ${W} ${mouth.x.toFixed(1)} ${mouth.seen.toFixed(2)}`;
   if (id === was) return;
   was = id;
-  el.style.transform = `translate3d(0,${top}px,0)`;
+  el.style.transform = `translate3d(${mouth.x.toFixed(1)}px,${top}px,0)`;
+  el.style.opacity = String(mouth.seen);
   el.style.width = `${W}px`;
   el.style.height = `${hh.toFixed(1)}px`;
   svg.setAttribute('viewBox', `0 -40 ${W} ${Math.max(1, hh + 80)}`);

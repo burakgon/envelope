@@ -1,10 +1,10 @@
 /* The pages outside the app (signing in, an agent's question) are ordinary pages: longer than the
    window, they scroll as a whole. The app itself never does, its parts do. */
-html:has(#app > main.enter) {
+html.outside {
   overflow: auto;
   background: #0a0a0a;
 }
-html:has(#app > main.enter) body {
+html.outside body {
   height: auto;
   min-height: 100%;
   overflow: visible;

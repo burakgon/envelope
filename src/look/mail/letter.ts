@@ -26,7 +26,7 @@ export class Page {
   /** On a phone: whose letter it is. That stays at the top, whatever one is reading. */
   readonly crown = h('div.crown');
   readonly bed = h('div.bed', null, this.body, this.crown, this.bar, this.foot);
-  readonly el = h('article.page', null, this.bed);
+  readonly el = h('article.page.out-of-sight', null, this.bed);
   /** Another letter lies here now. */
   onopen = (_: Letter) => {};
   /** Its messages are here, or more of them than before. */
@@ -147,7 +147,7 @@ export class Page {
     return h('div.ask', null,
       h('div', null, when, h('small', null, more)),
       this.piece(l),
-      v.gone ? (v.info.eventId === null ? null : h('div.ask-row', null, soft('forget', t('invite.removeFromCalendar')))) : h('div.ask-row', null, seg.el, soft('other', t('look.ask.other'))));
+      v.gone ? (v.info.eventId === null ? null : h('div.ask-row.alike', null, soft('forget', t('invite.removeFromCalendar')))) : h('div.ask-row', null, seg.el, soft('other', t('look.ask.other'))));
   }
   /** Somebody would rather have it at another time. */
   private offers(l: Letter, when: HTMLElement) {
@@ -159,7 +159,7 @@ export class Page {
     const says = p.state === 'open' ? [now, this.clash(l)].filter(Boolean).join(' · ') : why[p.state] && t(why[p.state] as 'invite.proposalCurrent');
     const act = (id: string, name: string, cls = '') => h(`button.soft${cls}`, { type: 'button', onclick: (e: Event) => this.onact(id, e.currentTarget as HTMLElement) }, name);
     return h('div.ask', null, h('div', null, when, h('small', null, says), info.description ? h('p.selectable', null, info.description) : null), this.piece(l),
-      p.state === 'open' ? h('div.ask-row', null, act('yes', t('invite.acceptProposal'), '.push'), act('no', t('invite.declineProposal'))) : null);
+      p.state === 'open' ? h('div.ask-row.alike', null, act('yes', t('invite.acceptProposal'), '.push'), act('no', t('invite.declineProposal'))) : null);
   }
   /** One has stuck something else on it. */
   labelled() {
@@ -286,7 +286,8 @@ export class Page {
     this.inner.append(...els, ...(l.asks ? [this.ask(l)] : []), ...this.mine.map((s) => s.el), rest);
     this.squeeze.take();
     const first = this.said.find((s) => !s.shut && !s.m.flags.seen) ?? this.said.find((s) => s.m === last)!;
-    if (first.el.offsetTop > this.body.clientHeight * 0.5) this.body.scrollTop = first.el.offsetTop - 60;
+    // One that is alone begins at its beginning, and nothing has to be measured for that.
+    if (this.said.length > 1 && first.el.offsetTop > this.body.clientHeight * 0.5) this.body.scrollTop = first.el.offsetTop - 60;
     if (!l.asks) void this.invited();
   }
   /** Whether it asks for a time. That is written in a file for calendars, so the app reads it. */

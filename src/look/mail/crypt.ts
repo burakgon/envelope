@@ -163,7 +163,7 @@ export class Crypt {
       const smime = this.smime();
       const can = this.can();
       const why = !s ? t('crypto.composer.checkingKeys') : smime && !s.smime.own ? t('crypto.composer.needOwnCertificate', { email: s.from }) : !smime && !s.ownKey ? t('crypto.composer.needOwnKey', { email: s.from }) : !emails(d).length ? t('crypto.composer.addRecipientsFirst') : can.encrypt ? t('crypto.composer.onlyRecipientsCanRead') : t(smime ? 'crypto.composer.notEveryRecipientHasCertificate' : 'crypto.composer.notEveryRecipientHasKey');
-      const line = (k: 'encrypt' | 'sign', name: string, says: string) => h('div.opt', { 'data-id': k }, h('div', null, h('b', null, name), h('small', null, says)), toggle(!!d[k], (on) => this.set(k, on), name));
+      const line = (k: 'encrypt' | 'sign', name: string, says: string) => h('div.opt.by-switch', { 'data-id': k }, h('div', null, h('b', null, name), h('small', null, says)), toggle(!!d[k], (on) => this.set(k, on), name));
       const who = (mail: string, ok: boolean, says: string, title: string) => h(`div.fact${ok ? '' : '.wrong'}`, { title, 'data-id': mail }, h('i', { html: ok ? I.tick : I.info }), h('span', null, mail), h('small', null, says));
       const soft = (name: string, does: () => void, title = '') => h('button.soft', { type: 'button', disabled: this.busy, title, onclick: does }, name);
       const two = s && (s.smime.own || d.smime || s.standard === 'smime');

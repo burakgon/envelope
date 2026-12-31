@@ -8,6 +8,7 @@ import { Seg } from '../kit/seg';
 import { face, faces } from '../kit/face';
 import { Spring, clamp, mix, smooth } from '../kit/spring';
 import { notched } from '../kit/wheel';
+import { win } from '../kit/win';
 import { after, calm } from '../kit/clock';
 import { keep, set } from '../set';
 import { weekOfRow } from '../../lib/utils/weeks';
@@ -107,7 +108,11 @@ export class Slip {
     else if (ev.cal === BIRTHDAYS) el.replaceChildren(face(ev.who[0], 15), h('b', null, ev.title));
     else if (ev.allDay) el.replaceChildren(h('b', null, ev.title), ev.ghost && ev.keep ? h('i.keeps', { html: I.plus, title: t('look.cal.keep') }) : '', hour, ev.fixed || ev.ghost ? '' : h('u.grip'));
     else if (ev.ghost && ev.keep) el.replaceChildren(h('b', null, ev.title), time(), h('i.keeps', { html: I.plus, title: t('look.cal.keep') }));
-    else el.replaceChildren(h('b', null, ev.title), time(), ev.who.length > 1 || (ev.who.length && ev.who[0] !== 'you') ? faces(ev.who.filter((x) => x !== 'you'), 18, 3) : '', ev.fixed ? '' : h('u.grip'));
+    else {
+      const with_ = ev.who.length > 1 || (ev.who.length > 0 && ev.who[0] !== 'you');
+      el.classList.toggle('peopled', with_);
+      el.replaceChildren(h('b', null, ev.title), time(), with_ ? faces(ev.who.filter((x) => x !== 'you'), 18, 3) : '', ev.fixed ? '' : h('u.grip'));
+    }
     if (wet) el.append(wet);
     this.size = this.done = '';
     this.stuck = 0;
@@ -910,7 +915,9 @@ export class Time {
     this.sub.textContent = wide ? (y0 === y1 ? `${y1}` : this.w < 500 ? `${y0}–${String(y1).slice(-2)}` : `${y0}–${y1}`) : dateFormat({ day: 'numeric', month: tight ? 'short' : 'long' }).format(d);
     for (const c of this.cells) c.el.classList.toggle('on', (listed || !wide) && c.day === day);
     const away = listed ? Math.abs(day) > 2 : wide ? (this.month ? weekOf(0) < this.top.to || weekOf(0) > this.top.to + this.rowsN - 1 : at > 0 || at + many <= 0) : day !== 0;
-    this.home.classList.toggle('on', wide ? away : monday(day) !== monday(0));
+    const strays = wide ? away : monday(day) !== monday(0);
+    this.home.classList.toggle('on', strays);
+    this.el.classList.toggle('strays', strays);
     this.el.classList.toggle('gone', !wide && monday(day) !== monday(0));
     // The week below says which date it is, so the longest names may stand alone.
     this.el.classList.toggle('dateless', !wide && tight && (day === 1 || day === -1));
@@ -934,8 +941,8 @@ export class Time {
     say(this.el, 'opacity', w < 160 ? smooth(50, 160, w).toFixed(3) : '');
     if (w <= 20) return false;
     // Everything in it lies on something as large as the window: so the days can get wider without the hours being painted anew.
-    if (this.bedW !== innerWidth) (this.bedW = innerWidth), say(this.bed, 'width', `${innerWidth}px`);
-    say(this.bed, 'height', `${innerHeight}px`);
+    if (this.bedW !== win.w) (this.bedW = win.w), say(this.bed, 'width', `${win.w}px`);
+    say(this.bed, 'height', `${win.h}px`);
     say(this.top_el, 'width', `${w.toFixed(1)}px`);
     this.el.classList.toggle('few', w < 390);
     this.el.classList.toggle('some', w < 1080);
@@ -970,7 +977,7 @@ export class Time {
     this.above = topY;
     this.field.style.transform = `translate3d(0,${topY.toFixed(2)}px,0)`;
     // As high as it can be: what is too much of it lies below the edge.
-    say(this.field, 'height', `${innerHeight}px`);
+    say(this.field, 'height', `${win.h}px`);
     const { dw, X, Y } = this;
     // The list, where it begins, and which day one is at in it
     const some = this.listed || f > 0.001 ? this.lines_ : null;

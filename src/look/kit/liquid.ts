@@ -16,25 +16,33 @@ const BOXES = 8;
 /** How far from its edge the glass is flat, and how much one sees through it before. */
 const THICK = 15;
 const SEEN = 2.6;
+/** How far its shadow reaches. */
+const FAR = 52;
 const VERT = `#version 300 es
 in vec2 a; void main() { gl_Position = vec4(a, 0., 1.); }`;
 const FRAG = `#version 300 es
 precision highp float;
 uniform vec2 size; uniform float dpr; uniform int bodies; uniform vec4 shade; uniform vec4 rim; uniform vec4 night; uniform vec4 line; uniform vec3 lamp; uniform vec4 frame; uniform vec4 ring; uniform ivec3 kinds; uniform vec4 lin[${BODIES}];
+uniform vec4 reach[${BODIES}]; uniform vec4 deep[${BODIES}];
 uniform vec4 box[${BODIES * BOXES}]; uniform float rad[${BODIES * BOXES}]; uniform int many[${BODIES}]; uniform float joins[${BODIES}]; uniform vec4 fill[${BODIES}]; uniform float lifts[${BODIES}];
 out vec4 o;
-float rect(vec2 p, vec4 b, float r) { vec2 h = b.zw * .5; r = min(r, min(h.x, h.y)); vec2 q = abs(p - b.xy - h) - h + r; vec2 m = max(q, 0.); return pow(pow(m.x, 2.25) + pow(m.y, 2.25), 1. / 2.25) + min(max(q.x, q.y), 0.) - r; }
+float rect(vec2 p, vec4 b, float r) { vec2 h = b.zw * .5; r = min(r, min(h.x, h.y)); vec2 q = abs(p - b.xy - h) - h + r; if (min(q.x, q.y) <= 0.) return max(q.x, q.y) - r; return pow(pow(q.x, 2.25) + pow(q.y, 2.25), 1. / 2.25) - r; }
 vec2 way(vec2 p, vec4 b, float r) { vec2 h = b.zw * .5, c = p - b.xy - h; r = min(r, min(h.x, h.y)); vec2 q = abs(c) - h + r; return (q.x > 0. && q.y > 0. ? normalize(q) : q.x > q.y ? vec2(1., 0.) : vec2(0., 1.)) * sign(c); }
 float both(float a, float b, float r) { vec2 u = max(vec2(r - a, r - b), vec2(0.)); return max(r, min(a, b)) - length(u); }
 float body(int i, vec2 p) {
+  if (many[i] == 1) return rect(p, box[i * ${BOXES}], rad[i * ${BOXES}]);
   float d = 1e4; vec2 g = vec2(0.);
   for (int j = 0; j < ${BOXES}; j++) {
     if (j >= many[i]) break;
-    vec4 b = box[i * ${BOXES} + j]; float r = rad[i * ${BOXES} + j], e = rect(p, b, r); vec2 w = way(p, b, r);
+    vec4 b = box[i * ${BOXES} + j];
+    // So far away it has no part in what is here, nor in its shadow.
+    vec2 off = max(b.xy - p, p - b.xy - b.zw);
+    if (max(off.x, off.y) > ${FAR + 16}.) continue;
+    float r = rad[i * ${BOXES} + j], e = rect(p, b, r); vec2 w = way(p, b, r);
     // Edges that go on in one line stay one line. Only where they meet at an angle it gets round.
-    float k = j == 0 ? 0. : joins[i] * clamp(1.15 - max(dot(g, w), 0.) * 1.15, 0., 1.);
-    if (j == 0 || e < d) g = w;
-    d = j == 0 ? e : k < .01 ? min(d, e) : both(d, e, k);
+    float k = joins[i] * clamp(1.15 - max(dot(g, w), 0.) * 1.15, 0., 1.);
+    if (e < d) g = w;
+    d = k < .01 ? min(d, e) : both(d, e, k);
   }
   return d;
 }
@@ -69,8 +77,11 @@ void main() {
   for (int i = bodies - 1; i >= 0; i--) {
     float a = fill[i].a, l = max(lifts[i], 0.);
     if (a <= .001) continue;
-    float d = body(i, p);
-    if (d > 52.) continue;
+    // Most points are far from every edge, and need not know how far.
+    vec4 on = reach[i], in_ = deep[i];
+    if (any(lessThan(p, on.xy)) || any(greaterThan(p, on.zw))) continue;
+    float d = all(greaterThan(p, in_.xy)) && all(lessThan(p, in_.zw)) ? -99. : body(i, p);
+    if (d > ${FAR}.) continue;
     float f = clamp(.5 - d * dpr, 0., 1.) * a;
     if (f > 0.) {
       vec3 rgb = fill[i].rgb;
@@ -125,13 +136,20 @@ export class Liquid {
   readonly el = document.createElement('canvas');
   private gl: WebGL2RenderingContext | null = null;
   private at: Record<string, WebGLUniformLocation | null> = {};
-  private box = new Float32Array(BODIES * BOXES * 4);
-  private rad = new Float32Array(BODIES * BOXES);
+  /** All that the picture is made of, one after the other, and all that the last one was made of. */
+  private now = new Float32Array(BODIES * (BOXES * 5 + 18) + 40);
+  private was = new Float32Array(this.now.length).fill(NaN);
+  private part = ((at) => (n: number) => this.now.subarray(at, (at += n)))(0);
+  private box = this.part(BODIES * BOXES * 4);
+  private rad = this.part(BODIES * BOXES);
+  private joins = this.part(BODIES);
+  private fill = this.part(BODIES * 4);
+  private lifts = this.part(BODIES);
+  private lin = this.part(BODIES * 4);
+  private reach = this.part(BODIES * 4);
+  private deep = this.part(BODIES * 4);
+  private rest = this.part(40);
   private many = new Int32Array(BODIES);
-  private joins = new Float32Array(BODIES);
-  private fill = new Float32Array(BODIES * 4);
-  private lifts = new Float32Array(BODIES);
-  private lin = new Float32Array(BODIES * 4);
   private colours = new Map<string, [number, number, number]>();
   private shade = [0, 0, 0, 0];
   private rim = [0, 0, 0, 1];
@@ -176,7 +194,7 @@ export class Liquid {
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(gl.getAttribLocation(prog, 'a'), 2, gl.FLOAT, false, 0, 0);
-    for (const n of ['size', 'dpr', 'bodies', 'shade', 'rim', 'night', 'line', 'lamp', 'frame', 'ring', 'kinds', 'lin', 'box', 'rad', 'many', 'joins', 'fill', 'lifts']) this.at[n] = gl.getUniformLocation(prog, n);
+    for (const n of ['size', 'dpr', 'bodies', 'shade', 'rim', 'night', 'line', 'lamp', 'frame', 'ring', 'kinds', 'lin', 'box', 'rad', 'many', 'joins', 'fill', 'lifts', 'reach', 'deep']) this.at[n] = gl.getUniformLocation(prog, n);
   }
   /** What there is instead when nothing can be painted: the same surfaces without what makes them glass. */
   readonly plain = Object.assign(document.createElement('div'), { className: 'plain' });
@@ -205,6 +223,11 @@ export class Liquid {
     this.el.style.width = `${w}px`;
     this.el.style.height = `${h}px`;
     this.gl?.viewport(0, 0, this.el.width, this.el.height);
+    this.anew();
+  }
+  /** What was drawn is gone. */
+  anew() {
+    this.was.fill(NaN);
   }
   /** The colours and the shadows are those of the stylesheet. */
   theme() {
@@ -215,6 +238,8 @@ export class Liquid {
     this.rim = all('--edge-light');
     this.line = all('--lining');
     this.frame = all('--frame');
+    // Later on they would be asked for just as something opens.
+    for (const v of ['--night', '--pane', '--env', '--card']) this.colour(v);
   }
   private colour(v: string) {
     let c = this.colours.get(v);
@@ -244,16 +269,32 @@ export class Liquid {
       }
       this.fill.set([c[0], c[1], c[2], b.alpha ?? 1], i * 4);
       this.lin.set(b.lining ? [b.lining.kind, b.lining.on, b.lining.x, b.lining.y] : [0, 0, 0, 0], i * 4);
+      // What lies flat on the ground has no shadow but a fine line.
+      const far = (b.lift ?? 0) < 0 ? 5 : FAR;
+      const reach = [1e6, 1e6, -1e6, -1e6];
+      let deep = [0, 0, 0, 0];
       boxes.forEach((x, j) => {
-        this.box.set([x.x, x.y, Math.max(0, x.w), Math.max(0, x.h)], (i * BOXES + j) * 4);
+        const [w, h] = [Math.max(0, x.w), Math.max(0, x.h)];
+        this.box.set([x.x, x.y, w, h], (i * BOXES + j) * 4);
         this.rad[i * BOXES + j] = x.r;
+        reach[0] = Math.min(reach[0], x.x - far), reach[1] = Math.min(reach[1], x.y - far);
+        reach[2] = Math.max(reach[2], x.x + w + far), reach[3] = Math.max(reach[3], x.y + h + far);
+        // So far inside nothing is seen of the edge, not even in a corner.
+        const k = Math.max(THICK + 1.5, (x.r * 0.37 + THICK + 1.5) / 1.36);
+        if ((w - 2 * k) * (h - 2 * k) > (deep[2] - deep[0]) * (deep[3] - deep[1]) && w > 2 * k && h > 2 * k) deep = [x.x + k, x.y + k, x.x + w - k, x.y + h - k];
       });
+      this.reach.set(reach, i * 4);
+      this.deep.set(deep, i * 4);
       i++;
     }
+    const n = this.colour('--night');
+    this.rest.set([i, ...this.many, ...n, ...this.line, ...this.rim, ...this.shade, lamp.x, lamp.y, lamp.on, ring.x, ring.y, ring.r, ring.on, ring.was, ring.next, ring.of, this.round, ...this.frame, this.there]);
+    // As long as nothing has changed, the picture there is stays.
+    if (this.now.every((x, j) => x === this.was[j])) return;
+    this.was.set(this.now);
     gl.uniform2f(at.size, this.el.width, this.el.height);
     gl.uniform1f(at.dpr, this.dpr);
     gl.uniform1i(at.bodies, i);
-    const n = this.colour('--night');
     gl.uniform4f(at.night, n[0], n[1], n[2], this.base ? 1 : 0);
     gl.uniform4fv(at.line, this.line);
     gl.uniform4fv(at.rim, this.rim);
@@ -269,6 +310,8 @@ export class Liquid {
     gl.uniform1fv(at.joins, this.joins);
     gl.uniform4fv(at.fill, this.fill);
     gl.uniform1fv(at.lifts, this.lifts);
+    gl.uniform4fv(at.reach, this.reach);
+    gl.uniform4fv(at.deep, this.deep);
     const t = this.seen < 5 ? performance.now() : 0;
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (t) this.measures(gl, t);
