@@ -8,7 +8,7 @@ import { closedReason, formatFingerprint, isEncrypted, keyName, lockedError, pgp
 import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
 import { ui } from '../../lib/stores/ui.svelte';
 import { composing, dateFormat, longDate } from '../../lib/utils/format';
-import { Card, room } from '../kit/card';
+import { Card, room, widest } from '../kit/card';
 import { h, type Own } from '../kit/dom';
 import { I } from '../kit/icons';
 import { waits } from '../kit/question';
@@ -137,7 +137,7 @@ function about(from: HTMLElement, m: MessageView, o: OpenedMessage) {
     }),
     o.partiallySigned ? h('small', null, t('crypto.status.partlySignedExplain')) : null,
     o.partiallyEncrypted ? h('small', null, t('crypto.status.partlyEncryptedExplain')) : null);
-  const w = at.phone ? Math.min(at.W - 24, 372) : 352;
+  const w = at.phone ? Math.min(widest(), 372) : 352;
   const card = new Card(from, content, { w, way: ['down', 'up'], r: Math.min(16, room.top + 16), align: 'start' });
 }
 async function compares(m: MessageView, key: KeyInfo) {

@@ -1,0 +1,57 @@
+name: Android
+description: What it takes to build Envelope for Android - Java, Android's tools, Rust for phones, bun, and what was built before.
+
+inputs:
+  targets:
+    description: Which processors, as Rust calls them
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 25
+    # Most of it is there already. The versions are those that src-tauri/gen/android asks for.
+    - name: Android's tools
+      shell: bash
+      run: |
+        ndk=30.0.16248370
+        { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+          "platforms;android-37.0" "build-tools;37.0.0" "ndk;$ndk" >/dev/null
+        echo "NDK_HOME=$ANDROID_HOME/ndk/$ndk" >>"$GITHUB_ENV"
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >>"$GITHUB_ENV"
+    - name: Rust
+      shell: bash
+      env:
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        rustup toolchain install
+        for target in $TARGETS; do
+          rustup target add "$target"
+          # For cargo alone, as for its lints: Tauri sets these by itself. 29 is the oldest Android that Envelope runs on.
+          clang=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/${target/armv7-/armv7a-}29-clang
+          name=${target//-/_}
+          {
+            echo "CC_$name=$clang"
+            echo "CXX_$name=$clang++"
+            echo "AR_$name=$(dirname "$clang")/llvm-ar"
+            echo "CARGO_TARGET_${name^^}_LINKER=$clang"
+          } >>"$GITHUB_ENV"
+        done
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: ${{ inputs.targets }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    - uses: actions/cache@v6
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ hashFiles('src-tauri/gen/android/**/*.gradle*', 'crates/envelope-phone/android/*.gradle*') }}
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: package.json
+    - shell: bash
+      run: bun install --frozen-lockfile

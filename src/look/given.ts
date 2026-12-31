@@ -7,7 +7,7 @@ import { compose } from '../lib/stores/compose.svelte';
 import { bookName } from '../lib/stores/contacts.svelte';
 import * as store from '../lib/stores/folders.svelte';
 import { mail, roleLabel } from '../lib/stores/mail.svelte';
-import { errorMessage, toasts } from '../lib/stores/toasts.svelte';
+import { errorMessage, gaveUp, toasts } from '../lib/stores/toasts.svelte';
 import { saved } from '../lib/utils/saved';
 import * as app from './app';
 import { splash } from './kit/splash';
@@ -124,7 +124,7 @@ function message(m: FileMessage, path: string, ends: (() => void)[]): (Node | nu
       open: () => void api.files.openPart(path, a.partId, a.filename).catch((e) => toasts.error(errorMessage(e))),
       save: async () => {
         const target = await api.pickSavePath(a.filename);
-        if (target) await api.files.savePart(path, a.partId, target).then(() => saved(a.filename, target), (e) => toasts.error(errorMessage(e)));
+        if (target) await api.files.savePart(path, a.partId, target).then(() => saved(a.filename, target), (e) => gaveUp(e) || toasts.error(errorMessage(e)));
       },
     },
   }));

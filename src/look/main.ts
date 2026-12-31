@@ -77,7 +77,7 @@ a.time.onday = (d) => a.time.show(d);
 export const settings = me.settings;
 export const { absent, adds, news_, subscribe } = me;
 export const { came } = start;
-export { returns } from './stay';
+export { meant, returns } from './stay';
 export const goes = (what: 'mail' | 'calendar' | 'contacts' | 'tasks' | 'find') => a.go(({ mail: 'inbox', calendar: 'calendar', contacts: 'people', tasks: 'todo', find: 'find' } as const)[what]);
 /** The letter that is open, on paper. */
 export const prints = () => void (a.open.to && a.page.letter && !a.other && print());

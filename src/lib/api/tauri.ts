@@ -1,4 +1,4 @@
-// The desktop app: the shell asks the server of the Envelope account and hears what happens there
+// Envelope's own app: the shell asks the server of the Envelope account and hears what happens there
 // (src-tauri/src/cloud.rs). Before it is the same cache as in a browser, so everything shows at once
 // and without a network.
 
@@ -50,7 +50,8 @@ function inWords(e: unknown, command?: string): unknown {
   }
 }
 
-export async function createTauriApi(): Promise<Api> {
+/** `own`: what the shell can do here; a phone's is another (phone.ts). */
+export async function createTauriApi(own = shellApi): Promise<Api> {
   const { session } = await signedIn;
   const { server, online: reachedBefore } = await accountState();
   const person = session.user.id;
@@ -134,7 +135,7 @@ export async function createTauriApi(): Promise<Api> {
     }
     return answer;
   };
-  const shell = shellApi(call);
+  const shell = own(call);
 
   // ----- what the shell tells ------------------------------------------------------------
 
@@ -252,8 +253,11 @@ export async function createTauriApi(): Promise<Api> {
       await inBrowser('account');
       throw cancelled();
     },
-    // The shell shows the notifications itself.
-    push: { state: async () => 'unsupported', enable: async () => {}, disable: async () => {} },
+    // On a computer the shell shows the notifications itself. A phone gets them while Envelope is closed.
+    push:
+      __TARGET__ === 'phone'
+        ? { state: () => invoke('push_state'), enable: () => invoke('push_enable'), disable: () => invoke('push_disable') }
+        : { state: async () => 'unsupported', enable: async () => {}, disable: async () => {} },
     signOut: async () => {
       await nothingWaits();
       await endingSession(async () => leave(await invoke<boolean>('account_sign_out')));

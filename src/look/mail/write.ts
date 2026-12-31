@@ -359,8 +359,8 @@ export class Writer extends Desk {
     this.comes(flies);
   }
   protected more_(): Item[] {
-    // A page can't have a second window; the app can.
-    return api.platform === 'web' || (at.alone && !this.before) ? [] : [{ label: t('composer.popOut'), icon: I.grow, line: true, does: () => this.c && (this.ends(), this.writes(this.c.data), void compose.popOut(this.c.key)) }];
+    // A page can't have a second window, nor can a phone; the app can.
+    return !api.windowed || (at.alone && !this.before) ? [] : [{ label: t('composer.popOut'), icon: I.grow, line: true, does: () => this.c && (this.ends(), this.writes(this.c.data), void compose.popOut(this.c.key)) }];
   }
   /** Its lines come in, one after the other. */
   private comes(still = false) {

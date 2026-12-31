@@ -76,6 +76,9 @@ class Toasts {
 
 export const toasts = new Toasts();
 
+/** The person changed their mind: nobody has to be told of that. */
+export const gaveUp = (e: unknown) => !!e && typeof e === 'object' && (e as { kind?: unknown }).kind === 'cancelled';
+
 /** The server is out of reach. Where nobody waits for what was asked, the notice about that says enough. */
 export const outOfReach = (e: unknown) => !!e && typeof e === 'object' && (e as { kind?: unknown }).kind === 'network';
 

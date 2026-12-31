@@ -30,6 +30,7 @@ import { mail as mailStore } from '../lib/stores/mail.svelte';
 import { tasks } from '../lib/stores/tasks.svelte';
 import { errorMessage, toasts } from '../lib/stores/toasts.svelte';
 import { ui } from '../lib/stores/ui.svelte';
+import { look as edges, onshape, shape } from '../lib/stores/shape.svelte';
 import { safe } from './phone/safe';
 
 export const EDGE = 8;
@@ -129,14 +130,24 @@ export function strip(now = false) {
 /** One presses with a finger here, not with a pointer. */
 const fingers = matchMedia('(pointer: coarse)');
 fingers.addEventListener('change', () => size());
+// The phone itself is another one now: open, shut, turned around.
+onshape((again) => at.W && (again ? size() : wake()));
+/** What of a tablet's screen is the system's at the lower edge: its line, for which the edge of a sheet has room enough, or
+    its buttons. And all that the keyboard lies on. */
+const foot = () => (ui.phone ? 0 : Math.max(0, shape.bottom - EDGE));
+export const under = () => (ui.phone ? 0 : Math.round(Math.max(safe.keys.to, foot())));
 export function size() {
+  edges();
   at.W = innerWidth;
-  at.H = innerHeight - (ui.phone ? 0 : Math.round(safe.keys.to));
+  at.H = innerHeight - under();
   at.phone = ui.phone;
   app.classList.toggle('broad', fingers.matches && !at.phone);
-  const [high, round] = at.phone ? [0, -1] : roofed();
+  const [top, round] = at.phone ? [0, -1] : roofed();
+  // On a tablet it is the clock that stands up there.
+  const high = at.phone ? 0 : Math.max(top, shape.top);
   at.roof = high, room.top = 10 + high, room.low = 10 + innerHeight - at.H, liquid.round = round;
   app.style.setProperty('--roof', `${high}px`), app.style.setProperty('--round', `${Math.max(0, round)}px`);
+  app.style.setProperty('--shelf', `${foot()}px`), app.style.setProperty('--covered', `${under()}px`);
   const rail = !at.phone && at.W < 1180;
   at.side = at.phone ? 0 : at.alone ? EDGE : rail ? 70 : at.W > 1900 ? 236 : 220 + side.lens.wants();
   small.size();

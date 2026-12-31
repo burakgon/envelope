@@ -184,16 +184,21 @@ app.onEmpty((n) => {
   });
 });
 
-// A day with nothing in it: the two walk off with it. One finds it when one comes by.
+// A day with nothing in it: the two walk off with it. One finds it when one comes by, and by night: on white paper the
+// picture would be a black box in front of the hours.
 const free = h('div.dayoff');
-time.field.prepend(free);
+time.el.prepend(free);
+/** How high the hours have to be for the two to have room among them. */
+const TALL = 400;
 let off: Alive | null = null;
-let was = NaN;
+let was: object | null = null;
 app.also.push(() => {
-  const day = time.wideNow || time.month || !app.mail() ? NaN : time.day;
+  // The book has another day for each change of it.
+  const hours = !time.wideNow && !time.month && !time.listed && app.mail() && time.view >= TALL;
+  const day = hours && time.book.knows(time.day) ? time.book.day(time.day) : null;
   if (day === was) return;
   was = day;
-  const some = Number.isNaN(day) || time.book.day(day).all.some((e) => !e.allDay || e.ghost);
+  const some = !day || day.all.some((e) => !e.allDay || e.ghost);
   free.classList.toggle('on', !some);
   if (some) return void after(300, () => free.classList.contains('on') || (off?.end(), (off = null), free.replaceChildren()));
   if (off) return;

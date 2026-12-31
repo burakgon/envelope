@@ -10,11 +10,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(not(target_os = "android"))]
 use async_trait::async_trait;
-use envelope_client::{Cached, Client, Event, Failure, Keep, Keyring, Page, Pages, Server, Setup};
+#[cfg(not(target_os = "android"))]
+use envelope_client::Keep;
+#[cfg(not(target_os = "android"))]
+use envelope_client::Keyring;
+use envelope_client::{Cached, Client, Event, Failure, Server, Setup};
+#[cfg(desktop)]
+use envelope_client::{Page, Pages};
+#[cfg(desktop)]
+use envelope_model::FileInfo;
 use envelope_model::{
-    Account, CallError, EngineEvent, FileInfo, Folder, FolderRole, NotifyMode, ThreadPage,
-    ThreadSummary,
+    Account, CallError, EngineEvent, Folder, FolderRole, NotifyMode, ThreadPage, ThreadSummary,
 };
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
@@ -24,9 +32,12 @@ use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{broadcast, oneshot};
 
+#[cfg(desktop)]
 use crate::elsewhere::{self, FoundAccount};
 use crate::here::{self, Computer, Paths};
-use crate::{badge, notify, strings};
+#[cfg(desktop)]
+use crate::strings;
+use crate::{badge, notify};
 
 type Result<T, E = Failure> = std::result::Result<T, E>;
 
@@ -144,6 +155,7 @@ impl Cloud {
         server: Server,
         paths: &Paths,
         computer: Arc<Computer>,
+        device: Option<String>,
     ) -> Result<Cloud> {
         let mut dirs = vec![paths.data.clone(), paths.cache.clone()];
         // What the interface keeps of the mailbox.
@@ -158,20 +170,26 @@ impl Cloud {
             .ok()
             .and_then(|text| serde_json::from_slice(&text).ok())
             .unwrap_or_default();
-        let known = kept.session.is_some();
         let in_keyring = Arc::new(AtomicBool::new(kept.in_keyring));
-        let keyring = AtLogin {
-            file: paths.data.join("secrets.json"),
-            keyring: tokio::sync::Mutex::new(None),
-            known,
-            expected: AtomicBool::new(kept.in_keyring && known && !kept.ended),
-            in_keyring: in_keyring.clone(),
+        #[cfg(not(target_os = "android"))]
+        let keep = {
+            let known = kept.session.is_some();
+            AtLogin {
+                file: paths.data.join("secrets.json"),
+                keyring: tokio::sync::Mutex::new(None),
+                known,
+                expected: AtomicBool::new(kept.in_keyring && known && !kept.ended),
+                in_keyring: in_keyring.clone(),
+            }
         };
+        #[cfg(target_os = "android")]
+        let keep = crate::system::keep::Sealed::new(app, paths.data.join("session"));
         let client = Client::new(Setup {
             server,
-            keep: Arc::new(keyring),
+            keep: Arc::new(keep),
             files: paths.cache.join("account"),
             files_limit: FILES,
+            device,
         })?;
         Ok(Cloud {
             inner: Arc::new(Inner {
@@ -272,8 +290,23 @@ impl Cloud {
         Ok(session)
     }
 
+    /// Signs in through the browser, which `visit` shows the server's page
+    /// until it comes back to the app, with the address that this answers
+    /// with. Dropping the future cancels it. Answers with who it is.
+    #[cfg(mobile)]
+    pub async fn sign_in(
+        &self,
+        visit: impl AsyncFnOnce(&str) -> Result<String>,
+    ) -> Result<Box<RawValue>> {
+        let sign_in = self.inner.client.sign_in_to(crate::system::BACK)?;
+        let address = visit(sign_in.url()).await?;
+        sign_in.finish(&address).await?;
+        self.signed_in().await
+    }
+
     /// Signs in through the browser, which `open` shows the server's page.
     /// Dropping the future cancels it. Answers with who it is.
+    #[cfg(desktop)]
     pub async fn sign_in(
         &self,
         open: impl FnOnce(&str) -> Result<(), String> + Send,
@@ -294,17 +327,21 @@ impl Cloud {
                 ),
             },
         };
-        let client = &self.inner.client;
-        let sign_in = client.sign_in().await?;
+        let sign_in = self.inner.client.sign_in().await?;
         // In case that no browser comes up.
         self.tell(Told::Browser { url: sign_in.url() });
         open(sign_in.url()).map_err(|e| Failure::new("error", e))?;
         sign_in.finish(&pages).await?;
+        self.signed_in().await
+    }
+
+    /// Somebody has just signed in here: who, for the windows too.
+    async fn signed_in(&self) -> Result<Box<RawValue>> {
         let before = self.inner.kept.lock().who().map(|who| who.user.id);
         let session = self.look_who().await?;
         let after = parse::<Session>(session.get())?.user.id;
         if before.is_some_and(|before| before != after) {
-            client.forget_files().await;
+            self.inner.client.forget_files().await;
             // From the beginning, not from where somebody else was.
             self.listen();
         }
@@ -437,8 +474,16 @@ impl Cloud {
         }
     }
 
+    /// Whether a mailbox has been added.
+    #[cfg(mobile)]
+    pub async fn has_mailbox(&self) -> bool {
+        let accounts = self.ask::<Vec<Account>>("accounts", &json!({})).await;
+        accounts.is_ok_and(|all| !all.is_empty())
+    }
+
     /// Accounts set up in other mail programs on this computer that are not in
     /// the mailbox yet.
+    #[cfg(desktop)]
     pub async fn accounts_elsewhere(&self) -> Result<Vec<FoundAccount>> {
         let accounts: Vec<Account> = self.ask("accounts", &json!({})).await?;
         let added: HashSet<String> = accounts.iter().map(|a| a.email.to_lowercase()).collect();
@@ -541,6 +586,7 @@ impl Cloud {
     }
 
     /// A picture or file that was pasted or dropped, sent to the server.
+    #[cfg(desktop)]
     pub async fn stash(&self, name: &str, data: Vec<u8>) -> Result<FileInfo> {
         let file = self.inner.client.upload_bytes(name, data).await?;
         Ok(FileInfo {
@@ -811,9 +857,13 @@ impl Cloud {
                 return;
             }
         }
+        #[cfg(mobile)]
+        crate::system::push::catches_up(true);
         let cloud = self.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(TOGETHER).await;
+            #[cfg(mobile)]
+            crate::system::push::catches_up(false);
             let missed = cloud.inner.missed.lock().take().unwrap_or_default();
             if missed.mail.is_empty() && missed.since.is_none() {
                 return;
@@ -926,6 +976,7 @@ enum Told<'a> {
         person: &'a str,
     },
     /// The page that somebody signs in on.
+    #[cfg(desktop)]
     Browser {
         url: &'a str,
     },
@@ -1017,6 +1068,7 @@ fn new_of(
 /// The session's place in the desktop's keyring. After a login it may be
 /// there later than Envelope: a session known to be in it is waited for, and
 /// nobody is signed out for it.
+#[cfg(not(target_os = "android"))]
 struct AtLogin {
     /// Without a keyring, a file.
     file: PathBuf,
@@ -1029,6 +1081,7 @@ struct AtLogin {
     in_keyring: Arc<AtomicBool>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl AtLogin {
     async fn keyring(&self) -> Arc<Keyring> {
         self.keyring
@@ -1039,6 +1092,7 @@ impl AtLogin {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 #[async_trait]
 impl Keep for AtLogin {
     async fn load(&self) -> Result<Option<String>, String> {

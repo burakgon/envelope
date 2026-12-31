@@ -1,6 +1,6 @@
 [package]
 name = "envelope"
-description = "A fast, beautiful mail and calendar client for Linux and macOS"
+description = "A fast, beautiful mail and calendar client for Linux, macOS, iOS and Android"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,31 +10,44 @@ default-run = "envelope"
 
 [lib]
 name = "envelope_app"
-crate-type = ["rlib"]
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 async-trait.workspace = true
-dirs = "7.0.0"
 envelope-client = { path = "../crates/envelope-client" }
 envelope-model = { path = "../crates/envelope-model" }
-envelope-net = { path = "../crates/envelope-net" }
 futures.workspace = true
-minisign-verify = "0.3.2"
 parking_lot = "0.13.0"
 percent-encoding = "2.3.2"
-reqwest.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["raw_value"] }
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
-tauri-plugin-dialog = "2"
-tauri-plugin-window-state = "2"
+tauri = { version = "2", features = [] }
 tokio = { workspace = true, features = ["full"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url.workspace = true
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+dirs = "7.0.0"
+envelope-net = { path = "../crates/envelope-net", default-features = false }
+minisign-verify = "0.3.2"
+reqwest.workspace = true
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-window-state = "2"
+
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+base64.workspace = true
+envelope-phone = { path = "../crates/envelope-phone" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+envelope-net = { path = "../crates/envelope-net", default-features = false }
+libc = "0.2"
+minisign-verify = "0.3.2"
+reqwest.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19.0"

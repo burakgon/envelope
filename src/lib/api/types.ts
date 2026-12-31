@@ -701,6 +701,14 @@ export interface FileInfo {
   size: number;
 }
 
+/** What another app shares: a `mailto:` link with all that it says, and files by their paths. */
+export interface Shared {
+  letter: string;
+  files: string[];
+  /** How many files the other app did not let Envelope read. */
+  missed: number;
+}
+
 export type OAuthProvider = 'google' | 'microsoft';
 
 /** A version of Envelope newer than the one running. */

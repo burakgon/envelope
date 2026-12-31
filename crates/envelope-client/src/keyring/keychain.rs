@@ -1,6 +1,9 @@
-//! The Keychain of macOS, where the session is an item of its own that only
-//! Envelope may read: also the next one, as it is signed by the same makers.
+//! The Keychain of macOS and iOS, where the session is an item of its own that
+//! only Envelope may read: also the next one, as it is signed by the same
+//! makers.
 
+#[cfg(target_os = "ios")]
+use security_framework::access_control::SecAccessControl;
 use security_framework::base::Error;
 use security_framework::passwords::{
     PasswordOptions, delete_generic_password, generic_password, set_generic_password_options,
@@ -16,7 +19,7 @@ const NOT_THERE: i32 = -25300;
 pub struct Ring(());
 
 impl Ring {
-    /// Every Mac has one.
+    /// Every device of Apple's has one.
     pub async fn open() -> Option<Ring> {
         Some(Ring(()))
     }
@@ -35,6 +38,8 @@ impl Ring {
         aside(move || {
             let mut item = item();
             item.set_label("Envelope");
+            #[cfg(target_os = "ios")]
+            item.set_access_control(also_while_locked().map_err(refused)?);
             set_generic_password_options(session.as_bytes(), item).map_err(refused)
         })
         .await
@@ -51,6 +56,16 @@ impl Ring {
 
 fn item() -> PasswordOptions {
     PasswordOptions::new_generic_password(SERVICE, NAME)
+}
+
+/// The phone lies locked most of the time, and Envelope looks for new mail
+/// then, too. A session is one device's: no copy of it goes to another one
+/// with a backup.
+#[cfg(target_os = "ios")]
+fn also_while_locked() -> std::result::Result<SecAccessControl, Error> {
+    use security_framework::access_control::ProtectionMode;
+    let when = ProtectionMode::AccessibleAfterFirstUnlockThisDeviceOnly;
+    SecAccessControl::create_with_protection(Some(when), 0)
 }
 
 /// It may ask the person for a password, and waits as long as that takes.

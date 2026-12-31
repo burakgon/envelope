@@ -1,0 +1,12 @@
+<resources>
+    <style name="Theme.envelope" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+    </style>
+
+    <!-- What one sees until the interface is there: the icon, on what will lie behind it. -->
+    <style name="Theme.envelope.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/ground</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/starting</item>
+        <item name="postSplashScreenTheme">@style/Theme.envelope</item>
+    </style>
+</resources>

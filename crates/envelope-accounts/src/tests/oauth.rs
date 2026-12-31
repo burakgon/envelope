@@ -971,6 +971,56 @@ async fn the_desktop_app_signs_in_as_the_person() {
     );
 }
 
+/// As the desktop app, but for where the browser comes back to.
+#[tokio::test]
+async fn the_phone_app_signs_in_as_the_person() {
+    let world = world!();
+    let ada = world.person("Ada").await;
+    let (phone, back) = ("envelope-phone", "io.github.burakgon.envelope:/signed-in");
+    let of_app = [
+        ("client_id", phone),
+        ("redirect_uri", back),
+        ("scope", "app"),
+    ];
+    let (verifier, challenge) = pkce();
+    let query = asking(&challenge, &of_app);
+    let asked = ada.get(&format!("/api/oauth/request?{query}")).await.ok();
+    assert_eq!(asked["client"]["firstParty"], true);
+    assert_eq!(
+        asked["redirect"],
+        json!({"kind": "app", "host": "io.github.burakgon.envelope"})
+    );
+    let (to, answer) = decided(allow(&ada, &query, &[]).await);
+    // The app waits for an address that begins just so.
+    assert!(to.as_str().starts_with(&format!("{back}?")), "{to}");
+    let fields = [
+        ("grant_type", "authorization_code"),
+        ("code", answer["code"].as_str()),
+        ("client_id", phone),
+        ("code_verifier", verifier.as_str()),
+        ("redirect_uri", back),
+        ("device_name", "Ada's Fold"),
+    ];
+    let given = world.form_as("/oauth/token", &fields, "Envelope/0.14");
+    let app = tokens(given.await);
+    let who = world.who(&app.access).await.unwrap();
+    assert!(who.is_person() && matches!(who.via, Via::App(_)));
+    let devices = ada.get("/api/devices").await.ok();
+    let named = |d: &Value| d["kind"] == "app" && d["name"] == "Envelope on Ada's Fold";
+    assert!(devices.as_array().unwrap().iter().any(named), "{devices}");
+
+    // Neither a computer's way back nor another app's.
+    for elsewhere in ["http://127.0.0.1:40123/signed-in", "cursor://signed-in"] {
+        let query = asking(
+            &challenge,
+            &[("client_id", phone), ("redirect_uri", elsewhere)],
+        );
+        assert!(world.accounts.authorize(&query).await.is_err());
+        let refused = allow(&ada, &query, &[]).await.error();
+        assert_eq!(refused, (400, "invalid".into()));
+    }
+}
+
 #[tokio::test]
 async fn a_client_can_register_itself() {
     let world = world!();

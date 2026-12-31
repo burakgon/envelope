@@ -90,7 +90,7 @@ function bundle(name, page, plugins) {
     root: at('hostile/'),
     base: './',
     plugins: [...plugins, standIn, svelte({ configFile: at('../svelte.config.js') })],
-    define: { __TARGET__: '"web"' },
+    define: { __TARGET__: '"web"', __SHELL__: 'false' },
     build: { outDir: join(OUT, name), emptyOutDir: true, target: 'safari16', chunkSizeWarningLimit: 5000, rollupOptions: { input: at(`hostile/${page}`) } },
   });
 }

@@ -2,6 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Permissions for Envelope windows",
+  "platforms": ["linux", "macOS"],
   "windows": ["main", "compose-*", "message-*"],
   "permissions": [
     "core:default",

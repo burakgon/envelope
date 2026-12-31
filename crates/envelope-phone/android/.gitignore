@@ -1,0 +1,3 @@
+build/
+# Tauri puts its Android library here while it builds.
+.tauri/

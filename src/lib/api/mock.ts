@@ -388,6 +388,7 @@ export function createMockApi(): Api {
   const api: Api = {
     isDemo: true,
     platform: 'demo',
+    windowed: true,
     cloud: null,
     ready: async () => [],
     busy: () => 0,
@@ -1069,6 +1070,7 @@ export function createMockApi(): Api {
     },
     onWebcal: () => () => {},
     onOpenFile: () => () => {},
+    onShare: () => () => {},
     onOpenThread: () => () => {},
     onOpenTask: () => () => {},
     onOpenEvent: () => () => {},

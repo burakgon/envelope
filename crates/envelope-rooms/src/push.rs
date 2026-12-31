@@ -15,12 +15,14 @@ use futures::{StreamExt, stream};
 use http::StatusCode;
 use serde_json::{Value, json};
 use url::Url;
+use uuid::Uuid;
 use web_push_native::WebPushBuilder;
 use web_push_native::jwt_simple::algorithms::{ECDSAP256KeyPairLike, ES256KeyPair};
 use web_push_native::p256::PublicKey;
 
 use crate::room::{Room, blocking};
 use crate::rooms::Inner;
+use crate::slip::{About, Pen};
 
 /// Conversations told of in one notification.
 const THREADS: usize = 4;
@@ -34,6 +36,8 @@ pub(crate) struct Pusher {
     key: ES256KeyPair,
     /// `applicationServerKey` of browsers.
     pub public: String,
+    /// Writes what the buttons of a notification need.
+    pub pen: Pen,
     /// Where push services complain.
     contact: String,
     http: OnceLock<Option<reqwest::Client>>,
@@ -58,6 +62,7 @@ impl Pusher {
         let public = key.key_pair().public_key().to_bytes_uncompressed();
         Ok(Pusher {
             public: BASE64_URL_SAFE_NO_PAD.encode(public),
+            pen: Pen::new(&bytes),
             key,
             contact: public_url.as_str().trim_end_matches('/').to_owned(),
             http: OnceLock::new(),
@@ -107,7 +112,7 @@ impl Pusher {
         keys(target).map(|_| ()).ok_or_else(wrong)
     }
 
-    async fn send(&self, target: &PushTarget, message: &Message) -> Sent {
+    async fn send(&self, target: &PushTarget, text: &str, lasts: Duration) -> Sent {
         let (Some((public, auth)), Ok(endpoint)) = (keys(target), target.endpoint.parse()) else {
             return Sent::Gone;
         };
@@ -115,9 +120,9 @@ impl Pusher {
             return Sent::No("no client".into());
         };
         let sealed = WebPushBuilder::new(endpoint, public, auth)
-            .with_valid_duration(message.lasts)
+            .with_valid_duration(lasts)
             .with_vapid(&self.key, &self.contact)
-            .build(message.text.as_bytes());
+            .build(text.as_bytes());
         let request = match sealed {
             Ok(request) => request,
             Err(e) => return Sent::No(e.to_string()),
@@ -170,8 +175,23 @@ fn keys(target: &PushTarget) -> Option<(PublicKey, [u8; 16])> {
 
 /// What to tell, and for how long it is worth telling.
 struct Message {
-    text: String,
+    body: Value,
     lasts: Duration,
+    /// The one thing that its buttons are about, if it has some.
+    about: Option<About>,
+}
+
+impl Message {
+    /// As one of the person's devices gets it.
+    fn text(&self, pen: &Pen, user: Uuid, target: &PushTarget) -> String {
+        let Some(about) = self.about else {
+            return self.body.to_string();
+        };
+        let mut body = self.body.clone();
+        let now = envelope_core::db::now_ms();
+        body["slip"] = pen.write(user, about, target, now).into();
+        body.to_string()
+    }
 }
 
 /// Whether an event may notify at all; the settings come later.
@@ -222,7 +242,8 @@ pub(crate) async fn notify(inner: &Inner, room: &Arc<Room>, event: &EngineEvent)
         .for_each_concurrent(4, |target| {
             let message = &message;
             async move {
-                match pusher.send(&target, message).await {
+                let text = message.text(&pusher.pen, room.user, &target);
+                match pusher.send(&target, &text, message.lasts).await {
                     Sent::Yes => {}
                     Sent::Gone => {
                         let gone = inner
@@ -262,6 +283,14 @@ fn message(engine: &Engine, event: &EngineEvent) -> Option<Message> {
     let at = envelope_core::db::now_ms();
     // Push services refuse a signature that is good for more than a day.
     let hours = |n: u64| Duration::from_secs(n * 60 * 60);
+    let about = match event {
+        EngineEvent::NewMail { threads, .. } => match threads.as_slice() {
+            [t] => Some(About::Mail(t.thread_id.unwrap_or(t.id))),
+            _ => None,
+        },
+        EngineEvent::TaskDue { task_id, .. } => Some(About::Task(*task_id)),
+        _ => None,
+    };
     let (body, lasts) = match event {
         EngineEvent::NewMail {
             account_id,
@@ -270,15 +299,21 @@ fn message(engine: &Engine, event: &EngineEvent) -> Option<Message> {
             // Previews are off in the list: then they are nowhere.
             let snippets = setting("previewLines").and_then(|v| v.as_i64()) != Some(0);
             let one = |t: &ThreadSummary| {
-                let from = t.participants.last().map(|p| match &p.name {
+                let from = t.participants.last();
+                let name = from.map(|p| match &p.name {
                     Some(name) if !name.trim().is_empty() => name.as_str(),
                     _ => p.email.as_str(),
                 });
                 let mut thread = json!({
                     "id": t.thread_id.unwrap_or(t.id),
-                    "from": cut(from.unwrap_or_default(), LINE),
+                    "from": cut(name.unwrap_or_default(), LINE),
+                    "email": cut(from.map_or("", |p| &p.email), LINE),
                     "subject": cut(&t.subject, LINE),
                 });
+                // A person has a colour of their own, and a machine has none.
+                if t.category.as_deref().is_some_and(|c| c != "people") {
+                    thread["machine"] = true.into();
+                }
                 if snippets {
                     thread["snippet"] = cut(&t.snippet, SNIPPET).into();
                 }
@@ -366,10 +401,7 @@ fn message(engine: &Engine, event: &EngineEvent) -> Option<Message> {
         }
         _ => return None,
     };
-    Some(Message {
-        text: body.to_string(),
-        lasts,
-    })
+    Some(Message { body, lasts, about })
 }
 
 #[cfg(test)]
@@ -394,10 +426,6 @@ mod tests {
         // Without this only half of them would get as far as the guard.
         let pusher = pusher.plain();
         let browser = SecretKey::from_slice(&[7; 32]).unwrap().public_key();
-        let message = Message {
-            text: "{}".into(),
-            lasts: Duration::from_secs(60),
-        };
         for origin in [trap.origins("http"), trap.origins("https")].concat() {
             let target = PushTarget {
                 endpoint: format!("{origin}/push"),
@@ -407,7 +435,7 @@ mod tests {
             // A name is only found out as it is connected to.
             let named = origin.contains("localhost");
             assert_eq!(pusher.check(&target).is_ok(), named, "{origin}");
-            let sent = pusher.send(&target, &message).await;
+            let sent = pusher.send(&target, "{}", Duration::from_secs(60)).await;
             assert!(matches!(sent, Sent::No(_)), "{origin}: {sent:?}");
         }
         trap.assert_untouched();

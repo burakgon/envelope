@@ -9,6 +9,7 @@ import { emptyDisk, forgetPeople } from '../lib/cloud/disk';
 import { onSignedOut, signedInAgain } from '../lib/cloud/http';
 import { renewed, start } from '../lib/cloud/person';
 import { rawMessages, setLanguage, storedLanguage } from '../lib/i18n';
+import { shown } from '../lib/native';
 import { errorMessage } from '../lib/stores/toasts.svelte';
 import { accountState, loadAnew, onTold, type AccountState } from './account';
 
@@ -57,6 +58,7 @@ async function signIn({ state, error = null, again = null }: { state: AccountSta
       },
     });
     if (!again) void invoke('page_shown');
+    shown();
   });
 }
 

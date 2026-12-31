@@ -2,7 +2,8 @@
 // with the others. Any other file opens in whatever this computer opens it with.
 import { api } from '../../lib/api';
 import type { AttachmentInfo, DraftAttachment } from '../../lib/api/types';
-import { toasts, errorMessage } from '../../lib/stores/toasts.svelte';
+import { chooseFiles } from '../../lib/cloud/files';
+import { errorMessage, gaveUp, toasts } from '../../lib/stores/toasts.svelte';
 import { fileIconKind, fileSize } from '../../lib/utils/format';
 import { saved, showInFolder } from '../../lib/utils/saved';
 import { calm } from '../kit/clock';
@@ -24,7 +25,7 @@ export const pieceOf = (a: AttachmentInfo): Piece => {
   if (isPicture(p) && !api.isDemo) p.src = api.attachmentUrl(a.id);
   return p;
 };
-const fails = (e: unknown) => toasts.error(errorMessage(e));
+const fails = (e: unknown) => gaveUp(e) || toasts.error(errorMessage(e));
 /** Lets the computer open it. */
 export const openWith = (p: Piece) => (p.does ? p.does.open() : p.real && api.attachmentOpen(p.real.id).catch(fails));
 export async function save(p: Piece) {
@@ -43,10 +44,10 @@ export async function saveAll(some: Piece[]) {
   const goes = toasts.show(t('message.savingAll', { count: some.length }), { kind: 'progress', duration: 0 });
   try {
     const at = await api.attachmentsSaveAll(some.flatMap((p) => (p.real ? [p.real.id] : [])), into);
-    // A browser shows by itself what it brings down.
-    if (api.platform !== 'web') toasts.show(t('message.savedAll', { count: at.length, folder: into.split(/[\\/]/).filter(Boolean).pop() ?? into }), { kind: 'success', action: showInFolder(at[0] ?? into), duration: 8000 });
+    // A browser shows by itself what it brings down, and on a phone one has just said where to.
+    if (api.windowed) toasts.show(t('message.savedAll', { count: at.length, folder: into.split(/[\\/]/).filter(Boolean).pop() ?? into }), { kind: 'success', action: showInFolder(at[0] ?? into), duration: 8000 });
   } catch (e) {
-    toasts.error(t('message.saveAllFailed', { error: errorMessage(e) }));
+    if (!gaveUp(e)) toasts.error(t('message.saveAllFailed', { error: errorMessage(e) }));
   } finally {
     toasts.dismiss(goes);
     saving = false;
@@ -80,7 +81,7 @@ function opens(el: HTMLElement) {
 }
 /** What lies in a letter. */
 export const pieces = (some: Piece[]) =>
-  h('div.files', null, some.map((p) => chip(p)), some.filter((p) => p.real).length > 1 ? h('button.save-all', { type: 'button', onclick: () => void saveAll(some) }, t('message.saveAll')) : null);
+  h('div.files', null, some.map((p) => chip(p)), some.filter((p) => p.real).length > 1 ? h('div.all', null, h('button.save-all', { type: 'button', onclick: () => void saveAll(some) }, t('message.saveAll'))) : null);
 
 // ---------- One's own ----------
 
@@ -103,6 +104,8 @@ export class Files {
   /** Once all of them are here. */
   ready = async () => { while (this.comes.size) await Promise.allSettled([...this.comes]); };
   async pick() {
+    // A picture somebody chooses on their phone lies there at once.
+    if (api.platform === 'phone') return this.add(await chooseFiles(true));
     try {
       const paths = await api.pickFiles();
       if (paths.length) this.put((await api.fileInfo(paths)).map((f) => ({ filename: f.filename, mimeType: f.mimeType, size: f.size, path: f.path })));

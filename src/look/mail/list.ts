@@ -301,6 +301,9 @@ export class Row {
     const a = clamp(this.there.x);
     this.el.style.transform = `translate3d(${this.dx.x.toFixed(2)}px,${y.toFixed(2)}px,0)`;
     this.el.style.opacity = a < 0.999 ? String(clamp(a * 1.7 - 0.7)) : '';
+    // Whoever listens to the page is told where a row is by its box. It has its last height at once, and so is not laid
+    // out anew on the way there.
+    if (this.words) say(this.el, 'height', `${this.at(this.k.to).toFixed(0)}px`);
     // What has something of its own in it needs to know how wide it is.
     if (!this.words) return void (this.own && say(this.el, 'width', `${w.toFixed(1)}px`));
     const k = this.k.x;
@@ -520,8 +523,13 @@ export class List {
     for (const r of old) {
       if (!r.here) continue;
       const { el } = r;
-      if (way && !calm() && r.shown) el.animate([{ translate: '0 0', opacity: 1 }, { translate: `0 ${-way * 26}px`, opacity: 0 }], { duration: 110, easing: 'cubic-bezier(.4,0,.8,.5)', fill: 'forwards' }).onfinish = () => el.remove();
-      else el.remove();
+      if (!way || calm() || !r.shown) {
+        el.remove();
+        continue;
+      }
+      const goes = el.animate([{ translate: '0 0', opacity: 1 }, { translate: `0 ${-way * 26}px`, opacity: 0 }], { duration: 110, easing: 'cubic-bezier(.4,0,.8,.5)', fill: 'forwards' });
+      // It may be the same one that lies there again as soon as one is back.
+      goes.onfinish = () => (this.rows.includes(r) || el.remove(), goes.cancel());
     }
     this.rows = rows;
     this.over = null;

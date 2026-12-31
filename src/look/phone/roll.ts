@@ -4,7 +4,7 @@
 import * as app from '../app';
 import { h } from '../kit/dom';
 import { calm, run } from '../kit/clock';
-import { Card, grown } from '../kit/card';
+import { Card, grown, widest } from '../kit/card';
 import { face } from '../kit/face';
 import { Spring, clamp } from '../kit/spring';
 import { DAY3, NOW, big, clock, dateOf, fullDate, lasts, people, t, weekday, when } from '../world';
@@ -177,6 +177,6 @@ export function choose(n: Note, then: (w: When) => void, not: () => void) {
   const content = h('div.note.when-else', null, n.title ? h('div.name', null, n.title) : null, days?.el ?? rolls!.el, does);
   tells();
   const from = app.small.mine() ?? document.querySelector<HTMLElement>('.deck .knob.mid')!;
-  const card = new Card(from, content, grown(Math.min(app.at.W - 24, 372), () => from));
+  const card = new Card(from, content, grown(Math.min(widest(), 372), () => from));
   card.onshut = () => taken || not();
 }

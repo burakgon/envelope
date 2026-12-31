@@ -7,7 +7,7 @@ import { api } from '../api';
 import type { Account, Folder } from '../api';
 import { dialogs } from './dialogs.svelte';
 import { mail, roleLabel } from './mail.svelte';
-import { errorMessage, toasts } from './toasts.svelte';
+import { errorMessage, gaveUp, toasts } from './toasts.svelte';
 import { intlLocale, t } from '../i18n';
 import { fileName } from '../utils/format';
 import { showInFolder } from '../utils/saved';
@@ -265,7 +265,7 @@ export async function exportFolder(f: Folder) {
       action: showInFolder(path),
     });
   } catch (e) {
-    toasts.error(errorMessage(e));
+    if (!gaveUp(e)) toasts.error(errorMessage(e));
   } finally {
     off();
     toasts.dismiss(progress);

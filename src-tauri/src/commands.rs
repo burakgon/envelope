@@ -1,25 +1,36 @@
 //! IPC commands called by the UI. The engine's go through one of them, `call`;
-//! the others need the shell: its windows, the desktop, the tray.
+//! the others need the shell. Those that only a computer has are in `desk.rs`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use envelope_client::Failure;
-use envelope_model::{CallError, FileInfo};
+use envelope_model::CallError;
+#[cfg(desktop)]
+use envelope_model::FileInfo;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use tauri::ipc::{Channel, Invoke, InvokeBody, InvokeError, Response};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::cloud::Provider;
-use crate::elsewhere::FoundAccount;
 use crate::state::AppState;
 use crate::system;
-use crate::updates::{self, Look, Release};
 
 type R<T> = Result<T, Failure>;
 
 fn failed(e: impl Into<CallError>) -> Failure {
     e.into().into()
+}
+
+/// Waits for what a phone does by and by, and a computer at once.
+macro_rules! done {
+    ($doing:expr) => {{
+        #[cfg(desktop)]
+        let done = $doing;
+        #[cfg(mobile)]
+        let done = $doing.await;
+        done.map_err(failed)
+    }};
 }
 
 /// `call(command, args, key)`: everything the engine does on the server, by
@@ -66,78 +77,66 @@ pub fn call(invoke: Invoke) {
 #[tauri::command]
 pub fn app_ready(app: AppHandle, window: tauri::WebviewWindow) -> Vec<crate::main_window::Pending> {
     tracing::debug!("interface ready");
-    if window.label() != "main" {
-        let _ = window.show();
-        let _ = window.set_focus();
-        return Vec::new();
+    #[cfg(desktop)]
+    {
+        if window.label() != "main" {
+            let _ = window.show();
+            let _ = window.set_focus();
+            return Vec::new();
+        }
+        crate::updates::loaded();
     }
-    updates::loaded();
+    #[cfg(mobile)]
+    let _ = window;
     system::in_use(&app);
     crate::main_window::ready(&app)
-}
-
-/// What the main window showed when the last one was let go of, for a new one to show again.
-#[tauri::command]
-pub fn main_restored() -> Option<serde_json::Value> {
-    crate::main_window::restored()
-}
-
-/// The interface of the hidden main window answers `release`: it can go, and this is what it
-/// showed. False when the window stays (shown again meanwhile).
-#[tauri::command]
-pub fn main_release(app: AppHandle, ask: u64, view: serde_json::Value) -> bool {
-    crate::main_window::release(&app, ask, view)
-}
-
-#[tauri::command]
-pub fn autostart_get() -> bool {
-    system::autostart::is_enabled()
-}
-
-#[tauri::command]
-pub async fn autostart_set(enabled: bool) -> R<()> {
-    system::autostart::set(enabled).map_err(failed)
 }
 
 /// Translations for notifications and the tray menu, in the interface language.
 #[tauri::command]
 pub fn set_native_strings(app: AppHandle, strings: std::collections::HashMap<String, String>) {
     crate::strings::remember(strings);
+    #[cfg(desktop)]
     crate::tray::relabel(&app);
     system::relabel(&app);
 }
 
 #[tauri::command]
 pub fn app_info() -> serde_json::Value {
+    #[cfg(desktop)]
+    let tray = crate::tray::available();
+    #[cfg(mobile)]
+    let tray = false;
+    #[cfg(not(target_os = "ios"))]
+    let updates = crate::updates::by_itself();
+    #[cfg(target_os = "ios")]
+    let updates = false;
     serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
-        "trayAvailable": crate::tray::available(),
-        "updatesItself": updates::by_itself(),
+        "trayAvailable": tray,
+        "updatesItself": updates,
     })
 }
 
 /// The latest version, when it is newer than this one.
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
-pub async fn newer_release(look: Look) -> R<Option<Release>> {
-    updates::look(look).await.map_err(failed)
+pub async fn newer_release(look: crate::release::Look) -> R<Option<crate::release::Release>> {
+    crate::updates::look(look).await.map_err(failed)
 }
 
-/// Puts it in the place of this one, from the next start on.
+/// Fetches it, to take the place of this one.
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
-pub async fn release_install(app: AppHandle, asked: bool) -> R<Release> {
-    updates::install(&app, asked).await.map_err(failed)
+pub async fn release_install(app: AppHandle, asked: bool) -> R<crate::release::Release> {
+    crate::updates::install(&app, asked).await.map_err(failed)
 }
 
-/// Quits Envelope and starts it again, to show what the main window does (`view`).
+/// Has it take that place now. False when the person thought better of it.
+#[cfg(target_os = "android")]
 #[tauri::command]
-pub fn restart(app: AppHandle, view: Option<serde_json::Value>) {
-    updates::restart(&app, view);
-}
-
-/// Accounts set up in other mail programs on this computer, not added yet.
-#[tauri::command]
-pub async fn accounts_elsewhere(state: State<'_, AppState>) -> R<Vec<FoundAccount>> {
-    state.cloud().accounts_elsewhere().await
+pub async fn restart(app: AppHandle) -> R<bool> {
+    crate::updates::restart(&app).await.map_err(failed)
 }
 
 /// Adds a Google or Microsoft account, or the `mailbox` that is shared with one:
@@ -150,17 +149,25 @@ pub async fn account_add_oauth(
     login_hint: Option<String>,
     mailbox: Option<serde_json::Value>,
 ) -> R<Box<RawValue>> {
-    let open = |page: &str| crate::desktop::open_link(&app, page);
     let cloud = state.cloud();
-    let connect = cloud.connect(provider, login_hint, mailbox, open);
+    #[cfg(desktop)]
+    let connect = cloud.connect(provider, login_hint, mailbox, |page: &str| {
+        crate::desktop::open_link(&app, page)
+    });
+    #[cfg(mobile)]
+    let connect = system::desktop::visiting(&app, |open| {
+        cloud.connect(provider, login_hint, mailbox, open)
+    });
     let account = state.in_browser(connect).await?;
-    crate::account::bring_back(&app);
+    crate::windows::to_front(&app);
     Ok(account)
 }
 
 // ----- files and links -----------------------------------------------------------
 
 /// Sends the server clipboard/drag image data as a file, so it can be attached.
+/// (On a phone: phone/files.rs.)
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn stash_file(
     state: State<'_, AppState>,
@@ -181,7 +188,7 @@ pub async fn attachment_open(
 ) -> R<()> {
     let cloud = state.cloud();
     let file = cloud.attachment(id, version.as_deref()).await?;
-    crate::desktop::open_path(&app, &file.path).map_err(failed)
+    done!(crate::desktop::open_path(&app, &file.path))
 }
 
 /// Opens an attachment of a message that was opened from a file.
@@ -195,58 +202,14 @@ pub async fn file_part_open(
 ) -> R<()> {
     let cloud = state.cloud();
     let file = cloud.file_part(&path, &part_id, &filename).await?;
-    crate::desktop::open_path(&app, &file).map_err(failed)
-}
-
-/// Shows a file in the file manager.
-#[tauri::command]
-pub async fn reveal_path(app: AppHandle, path: String) -> R<()> {
-    crate::desktop::reveal(&app, Path::new(&path))
-        .await
-        .map_err(failed)
+    done!(crate::desktop::open_path(&app, &file))
 }
 
 /// Opens a link from the interface (one in a message, an event, a release
 /// note) with the desktop's app for it: only web, mail and phone links.
 #[tauri::command]
 pub async fn open_url(app: AppHandle, url: String) -> R<()> {
-    crate::desktop::open_link(&app, &url).map_err(failed)
-}
-
-// ----- windows --------------------------------------------------------------------
-
-#[tauri::command]
-pub fn set_decorations(app: AppHandle, native: bool) {
-    for w in app.webview_windows().values() {
-        system::set_frame(w, native);
-    }
-}
-
-// ----- windows of their own -------------------------------------------------------
-
-/// Opens a conversation or a draft (none: a new message) in a window of its own.
-#[tauri::command]
-pub async fn window_open(
-    app: AppHandle,
-    kind: crate::windows::Kind,
-    id: Option<i64>,
-    title: String,
-) -> R<()> {
-    crate::windows::open(&app, kind, id, &title).map_err(|e| failed(e.to_string()))
-}
-
-/// Brings forward the window of its own of a conversation or a draft; false without one.
-#[tauri::command]
-pub fn window_focus(app: AppHandle, kind: crate::windows::Kind, id: i64) -> bool {
-    crate::windows::focus(&app, kind, id)
-}
-
-/// Gives the main window a toast for something done in a window of its own
-/// that is closing (with what its button does); false when the main window is
-/// not on screen to show it.
-#[tauri::command]
-pub fn window_hand_over(app: AppHandle, toast: serde_json::Value) -> bool {
-    crate::windows::main_shown(&app) && app.emit_to("main", "hand-over", toast).is_ok()
+    done!(crate::desktop::open_link(&app, &url))
 }
 
 // ----- AI -------------------------------------------------------------------------

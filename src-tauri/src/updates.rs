@@ -1,12 +1,7 @@
-//! Newer versions of Envelope. GitHub is asked what the latest release is;
-//! nothing about the person or their mail goes out.
+//! Newer versions of Envelope on a computer (`release.rs`). An AppImage is one
+//! file, and an app for macOS one folder, so Envelope replaces itself.
 //!
-//! An AppImage is one file, and an app for macOS one folder, so Envelope
-//! replaces itself. What takes its place was signed with the project's key, as
-//! the version it is said to be: whoever gets hold of the downloads can neither
-//! slip in a program of their own nor an old Envelope with a hole in it.
-//!
-//! It runs from the next start on, and that comes by itself when nobody would
+//! The new one runs from the next start on, and that comes by itself when nobody would
 //! notice: while Envelope is in the tray, or is what the person has left the
 //! computer with (`linux/away.rs`, `mac/away.rs`). Until it has shown that it
 //! runs, the one before is kept (`trial.rs`).
@@ -16,34 +11,23 @@ mod bundle;
 mod trial;
 
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use minisign_verify::{PublicKey, Signature};
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 
 use self::trial::Trials;
 #[cfg(target_os = "macos")]
 pub use self::trial::beside;
+use crate::release::{KEY, Latest, RELEASES, STALLED, check, current, not_stored};
+pub use crate::release::{Look, Release, is_newer};
 use crate::system::{self, away, place as here};
 use crate::{main_window, notify, state, tray, windows};
 
-const RELEASES: &str = "https://github.com/burakgon/envelope/releases";
-/// The public half of the key releases are signed with. Whoever makes releases
-/// of their own has another.
-const KEY: &str = match option_env!("ENVELOPE_UPDATE_KEY") {
-    Some(key) => key,
-    None => "RWSbhcoj5+8lnFlLY77vkF9oGsiXA9VgvlnmpE1DjNn6isXfTir8xW+Y",
-};
-/// No Envelope is larger than this.
-const LARGEST: u64 = 400 * 1024 * 1024;
-/// A download that brings nothing for this long has broken off.
-const STALLED: Duration = Duration::from_secs(60);
 /// A version runs once its interface has been there for this long. By then the
 /// graphics card has shown whether it works, too (`drawing.rs`).
 const RUNS_AFTER: Duration = Duration::from_secs(10);
@@ -51,12 +35,6 @@ const RUNS_AFTER: Duration = Duration::from_secs(10);
 const WATCHED: Duration = Duration::from_secs(120);
 /// Whoever clicks a notification wants the Envelope that has shown it.
 const SILENT: Duration = Duration::from_secs(10 * 60);
-
-/// This version. The compiler puts it nowhere else, as a test makes newer
-/// versions by writing another number over it (scripts/update-e2e.mjs).
-fn current() -> &'static str {
-    std::hint::black_box(env!("CARGO_PKG_VERSION"))
-}
 
 /// How the time goes by.
 struct Pace {
@@ -81,82 +59,6 @@ const PACE_OF_TESTS: Pace = Pace {
     again: Duration::from_secs(1),
     away: Duration::from_secs(4),
 };
-
-/// A version newer than the one that runs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Release {
-    /// Without the `v`: `0.5.0`.
-    pub version: String,
-    /// Its page, with the notes and the download.
-    pub url: String,
-    /// Envelope can put it in the place of this one ([`install`]).
-    pub installs: bool,
-    /// It is there, and runs from the next start on.
-    pub installed: bool,
-    /// It is on its way.
-    pub fetching: bool,
-    /// It was here, and did not run on this computer.
-    pub refused: bool,
-}
-
-/// The latest release, and the file of it for this system.
-#[derive(Debug, Clone)]
-struct Latest {
-    version: String,
-    size: u64,
-    /// minisign's, as its tools write it.
-    signature: String,
-}
-
-/// What a release says of itself (`latest.json`, made in
-/// .github/workflows/release.yml).
-#[derive(Debug, Deserialize)]
-struct Said {
-    version: String,
-    /// The AppImage. It has no name of its own: Envelopes up to 0.10 look for
-    /// it here.
-    #[serde(flatten)]
-    appimage: Option<Signed>,
-    macos: Option<Signed>,
-}
-
-/// One of its files.
-#[derive(Debug, Deserialize)]
-struct Signed {
-    size: u64,
-    signature: String,
-    /// The oldest version of the system that it runs on.
-    needs: Option<String>,
-}
-
-impl Said {
-    /// What there is for a system: nothing, too, where this computer's is
-    /// older than the file needs.
-    fn of(self, mac: bool, system: Option<&str>) -> Option<Latest> {
-        let file = if mac { self.macos } else { self.appimage }?;
-        let older = |needs: &str| system.is_some_and(|system| is_newer(needs, system));
-        if file.needs.as_deref().is_some_and(older) {
-            tracing::info!("Envelope {} needs a newer system", self.version);
-            return None;
-        }
-        Some(Latest {
-            version: self.version,
-            size: file.size,
-            signature: file.signature,
-        })
-    }
-}
-
-/// How to answer for the latest release.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Look {
-    /// Ask GitHub now.
-    Now,
-    /// Only what was found, without asking.
-    Known,
-}
 
 /// What was found last.
 static FOUND: Mutex<Option<Latest>> = Mutex::new(None);
@@ -292,41 +194,7 @@ fn told(latest: Option<Latest>) -> Option<Release> {
 }
 
 async fn latest(releases: &str) -> Result<Option<Latest>, String> {
-    let answer = http()?
-        .get(format!("{releases}/latest/download/latest.json"))
-        .timeout(Duration::from_secs(20))
-        .send()
-        .await
-        .map_err(shown)?;
-    // Releases from before there were AppImages that replace themselves.
-    if answer.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    let answer = answer.error_for_status().map_err(shown)?;
-    let text = envelope_net::read_limited(answer, 64 * 1024)
-        .await
-        .map_err(|e| e.to_string())?;
-    let said: Said = serde_json::from_slice(&text)
-        .map_err(|e| format!("GitHub's answer makes no sense: {e}"))?;
-    Ok(said.of(cfg!(target_os = "macos"), here::system().as_deref()))
-}
-
-fn http() -> Result<reqwest::Client, String> {
-    envelope_net::http()
-        .user_agent(concat!("Envelope/", env!("CARGO_PKG_VERSION")))
-        .read_timeout(STALLED)
-        .build()
-        .map_err(shown)
-}
-
-/// Without the address, which is long and says nothing.
-fn shown(e: reqwest::Error) -> String {
-    let e = e.without_url();
-    let mut last: &dyn std::error::Error = &e;
-    while let Some(cause) = last.source() {
-        last = cause;
-    }
-    last.to_string()
+    crate::release::latest(releases, here::system().as_deref()).await
 }
 
 /// The file to replace: where Envelope is one, in a folder it may write to.
@@ -409,10 +277,6 @@ fn program(file: &Path) -> PathBuf {
     }
 }
 
-fn not_stored(e: io::Error) -> String {
-    format!("the new version could not be stored: {e}")
-}
-
 /// Fetches what is at `url` to beside `file`, when it is what `latest` says.
 async fn fetch(
     file: &Path,
@@ -421,39 +285,12 @@ async fn fetch(
     key: &str,
     progress: impl Fn(u64),
 ) -> Result<Part, String> {
-    if latest.size > LARGEST {
-        return Err("the new version is too large to be one".into());
-    }
     // One from a computer that stopped meanwhile is written over.
     let part = Part(trial::beside(
         file,
         if file.is_dir() { "part" } else { "next" },
     ));
-    let mut out = File::create(&part.0).map_err(not_stored)?;
-    let mut answer = http()?
-        .get(url)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(shown)?;
-    let (mut size, mut percent) = (0, 0);
-    progress(percent);
-    while let Some(bytes) = answer.chunk().await.map_err(shown)? {
-        size += bytes.len() as u64;
-        if size > latest.size {
-            break;
-        }
-        // Short, and written behind by the system.
-        out.write_all(&bytes).map_err(not_stored)?;
-        let now = size * 100 / latest.size;
-        if now > percent {
-            percent = now;
-            progress(percent);
-        }
-    }
-    if size != latest.size {
-        return Err("the new version did not come as it was announced".into());
-    }
+    let out = crate::release::fetch(&part.0, url, latest, progress).await?;
     let (file, latest, key) = (file.to_owned(), latest.clone(), key.to_owned());
     tauri::async_runtime::spawn_blocking(move || {
         out.sync_all().map_err(not_stored)?;
@@ -518,35 +355,6 @@ impl Part {
         .await
         .map_err(|e| e.to_string())?
     }
-}
-
-/// Whether the file is the version it is said to be, by our word.
-fn check(file: &Path, latest: &Latest, key: &str) -> Result<(), String> {
-    let wrong = |_| "the new version is not signed by Envelope's makers".to_owned();
-    let key = PublicKey::from_base64(key).map_err(wrong)?;
-    let signature = Signature::decode(&latest.signature).map_err(wrong)?;
-    let mut verifier = key.verify_stream(&signature).map_err(wrong)?;
-    let mut data = File::open(file).map_err(|e| e.to_string())?;
-    let mut buffer = vec![0; 256 * 1024];
-    loop {
-        match data.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => verifier.update(&buffer[..n]),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-    verifier.finalize().map_err(wrong)?;
-    // The signature is over this line too (`tauri signer sign --app-version`).
-    let version = format!("version:{}", latest.version);
-    let named = signature
-        .trusted_comment()
-        .split('\t')
-        .any(|w| w == version);
-    if !named {
-        return Err("what was signed is another version of Envelope".into());
-    }
-    Ok(())
 }
 
 /// Ends Envelope as quitting does, and starts it from its file again. The next
@@ -717,20 +525,6 @@ pub fn runs() {
     if LOADED.load(Ordering::Relaxed) {
         Trials::standard().works(current());
     }
-}
-
-/// Whether version `a` comes after `b` (`major.minor.patch`; a missing part
-/// counts as 0, and anything after a `-` or `+` is ignored).
-pub fn is_newer(a: &str, b: &str) -> bool {
-    fn parts(v: &str) -> Option<[u64; 3]> {
-        let core = v.trim().trim_start_matches('v').split(['-', '+']).next()?;
-        let mut out = [0; 3];
-        for (i, p) in core.split('.').enumerate() {
-            *out.get_mut(i)? = p.parse().ok()?;
-        }
-        Some(out)
-    }
-    matches!((parts(a), parts(b)), (Some(a), Some(b)) if a > b)
 }
 
 #[cfg(test)]

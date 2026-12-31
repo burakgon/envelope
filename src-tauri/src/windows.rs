@@ -123,6 +123,26 @@ pub fn open(app: &AppHandle, kind: Kind, id: Option<i64>, title: &str) -> tauri:
     Ok(())
 }
 
+/// Whether somebody looks at the main window. One in the tray or minimized
+/// can still report the focus, depending on the window manager.
+pub fn main_in_front(app: &AppHandle) -> bool {
+    app.get_webview_window("main")
+        .is_some_and(|w| looked_at(&w))
+}
+
+fn looked_at(window: &tauri::WebviewWindow) -> bool {
+    window.is_visible().unwrap_or(false)
+        && !window.is_minimized().unwrap_or(false)
+        && window.is_focused().unwrap_or(false)
+}
+
+/// Brings Envelope back to the front after the browser round trip.
+pub fn to_front(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_focus();
+    }
+}
+
 /// Whether the main window is on screen, where what another window hands
 /// over to it (a toast with Undo) can be seen.
 pub fn main_shown(app: &AppHandle) -> bool {
@@ -194,12 +214,7 @@ pub fn quit(app: &AppHandle) {
     });
 }
 
-/// Whether somebody looks at one of Envelope's windows. One in the tray or
-/// minimized can still report the focus.
+/// Whether somebody looks at one of Envelope's windows.
 pub fn in_front(app: &AppHandle) -> bool {
-    app.webview_windows().values().any(|w| {
-        w.is_visible().unwrap_or(false)
-            && !w.is_minimized().unwrap_or(false)
-            && w.is_focused().unwrap_or(false)
-    })
+    app.webview_windows().values().any(looked_at)
 }

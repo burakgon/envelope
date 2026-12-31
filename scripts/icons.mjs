@@ -6,7 +6,7 @@
 //   bun scripts/icons.mjs           writes all of it (needs rsvg-convert)
 //   bun scripts/icons.mjs --check   says whether the drawings that are there are the ones this makes
 //
-// The icon for macOS (Envelope.icon) is put together by Xcode while the app is bundled.
+// The icon for macOS and iOS (Envelope.icon) is put together by Xcode while the app is bundled.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -139,12 +139,13 @@ const SMALL = [
 // ---- The drawing
 
 /** `box`: where the square lies on a canvas of `canvas`. `round`: without it, the square fills what the system cuts out.
- * `pixels`: how wide the square will be. `parts`: which of `back`, `moon` and `front` are drawn. */
-function drawing(look, { canvas = 1024, box = [24, 24, 976], round = true, pixels = Infinity, form = {}, parts = ['back', 'moon', 'front'], id = '' } = {}) {
+ * `seen`: the part of it that one sees, where the system cuts off more than corners. `pixels`: how wide the square will
+ * be. `parts`: which of `back`, `moon` and `front` are drawn. */
+function drawing(look, { canvas = 1024, box = [24, 24, 976], seen = box, round = true, pixels = Infinity, form = {}, parts = ['back', 'moon', 'front'], id = '' } = {}) {
   const [, forms, colours] = SMALL.find(([most]) => pixels <= most) ?? [0, {}, {}];
   const F = { ...FORM, ...forms, ...form };
   const L = { ...LOOKS[look], ...colours[look] };
-  const [left, top, w] = box;
+  const [left, top, w] = seen;
   const [x, y, r] = [left + w / 2, top + F.y * w, F.r * w];
   const half = Math.sqrt(1 - F.crosses ** 2) * r;
   const fold = { x, tip: y + F.tip * r, slope: ((F.crosses + F.tip) * r) / half, soft: F.soft * w };
@@ -197,8 +198,8 @@ function icon(look, options = {}) {
 const sized = (look, size) => icon(look, { box: size <= 64 ? [0, 0, 1024] : [24, 24, 976], pixels: size });
 
 /** The mark, for where the system gives the colour: the Moon with the edge of the envelope cut through it, and what is
- * in the envelope half as strong. In pixels, for the size at which it is on whole ones. */
-function mark(size, { r, gap = 1.1, colour = '#fff', kde = false } = {}) {
+ * in the envelope half as strong. In pixels, for the size at which it is on whole ones. These are its two outlines. */
+function halfMoons(size, { r, gap = 1.1 }) {
   const [x, y] = [size / 2, size / 2];
   const [crosses, tip, soft] = [0.24, 0.3, r * 0.13];
   const slope = (crosses + tip) / Math.sqrt(1 - crosses ** 2);
@@ -213,9 +214,24 @@ function mark(size, { r, gap = 1.1, colour = '#fff', kde = false } = {}) {
   const off = (gap / 2) * Math.hypot(1, slope);
   const [over, under] = [at(off), at(-off)];
   const arc = (large, way, { from }) => `A${say(r)} ${say(r)} 0 ${large} ${way} ${from.map(say).join(' ')}Z`;
+  return [over.path + arc(0, 0, over), under.path + arc(1, 1, under)];
+}
+function mark(size, { colour = '#fff', kde = false, ...form }) {
+  const [over, under] = halfMoons(size, form);
   const paint = kde ? 'class="ColorScheme-Text" fill="currentColor"' : `fill="${colour}"`;
   const style = kde ? `<style type="text/css" id="current-color-scheme">.ColorScheme-Text{color:${colour}}</style>` : '';
-  return svg(size, `${style}<path d="${over.path}${arc(0, 0, over)}" ${paint}/><path d="${under.path}${arc(1, 1, under)}" ${paint} fill-opacity=".5"/>`);
+  return svg(size, `${style}<path d="${over}" ${paint}/><path d="${under}" ${paint} fill-opacity=".5"/>`);
+}
+/** The same as Android draws it. */
+function vector(size, form) {
+  const [over, under] = halfMoons(size, form);
+  return `<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawn by scripts/icons.mjs. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="${size}dp" android:height="${size}dp" android:viewportWidth="${size}" android:viewportHeight="${size}">
+    <path android:fillColor="#fff" android:pathData="${over}" />
+    <path android:fillColor="#fff" android:fillAlpha=".5" android:pathData="${under}" />
+</vector>
+`;
 }
 
 // ---- The files
@@ -267,8 +283,24 @@ const shortcut = (glyph) => {
 picture('packaging/icons/web/compose-96.png', 96, shortcut('<path d="m14.6 5.1 4.3 4.3M4.4 15.5 15.7 4.2a3 3 0 0 1 4.3 4.3L8.7 19.7l-5.3 1Z"/>'));
 picture('packaging/icons/web/calendar-96.png', 96, shortcut('<rect x="3.5" y="4.5" width="17" height="16" rx="4.2"/><path d="M3.5 9.8h17M8 2.7v3.6M16 2.7v3.6"/>'));
 
-// macOS: the parts, one above the other. From 26 on the system rounds the corners, lays its light on them and changes
-// between day and night by itself.
+// Android: what is behind, and what lies in front of it, which a launcher moves a little against each other. It cuts its
+// own shape out of the middle, two thirds of the width, and both go on beyond that. By night there is another one.
+const res = 'src-tauri/gen/android/app/src/main/res';
+for (const [look, when] of [['day', ''], ['night', '-night']]) {
+  const seen = [1024 / 6, 1024 / 6, 2048 / 3];
+  const layer = (...parts) => icon(look, { box: [0, 0, 1024], seen, round: false, parts, form: { r: 0.28, y: 0.482 } });
+  for (const [density, size] of [['hdpi', 162], ['xhdpi', 216], ['xxhdpi', 324], ['xxxhdpi', 432]]) {
+    picture(`${res}/mipmap${when}-${density}/ic_launcher_background.png`, size, layer('back'));
+    picture(`${res}/mipmap${when}-${density}/ic_launcher_foreground.png`, size, layer('moon', 'front'));
+  }
+  // It stands on the screen until the interface is there.
+  picture(`${res}/drawable${when}-xxxhdpi/envelope.png`, 480, icon(look));
+}
+drawings.set(`${res}/drawable/ic_launcher_monochrome.xml`, vector(108, { r: 20, gap: 2.6 }));
+drawings.set('crates/envelope-phone/android/src/main/res/drawable/ic_note.xml', vector(24, { r: 10, gap: 1.4 }));
+
+// macOS and iOS: the parts, one above the other. From 26 on the systems round the corners, lay their light on them and
+// change between day and night by themselves.
 const part = (look, ...parts) => icon(look, { box: [0, 0, 1024], round: false, parts });
 const srgb = (hex) => `srgb:${hex.slice(1).match(/../g).map((c) => (parseInt(c, 16) / 255).toFixed(5)).join(',')},1.00000`;
 /** It goes from the top to the bottom, whatever one asks for, and only the uppermost third of it is seen: there it is what
@@ -283,7 +315,7 @@ const layer = (name) => {
 drawings.set('packaging/icons/Envelope.icon/icon.json', `${JSON.stringify({
   'fill-specializations': [{ value: ground.day }, { appearance: 'dark', value: ground.night }],
   groups: ['front', 'moon'].map((name) => ({ name, layers: [layer(name)], shadow: { kind: 'none', opacity: 0.5 }, specular: false, translucency: { enabled: false, value: 0.5 } })),
-  'supported-platforms': { squares: ['macOS'] },
+  'supported-platforms': { squares: ['iOS', 'macOS'] },
 }, null, 2)}\n`);
 
 // ---- Making them

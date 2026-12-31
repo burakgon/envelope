@@ -15,7 +15,7 @@ const name = h('b.tip-name');
 const blocks = h('div');
 export const tips = h('div.tips', { 'aria-hidden': 'true' }, line, blocks, now, name);
 const had = new Map<string, HTMLElement>();
-export interface Ruler { x: number; y: number; w: number; from: number; to: number }
+export interface Ruler { x: number; y: number; w: number; from: number; to: number; /** It stands already, and only gets longer. */ up?: boolean }
 let on = false;
 let says = '';
 let wide = 0;
@@ -32,9 +32,10 @@ export function tip(k: number, r: Ruler, some: Note[], next: Note | null, words:
   }
   if (!is) return;
   const e = smooth(0.01, 0.84, k);
-  const a = (e * Math.PI) / 2;
+  const turn = r.up ? 1 : e;
+  const a = (turn * Math.PI) / 2;
   const [c, s] = [Math.cos(a), Math.sin(a)];
-  const deg = (e * 90).toFixed(3);
+  const deg = (turn * 90).toFixed(3);
   const pale = 1 - smooth(0.93, 0.985, k);
   const come = String(smooth(0.84, 0.93, k));
   time.sheet.style.opacity = come;
@@ -47,6 +48,8 @@ export function tip(k: number, r: Ruler, some: Note[], next: Note | null, words:
   const ay = mix(r.y, top + time.Y(r.from), e);
   const long = mix(r.w, high, e);
   const part = (m: number) => clamp((m - r.from) / span);
+  /** What is earlier or later than the ruler lies at its end, and goes to its own hour from there. */
+  const lies = (m: number) => mix(part(m) * r.w, ((m - r.from) / span) * high, e);
   /** Something that lies on the line and goes round with it: how long it is on it, and how far it stands off from it. */
   const lay = (el: HTMLElement, u: number, along: number, cross: number, off: number) => {
     const z = el.style;
@@ -68,7 +71,7 @@ export function tip(k: number, r: Ruler, some: Note[], next: Note | null, words:
       blocks.append(el);
     }
     const b = t.box;
-    const u = part(n.from) * long;
+    const u = lies(n.from);
     const lane = (b.x - left) * e;
     if (n.rest) {
       // Whoever's letter lies there stays upright.
@@ -88,7 +91,7 @@ export function tip(k: number, r: Ruler, some: Note[], next: Note | null, words:
   line.style.width = `${long.toFixed(1)}px`;
   line.style.transform = `translate3d(${ax.toFixed(2)}px,${ay.toFixed(2)}px,0) rotate(${deg}deg)`;
   line.style.opacity = String(1 - smooth(0.55, 0.9, k));
-  lay(now, part(NOW) * long - 1.2 * (1 - e) + (time.nowAt - time.Y(NOW)) * e, mix(2.5, 1.5, e), mix(13, time.w - 6 - left, w2), -6.5 * (1 - e) - 4 * e);
+  lay(now, lies(NOW) - 1.2 * (1 - e) + (time.nowAt - time.Y(NOW)) * e, mix(2.5, 1.5, e), mix(13, time.w - 6 - left, w2), -6.5 * (1 - e) - 4 * e);
   now.style.opacity = String(some.length && some.every((n) => n.day !== 0) ? 0 : pale);
   // The name of what comes next
   const t = next && time.slip(next.id);
@@ -99,10 +102,11 @@ export function tip(k: number, r: Ruler, some: Note[], next: Note | null, words:
     wide = Math.min(room, words.scrollWidth);
     at = [words.offsetLeft + words.parentElement!.offsetLeft, words.offsetTop + words.parentElement!.offsetTop];
   }
-  const u = part(next.from) * long;
+  const u = lies(next.from);
   const [x, y] = [ax + c * u, ay + s * u];
-  const [dx, dy] = [mix(at[0] - r.x - part(next.from) * r.w, t.box.x - left + 9, e), mix(at[1] - r.y, 4.6 + t.box.y - time.Y(next.from), e)];
+  const [dx, dy] = r.up ? [t.box.x - left + 9, 4.6 + t.box.y - time.Y(next.from)] : [mix(at[0] - r.x - part(next.from) * r.w, t.box.x - left + 9, e), mix(at[1] - r.y, 4.6 + t.box.y - time.Y(next.from), e)];
   name.style.transform = `translate3d(${(x + dx).toFixed(2)}px,${(y + dy).toFixed(2)}px,0) scale(${mix(1, 0.931, e).toFixed(4)})`;
   name.style.width = `${mix(wide, Math.max(40, t.box.w - 14), w2).toFixed(1)}px`;
-  name.style.opacity = String(pale);
+  // Where the ruler stands there is no room for a name before.
+  name.style.opacity = String(pale * (r.up ? smooth(0.2, 0.6, e) : 1));
 }

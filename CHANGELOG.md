@@ -4,6 +4,28 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-31
+
+Envelope is an app for Android, too, and at home on phones that fold.
+
+### Added
+- Envelope for Android, from Android 10 on: open [Envelope-Android.apk](https://github.com/burakgon/envelope/releases/latest/download/Envelope-Android.apk) on your phone. New mail, reminders and tasks that are due reach you while it is closed, with Archive and Mark as Read. What you share from another app goes into a message, and addresses, invitations, contacts and saved messages open in Envelope. It keeps itself up to date: newer versions come by themselves and take over while nobody is looking.
+- A phone that folds has room for two things, and Envelope uses it: your mail lies on the left, and on the right what you open. When nothing is open, it is your day that unfolds there, together with the phone. Stand it on the table half open, and your mail is above the fold and your day below it. In a browser, too, if it knows where the phone folds.
+- On a phone with its clock at the side, as the iPhone Duo has it, and on every phone held sideways, what you press stands at the side as well, in the same order as at the bottom.
+
+### Changed
+- A notification of new mail shows how the message begins.
+- Opening a notification of a conversation that has been deleted since says so.
+
+### Fixed
+- A notification never shows words of the message before the new one.
+- A reminder ten minutes before an event says ten minutes, and not nine.
+- Letters that are only written on a page of their own keep off its edge.
+- After a look at another place, the inbox could begin with an empty row.
+- The picture for a day off can be seen again. It lay beside the window.
+- On an iPhone the page no longer grows when you type the code from your mail.
+- Screen readers read a letter in the list as what it is: who, about what and when.
+
 ## [0.13.0] — 2026-12-31
 
 Envelope accounts are by invitation for now, and you can be the one who invites.
@@ -442,7 +464,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/burakgon/envelope/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/burakgon/envelope/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/burakgon/envelope/compare/v0.11.4...v0.12.0
 [0.11.4]: https://github.com/burakgon/envelope/compare/v0.11.3...v0.11.4

@@ -29,6 +29,9 @@ class Nav {
   private lost: ReturnType<typeof setTimeout> | null = null;
   private planned = false;
   private started = false;
+  /** Says to the phone whether there is a step back, where the phone asks for one itself (`back`). */
+  shell: ((leads: boolean) => void) | null = null;
+  private leads = false;
   /** The browser has drawn the way back itself (a swipe from the edge): the screen need not slide away again. */
   drawn = false;
 
@@ -43,8 +46,15 @@ class Nav {
     };
   }
 
+  /** One step back, asked for by the phone. */
+  back() {
+    this.layers.at(-1)?.close();
+    this.plan();
+  }
+
   /** Follows the history from now on (the app is there, with the screens a reload brought back). Returns how to stop. */
   start(): () => void {
+    if (this.shell) return () => {};
     this.started = true;
     const here = history.state as Entry;
     this.depth = here?.envelope ?? 0;
@@ -74,6 +84,11 @@ class Nav {
   }
 
   private settle() {
+    if (this.shell) {
+      const leads = !!this.layers.length;
+      if (leads !== this.leads) this.shell((this.leads = leads));
+      return;
+    }
     if (!this.started || this.going) return;
     const want = ui.phone ? this.floor + this.layers.length : 0;
     while (this.depth < want) history.pushState({ envelope: ++this.depth, floor: this.floor }, '');

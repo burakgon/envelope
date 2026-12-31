@@ -1,0 +1,31 @@
+// What a phone keeps at its edges, and where it folds, for the pages before the app.
+import { look, onshape, shape } from '../lib/stores/shape.svelte';
+
+/**
+ * Keeps a page clear of both. Its styles have the edges as lengths, and `data-folds` says how the fold goes through it:
+ * `up` where there are two pages, `across` where the phone stands half open on a table.
+ */
+export function edges(el: HTMLElement) {
+  const lay = () => {
+    look();
+    const { innerWidth: W, innerHeight: H } = window;
+    const { top, right, bottom, left, folds, half } = shape;
+    for (const [side, far] of Object.entries({ top, right, bottom, left })) el.style.setProperty(`--e-${side}`, `${far}px`);
+    const within = (from: number, to: number, all: number) => from > all * 0.3 && to < all * 0.7;
+    const up = folds.filter((f) => f.h > H * 0.9 && within(f.x, f.x + f.w, W)).at(-1);
+    const across = half ? folds.find((f) => f.w > W * 0.9 && within(f.y, f.y + f.h, H)) : undefined;
+    el.dataset.folds = up ? 'up' : across ? 'across' : '';
+    const [fold, gap] = up ? [up.x, up.w] : across ? [across.y, across.h] : [0, 0];
+    el.style.setProperty('--fold', `${fold}px`);
+    el.style.setProperty('--gap', `${gap}px`);
+  };
+  lay();
+  addEventListener('resize', lay);
+  const off = onshape(lay);
+  return {
+    destroy: () => {
+      removeEventListener('resize', lay);
+      off();
+    },
+  };
+}

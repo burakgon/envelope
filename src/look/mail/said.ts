@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import type { Address, MessageView, OpenedMessage } from '../../lib/api/types';
 import { mail } from '../../lib/stores/mail.svelte';
 import { isContained, isEncrypted, pgp } from '../../lib/stores/pgp.svelte';
-import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
+import { errorMessage, gaveUp, toasts } from '../../lib/stores/toasts.svelte';
 import { ui } from '../../lib/stores/ui.svelte';
 import { displayName, fileName, longDate, messageDate, previewText } from '../../lib/utils/format';
 import { textToHtml, written } from '../../lib/utils/html';
@@ -226,7 +226,7 @@ export class Said {
       await api.messageSave(this.m.id, to);
       saved(to.split(/[\\/]/).pop() ?? to, to, t('message.showInFolder'));
     } catch (e) {
-      toasts.error(errorMessage(e));
+      if (!gaveUp(e)) toasts.error(errorMessage(e));
     }
   }
   end() {

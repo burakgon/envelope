@@ -304,13 +304,15 @@ export function more(el: HTMLElement, r: Row, all = false) {
   const c = menu(el, [
     ...(phone || all ? [] : often),
     ...(draft ? [{ label: t('message.editDraft'), hint: '↵', icon: I.pen, does: () => app.ondraft(l) }] : []),
+    // On a narrow page there is no room for the star itself.
+    ...(phone && !draft && !page.star.getClientRects().length ? [{ label: t(l.ear ? 'threadList.unstar' : 'threadList.star'), icon: I.star, does: () => app.star(r) }] : []),
     ...(labelled(l) ? [{ label: t(mail.byLabel(account(l.to).real) ? 'threadList.labelMenu' : 'threadList.categorizeMenu'), hint: 'L', icon: I.tagged, does: () => labels(el, [l]) }] : []),
     ...(draft || trash || spam ? [] : [{ label: t(l.mute ? 'reader.unmute' : 'reader.mute'), hint: 'M', icon: l.mute ? I.bells : I.mute, does: () => app.mute(r) }]),
     ...(draft ? [] : [
       { label: t('look.letter.details'), icon: I.info, line: phone, does: () => (open ? page.details() : (app.show(r), after(calm() ? 0 : 340, () => page.letter === l && page.details()))) },
       { label: t('message.print'), icon: I.print, does: () => print(l) },
       { label: t('message.forwardAsAttachment'), icon: I.clip, does: () => void answers.attach(l) },
-      ...(api.platform === 'web' || phone || app.at.alone ? [] : [{ label: t('view.openInWindow'), hint: '⇧↵', icon: I.grow, does: () => mail.openWindow(l.row) }]),
+      ...(!api.windowed || phone || app.at.alone ? [] : [{ label: t('view.openInWindow'), hint: '⇧↵', icon: I.grow, does: () => mail.openWindow(l.row) }]),
     ]),
     ...(draft ? [] : spam ? [{ label: t('threadList.notSpam'), icon: I.shieldline, line: true, does: () => app.archive(r, 'inbox') }] : [{ label: t('mailbox.junk'), hint: '!', icon: I.shieldline, line: true, does: () => app.archive(r, 'spam') }]),
     { label: t(trash ? 'threadList.deleteForever' : 'common.delete'), hint: '#', icon: I.trash, line: draft, does: () => app.archive(r, 'trash') },

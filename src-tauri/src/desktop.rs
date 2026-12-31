@@ -1,6 +1,6 @@
 //! Hands links, files and folders to the desktop: a link to the browser, mail
 //! or phone app for its scheme, a file to the default app for its type, a
-//! folder to the file manager.
+//! folder to the file manager. A phone does the same with links and files.
 
 use std::path::Path;
 
@@ -27,18 +27,33 @@ pub fn checked_link(link: &str) -> Result<url::Url, String> {
 }
 
 /// Opens a link with the desktop's app for its scheme.
+#[cfg(desktop)]
 pub fn open_link(app: &AppHandle, link: &str) -> Result<(), String> {
     let url = checked_link(link)?;
     system::desktop::launch(app, url)
 }
 
 /// Opens a file, or a folder, with the default app for it.
+#[cfg(desktop)]
 pub fn open_path(app: &AppHandle, path: &Path) -> Result<(), String> {
     system::desktop::launch(app, address(path)?)
 }
 
+/// The same on a phone, which says by and by whether there is an app for it.
+#[cfg(mobile)]
+pub async fn open_link(app: &AppHandle, link: &str) -> Result<(), String> {
+    system::desktop::open(app, &checked_link(link)?).await
+}
+
+/// Shows a file as the phone shows files.
+#[cfg(mobile)]
+pub async fn open_path(app: &AppHandle, path: &Path) -> Result<(), String> {
+    system::desktop::show(app, path).await
+}
+
 /// Shows a file selected in its folder. Where nothing can do that, the folder
 /// opens instead.
+#[cfg(desktop)]
 pub async fn reveal(app: &AppHandle, path: &Path) -> Result<(), String> {
     match system::desktop::show_in_folder(address(path)?).await {
         Ok(()) => Ok(()),
@@ -50,6 +65,7 @@ pub async fn reveal(app: &AppHandle, path: &Path) -> Result<(), String> {
     }
 }
 
+#[cfg(desktop)]
 fn address(path: &Path) -> Result<url::Url, String> {
     url::Url::from_file_path(path).map_err(|()| format!("Not a full path: {}", path.display()))
 }

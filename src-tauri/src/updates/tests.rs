@@ -1,9 +1,10 @@
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 
 use super::trial::beside;
 use super::*;
+use crate::release::LARGEST;
 
 /// A key made for these tests (`tauri signer generate`).
 const TEST_KEY: &str = "RWQ29whPHRDkURPSVYFuZa79UrEFXJsXSc9fl1brPQdWkTxhT1Vw6hmq";
@@ -264,38 +265,6 @@ async fn knows_the_latest_release() {
 }
 
 #[test]
-fn each_system_has_a_file_of_its_own() {
-    const TEXT: &str = r#"{ "version": "0.11.0", "size": 11, "signature": "s",
-        "macos": { "size": 12, "signature": "m", "needs": "13.0" } }"#;
-    let said = |text: &str, mac, system: Option<&str>| {
-        let said: Said = serde_json::from_str(text).unwrap();
-        said.of(mac, system).map(|it| (it.version, it.size))
-    };
-    let is = |size| Some(("0.11.0".to_owned(), size));
-    assert_eq!(said(TEXT, false, None), is(11));
-    assert_eq!(said(TEXT, true, Some("13.0.0")), is(12));
-    assert_eq!(said(TEXT, true, Some("26.1.0")), is(12));
-    assert_eq!(said(TEXT, true, Some("12.7.6")), None, "too old for it");
-    // Releases that have only one of them, as those up to 0.10.
-    let linux = r#"{ "version": "0.11.0", "size": 11, "signature": "s" }"#;
-    assert_eq!(said(linux, true, Some("26.1.0")), None);
-    assert_eq!(said(linux, false, None), is(11));
-    let mac = r#"{ "version": "0.11.0", "macos": { "size": 12, "signature": "m" } }"#;
-    assert_eq!(said(mac, false, None), None);
-
-    /// What Envelopes up to 0.10 read.
-    #[derive(Deserialize)]
-    struct Before {
-        version: String,
-        size: u64,
-        signature: String,
-    }
-    let before: Before = serde_json::from_str(TEXT).unwrap();
-    assert_eq!((before.version.as_str(), before.size), ("0.11.0", 11));
-    assert_eq!(before.signature, "s");
-}
-
-#[test]
 fn says_what_is_there() {
     let next = format!(
         "{}.0.0",
@@ -308,22 +277,4 @@ fn says_what_is_there() {
     assert!(release.url.ends_with(&format!("/releases/tag/v{next}")));
     // Not where the tests run.
     assert!(!release.installs && !release.installed && !release.fetching && !release.refused);
-}
-
-#[test]
-fn our_key_is_one() {
-    assert!(PublicKey::from_base64(KEY).is_ok());
-}
-
-#[test]
-fn versions_compare_by_number() {
-    assert!(is_newer("0.5.0", "0.4.0"));
-    assert!(is_newer("0.10.0", "0.9.3"));
-    assert!(is_newer("v1.0", "0.99.99"));
-    assert!(is_newer("0.4.1", "0.4.0"));
-    assert!(!is_newer("0.4.0", "0.4.0"));
-    assert!(!is_newer("0.3.9", "0.4.0"));
-    assert!(!is_newer("0.4.0-beta.1", "0.4.0"));
-    assert!(!is_newer("nightly", "0.4.0"));
-    assert!(!is_newer("1.2.3.4", "0.4.0"));
 }

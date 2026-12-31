@@ -2,7 +2,7 @@
 import { api } from '../../lib/api';
 import { bookName } from '../../lib/stores/contacts.svelte';
 import * as store from '../../lib/stores/folders.svelte';
-import { errorMessage, toasts } from '../../lib/stores/toasts.svelte';
+import { errorMessage, gaveUp, toasts } from '../../lib/stores/toasts.svelte';
 import { showInFolder } from '../../lib/utils/saved';
 import { open, shelf } from '../given';
 import { menu } from '../kit/card';
@@ -19,7 +19,7 @@ async function people(book: number | null, name: string) {
     const count = await api.contacts.export(book, path);
     toasts.show(t('contacts.exported', { count }), { kind: 'success', action: showInFolder(path), duration: 8000 });
   } catch (e) {
-    toasts.error(errorMessage(e));
+    if (!gaveUp(e)) toasts.error(errorMessage(e));
   }
 }
 export function carry() {

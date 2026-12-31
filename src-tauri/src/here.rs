@@ -10,6 +10,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value};
 
 /// What the system knows Envelope by.
+#[cfg(desktop)]
 pub const ID: &str = "io.github.burakgon.Envelope";
 /// Settings about this computer and its screen. They do not follow the person
 /// to other devices, which have others.
@@ -23,6 +24,8 @@ const OF_THIS_COMPUTER: &[&str] = &[
     "checkUpdates",
     "dismissedUpdate",
     "lastVersion",
+    "noticesOff",
+    "noticesCome",
 ];
 /// Where the server of the account is kept with them. No setting: the
 /// interface changes it by signing in there.
@@ -45,6 +48,7 @@ impl Paths {
     /// The standard locations: of XDG (`~/.local/share/envelope`,
     /// `~/.cache/envelope`), or on macOS those in `~/Library` (`Application
     /// Support`, `Caches`), where folders are called by an app's identifier.
+    #[cfg(desktop)]
     pub fn standard() -> Paths {
         const NAME: &str = if cfg!(target_os = "macos") {
             ID
@@ -60,7 +64,28 @@ impl Paths {
             .unwrap_or_else(|| data.join("cache"));
         Paths { data, cache }
     }
+
+    /// On a phone, those that it gives an app: [`Paths::here`].
+    #[cfg(mobile)]
+    pub fn standard() -> Paths {
+        GIVEN.get().cloned().unwrap_or_else(|| Paths {
+            data: PathBuf::from(".envelope"),
+            cache: PathBuf::from(".envelope/cache"),
+        })
+    }
+
+    /// The folders that the phone gives Envelope, said once as it starts.
+    #[cfg(mobile)]
+    pub fn here(data: PathBuf, cache: PathBuf) {
+        let _ = GIVEN.set(Paths {
+            data: data.join("envelope"),
+            cache: cache.join("envelope"),
+        });
+    }
 }
+
+#[cfg(mobile)]
+static GIVEN: std::sync::OnceLock<Paths> = std::sync::OnceLock::new();
 
 pub struct Computer {
     path: PathBuf,

@@ -46,7 +46,7 @@ class Updates {
     void this.welcome().catch(() => {});
     // The server has the newest one, and a browser gets it from there.
     if (api.platform === 'web') return;
-    api.updates.onFound((release) => (this.available = release));
+    api.updates.onFound((release) => this.found(release));
     api.updates.onProgress((done) => (this.part = done / 100));
     // Nobody is at the computer. What would be lost can only be known here.
     api.updates.onRestartAsked(() => {
@@ -54,6 +54,22 @@ class Updates {
     });
     // Found before this main window was made.
     api.updates.find('known').then((release) => (this.available ??= release), () => {});
+  }
+
+  /** On a phone there is no sidebar, where the notice would stand. It is said once; the menu of the places keeps it. */
+  private found(release: Release | null) {
+    this.available = release;
+    // One that is here takes the place of this one by itself, once nobody looks.
+    if (!ui.phone || !this.notice || !release?.installs || release.installed) return;
+    ui.set('dismissedUpdate', release.version);
+    const action = { label: t('updates.install'), run: () => this.shows(release) };
+    toasts.show(t('updates.available', { version: release.version }), { duration: 12_000, action });
+  }
+
+  /** Does it where one sees how far it is. */
+  shows(release: Release) {
+    ui.open('settings', 'about');
+    void this.act(release);
   }
 
   /** Says once that this is a newer Envelope than the last one: here, or with this account on the web. */
@@ -106,9 +122,8 @@ class Updates {
       // What is being written is saved, and open again afterwards. What cannot be saved has said so.
       const writing = await compose.saveAll();
       if (!writing) return;
-      await api.updates.restart(shown(writing));
-      // By then this one has ended.
-      await new Promise((r) => setTimeout(r, 10_000));
+      // By then this one has ended, unless a phone has asked the person, and they thought better of it.
+      if ((await api.updates.restart(shown(writing))) !== false) await new Promise((r) => setTimeout(r, 10_000));
     } catch (e) {
       toasts.error(t('updates.installFailed', { error: errorMessage(e) }));
     } finally {
@@ -118,8 +133,10 @@ class Updates {
 
   /** What the button for it says: what comes next, or how far it is. */
   label(release: Release): string {
-    if (this.coming) return release.installed ? t('updates.starting') : t('updates.fetching', { percent: percent(this.part) });
-    if (release.installed) return t('updates.restart');
+    // A phone puts it in the place of this one, and does not start it.
+    const phone = api.platform === 'phone';
+    if (this.coming) return release.installed ? t(phone ? 'updates.taking' : 'updates.starting') : t('updates.fetching', { percent: percent(this.part) });
+    if (release.installed) return t(phone ? 'updates.install' : 'updates.restart');
     return t(release.installs ? 'updates.install' : 'updates.download');
   }
 }

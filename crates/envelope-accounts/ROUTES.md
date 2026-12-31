@@ -185,7 +185,7 @@ end on another site by itself. To programs on the person's computer and to apps 
     uri: string | null;
     /** The site that says so: its description is published there. Null when the name is only its own word. */
     host: string | null;
-    /** Envelope's own desktop app: ask shortly ("Sign in to Envelope on this computer?"), no scopes, no accounts. */
+    /** Envelope's own app: ask shortly ("Sign in to Envelope on this device?"), no scopes, no accounts. */
     firstParty: boolean;
   };
   /** Where the answer goes. Always show it. `computer`: a program on this computer; `app`: an app by its link (`cursor`). */
@@ -215,13 +215,13 @@ or 400 `invalid` with a message to show.
 answers `{ redirect: string }`; go there with `location.href`, also when `allow` is false. `scopes` may be fewer or others
 than were asked for, not none (400); they and `accounts` do not matter for `firstParty` or without `allow`.
 
-## The authorization server (agents and the desktop app)
+## The authorization server (agents and the apps)
 
 | Route | |
 | --- | --- |
 | `GET /.well-known/oauth-authorization-server` | RFC 8414 |
 | `GET /.well-known/oauth-protected-resource` · `…/mcp` | RFC 9728, `resource` is `<public url>/mcp` |
-| `POST /oauth/token` | Form. `authorization_code` (with `code`, `client_id`, `code_verifier`, `redirect_uri`, and `device_name?` from the desktop app) and `refresh_token` (`refresh_token`, `client_id`, `scope?`); `resource` optional in both. Answers `{access_token, token_type: "Bearer", expires_in: 3600, refresh_token, scope}` or `{error, error_description}` |
+| `POST /oauth/token` | Form. `authorization_code` (with `code`, `client_id`, `code_verifier`, `redirect_uri`, and `device_name?` from Envelope's own apps) and `refresh_token` (`refresh_token`, `client_id`, `scope?`); `resource` optional in both. Answers `{access_token, token_type: "Bearer", expires_in: 3600, refresh_token, scope}` or `{error, error_description}` |
 | `POST /oauth/register` | RFC 7591, public clients only; 201 |
 | `POST /oauth/revoke` | RFC 7009: `token`, `client_id?`; ends the whole grant, 200 |
 
@@ -229,12 +229,13 @@ than were asked for, not none (400); they and `accounts` do not matter for `firs
 document `offline_access` too: some programs ask for a refresh token only when they see it. It is no permission and shown
 nowhere; everybody gets a refresh token, whether they ask or not.
 
-These answer other origins (CORS) without credentials. Envelope's desktop app is the client `envelope-desktop`: scope `app`,
-redirect `http://127.0.0.1:<port>/…` (or `localhost`, `[::1]`), PKCE as everybody. Its access token is used as
-`Authorization: Bearer` on every route above; signing out is `POST /api/session/sign-out` or `/oauth/revoke`.
+These answer other origins (CORS) without credentials. Envelope's own apps are two clients with the scope `app`, and PKCE as
+everybody: `envelope-desktop`, with the redirect `http://127.0.0.1:<port>/…` (or `localhost`, `[::1]`), and `envelope-phone`,
+with `io.github.burakgon.envelope:/signed-in` and no other. Their access token is used as `Authorization: Bearer` on every
+route above; signing out is `POST /api/session/sign-out` or `/oauth/revoke`.
 
-**`device_name`** in the `authorization_code` request of `envelope-desktop`, and of no other client: the computer's name, any
-letters, cut after 64. The list of devices then shows "Envelope on <name>"; without it "Envelope on Linux" and so on, by the
+**`device_name`** in the `authorization_code` request of these two, and of no other client: the name of the computer or phone,
+any letters, cut after 64. The list of devices then shows "Envelope on <name>"; without it "Envelope on Linux" and so on, by the
 `User-Agent` of that same request.
 
 **A refresh token** can be sent again for as long as nothing that came of it was used, however late: a lost answer costs

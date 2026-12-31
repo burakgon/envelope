@@ -1,7 +1,7 @@
 {
   "name": "envelope",
   "private": true,
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "A fast, beautiful mail and calendar client for Linux",
   "license": "GPL-3.0-or-later",
   "type": "module",
@@ -47,7 +47,7 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@tsconfig/svelte": "^5.0.9",
     "playwright": "^1.65.2",
     "svelte": "^5.60.2",

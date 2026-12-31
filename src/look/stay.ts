@@ -60,14 +60,15 @@ const rests = () => !above.length && !boxes.busy() && !app.toast.el.classList.co
 keeps({ here, rests });
 
 const wait = (ms: number) => new Promise((f) => setTimeout(f, ms));
+let busy = false;
+/** Somebody does something, or asks for something from outside: they mean that, not where they were. */
+export const meant = () => void (busy = true);
 /** Back to where one was, without going there: it is simply there. What was open follows as soon as it is known. */
 export async function returns(was: { look?: number; writing?: Writing[] } | null) {
   const h = was?.look === 1 ? (was as Here & { writing?: Writing[] }) : null;
   if (!h || !accounts.length) return;
-  // Whoever does something in the meantime means that.
-  let busy = false;
-  const acts = () => (busy = true);
-  for (const what of ['keydown', 'mousedown', 'touchstart']) addEventListener(what, acts, { capture: true, once: true });
+  busy = false;
+  for (const what of ['keydown', 'mousedown', 'touchstart']) addEventListener(what, meant, { capture: true, once: true });
   if (h.lens && accounts.some((a) => a.id === h.lens)) app.through(h.lens);
   const folder = h.shelf?.folder ? mail.folders.find((f) => f.id === h.shelf!.folder) : undefined;
   // It can be gone by now.
@@ -101,7 +102,7 @@ export async function returns(was: { look?: number; writing?: Writing[] } | null
     if (h.place === 'calendar' && at.place !== 'calendar') app.go('calendar');
     settle();
   }
-  for (const what of ['keydown', 'mousedown', 'touchstart']) removeEventListener(what, acts, true);
+  for (const what of ['keydown', 'mousedown', 'touchstart']) removeEventListener(what, meant, true);
   // An answer goes on below what it answers.
   if (h.writing?.length) await compose.openAgain(h.writing);
 }

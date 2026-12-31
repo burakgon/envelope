@@ -5,10 +5,10 @@ export type Call = <T>(command: string, args?: Record<string, unknown>) => Promi
 
 /** What a shell adds to the engine's commands: files, windows, links and events. */
 type ShellKey =
-  | 'isDemo' | 'platform' | 'cloud' | 'ready' | 'info' | 'updates' | 'busy' | 'main' | 'autostart' | 'mailLinks'
+  | 'isDemo' | 'platform' | 'windowed' | 'cloud' | 'ready' | 'info' | 'updates' | 'busy' | 'main' | 'autostart' | 'mailLinks'
   | 'accountsElsewhere' | 'addOAuthAccount' | 'pickFiles' | 'pickSavePath' | 'pickFolder' | 'pickFile' | 'stashFile'
   | 'attachmentOpen' | 'revealPath' | 'attachmentUrl' | 'inlineUrl' | 'setSetting' | 'setDecorations' | 'setNativeStrings' | 'openUrl'
-  | 'onEvent' | 'onMailto' | 'onWebcal' | 'onOpenFile' | 'onOpenThread' | 'onOpenTask' | 'onOpenEvent' | 'onAsked'
+  | 'onEvent' | 'onMailto' | 'onWebcal' | 'onOpenFile' | 'onShare' | 'onOpenThread' | 'onOpenTask' | 'onOpenEvent' | 'onAsked'
   | 'window' | 'windows';
 
 /** The part of `Api` that is the engine's own, the same wherever the engine runs. */

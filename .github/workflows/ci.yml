@@ -163,6 +163,39 @@ jobs:
       - run: cargo clippy $DESKTOP --all-targets -- -D warnings
       - run: cargo nextest run $DESKTOP
 
+  # The app for phones, as small as people get it: what is left out of it by mistake is missing only there.
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/android
+        with:
+          targets: aarch64-linux-android
+      - run: bun tauri android build --apk --target aarch64 --ci
+      - run: cargo clippy -p envelope -p envelope-phone --target aarch64-linux-android -- -D warnings
+
+  ios:
+    name: iPhone
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      # What `tauri ios build` takes from tauri.ios.conf.json, for Clippy.
+      IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    steps:
+      # The one that knows phones which fold.
+      - run: sudo xcode-select --switch /Applications/Xcode_27.2.app
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust
+      - run: rustup target add aarch64-apple-ios-sim
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun tauri ios build --debug --target aarch64-sim --ci
+      - run: cargo clippy -p envelope -p envelope-phone --target aarch64-apple-ios-sim -- -D warnings
+
   # The app as people have it, but for two things: it answers what its page looks like, and it takes updates that are
   # signed with a key made for this run alone.
   mac-app:

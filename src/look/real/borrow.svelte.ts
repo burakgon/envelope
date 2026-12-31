@@ -11,11 +11,15 @@ export const watch = (f: () => void): (() => void) => $effect.root(() => {
   });
 
 export interface Frame { remote: (on: boolean) => void; end: () => void }
+/** How many of these are there. They are white, as a rule, and the glass above them is darker in the dark. */
+let sheets = 0;
+const count = (by: number) => document.documentElement.toggleAttribute('data-sheet', (sheets += by) > 0);
 /** Mail that is laid out like a page is shown on a page of its own, which can do nothing but be looked at. */
 export function frame(into: HTMLElement, message: MessageView, allow: boolean, on: { stats: (s: { blocked: number; trackers: number }) => void; image: (all: { src: string; filename: string }[], at: number) => void }): Frame {
   let remote = $state(allow);
   const it = mount(MailFrame, { target: into, props: { message, get allowRemote() { return remote; }, onstats: on.stats, onimage: on.image, onlink: link } });
-  return { remote: (v) => (remote = v), end: () => void unmount(it) };
+  count(1);
+  return { remote: (v) => (remote = v), end: () => (count(-1), void unmount(it)) };
 }
 /** What an assistant writes, as it comes: text with some structure, and nothing that could reach out of it. */
 export function prose(into: HTMLElement, oncite: (n: number) => void) {

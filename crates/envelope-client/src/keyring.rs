@@ -1,11 +1,12 @@
 //! The keyring of the computer (Secret Service or KWallet, over D-Bus; the
-//! Keychain of macOS), with a file that only its owner can read as a last
-//! resort where there is none.
+//! Keychain of macOS and iOS), with a file that only its owner can read as a
+//! last resort where there is none. Android has none that is not Java's: its
+//! app brings a [`Keep`] of its own.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[path = "keyring/keychain.rs"]
 mod ring;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 #[path = "keyring/secret_service.rs"]
 mod ring;
 

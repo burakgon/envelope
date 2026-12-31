@@ -107,7 +107,9 @@ export async function fetch(thread: number): Promise<Letter | null> {
   try {
     return letterOf((await api.thread(thread)).thread);
   } catch (e) {
-    toasts.error(errorMessage(e));
+    // As from a notification that nobody pressed until now.
+    const gone = (e as { kind?: string } | null)?.kind === 'notFound';
+    toasts.error(gone ? t('look.letter.gone') : errorMessage(e));
     return null;
   }
 }

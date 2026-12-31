@@ -4,7 +4,7 @@
 import * as app from '../app';
 import { h, lay } from '../kit/dom';
 import { I } from '../kit/icons';
-import { Card, carded, grown } from '../kit/card';
+import { Card, carded, grown, widest } from '../kit/card';
 import { face } from '../kit/face';
 import { after } from '../kit/clock';
 import { Extras, type Choice, type Extra } from '../kit/extras';
@@ -558,7 +558,7 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
   const folds: Folds = new Folds(content);
   tells();
   suit();
-  const card: Card = new Card(el, content, app.at.phone ? grown(Math.min(app.at.W - 24, 372), home) : { w: 308, way: time.wideNow ? ['right', 'left', 'down'] : ['left', 'down'], pad: 4, r: 12 });
+  const card: Card = new Card(el, content, app.at.phone ? grown(Math.min(widest(), 372), home) : { w: 308, way: time.wideNow ? ['right', 'left', 'down'] : ['left', 'down'], pad: 4, r: 12 });
   folds.fit = card.fit;
   ask(now, () => content.isConnected && (fills(), suit(), days?.tell()));
 
@@ -637,6 +637,6 @@ function born(ev: Note, el: HTMLElement, home: () => HTMLElement | null) {
     h('div.two', null,
       p.mail && does.write ? h('button.soft.push', { type: 'button', onclick: () => (card.shut(), does.write!([who], '')) }, h('i', { html: I.pen }), h('span', null, t('look.guest.write'))) : null,
       h('button.soft', { type: 'button', onclick: () => (card.shut(), does.born(contact)) }, h('i', { html: I.person }), h('span', null, t('birthdays.openContact')))));
-  const card = new Card(el, content, app.at.phone ? grown(Math.min(app.at.W - 24, 340), home) : { w: 272, way: time.wideNow ? ['right', 'left', 'down'] : ['left', 'down'], pad: 4, r: 12 });
+  const card = new Card(el, content, app.at.phone ? grown(Math.min(widest(), 340), home) : { w: 272, way: time.wideNow ? ['right', 'left', 'down'] : ['left', 'down'], pad: 4, r: 12 });
 }
 pressed(show);
