@@ -13,9 +13,9 @@ import { vips } from '../lib/stores/vips.svelte';
 import { composing, dateFormat } from '../lib/utils/format';
 import { draw, h, lay, type Own } from './kit/dom';
 import { after, calm } from './kit/clock';
-import { Card, menu, type Item } from './kit/card';
+import { Card, grown, menu, widest, type Item } from './kit/card';
 import { Extras, type Extra } from './kit/extras';
-import { face } from './kit/face';
+import { face, unlike } from './kit/face';
 import { Folds } from './kit/folds';
 import { I } from './kit/icons';
 import { Sheet } from './kit/sheet';
@@ -29,7 +29,7 @@ import { pieceOf, pieces } from './mail/files';
 import { others, type Lead } from './mail/leads';
 import { List, Row, flat } from './mail/list';
 import { chosen } from './mail/sieve';
-import { field, fill } from './mail/text';
+import { end, field, fill } from './mail/text';
 import { born } from './mail/tongue';
 import { watch } from './real/borrow.svelte';
 import * as real from './real/people';
@@ -304,25 +304,12 @@ async function add() {
   const had = there();
   if (g) return had ? joins(g, had) : mail ? joins(g, person({ name: name || null, email: mail })) : undefined;
   if (had) return clears(), void visit(had);
+  if (!store.books.length) await store.loadBooks();
   const book = real.usual(app.lens, sieve.book);
   if (!book) return void toasts.error(t('contacts.noWritableBook'));
-  const was = line.value;
   clears();
   line.blur();
-  try {
-    const id = await api.contacts.save(real.blank(book.id, name || mail, mail));
-    await real.again();
-    const who = real.ofCard(id);
-    if (!who) return;
-    app.did('person', () => t('look.who.there', { name: people[who].name }), () => {
-      if (live?.id === who) app.shut();
-      void api.contacts.remove(id).then(real.again, fails);
-    });
-    void visit(who);
-  } catch (e) {
-    if (!line.value) (line.value = was), (q = was.trim()), again();
-    fails(e);
-  }
+  await saves(real.blank(book.id, name || mail, mail));
 }
 /** Goes to somebody, from wherever one is. */
 export async function visit(id: Id) {
@@ -341,13 +328,105 @@ export async function visit(id: Id) {
   if (r) app.show(r), list.reveal(r);
 }
 app.whoms((id) => void visit(id));
+// ---------- Somebody new ----------
+
+/** What one knows of them, line by line. Everything else has its place on their sheet. */
+let asks: Card | null = null;
+function begins_(from: HTMLElement) {
+  if (asks) return asks.shut();
+  // The address books may still be on their way.
+  if (!store.books.length) return void store.loadBooks().then(() => (store.books.length ? app.box() === 'people' && begins_(from) : toasts.error(t('contacts.noWritableBook'))));
+  let book = real.usual(app.lens, sieve.book);
+  if (!book) return void toasts.error(t('contacts.noWritableBook'));
+  const g = group();
+  const words = (el: HTMLElement) => el.innerText.replace(/\s+/g, ' ').trim();
+  const name = field('name', t('look.who.name'), () => tells());
+  const input = (type: string, label: string) => h<HTMLInputElement>('input', { type, placeholder: label, 'aria-label': label, autocomplete: 'off', autocapitalize: 'off', spellcheck: false, oninput: () => tells() });
+  const [mail, phone] = [input('email', t('contacts.email')), input('tel', t('contacts.phone'))];
+  const looks = h('span.new-face');
+  const has = h('small.has-them');
+  /** Who has this address already. */
+  const known = () => everybody().find((id) => mail.value.trim() && people[id].mail.toLowerCase() === mail.value.trim().toLowerCase());
+  const into = h('button.extra', { type: 'button', hidden: store.writable.length < 2, title: t('contacts.addressBook'), onclick: () => menu(into, store.writable.map((b): Item => ({
+    label: bookName(b), head: signOf(b, 14), on: b.id === book!.id, does: () => ((book = b), which()),
+  })), { w: 220, align: 'start' }) });
+  const which = () => into.replaceChildren(signOf(book!, 14), h('span', null, bookName(book!)));
+  const wrong = (on: boolean) => mail.parentElement!.classList.toggle('wrong', on);
+  let drawn_ = '';
+  /** Their face is there as soon as they have a name, in the colour it is going to have. */
+  function tells() {
+    const [n, m] = [words(name), mail.value.trim()];
+    wrong(false);
+    const says = `${n} ${m.toLowerCase()}`;
+    if (says === drawn_) return;
+    const first = !drawn_.trim() !== !says.trim();
+    drawn_ = says;
+    const el = n || m ? (known() ? face(known()!, 40) : unlike(n || m, m || n, 40)) : h('span.face.what', { style: { '--s': '40px' }, html: I.about });
+    looks.replaceChildren(el);
+    if (first && !calm()) el.animate([{ scale: '.6', opacity: 0.3 }, { scale: '1.08', opacity: 1, offset: 0.6 }, { scale: '1' }], { duration: 260, easing: 'ease-out' });
+    has.textContent = known() ? t('look.who.there', { name: people[known()!].name }) : '';
+  }
+  let stays: boolean | null = null;
+  const leave = (yes: boolean) => () => {
+    if (yes && !words(name) && !mail.value.trim()) return end(name);
+    if (yes && mail.value.trim() && !MAIL.test(mail.value)) return wrong(true), mail.focus();
+    stays = yes;
+    card.shut();
+  };
+  const goes = (e: KeyboardEvent, on: () => void) => {
+    if (composing(e) || e.key !== 'Enter') return;
+    e.preventDefault();
+    e.stopPropagation();
+    on();
+  };
+  name.addEventListener('keydown', (e) => goes(e, () => (mail.value ? leave(true)() : mail.focus())));
+  for (const el of [mail, phone]) el.addEventListener('keydown', (e) => goes(e, leave(true)));
+  const content = h('div.framed', null,
+    h('div.note.newcomer', null, h('header', null, looks, name), h('div.facts', null, h('div.fact', null, h('i', { html: I.at }), mail), h('div.fact', null, h('i', { html: I.phone }), phone)), has, h('div.extras', null, into)),
+    h('div.two', null, h('button.soft', { type: 'button', onclick: leave(false) }, t('common.discard')), h('button.soft.push', { type: 'button', onclick: leave(true) }, h('i', { html: I.check }), h('span', null, t('look.who.keep')))));
+  which();
+  tells();
+  const card: Card = new Card(from, content, app.at.phone ? grown(Math.min(widest(), 372), () => from) : { w: 308, way: ['down'], align: 'end', pad: 4, r: 16 });
+  asks = card;
+  end(name);
+  card.onshut = () => {
+    asks = null;
+    // As long as nobody has said otherwise somebody comes of it, if anything was said about them.
+    const [n, m, tel] = [words(name), mail.value.trim(), phone.value.trim()];
+    if (!(stays ?? !card.escaped) || !(n || m)) return;
+    void saves({ ...real.blank(book!.id, n || m, m), phones: tel ? [{ value: tel, label: 'mobile' }] : [] }, known(), g);
+  };
+}
+/** Somebody comes into an address book, and one sees them there. */
+async function saves(c: ContactInput, had?: Id, g?: ContactGroup | null) {
+  if (had) return g ? joins(g, had) : void visit(had);
+  try {
+    const id = await api.contacts.save(c);
+    await real.again();
+    const who = real.ofCard(id);
+    if (!who) return;
+    if (g && !g.readOnly) return joins(g, who);
+    app.did('person', () => t('look.who.there', { name: people[who].name }), () => {
+      if (live?.id === who) app.shut();
+      void api.contacts.remove(id).then(real.again, fails);
+    });
+    void visit(who);
+  } catch (e) {
+    fails(e);
+  }
+}
+const newcomer = h('button.pill.newcomes', { type: 'button', hidden: true, title: `${t('contacts.newContact')}  N`, 'aria-label': t('contacts.newContact'), onclick: () => begins_(newcomer) }, h('i', { html: I.plus }), h('span', null, t('contacts.newContact')));
+app.head.insertBefore(newcomer, app.write);
+app.onplaces.push((p) => p !== 'calendar' && (newcomer.hidden = p !== 'people'));
+/** On a phone the drop on the right is there for it. */
+export const drop = { is: null as HTMLElement | null };
 /** Somebody new, from wherever one is. */
 export function begin() {
   begins();
-  app.go('people');
+  const far = app.box() !== 'people' || app.at.place === 'calendar' || app.open.to > 0;
+  if (app.box() !== 'people' || app.at.place === 'calendar') app.go('people');
   if (app.open.to) app.shut();
-  list.sy.go(0, [26, 1]);
-  line.focus({ preventScroll: true });
+  after(calm() || !far ? 0 : 280, () => begins_(app.at.phone && drop.is ? drop.is : newcomer.getClientRects().length ? newcomer : line));
 }
 
 // ---------- Groups ----------

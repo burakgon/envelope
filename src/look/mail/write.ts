@@ -102,14 +102,14 @@ export class Writer extends Desk {
   private remark = h('p.remark.whence');
   private peeks = h('button.tail', { type: 'button', title: t('composer.showQuotedText'), 'aria-label': t('composer.showQuotedText'), html: I.more, onpointerdown: (e: Event) => e.preventDefault(), onclick: () => this.quotes() });
   readonly about = field('about', t('composer.subject'), () => this.changed());
-  readonly go = h('button.send', { type: 'button', title: `${t('common.send')}  ${chord('Ctrl Enter')}`, onclick: () => void this.send() }, h('span', null, t('common.send')), h('i', { html: I.up }));
+  readonly go = h('button.send', { type: 'button', title: `${t('common.send')}  ${chord('Ctrl Enter')}`, 'aria-label': t('common.send'), onclick: () => void this.send() }, h('span', null, t('common.send')), h('i', { html: I.up }));
   readonly from = new From(() => this.c?.data ?? null, (i) => this.as(i));
   private top = h('div.whose', null, this.to.el, this.others, this.from.el);
   readonly inner = h('div.inner', null, this.top, this.remark, this.about, this.marks, this.pen.el, this.peeks, this.given, this.below, this.files.el);
   protected folds = new Folds(this.inner);
   readonly body = h('div.body', null, this.inner);
   readonly bar = h('div.bar', null, h('button.round', { type: 'button', title: `${t('common.close')}  Esc`, 'aria-label': t('common.close'), html: I.close, onclick: () => this.puts() }));
-  readonly acts = h('div.acts', null, big('trash', t('composer.discardDraft'), I.trash, () => this.throws()), this.files.button, this.offers.button, this.dots, this.ear.el, this.clock, this.go);
+  readonly acts = h('div.acts', null, big('trash', t('composer.discardDraft'), I.trash, () => this.throws()), this.files.button, this.letters, this.offers.button, this.dots, this.ear.el, this.clock, this.go);
   readonly foot = h('div.foot', null, this.acts);
   private readonly bed = h('div.bed', null, this.body, this.bar, this.foot);
   readonly el = h('article.page.writer.out-of-sight', { role: 'dialog', 'aria-label': t('composer.titleNewMessage') }, this.bed, lets());

@@ -28,6 +28,8 @@ import { NOW, account, accounts, clock, date3, dayName, dateOf, dayOf, minOf, pe
 import * as boxes from './boxes';
 import { keep } from './bridge';
 import { answers } from './desks';
+import { begin } from './pick';
+import { replies } from './replies';
 import { ask } from './later';
 import { does, letter as opens, see } from '../time/note';
 import { noteOf, whole, type Note } from '../time/book';
@@ -63,9 +65,10 @@ export function folders(from: HTMLElement, pick: (s: Shelf) => void, letters?: L
   const places: Item[] = letters
     ? [...(lies!.has('inbox') && lies!.size === 1 ? [] : [place('inbox', t('mailbox.inbox'), I.inbox)]), ...(lies!.has('archive') && lies!.size === 1 ? [] : [place('archive', t('mailbox.archive'), I.box)])]
     : [
-        place('drafts', t('mailbox.drafts'), I.pen, formatCount(boxes.many('drafts')).replace(/^0$/, '')),
         ...(vips.list.length ? [place('vip', t('mailbox.vip'), I.stars16)] : []),
-        place('all', t('mailbox.all'), I.file), place('spam', t('mailbox.junk'), I.shieldline), place('trash', t('mailbox.trash'), I.trash),
+        place('all', t('mailbox.all'), I.file),
+        // Where the window is too low for rows of their own.
+        ...(app.at.phone || app.side.row('trash') === 'trash' ? [] : [place('spam', t('mailbox.junk'), I.shieldline), place('trash', t('mailbox.trash'), I.trash)]),
       ];
   const kept: Item[] = letters || !ui.settings.savedSearches.length ? [] : [
     { label: t('search.savedTitle'), head: h('i.head-sign', { html: I.search }) },
@@ -248,8 +251,7 @@ app.name.addEventListener('click', place);
 const says = () => (opener.hidden = !app.isMail(app.box()));
 app.onplaces.push(says);
 /** What was thrown away or is spam goes for good in one go. */
-app.shelved((all) => {
-  const b = boxes.shelf.key;
+app.shelved((all, b) => {
   if ((b !== 'trash' && b !== 'spam') || !all.length) return all;
   return [app.free(`about ${b}`, h('div.shelf-says', null, h('span'), h('button.soft', { type: 'button', onclick: () => void empty(b) }, t(b === 'trash' ? 'folders.emptyTrash' : 'folders.emptySpam'))), 48), ...all];
 });
@@ -291,13 +293,14 @@ export function more(el: HTMLElement, r: Row, all = false) {
   // Whoever presses on it with the other button has none of what lies beside it: that, and nothing one needs once a year.
   if (el.classList.contains('spot') && !draft && !all) {
     menu(el, [
-      ...(p.machine || l.who === 'us' ? [] : [{ label: t('threadList.reply'), hint: 'R', icon: I.reply, does: () => void answers.reply(l) }]),
+      ...(l.who === 'us' ? [] : [{ label: t('threadList.reply'), hint: 'R', icon: I.reply, does: () => void answers.reply(l) }]),
+      ...(l.who === 'us' || !several(l.messages?.findLast((m) => !m.flags.draft)) ? [] : [{ label: t('settings.general.replyAll'), hint: 'A', icon: I.replies, does: () => void answers.reply(l, true) }]),
       often[0],
-      l.box === 'inbox' || l.box === 'later' ? { label: t('threadList.archive'), hint: 'E', icon: I.archive, does: () => app.archive(r) } : { label: t('look.lead.inbox'), hint: 'E', icon: I.inbox, does: () => app.archive(r, 'inbox') },
+      { label: app.putsAs([l])[1], hint: 'E', icon: app.putsAs([l])[0], does: () => app.archive(r) },
       { label: t('look.later'), hint: 'H', icon: I.later, does: () => ask(el, r, undefined, 'start') },
       { label: t(l.ear ? 'threadList.unstar' : 'threadList.star'), hint: 'S', icon: I.star, does: () => app.star(r) },
       { ...often[3], line: true }, often[1], often[2],
-      ...(spam ? [{ label: t('threadList.notSpam'), icon: I.shieldline, line: true, does: () => app.archive(r, 'inbox') }] : [{ label: t('mailbox.junk'), hint: '!', icon: I.shieldline, line: true, does: () => app.archive(r, 'spam') }]),
+      ...(spam ? [] : [{ label: t('mailbox.junk'), hint: '!', icon: I.shieldline, line: true, does: () => app.archive(r, 'spam') }]),
       { label: t(trash ? 'threadList.deleteForever' : 'common.delete'), hint: '#', icon: I.trash, does: () => app.archive(r, 'trash') },
       { label: t('common.more'), icon: I.more, line: true, does: () => void after(calm() ? 0 : 130, () => more(el, r, true)) },
     ], { w: 226, align: 'start', bare: true });
@@ -306,6 +309,7 @@ export function more(el: HTMLElement, r: Row, all = false) {
   const c = menu(el, [
     ...(phone || all ? [] : often),
     ...(draft ? [{ label: t('message.editDraft'), hint: '↵', icon: I.pen, does: () => app.ondraft(l) }] : []),
+    ...(open && replies.left ? [{ label: replies.left.title, icon: I.spark, does: () => replies.left?.click() }] : []),
     // On a narrow page there is no room for the star itself.
     ...(phone && !draft && !page.star.getClientRects().length ? [{ label: t(l.ear ? 'threadList.unstar' : 'threadList.star'), icon: I.star, does: () => app.star(r) }] : []),
     ...(labelled(l) ? [{ label: t(mail.byLabel(account(l.to).real) ? 'threadList.labelMenu' : 'threadList.categorizeMenu'), hint: 'L', icon: I.tagged, does: () => labels(el, [l]) }] : []),
@@ -314,6 +318,7 @@ export function more(el: HTMLElement, r: Row, all = false) {
       { label: t('look.letter.details'), icon: I.info, line: phone, does: () => (open ? page.details() : (app.show(r), after(calm() ? 0 : 340, () => page.letter === l && page.details()))) },
       { label: t('message.print'), icon: I.print, does: () => print(l) },
       { label: t('message.forwardAsAttachment'), icon: I.clip, does: () => void answers.attach(l) },
+      ...(open || app.at.alone ? [] : [{ label: t('look.pick.several'), hint: 'X', icon: I.picks, does: () => begin(r) }]),
       ...(!api.windowed || phone || app.at.alone ? [] : [{ label: t('view.openInWindow'), hint: '⇧↵', icon: I.grow, does: () => mail.openWindow(l.row) }]),
     ]),
     ...(draft ? [] : spam ? [{ label: t('threadList.notSpam'), icon: I.shieldline, line: true, does: () => app.archive(r, 'inbox') }] : [{ label: t('mailbox.junk'), hint: '!', icon: I.shieldline, line: true, does: () => app.archive(r, 'spam') }]),
@@ -330,15 +335,16 @@ page.onwhole = (row) => (app.at.alone ? mail.openWindow(row) : void opens(boxes.
 function short(label: string) {
   return label.length < 11 ? { style: { whiteSpace: 'nowrap' } } : null;
 }
+/** Whether anybody else has it. Of what isn't here yet nobody knows. */
+const several = (m?: MessageView) => !m || new Set([...m.to, ...m.cc, ...(m.from ? [m.from] : [])].map((a) => a.email.toLowerCase()).filter((x) => !mail.meEmails.has(x))).size > 1;
 /** What one can do with one message of several. */
 page.onmore = (s, from, l) => {
   const { m } = s;
   const last = page.last()?.id === m.id;
-  const several = new Set([...m.to, ...m.cc, ...(m.from ? [m.from] : [])].map((a) => a.email.toLowerCase()).filter((x) => !mail.meEmails.has(x))).size > 1;
   menu(from, [
     ...(l.outbox ? [] : [
       { label: t(last ? 'threadList.reply' : 'look.reply.here'), icon: I.reply, does: () => void answers.reply(l, false, m.id) },
-      ...(several ? [{ label: t('look.reply.all'), icon: I.humans, does: () => void answers.reply(l, true, m.id) }] : []),
+      ...(several(m) ? [{ label: t('settings.general.replyAll'), icon: I.replies, does: () => void answers.reply(l, true, m.id) }] : []),
       { label: t('threadList.forward'), icon: I.forward, does: () => void answers.forward(l, m.id) },
       { label: t('message.forwardAsAttachment'), icon: I.clip, does: () => compose.forwardAsAttachment(m) },
     ]),

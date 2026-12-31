@@ -1,5 +1,5 @@
 // What one writes in is never below the keyboard: the line one is at stays a little above it.
-import { at, time } from '../app';
+import { at } from '../app';
 import { calm, run } from '../kit/clock';
 import { Spring, mix } from '../kit/spring';
 import { EDGE, SIZE } from './deck';
@@ -21,12 +21,6 @@ const works = () => at.phone || safe.keys.to > 0;
 function caret() {
   const el = document.activeElement as HTMLElement | null;
   if (!works() || !el) return;
-  const slip = el.closest<HTMLElement>('.ev.names');
-  if (slip) {
-    const ev = time.book.get(slip.dataset.id!);
-    if (at.phone) time.under_ = at.H - floor() + 6;
-    return void (ev && time.see(ev.from, ev.to));
-  }
   const b = el.closest<HTMLElement>('.writer .body, .page .body');
   if (!b) return;
   const s = getSelection();

@@ -142,7 +142,7 @@ export default [
       await w.key('#');
       await w.toast('Deleted');
       await w.key('Escape');
-      await w.folder('Trash');
+      await w.place('trash');
       await w.rowSees(FIRST);
       await w.open(FIRST);
       await w.key('#');
@@ -158,7 +158,7 @@ export default [
       await w.key('!');
       await w.toast('Spam');
       await w.key('Escape');
-      await w.folder('Spam');
+      await w.place('spam');
       await w.open(FIRST);
       await w.key('!');
       await w.toast('Inbox');

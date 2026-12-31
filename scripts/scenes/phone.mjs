@@ -206,7 +206,8 @@ export default [
       await w.click('.row.letter .sub', first);
       await w.sees('.page:not(.writer) h1', first);
       await w.still('.page:not(.writer) h1');
-      await w.click('.deck .reply .words, .deck .reply');
+      await w.click('.deck .replies .main');
+      await w.sees('.deck .reply.on');
       await w.wait(350);
       await w.type('Thursday works for me.');
       await w.look('an answer');
@@ -564,7 +565,7 @@ export default [
       await w.day();
       await w.view(0);
       await w.click('.knob.right .new');
-      await w.sees('.cal .ev input');
+      await w.sees('.card .framed .name');
       await w.type('Dentist');
       await w.key('Enter');
       await w.toast('In your calendar');
@@ -587,7 +588,7 @@ export default [
       const [x, y] = await w.middle('.cal .ev b', 'Lunch & learn');
       await w.hold([x, y - 108]);
       await w.up();
-      await w.sees('.cal .ev input');
+      await w.sees('.card .framed .name');
       await w.type('Call the bank');
       await w.key('Enter');
       await w.sees('.cal .ev b', 'Call the bank');
@@ -667,7 +668,8 @@ export default [
       await w.click('.row.letter .sub');
       await w.sees('.page:not(.writer) .said');
       await w.look('a letter, sideways');
-      await w.click('.deck .reply .words');
+      await w.click('.deck .replies .main');
+      await w.sees('.deck .reply.on');
       await w.type('Hello');
       await w.look('an answer, sideways');
       await w.back();

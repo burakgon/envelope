@@ -173,10 +173,7 @@ export class Thumb extends Hand {
     await this.wait(700);
   }
   async settings(name, title = name) {
-    await this.click('.knob.left .places');
-    await this.click('.places-menu .me-line');
-    await this.sees('.card .seg');
-    await this.page.locator('.card .item').filter({ visible: true }).first().tap();
+    await this.click('.head .gears');
     await this.sees('.row.set .who');
     await this.gone('.card');
     await this.wait(150);

@@ -3,7 +3,7 @@ import './real/ready';
 import './style/base.css';
 import './style/phone.css';
 import './style/finger.css';
-import { api } from '../lib/api';
+import { api, type AskedOfLetter } from '../lib/api';
 import { mail } from '../lib/stores/mail.svelte';
 import { pgp } from '../lib/stores/pgp.svelte';
 import * as a from './app';
@@ -12,15 +12,16 @@ import { settle, propose } from './mail/bridge';
 import { answers } from './mail/desks';
 import { ask as later } from './mail/later';
 import './mail/carry';
-import { more, print } from './mail/more';
+import { folders, more, print, puts } from './mail/more';
 import './mail/pick';
 import { glaze } from './kit/glass';
 import { tags } from './kit/tag';
-import { keys } from './keys';
+import { isOfLetter, keys, ofLetter } from './keys';
 import * as boxes from './mail/boxes';
 import './mail/find';
 import './mail/gist';
 import './mail/sieve';
+import './mail/again';
 import { connect } from './real/live.svelte';
 import './time/edge';
 import './time/hand';
@@ -46,7 +47,9 @@ a.page.onact = (what, el) => {
   const l = a.page.letter;
   if (what === 'close') a.shut();
   else if (what === 'archive') a.archive(r);
+  else if (what === 'trash') a.archive(r, 'trash');
   else if (what === 'star') a.star(r);
+  else if (what === 'move') r?.letter && folders(el, (s) => puts(r, s), [r.letter]);
   else if (what === 'later') r && later(el, r);
   else if (what === 'more') r && more(el, r);
   // What repeats has no other time one could propose. There one writes when one would have time.
@@ -66,6 +69,7 @@ async function forget(l: Letter) {
 }
 a.list.onact = (what, r, el) => {
   if (what === 'archive') a.archive(r);
+  else if (what === 'trash') a.archive(r, 'trash');
   else if (what === 'star') a.star(r);
   else if (what === 'later') later(el, r);
   else if (what === 'more') more(el, r);
@@ -78,7 +82,7 @@ export const settings = me.settings;
 export const { absent, adds, news_, subscribe } = me;
 export const { came } = start;
 export { meant, returns } from './stay';
-export const goes = (what: 'mail' | 'calendar' | 'contacts' | 'tasks' | 'find') => a.go(({ mail: 'inbox', calendar: 'calendar', contacts: 'people', tasks: 'todo', find: 'find' } as const)[what]);
+export const goes = (what: AskedOfLetter | 'mail' | 'calendar' | 'contacts' | 'tasks' | 'find') => isOfLetter(what) ? ofLetter(what) : a.go(({ mail: 'inbox', calendar: 'calendar', contacts: 'people', tasks: 'todo', find: 'find' } as const)[what]);
 /** The letter that is open, on paper. */
 export const prints = () => void (a.open.to && a.page.letter && !a.other && print());
 /** The window is another now: larger, or with another frame. */

@@ -11,6 +11,7 @@ import { Seg } from '../kit/seg';
 import { face } from '../kit/face';
 import { brief, people, t, type Id, type Letter } from '../world';
 import * as boxes from './boxes';
+import { begin } from './pick';
 import type { Sift } from './boxes';
 
 const { sieve } = boxes;
@@ -102,6 +103,7 @@ export function ask() {
   const faces = (letters: Letter[]) => [...often(letters)].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([id]) => h('button.sift-face', { type: 'button', 'aria-label': people[id].name, 'data-id': id, onclick: () => (sieve.who.has(id) ? sieve.who.delete(id) : sieve.who.add(id), apply()) }, face(id, 32), h('small', null, brief(id))));
   const sort = new Seg(SORTS.map(([, name]) => t(name)), (i) => ((sieve.sort = SORTS[i][0]), apply()), SORTS.findIndex(([by]) => by === sieve.sort));
   const off = h('button.item.all', { type: 'button', onclick: () => (clear(), card?.shut()) }, h('i', { html: I.close }), h('span', null, t('look.sieve.all')));
+  const several = h('button.item.all', { type: 'button', 'data-id': 'several', onclick: () => (card?.shut(), begin()) }, h('i', { html: I.picks }), h('span', null, t('look.pick.several')));
   tell = () => {
     const { letters, all } = what();
     // Whoever writes often: from the beginning, or as soon as it is known.
@@ -126,11 +128,11 @@ export function ask() {
   const whos = h('div.sift-faces');
   const above = h('div.item-line');
   const says = app.box() === 'find' ? [h('div.item-line'), h('div.extras.sift-says', null, SAYS.map(([v, name]) => h('button.extra', { type: 'button', onclick: () => (card?.shut(), narrow(v)) }, h('span', null, t(name)))))] : [];
-  const content = h('div.menu.sifts', null, h('div.items', null, rows), above, whos, ...says, ...(app.box() === 'later' ? [] : [h('div.item-line'), h('div.sift-sort', null, sort.el)]), off);
+  const content = h('div.menu.sifts', null, h('div.items', null, rows), above, whos, ...says, ...(app.box() === 'later' ? [] : [h('div.item-line'), h('div.sift-sort', null, sort.el)]), off, h('div.item-line'), several);
   tell();
   card = new Card(button, content, { w: says.length ? 312 : 264, align: 'end', way: ['down'], r: 16 });
   card.onshut = () => ((card = null), (tell = () => {}));
-  const keys = walk(() => [...rows, ...(boxes.sifts() ? [off] : [])]);
+  const keys = walk(() => [...rows, ...(boxes.sifts() ? [off] : []), several]);
   card.onkey = (e) => {
     if (keys(e)) return true;
     if (e.key === 'Enter') card?.shut();

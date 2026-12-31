@@ -172,7 +172,7 @@ export default [
       await w.key('#');
       await w.toast('2');
       await w.key('Escape');
-      await w.folder('Trash');
+      await w.place('trash');
       const many = 2;
       await w.until(async () => (await w.subjects()).length === many, `there are not ${many} letters in the trash`);
       await w.click('.of-place');
@@ -185,7 +185,7 @@ export default [
       await w.item('Empty Trash');
       await w.click('.question button', 'Delete');
       await w.until(async () => !(await w.subjects()).length, 'there is still something in it');
-      await w.sees('.empty b', 'Nothing in here');
+      await w.sees('.empty b', 'The trash is empty');
     },
   },
   {

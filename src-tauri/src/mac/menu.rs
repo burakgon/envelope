@@ -84,6 +84,33 @@ const VIEW: &[Item] = &[
     Line,
     Every(P::fullscreen, "native.menu.fullScreen", "Enter Full Screen"),
 ];
+/// What one does with the letter one reads or has chosen. What throws it away
+/// has no key here: in a field the same one deletes what was written.
+const MESSAGE: &[Item] = &[
+    Own("reply", "Cmd+R", "native.menu.reply", "Reply"),
+    Own(
+        "replyAll",
+        "Shift+Cmd+R",
+        "native.menu.replyAll",
+        "Reply All",
+    ),
+    Own("forward", "Shift+Cmd+F", "native.menu.forward", "Forward"),
+    Line,
+    Own("archive", "Ctrl+Cmd+A", "native.menu.archive", "Archive"),
+    Own("later", "", "native.menu.later", "Later…"),
+    Own("move", "", "native.menu.move", "Move…"),
+    Line,
+    Own("star", "Shift+Cmd+L", "native.menu.star", "Star"),
+    Own(
+        "unread",
+        "Shift+Cmd+U",
+        "native.menu.unread",
+        "Mark as Read or Unread",
+    ),
+    Line,
+    Own("junk", "Shift+Cmd+J", "native.menu.junk", "Spam"),
+    Own("trash", "", "native.menu.delete", "Delete"),
+];
 const WINDOW: &[Item] = &[
     Every(P::minimize, "native.menu.minimize", "Minimize"),
     Every(P::maximize, "native.menu.zoom", "Zoom"),
@@ -128,6 +155,11 @@ fn make(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &menu("menu.file", &name("native.menu.file", "File"), FILE)?,
             &menu("menu.edit", &name("native.menu.edit", "Edit"), EDIT)?,
             &menu("menu.view", &name("native.menu.view", "View"), VIEW)?,
+            &menu(
+                "menu.message",
+                &name("native.menu.message", "Message"),
+                MESSAGE,
+            )?,
             &menu(window, &name("native.menu.window", "Window"), WINDOW)?,
             &menu(help, &name("native.menu.help", "Help"), HELP)?,
         ],
@@ -177,7 +209,8 @@ pub fn chosen(app: &AppHandle, event: MenuEvent) {
             }
         }
         // For the window that is in front.
-        "print" => ask_the_front_one(app, json!({ "what": "print" })),
+        "print" | "reply" | "replyAll" | "forward" | "archive" | "later" | "move" | "star"
+        | "unread" | "junk" | "trash" => ask_the_front_one(app, json!({ "what": what })),
         zoom if zoom.starts_with("zoom.") => {
             let by: i32 = zoom.trim_start_matches("zoom.").parse().unwrap_or(0);
             ask_the_front_one(app, json!({ "what": "zoom", "by": by }));

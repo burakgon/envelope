@@ -1,5 +1,5 @@
-// Everything one presses with the thumb: three drops of glass. They never go anywhere. The first is where one is, or where
-// one came from; in the middle what one most likely wants next; the last what one is here to do. What is in them changes
+// Everything one presses with the thumb: three drops of glass. They never go anywhere. The first leads everywhere, or to
+// where one came from; in the middle what one most likely wants next; the last what one is here to do. What is in them changes
 // with what is above them. They stand beside each other at the foot, or below the clock where the clock has a column.
 import * as app from '../app';
 import { draw, h, type Own } from '../kit/dom';
@@ -18,7 +18,7 @@ export const GAP = 8;
 export const EDGE = 14;
 /** So much one of them takes, with what is between it and the next. */
 const EACH = SIZE + GAP;
-const ICONS: Partial<Record<Place, Own>> = { inbox: I.inbox, later: I.clock, starred: I.stars, sent: I.sent, archive: I.box, folder: I.folder, todo: I.todo, people: I.humans, find: I.search, settings: I.gear, calendar: I.mail };
+const ICONS: Partial<Record<Place | 'all', Own>> = { all: I.places, inbox: I.inbox, later: I.clock, starred: I.stars, drafts: I.drafts, sent: I.sent, archive: I.box, spam: I.junk, trash: I.bin, folder: I.folder, todo: I.todo, people: I.humans };
 
 /** One of the drops. What was in it gets small, and what comes gets large in the same place. */
 export class Slot {
@@ -88,7 +88,7 @@ class Deck {
     this.left.add('back', this.back);
     this.left.add('close', this.close);
   }
-  private shown: Place | '' = '';
+  private shown: Place | 'all' | '' = '';
   /** What the left one is for right now. */
   want = 'places';
   icon(p: Place): HTMLElement {
@@ -104,7 +104,7 @@ class Deck {
     this.look();
     return false;
   };
-  private show(p: Place) {
+  private show(p: Place | 'all') {
     if (p === this.shown) return;
     const first = !this.shown;
     this.shown = p;
@@ -114,7 +114,7 @@ class Deck {
   /** What is in the left one. */
   look(way = 0) {
     if (this.lent) return;
-    this.show(app.box());
+    this.show('all');
     this.left.turn(this.want, way);
   }
   count(unread: number) {
@@ -150,6 +150,12 @@ class Deck {
     if (!plan.side && (plan.pages < 2 || of === 'list')) return this.middle();
     const { x, w } = plan[of];
     return { ...this.at_(this.y, x + EDGE), w: w - 2 * EDGE - (plan.side ? 0 : (this.beside + this.x.x) * EACH) };
+  }
+  /** How long it is below a letter once everything has come to rest. */
+  long() {
+    const { page, pages, side, left, right } = plan;
+    if (!side && pages < 2) return right - left - 2 * EDGE - (this.l.to + this.r.to) * EACH;
+    return page.w - 2 * EDGE - (side ? 0 : ((pages > 2 ? 0 : this.r.to) + this.x.to) * EACH);
   }
   /** How long it is in the column, what one can do instead of the day. It stands close to the thumb. */
   tall = SIZE;

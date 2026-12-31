@@ -103,15 +103,17 @@ export class Slip {
     const hour = h('small.hour', null, ev.until !== undefined ? `${date3(ev.day)} – ${date3(ev.until)}` : ev.allDay ? '' : clock(ev.from));
     // What is left of it after midnight says when it is over.
     const time = () => (ev.tail ? h('small', null, h('i.till', null, `– ${clock(ev.to)}`)) : h('small', null, h('span', null, clock(ev.from)), h('i.till', null, ` – ${clock(ev.to)}`), ev.place ? ` · ${ev.place}` : ''));
+    /** What one is only just making has none yet. */
+    const name = () => (ev.title ? h('b', null, ev.title) : h('b.unsaid', null, t('sidebar.newEvent')));
     if (ev.task) el.replaceChildren(h('i.tick', { html: TICK }), h('b', null, ev.title), hour, ev.allDay || ev.fixed || ev.ghost ? '' : h('u.grip'));
     else if (ev.rest) el.replaceChildren(face(ev.rest.who, 16), h('b', null, ev.rest.goes ? t('look.list.to', { names: people[ev.rest.who].name }) : people[ev.rest.who].name), ev.rest.goes || ev.rest.waits ? h('i.why', { html: ev.rest.goes ? I.send : I.waits }) : '', hour);
     else if (ev.cal === BIRTHDAYS) el.replaceChildren(face(ev.who[0], 15), h('b', null, ev.title));
-    else if (ev.allDay) el.replaceChildren(h('b', null, ev.title), ev.ghost && ev.keep ? h('i.keeps', { html: I.plus, title: t('look.cal.keep') }) : '', hour, ev.fixed || ev.ghost ? '' : h('u.grip'));
+    else if (ev.allDay) el.replaceChildren(name(), ev.ghost && ev.keep ? h('i.keeps', { html: I.plus, title: t('look.cal.keep') }) : '', hour, ev.fixed || ev.ghost ? '' : h('u.grip'));
     else if (ev.ghost && ev.keep) el.replaceChildren(h('b', null, ev.title), time(), h('i.keeps', { html: I.plus, title: t('look.cal.keep') }));
     else {
       const with_ = ev.who.length > 1 || (ev.who.length > 0 && ev.who[0] !== 'you');
       el.classList.toggle('peopled', with_);
-      el.replaceChildren(h('b', null, ev.title), time(), with_ ? faces(ev.who.filter((x) => x !== 'you'), 18, 3) : '', ev.fixed ? '' : h('u.grip'));
+      el.replaceChildren(name(), time(), with_ ? faces(ev.who.filter((x) => x !== 'you'), 18, 3) : '', ev.fixed ? '' : h('u.grip'));
     }
     if (wet) el.append(wet);
     this.size = this.done = '';
@@ -211,6 +213,9 @@ export class Slip {
   }
 }
 
+/** What goes from the head of the large calendar when a window is too small for all of it, first what one can do without: a word beside a sign, the year, the air around the words, the word on the button for something new, and the way back to today where one is there already. */
+const GOES = ['some', 'undated', 'dense', 'tight', 'bare'] as const;
+
 /** Which week of the year it is. */
 const weekNo = (day: number) => weekOfRow(dateOf(monday(day)));
 /** "1 Jan" */
@@ -249,7 +254,7 @@ export class Time {
   readonly sub = h('span.date');
   readonly home = h('button.pill.home', { type: 'button', title: `${t('time.today')}  T`, onclick: () => this.today() }, t('time.today'));
   readonly right: HTMLElement;
-  readonly grow = h('button.icon.grow', { type: 'button', title: `${t('look.cal.large')}  0`, html: I.grow, onclick: () => this.ongrow() });
+  readonly grow = h('button.icon.grow', { type: 'button', title: `${t('look.cal.large')}  0`, 'aria-label': t('look.cal.large'), html: I.grow, onclick: () => this.ongrow() });
   readonly new = h('button.write.new', { type: 'button', title: `${t('sidebar.newEvent')}  C`, 'aria-label': t('sidebar.newEvent'), onclick: () => this.onnew() }, h('i', { html: I.plus }), h('span', null, t('calendar.header.newEventButton')));
   readonly which = h('button.pill.which', { type: 'button', title: t('calendar.sidebar.calendars'), 'aria-label': t('calendar.sidebar.calendars'), onclick: () => this.onwhich(this.which) }, h('i', { html: I.layers }), h('span', null, t('calendar.sidebar.calendars')), h('i.down', { html: I.down }));
   ongrow = () => {};
@@ -258,10 +263,12 @@ export class Time {
   readonly tells: (() => void)[] = [];
   onwhich = (_: HTMLElement) => {};
   scale: Seg;
-  /** What one can choose from there, before the month. On a phone a single day has the whole window, too. */
-  steps: number[] = [3, 7];
+  /** How many days one can choose from there, before the month. */
+  readonly steps: number[] = [1, 3, 7];
+  /** What one has chosen on a phone isn't what one wants in a large window. */
+  onphone = false;
   get views() {
-    return this.steps.length > 2 ? set.few : set.views;
+    return this.onphone ? set.few : set.views;
   }
   /** What it lies in, when that is somewhere in the window and not the window itself. */
   off = { x: 0, y: 0 };
@@ -274,6 +281,8 @@ export class Time {
   /** How much room the days of the week have above a single day. */
   weekH = WEEK;
   readonly days = h('div.days');
+  /** Another week, for whoever has nothing to push the days with. */
+  private leaves = [-1, 1].map((by) => h(`button.a-week.${by < 0 ? 'before' : 'after'}`, { type: 'button', title: t(by < 0 ? 'calendar.header.previousPeriod' : 'calendar.header.nextPeriod'), 'aria-label': t(by < 0 ? 'calendar.header.previousPeriod' : 'calendar.header.nextPeriod'), html: by < 0 ? I.back : I.next, onclick: () => this.show(this.day + by * 7) }));
   readonly hours = h('div.hours');
   readonly sheet = h('div.slips');
   /** Above the hours: what lasts all day. */
@@ -317,11 +326,11 @@ export class Time {
   onday = (_: number) => {};
 
   constructor(private wake: () => void) {
-    this.scale = new Seg([t('look.cal.three'), t('calendar.view.week'), t('calendar.view.month'), t('look.cal.list')], (i) => this.look_(i), set.views > 3 ? 1 : 0);
+    this.scale = new Seg([t('calendar.view.day'), t('look.cal.three'), t('calendar.view.week'), t('calendar.view.month'), t('look.cal.list')], (i) => this.look_(i), this.steps.indexOf(set.views));
     const b = (id: string, name: string, icon: typeof I.back, by: number) => h(`button.icon.${id}`, { type: 'button', title: name, 'aria-label': name, html: icon, onclick: () => this.go(by) });
     this.right = h('div.right', null, this.home, h('div.pill.arrows', null, b('back', t('calendar.header.previousPeriod'), I.back, -1), b('next', t('calendar.header.nextPeriod'), I.next, 1)), this.scale.el, this.which, this.new, this.grow);
     this.top_el = h('header', null, this.title, this.sub, this.right);
-    this.bed = h('div.bed', null, this.top_el, this.days, this.there, this.wk, this.long, this.field);
+    this.bed = h('div.bed', null, this.top_el, this.days, ...this.leaves, this.there, this.wk, this.long, this.field);
     this.el = h('section.cal', null, this.bed);
     for (let i = 0; i < 25; i++) {
       const el = h('i', null, h('span', null, i && i < 24 ? oclock(i) : ''), h('small'));
@@ -339,6 +348,7 @@ export class Time {
       this.field.prepend(el);
     }
     this.field.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
+    this.days.addEventListener('wheel', (e) => this.leafs(e), { passive: false });
     this.book.onchange = () => ((this.stale = true), this.dots(), wake(), this.tells.forEach((f) => f()));
     this.week(0);
   }
@@ -347,6 +357,16 @@ export class Time {
   }
   private side = 0;
   private calm = 0;
+  /** Over the days of the week a wheel turns the weeks. */
+  private leafs(e: WheelEvent) {
+    if (this.wideNow) return this.wheel(e);
+    e.preventDefault();
+    const by = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode === 1 ? 34 : 1);
+    this.side += by / (notched(e) ? Math.max(1, Math.abs(by)) : 110);
+    if (Math.abs(this.side) >= 1) this.show(this.day + Math.sign(this.side) * 7), (this.side = notched(e) ? 0 : -Math.sign(this.side) * 0.9);
+    clearTimeout(this.calm);
+    this.calm = window.setTimeout(() => (this.side = 0), 160);
+  }
   private wheel(e: WheelEvent) {
     e.preventDefault();
     const k = e.deltaMode === 1 ? 34 : 1;
@@ -391,7 +411,9 @@ export class Time {
       this.near = -this.near;
       if (!this.own) return void (far && this.ongrow());
       if (this.listed) return this.scale.pick(this.steps.indexOf(far ? 7 : 3));
-      return this.n.to < 5 ? (far ? this.scale.pick(this.steps.indexOf(7)) : this.ongrow()) : this.scale.pick(this.steps.indexOf(3));
+      // One after the other, and from a single day back beside the mail.
+      const i = this.steps.indexOf(this.views) + (far ? 1 : -1);
+      return i < 0 ? this.ongrow() : this.scale.pick(i);
     }
     this.z.jump(clamp(this.z.x + by * 0.006));
     this.scale.between(this.z.x, this.steps.length - 1);
@@ -655,7 +677,7 @@ export class Time {
     if (i > this.steps.length) return this.list(true);
     this.list(false, i);
     if (i === this.steps.length) return this.far(true);
-    this.steps.length > 2 ? (set.few = this.steps[i] as 1) : (set.views = this.steps[i] as 3);
+    this.onphone ? (set.few = this.steps[i] as 1) : (set.views = this.steps[i] as 1);
     keep();
     this.month ? this.far(false) : this.wide(this.views, true);
   }
@@ -692,7 +714,7 @@ export class Time {
     const was = this.n.to;
     const came = own && !this.own;
     const lists = own && set.list;
-    if (lists) (this.month = false), (days = this.steps.length > 2 ? 1 : 7);
+    if (lists) (this.month = false), (days = this.onphone ? 1 : 7);
     if (own && this.month) days = 7;
     if (days > 4) days = this.many;
     this.own = own;
@@ -709,11 +731,29 @@ export class Time {
     if (now) for (const s of [this.n, this.at, this.col, this.shut]) s.jump(s.to);
     this.head = '';
     for (const [cls, on] of [['wide', days > 1], ['own', own], ['beside', !own]] as const) this.el.classList.toggle(cls, on);
-    this.grow.title = `${own ? t('look.cal.beside') : t('look.cal.large')}  0`;
+    const says = own ? t('look.cal.beside') : t('look.cal.large');
+    this.grow.title = `${says}  0`;
+    this.grow.setAttribute('aria-label', says);
     delete this.grow.dataset.tag;
     this.zoned();
     if (came) this.scale.go(lists ? this.steps.length + 1 : this.month ? this.steps.length : this.steps.indexOf(this.views), true);
     this.wake();
+  }
+  /** How wide the head is with all there is in it, and then without one thing after the other. */
+  private takes: number[] = [];
+  private measures() {
+    const { classList: c } = this.el;
+    const parts = [this.title, this.sub, ...this.right.children] as HTMLElement[];
+    // On its way out from beside the mail it is still narrow, and has only a few of them.
+    const few = c.contains('few');
+    c.remove('few', ...GOES);
+    this.takes = GOES.map((k) => {
+      const all = parts.map((el) => el.offsetWidth).filter(Boolean);
+      const gap = parseFloat(getComputedStyle(this.right).columnGap);
+      c.add(k);
+      return all.reduce((a, b) => a + b + gap, 34 - gap);
+    });
+    c.toggle('few', few);
   }
   onlist = (_: boolean) => {};
   /** How high it will be when it has the window for itself. */
@@ -909,16 +949,18 @@ export class Time {
     const id = `${day} ${many} ${tight} ${mid.getTime()} ${own} ${at} ${this.listed}`;
     if (id === this.head) return;
     this.head = id;
+    this.takes = [];
     const title = wide ? (own || low.getMonth() === mid.getMonth() ? MONTHS[mid.getMonth()] : this.w < 500 ? `${MONTH3[low.getMonth()]} – ${MONTH3[mid.getMonth()]}` : `${MONTHS[low.getMonth()]} – ${MONTHS[mid.getMonth()]}`) : day === 0 || day === 1 || day === -1 ? dayName(day) : tight ? (monday(day) !== monday(0) ? date1(day) : DAY3[weekday(day)]) : DAYS[weekday(day)];
     if (this.title.textContent !== title) this.title.textContent = title;
     const [y0, y1] = [own ? mid.getFullYear() : low.getFullYear(), mid.getFullYear()];
     this.sub.textContent = wide ? (y0 === y1 ? `${y1}` : this.w < 500 ? `${y0}–${String(y1).slice(-2)}` : `${y0}–${y1}`) : dateFormat({ day: 'numeric', month: tight ? 'short' : 'long' }).format(d);
     for (const c of this.cells) c.el.classList.toggle('on', (listed || !wide) && c.day === day);
     const away = listed ? Math.abs(day) > 2 : wide ? (this.month ? weekOf(0) < this.top.to || weekOf(0) > this.top.to + this.rowsN - 1 : at > 0 || at + many <= 0) : day !== 0;
-    const strays = wide ? away : monday(day) !== monday(0);
+    // Beside the mail and on a phone the days of the week lead back to today as well.
+    const strays = wide || (this.own && !this.onphone) ? away : monday(day) !== monday(0);
     this.home.classList.toggle('on', strays);
     this.el.classList.toggle('strays', strays);
-    this.el.classList.toggle('gone', !wide && monday(day) !== monday(0));
+    this.el.classList.toggle('gone', !wide && (!this.own || this.onphone) && monday(day) !== monday(0));
     // The week below says which date it is, so the longest names may stand alone.
     this.el.classList.toggle('dateless', !wide && tight && (day === 1 || day === -1));
     this.dim = (n: number) => (own && mon ? dateOf(n).getMonth() !== mid.getMonth() : n < 0);
@@ -941,15 +983,14 @@ export class Time {
     say(this.el, 'opacity', w < 160 ? smooth(50, 160, w).toFixed(3) : '');
     if (w <= 20) return false;
     // Everything in it lies on something as large as the window: so the days can get wider without the hours being painted anew.
-    if (this.bedW !== win.w) (this.bedW = win.w), say(this.bed, 'width', `${win.w}px`);
+    if (this.bedW !== win.w) (this.bedW = win.w), (this.takes = []), say(this.bed, 'width', `${win.w}px`);
     say(this.bed, 'height', `${win.h}px`);
     say(this.top_el, 'width', `${w.toFixed(1)}px`);
     this.el.classList.toggle('few', w < 390);
-    this.el.classList.toggle('some', w < 1080);
-    this.el.classList.toggle('tight', w < 800);
     this.near_();
     const z = this.z.x;
     const p = smooth(0, 1, this.p);
+    if (p < 1) this.leaves[1].style.translate = `${(w - 15).toFixed(1)}px 0`;
     // 0: every hour is there, 1: only what is in them.
     const f = this.f.x;
     // How far everything is on its way from where it was before.
@@ -990,6 +1031,10 @@ export class Time {
       if (d !== this.day) (this.day = d), this.week(d), this.n.to > 4 && this.at.go(this.begin(d)), (this.head = '');
     }
     this.text();
+    if (this.own && !this.onphone) {
+      if (!this.takes.length) this.measures();
+      GOES.forEach((k, i) => this.el.classList.toggle(k, w < this.takes[i]));
+    } else for (const k of GOES) this.el.classList.toggle(k, k === 'some' ? w < 1080 : k === 'tight' && w < 800);
     const wk = weekOf(this.day);
     const settled = z > 0.999;
     this.cells.forEach((c, i) => {

@@ -141,6 +141,8 @@ export async function look(name, window) {
 }
 /** The windows of the app that are on the screen, the one in front first. */
 export const windows = async () => JSON.parse(await hand('windows', 'Envelope')).filter((w) => w.layer === 0 && w.height > 60);
+/** What there is for windows on the display: not what the menu bar and the Dock take. */
+export const room = async () => JSON.parse(await hand('room'));
 export async function seen(window) {
   const all = await windows();
   // By its shape, whatever the zoom: macOS does not tell everybody what windows are called.

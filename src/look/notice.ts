@@ -34,7 +34,7 @@ app.came((l) => {
 /** It goes into the archive from here, also where its list isn't. */
 function away(l: Letter) {
   const r = rowOf(l);
-  if (r) return app.archive(r);
+  if (r) return app.archive(r, 'archive');
   const { back } = boxes.move(l, 'archive');
   side.gulp('archive');
   app.count();

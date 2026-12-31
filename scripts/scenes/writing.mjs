@@ -73,7 +73,7 @@ export default [
       await w.sees('.question', 'attach');
       await w.key('Escape');
       await w.gone('.question');
-      await w.click('.writer .to input');
+      await w.click('.writer .to');
       await w.type('bob@example');
       await w.key('Enter');
       await w.click('.writer .send');
@@ -89,7 +89,7 @@ export default [
   {
     name: 'a draft keeps its row when the mail server has it anew, and opens there at once',
     run: async (w) => {
-      await w.folder('Drafts');
+      await w.place('drafts');
       await w.row('Talk outline for the meetup').click();
       await w.sees('.writer .about', 'Talk outline');
       await w.page.evaluate(() => {
@@ -131,7 +131,7 @@ export default [
       await w.write('Maya', 'Not finished', 'Some words');
       await w.key('Escape');
       await w.gone('.writer');
-      await w.folder('Drafts');
+      await w.place('drafts');
       await w.rowSees('Not finished');
       await w.row('Not finished').click();
       await w.sees('.writer .about', 'Not finished');
@@ -150,7 +150,7 @@ export default [
       await w.write('Maya', 'Again and again', 'Begun');
       await w.key('Escape');
       await w.gone('.writer');
-      await w.folder('Drafts');
+      await w.place('drafts');
       let all = 'Begun';
       for (const [n, ms] of [0, 40, 90, 160, 300].entries()) {
         await w.row('Again and again').click();

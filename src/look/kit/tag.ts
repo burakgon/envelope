@@ -6,7 +6,7 @@ import { carded, over } from './card';
 import { Spring, clamp, mix } from './spring';
 import { win } from './win';
 
-const SIGNS = '.icon, .round, .pick, .rail .way, .rail .find, .rail .me, .head.slim :is(.write, .sieve), .cal.some .which, .lens.up, .edge, .thin .row';
+const SIGNS = '.icon, .round, .a-week, .pick, .rail .way, .rail .find, .rail .me, .head.slim :is(.write, .sieve), .cal.some .which, .lens.up, .edge, .thin .row';
 const name = h('span');
 const key = h('kbd');
 const words = h('span.tag-in', null, name, key);
@@ -18,6 +18,8 @@ const k = new Spring(0, [42, 0.8]);
 let at: Element | null = null;
 let last = 0;
 let wait = () => {};
+/** Where one pressed last. */
+let [px, py] = [-9, -9];
 const draw = () => {
   const s = el.style;
   s.width = `${Math.max(10, w.x).toFixed(1)}px`;
@@ -71,7 +73,9 @@ export function tags() {
     const to = (e.target as Element).closest?.<HTMLElement>(SIGNS) ?? null;
     if (to === at) return;
     // As long as a card is open, only what is in it can be pressed.
-    if (!to || e.buttons || (carded() && !to.closest('.card'))) return hide();
+    // What comes to lie under a hand that only pressed there wasn't asked for its name.
+    const came = Math.abs(e.clientX - px) + Math.abs(e.clientY - py) < 3;
+    if (!to || e.buttons || came || (carded() && !to.closest('.card'))) return hide();
     if (to.title) (to.dataset.tag = to.title), to.setAttribute('aria-label', to.title.split('  ')[0]), to.removeAttribute('title');
     if (!to.dataset.tag && !to.matches('.row')) return hide();
     at = to;
@@ -81,5 +85,6 @@ export function tags() {
     wait = after(warm ? 0 : to.closest('.side, .thin') ? 60 : 380, () => at === to && to.isConnected && show(to));
   }, { passive: true });
   document.documentElement.addEventListener('pointerleave', () => hide());
-  for (const x of ['pointerdown', 'keydown', 'wheel'] as const) addEventListener(x, () => hide(true), { capture: true, passive: true });
+  addEventListener('pointerdown', (e) => (([px, py] = [e.clientX, e.clientY]), hide(true)), { capture: true, passive: true });
+  for (const x of ['keydown', 'wheel'] as const) addEventListener(x, () => hide(true), { capture: true, passive: true });
 }

@@ -152,7 +152,7 @@ export default [
       await w.key('Escape');
       await w.place('inbox');
       await w.open('Q4 roadmap');
-      await w.sees('.page:not(.writer) .foot .reply .words');
+      await w.sees('.page:not(.writer) .foot .replies .main');
       await w.wait(400);
       w.is(await w.count('.page:not(.writer) .ideas:not([hidden])'), 0, 'suggested answers');
       w.is(await w.count('.page:not(.writer) .ask .seg'), 0, 'what is asked in it');

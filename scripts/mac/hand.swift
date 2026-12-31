@@ -4,7 +4,7 @@
 //   swiftc -O scripts/mac/hand.swift -o hand
 //   hand move X Y | click X Y [TIMES] | right X Y | drag X Y X Y [PAUSE] | scroll X Y DX DY | pinch X Y BY
 //   hand key cmd+shift+n | type TEXT
-//   hand windows [OWNER] | modes | mode WIDTH HEIGHT
+//   hand windows [OWNER] | room | modes | mode WIDTH HEIGHT
 //   hand things BUNDLE | does BUNDLE WORDS ACTION      what another program shows, and doing something with it
 import AppKit
 
@@ -180,6 +180,10 @@ case "type":
 case "windows":
     let found = windows(of: args.count > 1 ? args[1] : nil)
     print(String(decoding: try! JSONSerialization.data(withJSONObject: found), as: UTF8.self))
+case "room":
+    // What the menu bar and the Dock leave of the display, from its top left as everything else here.
+    let (all, free) = (NSScreen.screens[0].frame, NSScreen.screens[0].visibleFrame)
+    print("{\"x\":\(free.minX),\"y\":\(all.maxY - free.maxY),\"width\":\(free.width),\"height\":\(free.height),\"high\":\(all.height),\"wide\":\(all.width)}")
 case "things":
     let found = things(in: args.count > 1 ? args[1] : "").map { t in
         ["role": t.role, "words": t.words, "x": t.frame.minX, "y": t.frame.minY, "width": t.frame.width, "height": t.frame.height, "actions": t.actions.map { $0.says.isEmpty ? $0.name : $0.says }] as [String: Any]

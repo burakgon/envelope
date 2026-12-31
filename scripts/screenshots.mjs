@@ -53,7 +53,7 @@ const pictures = {
     run: async (w) => {
       await w.calendar();
       await w.click('.cal .write.new');
-      await w.sees('.cal .ev input');
+      await w.sees('.card .framed .name');
       await w.type('Design review');
       await w.key('Enter');
       await w.wait(500);

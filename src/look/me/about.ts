@@ -24,7 +24,7 @@ export function keys() {
     ]],
     [t('shortcuts.groupNavigation'), [
       ['J K', t('shortcuts.nextPreviousConversation')], ['Enter', t('shortcuts.openConversation')], ...(!api.windowed ? [] : [['Shift Enter', t('view.openInWindow')] as [string, string]]), ['Esc', t('look.set.stepBack')], ['/', t('common.search')], ['F', t('threadList.filter')],
-      ['G I', t('shortcuts.goToInbox')], ['G L', t('look.later')], ['G S', t('shortcuts.goToStarred')], ['G T', t('shortcuts.goToSent')], ['G D', t('shortcuts.goToDrafts')], ['G O', t('sidebar.folders')], ['G C', t('shortcuts.openCalendar')], ['G K', t('tasks.shortcuts.openTasks')], ['G P', t('shortcuts.openContacts')],
+      ['G I', t('shortcuts.goToInbox')], ['G L', t('look.later')], ['G S', t('shortcuts.goToStarred')], ['G T', t('shortcuts.goToSent')], ['G D', t('shortcuts.goToDrafts')], ['G A', t('mailbox.archive')], ['G !', t('mailbox.junk')], ['G #', t('mailbox.trash')], ['G O', t('sidebar.folders')], ['G C', t('shortcuts.openCalendar')], ['G K', t('tasks.shortcuts.openTasks')], ['G P', t('shortcuts.openContacts')],
       ['0', t('look.set.mailAndCalendar')], [',', t('settings.title')],
     ]],
     [t('shortcuts.groupReading'), [
@@ -34,7 +34,7 @@ export function keys() {
       ['C', t('shortcuts.newMessage')], ['R', t('shortcuts.reply')], ['A', t('shortcuts.replyAll')], ['F', t('shortcuts.forward')], ['Ctrl Enter', t('common.send')], ['Ctrl K', t('shortcuts.insertLink')], ['Ctrl B', t('composer.formatting')],
     ]],
     [t('shortcuts.groupCalendar'), [
-      ['D', t('look.cal.three')], ['W', t('calendar.view.week')], ['M', t('calendar.view.month')], ['A', t('calendar.view.agenda')], ['T', t('shortcuts.jumpToToday')], ['J K', t('shortcuts.nextPreviousPeriod')], ['C', t('shortcuts.newEvent')],
+      ['D', t('calendar.view.day')], ['X', t('look.cal.three')], ['W', t('calendar.view.week')], ['M', t('calendar.view.month')], ['A', t('calendar.view.agenda')], ['T', t('shortcuts.jumpToToday')], ['J K', t('shortcuts.nextPreviousPeriod')], ['C', t('shortcuts.newEvent')],
     ]],
     [t('tasks.shortcuts.group'), [
       ['N', t('tasks.shortcuts.newTask')], ['Space', t('tasks.shortcuts.complete')], ['S', t('tasks.shortcuts.important')], ['Alt ↑ ↓', t('tasks.shortcuts.move')],

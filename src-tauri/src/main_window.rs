@@ -20,7 +20,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder};
 
 use crate::system;
 
-const LABEL: &str = "main";
+pub const LABEL: &str = "main";
 /// How long the window stays hidden before it is let go of. Coming back
 /// sooner finds it as it was, at once.
 const RELEASE_AFTER: Duration = Duration::from_secs(5 * 60);

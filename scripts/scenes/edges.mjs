@@ -73,7 +73,7 @@ export default [
       // Tuesday of next week, at ten.
       await w.click('.cal .next');
       await w.key('c');
-      await w.sees('.ev.names');
+      await w.sees('.card .framed .name');
       await w.type('Board meeting');
       await w.key('Enter');
       await w.toast('In your calendar');
@@ -102,7 +102,7 @@ export default [
     run: async (w) => {
       await w.calendar();
       await w.key('c');
-      await w.sees('.ev.names');
+      await w.sees('.card .framed .name');
       await w.type('Call with New York');
       await w.key('Enter');
       await w.toast('In your calendar');

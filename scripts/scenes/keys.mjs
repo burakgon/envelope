@@ -75,7 +75,7 @@ export default [
   {
     name: 'a question has the keys until it is answered, and the way back is under the hand',
     run: async (w) => {
-      await w.folder('Spam');
+      await w.place('spam');
       await w.page.locator('.look button', { hasText: 'Empty Spam' }).focus();
       await w.key('Enter');
       await w.sees('.question');
@@ -140,8 +140,8 @@ export default [
       await fast('Escape', 'Escape', 'Escape');
       await fast('0', 'c', 'Lunch with Maya', 'Enter');
       await w.sees('.cal .ev', 'Lunch with Maya');
-      await w.gone('.cal .ev.names');
-      w.is(await w.count('.cal .ev.names'), 0, 'events without a name');
+      await w.gone('.card');
+      w.is(await w.count('.cal .ev b.unsaid'), 0, 'events without a name');
     },
   },
   {

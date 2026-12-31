@@ -17,7 +17,7 @@ import { I } from './kit/icons';
 import { after, calm, run } from './kit/clock';
 import { Spring, clamp } from './kit/spring';
 import { face } from './kit/face';
-import { Card, grown, menu, type Item, widest } from './kit/card';
+import { Card, closer, grown, menu, type Item, widest } from './kit/card';
 import { Seg } from './kit/seg';
 import { Sheet } from './kit/sheet';
 import { sign } from './kit/lens';
@@ -654,7 +654,7 @@ export function card(x: Task, el: HTMLElement) {
   let c: Card | null = null;
   const box = h('div.note.job');
   const d = details(x, true, () => box, () => c?.fit());
-  box.append(...[h('header', null, tick(x, 26), d.title, ...d.high, d.rid), d.when, d.steps, d.note, d.wrote].filter((y): y is HTMLElement => !!y));
+  box.append(...[h('header', null, tick(x, 26), d.title, ...d.high, d.rid, app.at.phone ? closer() : null), d.when, d.steps, d.note, d.wrote].filter((y): y is HTMLElement => !!y));
   box.classList.toggle('done', !!x.done);
   small = d.live;
   c = new Card(el, box, app.at.phone ? grown(Math.min(widest(), 340)) : { w: 352, way: ['left', 'right'], align: 'start', pad: 0, r: 16 });

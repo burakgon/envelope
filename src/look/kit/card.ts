@@ -35,6 +35,8 @@ const frost = () => [h('i.frost'), h('i.frost')];
 const held = new Map<HTMLElement, Card>();
 export let card: Card | null = null;
 export const carded = () => card;
+/** Below a card on a phone there is little left to press for leaving it, so what one reads there has a button for that. */
+export const closer = () => h('button.icon', { type: 'button', 'aria-label': t('common.close'), html: I.close, onclick: () => card?.shut() });
 /** What the last one has grown out of. Something that comes right after it belongs there, too. */
 export let source: HTMLElement | null = null;
 let sized = '';
@@ -136,10 +138,19 @@ export class Card {
   private off = () => {};
   /** There may be more or less room for it than before. */
   onfit = () => {};
+  /** One has left it with Escape. */
+  escaped = false;
+  /** What is always at its lower edge, whatever of the rest is in sight: `.framed`. */
+  private tail: HTMLElement | null = null;
+  /** What of it goes up and down, if there is more than there is room for. */
+  private rolls: HTMLElement;
   constructor(private from: HTMLElement, readonly content: HTMLElement, opt: { way?: Way[]; w: number; pad?: number; r?: number; copy?: boolean; align?: 'start' | 'end' | 'middle'; solid?: boolean; shift?: [number, number]; /** What was pressed isn't there meanwhile: it has become this. */ grows?: boolean; /** Where that is now. */ home?: () => HTMLElement | null; /** It only says something, and takes nothing from anybody. */ quiet?: boolean }) {
     if (!opt.quiet) card?.shut(), (card = this), (source = from), (this.off = lies(() => this.shut()));
     this.pointed = !keyed;
     this.had = document.activeElement as HTMLElement | null;
+    const framed = content.matches('.framed');
+    this.rolls = framed ? (content.firstElementChild as HTMLElement) : content;
+    if (framed) this.tail = content.lastElementChild as HTMLElement;
     const b = from.getBoundingClientRect();
     this.at = middle(b);
     const pad = opt.pad ?? 0;
@@ -239,12 +250,12 @@ export class Card {
     const [top, low] = this.edges;
     const all = win.h - low - top;
     const beside = this.hangs === 'down' ? win.h - low - this.flap.y - this.flap.h + 1 : this.hangs ? this.flap.y + 1 - top : all;
-    if (c.matches('.note, .menu')) c.style.maxHeight = `${beside > ENOUGH ? beside : all}px`;
+    if (c.matches('.note, .menu, .framed')) c.style.maxHeight = `${beside > ENOUGH ? beside : all}px`;
     return c.offsetHeight;
   }
   /** What one is writing in stays in sight, together with whom it finds. */
   private sees() {
-    const c = this.content;
+    const c = this.rolls;
     const a = document.activeElement as HTMLElement | null;
     if (!a || !c.contains(a) || c.scrollHeight <= c.clientHeight + 1) return;
     const el = a.closest<HTMLElement>('.guests') ?? a;
@@ -295,6 +306,26 @@ export class Card {
     this.goal = { ...g, x: g.x + dx, y: to };
     this.step(0);
   }
+  /** What it hangs on says something else by now, and so does its copy up here. */
+  again() {
+    const k = this.keep;
+    if (!k || this.gone || this.loosed || this.free || !this.from.isConnected) return;
+    const copy = this.from.cloneNode(true) as HTMLElement;
+    k.className = copy.className;
+    k.classList.add('kept');
+    k.classList.remove('open', 'lent');
+    for (const a of copy.attributes) if (!/^(style|class)$/.test(a.name)) k.setAttribute(a.name, a.value);
+    for (const p of copy.style) if (p.startsWith('--')) k.style.setProperty(p, copy.style.getPropertyValue(p));
+    // The colour that is just running through it goes on running.
+    const wet = k.querySelector(':scope > .splash');
+    k.replaceChildren(...[...copy.childNodes].filter((x) => !(x as Element).classList?.contains('splash')), ...(wet ? [wet] : []));
+    const [a, b] = [this.from.querySelectorAll<HTMLElement>(':scope *:not(.splash)'), k.querySelectorAll<HTMLElement>(':scope *:not(.splash)')];
+    a.forEach((x, i) => b[i] && alike(x, b[i]));
+  }
+  /** What one sees of what it hangs on: its copy, as long as it hangs there. */
+  get seen() {
+    return this.keep && !this.loosed && !this.free ? this.keep : (this.home?.() ?? this.from);
+  }
   private sheet = (): Box => ({ x: this.l.x, y: this.t.x, w: Math.max(4, this.r.x - this.l.x), h: Math.max(4, this.b.x - this.t.x), r: mix(this.flap.r, this.goal.r, clamp(this.k.x)) });
   /** What it hangs on. When it lets go, that runs back into it. */
   private held = (): Box => {
@@ -340,7 +371,7 @@ export class Card {
     const typing = (e.target as HTMLElement).closest?.('input, [contenteditable]');
     // What one is just writing there is let go of first.
     if (e.key === 'Escape' && typing?.hasAttribute('data-esc')) return;
-    if (e.key === 'Escape') this.shut();
+    if (e.key === 'Escape') (this.escaped = true), this.shut();
     else if (typing) return;
     // A letter it doesn't know shuts it. It isn't meant for what lies below, which one doesn't see right now.
     else if (!this.onkey(e)) {
@@ -433,6 +464,11 @@ export class Card {
     s.width = `${b.w.toFixed(1)}px`;
     s.height = `${b.h.toFixed(1)}px`;
     this.content.style.transform = `translate3d(${(this.goal.x - b.x).toFixed(2)}px,${(this.c.x - b.y).toFixed(2)}px,0)`;
+    if (this.tail) {
+      this.tail.style.transform = `translate3d(0,${(b.y + b.h - this.c.x - this.goal.h).toFixed(2)}px,0)`;
+      // On its way it lies over the rest: it comes last and goes first.
+      this.tail.style.opacity = String(smooth(0.72, 0.98, this.k.x));
+    }
     this.content.style.opacity = this.solid ? '1' : String(this.gone ? smooth(0.45, 0.95, this.k.x) : smooth(0.34, 0.86, this.k.x));
     const still = [this.l, this.r, this.t, this.b, this.c].every((q) => q.still(0.05)) && this.k.still(0.002) && this.hold.still(0.005);
     if (this.loosed && this.hold.x <= 0.02) this.frost[1].hidden = true;
@@ -503,6 +539,10 @@ interface MenuLook {
   w?: number; way?: Way[]; align?: 'start' | 'end' | 'middle'; pad?: number; r?: number; above?: HTMLElement; solid?: boolean; bare?: boolean; shift?: [number, number]; onshut?: (taken: boolean, i: number) => void;
   /** So many of them, from the first one on, stand in two columns. */
   pairs?: number;
+  /** In how many columns, if not in two. */
+  across?: number;
+  /** `w` is what there is, also for a finger. */
+  exact?: boolean;
   /** So many that one types what one looks for. `none`: what one can do with those words besides. */
   find?: { holder: string; none?: (q: string) => Item[] };
 }
@@ -594,7 +634,7 @@ export function menu(from: HTMLElement, all: Item[], opt: MenuLook = {}) {
   tell();
   const own = items.length;
   const two = opt.pairs ?? 0;
-  const pairs = two ? h('div.pairs', { role: 'none', style: { '--rows': Math.ceil(two / 2) } }, parts.slice(0, two)) : null;
+  const pairs = two ? h('div.pairs', { role: 'none', style: { '--rows': Math.ceil(two / (opt.across ?? 2)), '--across': opt.across ?? 2 } }, parts.slice(0, two)) : null;
   const body = h('div.items', { role: 'menu', tabIndex: -1 }, drop, pairs, parts.slice(two));
   // Of so many one only types a piece of the name.
   const field = opt.find ? h<HTMLInputElement>('input', { type: 'text', placeholder: opt.find.holder, 'aria-label': opt.find.holder, spellcheck: false, autocomplete: 'off' }) : null;
@@ -660,7 +700,7 @@ export function menu(from: HTMLElement, all: Item[], opt: MenuLook = {}) {
     c.shut();
     it.does?.();
   };
-  const w = hand && !opt.solid ? Math.min(widest(), Math.round((opt.w ?? 224) * 1.18)) : opt.w ?? 224;
+  const w = hand && !opt.solid && !opt.exact ? Math.min(widest(), Math.round((opt.w ?? 224) * 1.18)) : opt.w ?? 224;
   const c = new Card(from, el, { w, way: opt.way, align: opt.align, pad: opt.pad, r: opt.r, solid: opt.solid, shift: opt.shift, copy: !opt.solid && !opt.bare });
   // Whoever hears the page instead of seeing it is told what they are at. A text one is writing in keeps the caret.
   const had = document.activeElement as HTMLElement | null;

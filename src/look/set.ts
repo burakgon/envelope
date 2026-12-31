@@ -5,7 +5,7 @@ import { ui, type Settings } from '../lib/stores/ui.svelte';
 /** What belongs to this window. */
 interface Here {
   /** How many days there are beside the mail. 0: as many as fit well, -1: none. */ days: number;
-  /** And how many when the calendar has the window. */ views: 3 | 7;
+  /** And how many when the calendar has the window. */ views: 1 | 3 | 7;
   /** On a phone. */ few: 1 | 3 | 7;
   /** Whether a week has its weekend. */ ends: boolean;
   /** Without the hours in which there is nothing. */ list: boolean;

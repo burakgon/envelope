@@ -140,6 +140,8 @@ export function read(l: Letter, then: (() => void) | null = () => {}): Promise<v
       const old = new Map(l.messages?.map((m) => [m.id, m]));
       l.messages = d.messages.map((m) => (m.body ? m : { ...m, body: old.get(m.id)?.body ?? null }));
       l.whole = d.conversation && d.conversation.messageCount > 1 ? d.conversation : undefined;
+      // What it asks for stands before what it says, so it is known before anybody reads. Nobody waits long for it.
+      await Promise.race([wants(l), new Promise((r) => setTimeout(r, 700))]);
       tell();
       // A long conversation comes in parts, the newest first: a server gives out only so much at once.
       const missing = l.messages.filter((m) => !m.body && !m.tooLarge).map((m) => m.id);
@@ -174,8 +176,16 @@ export async function anew(l: Letter) {
   for (let i = 0; i < 25 && !l.messages && l.row.id === was; i++) await new Promise((r) => setTimeout(r, 100));
   if (!l.messages && l.row.id !== was) await again();
 }
+const wanted = new Map<Letter, Promise<void>>();
+/** Reads whether a letter asks for a time, and for which. */
+export async function wants(l: Letter): Promise<void> {
+  if (l.asks) return;
+  const by = l.messages?.findLast((x) => x.calendarMethod === 'REQUEST' || x.calendarMethod === 'CANCEL' || x.calendarMethod === 'COUNTER');
+  if (by && !wanted.has(l)) wanted.set(l, (by.calendarMethod === 'COUNTER' ? counter(l, by.id) : invitation(l, by.id)).finally(() => wanted.delete(l)));
+  await wanted.get(l);
+}
 /** What a letter asks one for: that is written in a file for calendars, which the app reads. */
-export async function invitation(l: Letter, message: number): Promise<void> {
+async function invitation(l: Letter, message: number): Promise<void> {
   try {
     const v = await api.calendar.invite(message);
     const day = dayOf(v.start);
@@ -193,7 +203,7 @@ export async function invitation(l: Letter, message: number): Promise<void> {
   }
 }
 /** Somebody who is invited asks for another time. */
-export async function counter(l: Letter, message: number): Promise<void> {
+async function counter(l: Letter, message: number): Promise<void> {
   try {
     const v = await api.calendar.proposal(message);
     const day = dayOf(v.start);

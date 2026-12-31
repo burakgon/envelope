@@ -182,7 +182,7 @@ const shell = readdirSync(shellDir, { recursive: true })
   .filter((f) => f.endsWith('.rs'))
   .map((f) => readFileSync(join(shellDir, f), 'utf8'))
   .join('\n');
-const shellKeys = new Set([...shell.matchAll(/"(native\.[\w.]+)"/g)].map((m) => m[1]).filter((k) => !k.startsWith('native.test.')));
+const shellKeys = new Set([...shell.matchAll(/"(native\.[\w.]+)"/g)].map((m) => m[1]).filter((k) => !k.startsWith('native.test.') && !k.endsWith('.')));
 // On Android some are said while the shell does not run (Words.kt).
 const phoneDir = join(root, 'crates/envelope-phone/android/src/main/java');
 for (const f of readdirSync(phoneDir, { recursive: true })) {

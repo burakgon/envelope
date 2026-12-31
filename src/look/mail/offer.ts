@@ -53,7 +53,7 @@ export async function free(home: boolean, not: Slot[] = [], n = 3, min = set.lon
 export class Offers {
   private views = new Set<View>();
   private flying = new Set<Id>();
-  readonly button = h('button.icon.big', { type: 'button', title: t('look.offer.name'), 'aria-label': t('look.offer.name'), html: I.free, onpointerdown: (e: Event) => e.preventDefault(), onclick: () => void this.find() });
+  readonly button = h('button.icon.big.free-times', { type: 'button', title: t('look.offer.name'), 'aria-label': t('look.offer.name'), html: I.free, onpointerdown: (e: Event) => e.preventDefault(), onclick: () => void this.find() });
   /** How they lie between the words. For everybody else it is a list. */
   readonly block = this.make();
   constructor(private pen: () => Pen, private who: () => Id[], private change: () => void) {}

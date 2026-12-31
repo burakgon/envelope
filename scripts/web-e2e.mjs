@@ -280,6 +280,8 @@ group = 1;
 
 await step('a letter opens, and the one after it is here before one asks for it', async () => {
   expected = NOBODY;
+  // The mailbox is new: what arrives of it meanwhile goes above what was there first.
+  await quiet();
   const [first, second] = [await nth(0), await nth(1)];
   await w.open(first);
   await quiet();
@@ -349,6 +351,20 @@ await step('what happens elsewhere shows here', async () => {
   await w.rowGone(ok.items[0].subject);
 });
 
+await step('what lies open stays, and can still be put away, when another device was faster', async () => {
+  const name = await nth(1);
+  await w.open(name);
+  const { ok } = await post('call', { command: 'threads', args: { query: { mailbox: { kind: 'unified', role: 'inbox' }, filter: { category: 'people' }, search: null, offset: 0, limit: 9 } } });
+  const { id } = ok.items.find((x) => x.subject === name);
+  await post('forget-requests');
+  await post('call', { command: 'move_threads', args: { threadIds: [id], toRole: 'archive', toFolderId: null, target: { kind: 'role', role: 'archive' } } });
+  await until(async () => (await count(/^threads$/)) > 0, 'nobody has told the list');
+  await page.waitForTimeout(300);
+  await w.sees('.page:not(.writer) h1', name);
+  await w.click('.page:not(.writer) .bar .archive');
+  await w.rowGone(name);
+});
+
 // ----- writing -------------------------------------------------------------------------------------
 
 await step('archiving reaches the server once, and Undo too', async () => {
@@ -407,10 +423,11 @@ await step('what only reads waits for nothing that only reads, nor for long for 
   };
   await quiet();
   await post('forget-requests');
-  await holdUp('drafts', 3000);
-  await w.key('g', 'd');
-  await until(async () => !(await state()).stuck, 'the drafts were not asked for');
-  truth((await find('the')) < 1500, 'the search waited for the drafts');
+  await holdUp('contacts_list', 3000);
+  await w.key('g', 'p');
+  await until(async () => !(await state()).stuck, 'the people were not asked for');
+  await w.place('inbox');
+  truth((await find('the')) < 1500, 'the search waited for the people');
   await w.place('inbox');
   await w.open(await nth(2));
   await quiet();
@@ -440,8 +457,7 @@ await step('what is typed after R goes into the reply, also before the server ha
   same(await w.words('.reply .words'), 'es ist #1. Bis dann', 'written');
   same(await count(/archive|move|trash|delete/), 0, 'times it was moved');
   same((await known(name)).flagged, flagged, 'starred');
-  await w.click('.reply .dots');
-  await w.item('Discard');
+  await w.click('.reply .trash');
   await until(async () => !(await w.words('.reply .words')).includes('Bis dann'), 'it is still there');
   // Forwarded: it begins with whom to.
   await holdUp('compose_reply', 700);
@@ -475,7 +491,9 @@ await step('whom a message goes to is what was typed, also when that is faster t
   await to('maya@example.com');
   // Whoever was found for the beginning of a name is still meant by more of it.
   await page.unroute(calls);
-  await w.click('.writer .to input');
+  // Beside whoever is in it already.
+  const field = await w.box('.writer .to');
+  await w.click('.writer .to', undefined, { position: { x: field.width - 10, y: field.height / 2 } });
   await w.type('dan');
   await w.sees('.writer .guess button', 'Daniel');
   await page.route(calls, slow);

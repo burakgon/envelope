@@ -31,7 +31,7 @@ const walks = {
     await w.look('the list');
     await w.click('.knob.left .places');
     await w.look('the places');
-    await nth(w, '.places-menu .item', 5);
+    await nth(w, '.places-menu .item', 8);
     await w.look('the folders');
     await shut(w);
     await w.click('.head .round.sieve, .head .sieve');
@@ -55,7 +55,8 @@ const walks = {
     await nth(w, '.row.letter .sub', 0);
     await w.sees('.page:not(.writer) .said');
     await w.look('a letter with labels');
-    await w.click('.deck .reply .words');
+    await w.click('.deck .replies .main');
+    await w.sees('.deck .reply.on');
     await w.wait(400);
     await w.type('Hello');
     await w.look('an answer');
@@ -119,14 +120,14 @@ const walks = {
       await nth(w, '.places-menu .item', i);
       await w.rests();
     };
-    await place(6);
+    await place(9);
     await w.look('to do');
     await nth(w, '.row.task .who', 1);
     await w.sees('.page.job');
     await w.look('something to do');
     await w.back();
     await w.gone('.page.job');
-    await place(7);
+    await place(10);
     await w.look('people');
     await nth(w, '.row.person .who', 1);
     await w.sees('.page.somebody');
@@ -142,13 +143,8 @@ const walks = {
     await w.look('what was found');
   },
   settings: async (w) => {
-    await w.click('.knob.left .places');
-    await w.click('.places-menu .me-line');
-    await w.sees('.card .seg');
-    await w.look('what is mine');
-    await nth(w, '.card .item', 0);
+    await w.click('.head .gears');
     await w.sees('.row.set .who');
-    await w.gone('.card');
     await w.rests();
     await w.look('the settings');
     const names = [...new Set(await w.page.locator('.row.set .who').allInnerTexts())];

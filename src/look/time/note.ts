@@ -1,18 +1,18 @@
 // What there is to know about an appointment, on a sheet beside it. With what the others wrote last, because that is
 // what one looks for before one goes there. Whatever one changes is seen in the calendar at once, and its calendar hears
-// of it when the sheet shuts.
+// of it when the sheet shuts. Something new begins with the same sheet: it only has two buttons more.
 import * as app from '../app';
 import { h, lay } from '../kit/dom';
 import { I } from '../kit/icons';
-import { Card, carded, grown, widest } from '../kit/card';
+import { Card, carded, closer, grown, widest } from '../kit/card';
 import { face } from '../kit/face';
-import { after } from '../kit/clock';
+import { after, run } from '../kit/clock';
 import { Extras, type Choice, type Extra } from '../kit/extras';
 import { Folds } from '../kit/folds';
 import { drawn } from '../kit/signs';
 import { Seg } from '../kit/seg';
 import { splash } from '../kit/splash';
-import { field } from '../mail/text';
+import { end, field, fill } from '../mail/text';
 import { opens } from '../mail/plain';
 import { means, seeker, type Found } from '../mail/whom';
 import * as boxes from '../mail/boxes';
@@ -30,7 +30,7 @@ import { month } from './days';
 import { hour } from './hours';
 import { often } from './often';
 import { ask, busy, shows, suits, taken } from './others';
-import { moves, pressed } from './hand';
+import { begun, moves, named, pressed } from './hand';
 import { answers } from '../mail/bridge';
 
 const { time } = app;
@@ -102,7 +102,8 @@ function linked(s: string): (Node | string)[] {
   return [...out, s.slice(at)].filter((x) => x !== '');
 }
 
-export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null = () => time.slip(ev.id)?.el ?? null) {
+/** `typed`: it isn't in a calendar yet, and this much of its name has been typed already. */
+export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null = () => time.slip(ev.id)?.el ?? null, typed?: string) {
   if (ev.rest) return void letter(ev.rest);
   if (ev.ghost) return ev.keep?.();
   if (ev.task) return el.classList.contains('tick') ? ontick(ev.task) : onjob(ev.task, el);
@@ -121,6 +122,8 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
   /** One may change what it is, or only what it is for oneself. */
   const own = !ev.fixed && !ev.theirs;
   const others = (e = now) => e.who.filter((x) => x !== 'you');
+  /** The colour of the first one runs through it, as soon as it has that colour. */
+  const wets = () => run(() => (splash(card.seen), false));
   const zone = () => now.zone ?? detail?.timezone ?? localZone();
   const kind = () => calendar(now.cal)?.real?.kind ?? '';
   const put = (x: Partial<Note>) => {
@@ -133,14 +136,19 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
     e.stopPropagation();
     if (e.isComposing) return;
     if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) e.preventDefault(), f.blur(), card.shut();
-    else if (e.key === 'Enter' && !e.shiftKey) e.preventDefault(), f.blur();
+    // Whoever has typed a name and presses Enter wants nothing else of it.
+    else if (e.key === 'Enter' && !e.shiftKey) e.preventDefault(), f.blur(), fresh && f === title && now.title && card.shut();
   });
+  const fresh = typed !== undefined;
+  /** Who is in the name of something new. They can be invited with one press. */
+  const heard = () => (fresh ? named(now.title).filter((x) => !now.who.includes(x)) : []);
 
-  const title = h(own ? 'div.name' : 'div.name.selectable', own ? { contentEditable: 'plaintext-only', spellcheck: false, role: 'textbox', 'aria-label': t('calendar.editor.titlePlaceholder') } : null, ev.title);
-  if (own) {
-    enter(title);
+  const title = fresh ? field('name', t('calendar.editor.titlePlaceholder'), () => (put({ title: plain() }), extras.tell('invite'))) : h(own ? 'div.name' : 'div.name.selectable', own ? { contentEditable: 'plaintext-only', spellcheck: false, role: 'textbox', 'aria-label': t('calendar.editor.titlePlaceholder') } : null, ev.title);
+  const plain = () => title.textContent!.replace(/\s+/g, ' ').trim();
+  if (own) enter(title);
+  if (own && !fresh) {
     title.addEventListener('blur', () => {
-      const s = title.textContent!.replace(/\s+/g, ' ').trim();
+      const s = plain();
       if (!s) title.textContent = now.title;
       else if (s !== now.title) put({ title: s });
     });
@@ -282,7 +290,7 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
     const s = them.length ? t('look.suits.busy', { count: them.length, names: names(them) }) : one ? t('invite.conflictsWith', { events: one.title }) : now.allDay ? '' : others().some(shows) ? t('look.suits.all') : t('invite.free');
     const bad = !!them.length || (!!one && !!days);
     const to = bad ? suits(now) : null;
-    if (!s || (!days && !them.length)) return says.remove();
+    if (!s || (!days && !them.length && !(fresh && one))) return says.remove();
     says.classList.toggle('taken', bad);
     says.replaceChildren(h('span', null, s), ...(to ? [h('button.suits-at', { type: 'button', title: t('calendar.availability.nextFreeTime'), onclick: () => folds.change(() => at({ day: to.day, from: to.from, to: to.from + now.to - now.from })) }, t('look.suits.at', { when: `${to.day === now.day ? '' : `${to.day < 2 ? dayName(to.day) : DAY3[weekday(to.day)]} `}${clock(to.from)}` }))] : []));
     if (!says.isConnected) when.after(says);
@@ -355,7 +363,7 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
         fill();
         suit();
         // The first one gives it their colour, and it runs through it.
-        if (!who.length) splash(time.slip(id)?.el);
+        if (!who.length) wets();
       });
       ask(now, () => el.isConnected && (fill(), suit(), days?.tell()));
     };
@@ -494,10 +502,17 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
     return a === undefined ? t('look.told.none') : more.length ? `${before(a)}, +${more.length}` : before(a);
   };
   const known = () => !!detail || !ev.real;
+  /** They are asked with the first press, because they are in its name. */
+  const calls = (who: Id[]) => {
+    if (!who.length) return;
+    if (!others().length) wets();
+    put({ who: [...others(), ...who], says: { ...now.says, ...Object.fromEntries(who.map((x) => [x, 'asked' as const])) } });
+    ask(now, () => card.content.isConnected && (fills(), suit(), days?.tell()));
+  };
   const all: Extra[] = [
     { id: 'place', icon: I.place, says: t('look.fact.place'), fixed: !own, has: () => !!now.place && now.place.trim() !== now.link, line: () => text('place', I.place, t('calendar.editor.locationPlaceholder'), 'place') },
     { id: 'call', icon: I.video, says: t('look.fact.call'), fixed: !own, has: () => !!now.link || !!now.calls, when: () => !!now.link || (own && !!CALLS[kind()]), line: call },
-    { id: 'invite', icon: I.person, says: t('look.guest.invite'), fixed: !own, has: () => others().length > 0, line: guests },
+    { id: 'invite', icon: I.person, says: () => (heard().length ? t('look.cal.invite', { name: listed(heard().map(brief)) }) : t('look.guest.invite')), fixed: !own, has: () => others().length > 0, line: () => (calls(heard()), guests()) },
     { id: 'note', icon: I.rows, says: t('look.fact.note'), fixed: !own, has: () => !!now.note, when: known, line: () => text('note', I.rows, t('calendar.editor.descriptionPlaceholder'), 'note') },
     // What somebody else has planned only says how often it is there, and where it lies.
     { id: 'said-every', icon: I.repeat, says: '', fixed: true, has: () => !own && !!now.rule, when: () => !own, line: () => said(I.repeat, every()) },
@@ -519,7 +534,7 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
     answers(now, i, organizer ?? others()[0], () => reply.go(AT()));
     now = { ...(book.get(id) ?? now), alarms: now.alarms, rule: now.rule, note: now.note };
     was = { ...was, maybe: now.maybe, no: now.no, open: now.open };
-    if (i === 0) splash(time.slip(id)?.el);
+    if (i === 0) splash(card.seen);
     else if (i === 2) after(260, () => card.shut());
   }, AT());
   const going = asked ? h('div.going', null, h('b', null, t('calendar.rsvp.going')), reply.el) : null;
@@ -543,7 +558,7 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
     drop(book.get(id) ?? was, s, others());
   };
   let gone: HTMLElement | null = null;
-  const trash = ev.fixed ? null : h('button.icon', { type: 'button', title: t('common.delete'), 'aria-label': t('common.delete'), html: I.trash, onclick: () => {
+  const trash = ev.fixed || fresh ? null : h('button.icon', { type: 'button', title: t('common.delete'), 'aria-label': t('common.delete'), html: I.trash, onclick: () => {
     if (!now.series) return away_('all');
     folds.change(() => {
       if (gone) return gone.remove(), (gone = null);
@@ -552,14 +567,31 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
     });
   } });
   const wrote = h('div.wrote');
-  const head = h('header', null, title, does.write && others().length ? h('button.icon', { type: 'button', title: t('look.guest.write'), 'aria-label': t('look.guest.write'), html: I.mail, onclick: () => (card.shut(), does.write!(others(), now.title)) }) : null, trash);
+  const head = h('header', null, title, does.write && others().length ? h('button.icon', { type: 'button', title: t('look.guest.write'), 'aria-label': t('look.guest.write'), html: I.mail, onclick: () => (card.shut(), does.write!(others(), now.title)) }) : null, trash, app.at.phone && !fresh ? closer() : null);
   const extras: Extras = new Extras(all, () => folds);
   const content: HTMLElement = h('div.note', null, head, when, going, extras.facts, extras.row);
   const folds: Folds = new Folds(content);
+  /** Whether something new is to be there. As long as nobody has said so it is, if anything was said about it. */
+  let stays: boolean | null = null;
+  const leave = (yes: boolean) => () => ((stays = yes), card.shut());
+  const body = !fresh ? content : h('div.framed', null, content, h('div.two', null,
+    h('button.soft', { type: 'button', onclick: leave(false) }, t('common.discard')),
+    h('button.soft.push', { type: 'button', onclick: leave(true) }, h('i', { html: I.check }), h('span', null, t('look.cal.keep')))));
+  if (typed) fill(title, typed), put({ title: plain() });
   tells();
   suit();
-  const card: Card = new Card(el, content, app.at.phone ? grown(Math.min(widest(), 372), home) : { w: 308, way: time.wideNow ? ['right', 'left', 'down'] : ['left', 'down'], pad: 4, r: 12 });
+  const card: Card = new Card(el, body, app.at.phone ? grown(Math.min(widest(), 372), home) : { w: 308, way: time.wideNow ? ['right', 'left', 'down'] : ['left', 'down'], pad: 4, r: 12 });
   folds.fit = card.fit;
+  if (fresh) {
+    end(title);
+    // What is typed without a field is its name as well.
+    card.onkey = (e) => {
+      if (e.key === 'Enter') return card.shut(), true;
+      if ([...e.key].length !== 1 || e.key === ' ' || e.ctrlKey || e.metaKey || e.altKey) return false;
+      end(title);
+      return document.execCommand('insertText', false, e.key);
+    };
+  }
   ask(now, () => content.isConnected && (fills(), suit(), days?.tell()));
 
   // What only its calendar knows: everybody who is invited, what is written there, how often it is there.
@@ -597,8 +629,34 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
     folds.change(() => content.append(wrote));
   });
 
+  /** Something new is in the calendar. Whoever is in its name can still be asked. */
+  const comes = () => {
+    book.put(now, false);
+    const [back, made, who, them] = [book.save(null, now), now, heard(), others()];
+    app.did('event', () => (them.length ? t('look.cal.invited', { names: names(them) }) : t('look.cal.added')), back, !who.length ? undefined : {
+      name: t('look.cal.invite', { name: listed(who.map(brief)) }), says: t('look.cal.invited', { names: names([...them, ...who]) }),
+      does: () => {
+        const e = book.get(id) ?? made;
+        const next = { ...e, who: [...e.who.filter((x) => x !== 'you'), ...who], says: { ...e.says, ...Object.fromEntries(who.map((x) => [x, 'asked' as const])) } };
+        book.put(next, false);
+        splash(time.slip(id)?.el);
+        return book.save(e, next);
+      },
+    });
+    app.wake();
+  };
+  /** Or it isn't. If something was said about it, one can still change one's mind. */
+  const goes = () => {
+    const was = now;
+    book.drop(id);
+    if (was.title || was.note || was.place || others(was).length) app.did('event', () => t('look.done.trash', { count: 1 }), () => (book.put(was, false), void book.save(null, was)));
+    app.wake();
+  };
+
   // Somebody may answer while one looks at it.
   const hears = () => {
+    // As soon as the calendar has drawn it.
+    run(() => (card.again(), false));
     const e = book.get(id);
     if (!e || changed || !e.says || e.says === was.says) return;
     was = { ...was, says: { ...was.says, ...e.says } };
@@ -610,6 +668,7 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
     time.tells.splice(time.tells.indexOf(hears), 1);
     const f = document.activeElement as HTMLElement | null;
     if (f && content.contains(f)) f.blur();
+    if (fresh) return stays ?? (changed && !card.escaped) ? comes() : goes();
     if (!changed) return;
     const asks = others().filter((x) => !was.who.includes(x));
     const moved = now.day !== was.day || now.from !== was.from || now.to !== was.to || !!now.allDay !== !!was.allDay || now.until !== was.until;
@@ -618,6 +677,12 @@ export function show(ev: Note, el: HTMLElement, home: () => HTMLElement | null =
     app.did('event', () => (asks.length ? t('look.cal.invited', { names: names(asks) }) : moved ? moves(was, now) : t('look.cal.changed')), () => (back(), moved && !time.month && time.show(was.day === now.day ? day : was.day)));
   };
 }
+begun((ev, el, typed) => {
+  const [words, ...more] = typed.split('\n');
+  show(ev, el, undefined, words);
+  // All of it was typed before one could see it, Enter as well.
+  if (words && more.length) carded()?.shut();
+});
 addEventListener('pagehide', () => carded()?.shut());
 /** It isn't there any more, neither here nor, if one says so, after it. */
 export function drop(e: Note, scope: EditScope = 'all', told: Id[] = []) {
@@ -633,7 +698,7 @@ function born(ev: Note, el: HTMLElement, home: () => HTMLElement | null) {
   const who = ev.who[0];
   const p = people[who];
   const content = h('div.note.born', null,
-    h('header', null, face(who, 44), h('div', null, h('div.name', null, ev.title), h('small', null, age === null ? fullDate(ev.day) : t('birthdays.turns', { age })), h('small', null, beside(age !== null && date3(ev.day), far(ev.day, 'day'))))),
+    h('header', null, face(who, 44), h('div', null, h('div.name', null, ev.title), h('small', null, age === null ? fullDate(ev.day) : t('birthdays.turns', { age })), h('small', null, beside(age !== null && date3(ev.day), far(ev.day, 'day')))), app.at.phone ? closer() : null),
     h('div.two', null,
       p.mail && does.write ? h('button.soft.push', { type: 'button', onclick: () => (card.shut(), does.write!([who], '')) }, h('i', { html: I.pen }), h('span', null, t('look.guest.write'))) : null,
       h('button.soft', { type: 'button', onclick: () => (card.shut(), does.born(contact)) }, h('i', { html: I.person }), h('span', null, t('birthdays.openContact')))));

@@ -29,6 +29,8 @@ export class Page {
   readonly el = h('article.page.out-of-sight', null, this.bed);
   /** Another letter lies here now. */
   onopen = (_: Letter) => {};
+  /** The first of its buttons puts it away, or brings it back from there. */
+  putter = (_: Letter) => {};
   /** Its messages are here, or more of them than before. */
   onfill = (_: Letter) => {};
   /** What there is of it stands there now. */
@@ -73,7 +75,7 @@ export class Page {
     const b = (id: string, name: string, icon: typeof I.star, key: string) => h(`button.icon.${id}`, { type: 'button', title: `${name}  ${key}`, 'aria-label': name, html: icon, onclick: (e: Event) => this.onact(id, e.currentTarget as HTMLElement) });
     this.star = b('star', t('threadList.star'), I.star, 'S');
     this.bar.append(
-      h('div.pill', null, b('archive', t('threadList.archive'), I.archive, 'E'), b('later', t('look.later'), I.later, 'H'), this.star, b('more', t('common.more'), I.more, '.')),
+      h('div.pill', null, b('archive', t('threadList.archive'), I.archive, 'E'), b('trash', t('common.delete'), I.trash, '#'), b('move', t('threadList.move'), I.shelf, 'V'), b('later', t('look.later'), I.later, 'H'), this.star, b('more', t('common.more'), I.more, '.')),
       h('button.round.close', { type: 'button', title: `${t('common.close')}  Esc`, 'aria-label': t('common.close'), html: I.close, onclick: (e: Event) => this.onact('close', e.currentTarget as HTMLElement) }));
     // At the top the lining lies open. Only when something goes on below the tools it gets soft there.
     this.body.addEventListener('scroll', () => this.el.style.setProperty('--away', String(Math.min(1, this.body.scrollTop / 28))), { passive: true });
@@ -127,6 +129,14 @@ export class Page {
   /** The message that is drawn there. */
   of = (el: Element) => this.said.concat(this.mine).find((x) => x.el === el);
 
+  /** Whether that was known when it was opened. */
+  private knew = true;
+  /** What it asks for stands before what it says: that may be long, and one wants to answer. */
+  private puts(l: Letter) {
+    const [el, by] = [this.ask(l), this.said.find((s) => s.m.id === l.asks!.message && s.el.isConnected) ?? this.said.at(-1)!];
+    by.shut ? by.el.after(el) : by.asks(el);
+    if (!this.knew) (this.knew = true), this.onasks(l);
+  }
   private ask(l: Letter) {
     const v = l.asks!;
     const times = (day: number, until: number | undefined, from: number, to: number) => (v.allDay ? (until && until > day ? `${date(day)} – ${date(until)}` : t('calendar.agenda.allDay')) : span(from, to));
@@ -171,6 +181,7 @@ export class Page {
   /** It waits for something else now. */
   restate() {
     if (!this.letter) return;
+    this.putter(this.letter);
     const [old, el] = [this.inner.querySelector('.rests'), this.state(this.letter)];
     if (old && el) old.replaceWith(el);
     else if (old || el) this.folds.change(() => (old ? old.remove() : this.squeeze.el.after(el!)));
@@ -205,12 +216,14 @@ export class Page {
   }
   show(l: Letter, way = 0) {
     this.letter = l;
+    this.knew = !!l.asks;
     this.el.setAttribute('aria-label', l.subject);
     l.about = undefined;
     for (const s of [...this.said, ...this.mine]) s.end();
     this.said = [];
     this.mine = [];
     this.onopen(l);
+    this.putter(l);
     this.starred(!!l.ear, false);
     this.body.scrollTop = 0;
     this.inner.replaceChildren(h('h1.selectable', { dir: 'auto' }, l.subject), this.labels(l) ?? '', this.gist(l) ?? '', this.squeeze.el, this.state(l) ?? '');
@@ -269,6 +282,7 @@ export class Page {
       return this.sends();
     }
     for (const s of this.said) s.end(), s.el.remove();
+    this.inner.querySelector('.ask')?.remove();
     const last = all.findLast((m) => !m.flags.draft) ?? all.at(-1)!;
     const few = all.length < 4;
     this.said = all.map((m) => new Said(m, l, m.flags.draft || (m !== last && m.flags.seen && !(few && letters(m) < SHORT)), this.around));
@@ -283,23 +297,26 @@ export class Page {
     this.mine = this.sending(l).map((m) => new Said(m, l, false, this.around));
     const { whole } = l;
     const rest = whole ? h('button.more-said', { type: 'button', onclick: () => this.onwhole(whole) }, h('i.rule'), h('span', null, t('look.letter.whole', { count: whole.messageCount - 1 }))) : '';
-    this.inner.append(...els, ...(l.asks ? [this.ask(l)] : []), ...this.mine.map((s) => s.el), rest);
+    this.inner.append(...els, ...this.mine.map((s) => s.el), rest);
+    if (l.asks) this.puts(l);
     this.squeeze.take();
     const first = this.said.find((s) => !s.shut && !s.m.flags.seen) ?? this.said.find((s) => s.m === last)!;
     // One that is alone begins at its beginning, and nothing has to be measured for that.
-    if (this.said.length > 1 && first.el.offsetTop > this.body.clientHeight * 0.5) this.body.scrollTop = first.el.offsetTop - 60;
+    if (this.said.length > 1 && first.el.offsetTop > this.body.clientHeight * 0.5) this.body.scrollTop = Math.min(first.el.offsetTop - 60, this.unseen());
     if (!l.asks) void this.invited();
   }
-  /** Whether it asks for a time. That is written in a file for calendars, so the app reads it. */
+  /** How far one would have to scroll to see the end of it, above the buttons. No further than that: what it is about stays in sight as long as there is room for both. */
+  private unseen() {
+    const { body, foot } = this;
+    const stands = foot.offsetParent;
+    const under = stands ? stands.clientHeight - foot.offsetTop - parseFloat(getComputedStyle(foot).paddingTop) : 0;
+    return Math.max(0, body.scrollHeight - parseFloat(getComputedStyle(this.inner).paddingBottom) + 20 + under - body.clientHeight);
+  }
+  /** That took longer than the letter itself. */
   private async invited() {
     const l = this.letter!;
-    const by = l.messages?.findLast((x) => x.calendarMethod === 'REQUEST' || x.calendarMethod === 'CANCEL' || x.calendarMethod === 'COUNTER');
-    if (!by) return;
-    await (by.calendarMethod === 'COUNTER' ? boxes.counter(l, by.id) : boxes.invitation(l, by.id));
-    if (this.letter !== l || !l.asks || this.inner.querySelector('.ask')) return;
-    const at = this.said.find((s) => s.m.id === by.id);
-    this.folds.change(() => (at ?? this.said.at(-1)!).el.after(this.ask(l)));
-    this.onasks(l);
+    await boxes.wants(l);
+    if (this.letter === l && l.asks && !this.inner.querySelector('.ask')) this.folds.change(() => this.puts(l));
   }
   /** Something about it is another one now. */
   renew() {

@@ -26,11 +26,20 @@ const when = async (w, name) => {
 };
 export default [
   {
-    name: '0 goes to the calendar and back, d w m a are its views, t is today',
+    name: '0 goes to the calendar and back, d x w m a are its views, t is today',
     run: async (w) => {
       await w.key('0');
       await w.sees('.cal.wide .seg button.on', 'Week');
-      for (const [k, name] of [['m', 'Month'], ['a', 'List'], ['d', '3 days'], ['w', 'Week']]) await w.key(k), await w.sees('.cal.wide .seg button.on', name);
+      for (const [k, name] of [['m', 'Month'], ['a', 'List'], ['x', '3 days'], ['w', 'Week']]) await w.key(k), await w.sees('.cal.wide .seg button.on', name);
+      // A single day has the week above it, and one goes on from day to day.
+      await w.key('d');
+      await w.sees('.cal.own .seg button.on', 'Day');
+      await w.sees('.cal header .title', 'Today');
+      await w.click('.cal .next');
+      await w.sees('.cal header .title', 'Tomorrow');
+      await w.click('.cal .home.on', 'Today');
+      await w.sees('.cal header .title', 'Today');
+      await w.key('w');
       const month = await w.words('.cal header .title');
       for (let i = 0; i < 3; i++) await w.click('.cal .next');
       await w.sees('.cal header .title', 'November');
@@ -41,11 +50,11 @@ export default [
     },
   },
   {
-    name: 'an event is named where it lies, and is gone again with z',
+    name: 'an event gets its name with C and Enter, and is gone again with z',
     run: async (w) => {
       await w.calendar();
       await w.key('c');
-      await w.sees('.ev.names');
+      await w.sees('.card .framed .name');
       await w.type('Dentist');
       await w.key('Enter');
       await w.toast('In your calendar');
@@ -55,13 +64,81 @@ export default [
     },
   },
   {
+    name: 'something new opens its card at once, with all there is to say about it and a button that adds it',
+    run: async (w) => {
+      await w.calendar();
+      await w.click('.cal .write.new');
+      await w.sees('.card .framed .name');
+      // It lies in the calendar already, and says there what one types.
+      await w.sees('.cal .ev', 'New event');
+      await w.type('Haircut');
+      await w.sees('.cal .ev b', 'Haircut');
+      await w.click('.card .extra[data-id="place"]');
+      await w.type('Rosenthaler Str. 12');
+      await w.click('.card .framed .push', 'Add to the calendar');
+      await w.gone('.card');
+      await w.toast('In your calendar');
+      await w.click('.cal .ev b', 'Haircut');
+      await w.sees('.card .note .at', 'Rosenthaler Str. 12');
+      w.is(await w.count('.card .framed'), 0, 'buttons to add what is there already');
+    },
+  },
+  {
+    name: 'something new is let go of: without a word it was never there, with words one can still have it back',
+    run: async (w) => {
+      await w.calendar();
+      const were = await w.count('.cal .ev');
+      for (const how of ['button', 'Escape', 'beside']) {
+        await w.click('.cal .write.new');
+        await w.sees('.card .framed .name');
+        await w.still('.card .framed');
+        if (how === 'button') await w.click('.card .framed .two button', 'Discard');
+        else if (how === 'Escape') await w.key('Escape');
+        else await w.page.mouse.click(700, 20);
+        await w.gone('.card');
+        await w.until(async () => (await w.count('.cal .ev')) === were, `it is still there after ${how}`);
+      }
+      w.is(await w.page.locator('.toast.on').count(), 0, 'words about nothing');
+      await w.click('.cal .write.new');
+      await w.sees('.card .framed .name');
+      await w.type('Never mind');
+      await w.key('Escape');
+      await w.gone('.cal .ev', 'Never mind');
+      await w.toast('Deleted');
+      await w.key('z');
+      await w.sees('.cal .ev b', 'Never mind');
+    },
+  },
+  {
+    name: 'whoever is in the name of something new is asked with one press, in its card or right after',
+    run: async (w) => {
+      await w.calendar();
+      await w.click('.cal .write.new');
+      await w.sees('.card .framed .name');
+      await w.sees('.card .extra[data-id="invite"]', 'Invite');
+      await w.type('Coffee with Priya');
+      await w.click('.card .extra[data-id="invite"]', 'Invite Priya');
+      await w.sees('.card .guest', 'Priya Raman');
+      await w.click('.card .framed .push');
+      await w.toast('Priya will be invited');
+      await w.key('z');
+      await w.gone('.cal .ev b', 'Coffee with Priya');
+      await w.key('c');
+      await w.sees('.card .framed .name');
+      await w.type('Walk with Priya');
+      await w.key('Enter');
+      await w.click('.toast button', 'Invite Priya');
+      await w.toast('Priya will be invited');
+    },
+  },
+  {
     name: 'an event is drawn, moved, made longer, and each of it is undone',
     run: async (w) => {
       await w.calendar();
       const f = await w.$('.cal').boundingBox();
       const x = f.x + 60 + ((f.width - 60) / 7) * 1.5;
       await drag(w, [x, 520], [x, 590]);
-      await w.sees('.ev.names');
+      await w.sees('.card .framed .name');
       await w.type('Draw');
       await w.key('Enter');
       const a = await box(w, 'Draw');
@@ -114,7 +191,7 @@ export default [
     run: async (w) => {
       await w.calendar();
       await w.click('.cal .write.new');
-      await w.sees('.cal .ev input');
+      await w.sees('.card .framed .name');
       await w.type('Going through it');
       await w.key('Enter');
       await w.click('.cal .ev', 'Going through it');
@@ -261,7 +338,8 @@ export default [
       await w.calendar();
       const f = await w.$('.cal').boundingBox();
       await w.page.mouse.dblclick(f.x + 60 + ((f.width - 60) / 7) * 1.5, 136);
-      await w.sees('.cal .long .ev.names');
+      await w.sees('.card .framed .name');
+      await w.sees('.cal .long .ev', 'New event');
       await w.type('Holiday');
       await w.key('Enter');
       await w.toast('In your calendar');

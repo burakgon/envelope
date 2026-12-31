@@ -20,10 +20,20 @@ const CHECK = own('<svg width="16" height="16" viewBox="0 0 16 16" fill="none" s
 const all = new Set<Row>();
 /** Everything there is in this place, not only what the list has come to so far. */
 let whole = false;
+/** One has said that one wants several of them. Until one has taken the first, and also when one has let go of all of them. */
+let begun = false;
 export const picked = () => [...list.rows].filter((r) => all.has(r) && !r.gone);
-const written = () => picked().map((r) => r.letter!);
+/** Whether a press on one of them takes it instead of opening it. */
+export const picks = () => begun || picked().length > 0;
+/** One takes several from now on, this one first. */
+export function begin(r?: Row) {
+  begun = true;
+  if (r) turn(r, true), (last = r);
+  tell();
+}
+export const written = () => picked().map((r) => r.letter!);
 const words = h('button.how-many', { type: 'button', title: `${t('threadList.selectAll')}  ${chord('Ctrl A')}`, onclick: () => everything() });
-const rest = h('button.how-many.rest', { type: 'button', hidden: true, onclick: () => ((whole = true), tell()) });
+const rest = h('button.how-many.rest', { type: 'button', hidden: true, onclick: () => (picked().length ? ((whole = true), tell()) : everything()) });
 const act = (id: string, icon: Own, name: string, key: string, f: (el: HTMLElement) => void) => h('button.icon', { type: 'button', 'data-act': id, title: `${name}  ${key}`, 'aria-label': name, html: icon, onclick: (e: Event) => f(e.currentTarget as HTMLElement) });
 const read = act('read', I.dot, t('threadList.markRead'), 'U', () => void unread());
 const label = act('label', I.tagged, t('threadList.labelMenu'), 'L', (el) => label_(el));
@@ -39,7 +49,10 @@ function turn(r: Row, on: boolean) {
   r.el.classList.toggle('picked', on);
   r.el.setAttribute('aria-selected', String(on));
   const f = r.face!;
-  const put = () => (on ? f.append(h('i.checked', { html: CHECK })) : f.querySelector('.checked')?.remove());
+  const put = () => {
+    on ? f.append(h('i.checked', { html: CHECK })) : f.querySelector('.checked')?.remove();
+    f.classList.toggle('turned', on);
+  };
   if (calm() || !r.here) put();
   else {
     f.animate([{ scale: '1 1' }, { scale: '0 1.06' }], { duration: 80, easing: 'ease-in' }).onfinish = () => {
@@ -53,7 +66,7 @@ const shown = () => app.kind(app.mailbox());
 function tell() {
   const some = picked();
   const n = whole ? boxes.many(shown()) : some.length;
-  const on = n > 0;
+  const on = n > 0 || begun;
   if (on) {
     const s = t('threadList.selectedCount', { count: n });
     if (words.textContent !== s) {
@@ -65,22 +78,25 @@ function tell() {
     const wait = some.some((r) => r.letter!.unread);
     read.title = `${t(wait ? 'threadList.markRead' : 'message.markUnread')}  U`;
     // Labels are something of one account.
-    label.hidden = whole || !labelled(some[0].letter!) || some.some((r) => r.letter!.to !== some[0].letter!.to);
+    label.hidden = whole || !n || !labelled(some[0].letter!) || some.some((r) => r.letter!.to !== some[0].letter!.to);
     button('later').hidden = whole;
+    app.putter(button('archive'), some.map((r) => r.letter!));
     // The list has come only so far, and one has taken all of that.
     const more = !whole && app.isMail(app.box()) && some.length === letters().length ? boxes.many(shown()) : 0;
-    rest.hidden = more <= some.length;
-    rest.textContent = t('look.pick.all', { count: formatCount(more) });
+    rest.hidden = !!n && more <= some.length;
+    rest.textContent = n ? t('look.pick.all', { count: formatCount(more) }) : t('threadList.selectAll');
     app.toast.shut();
   }
   bar.classList.toggle('on', on);
+  bar.classList.toggle('none', !n);
   app.app.classList.toggle('picks', on);
   app.wake();
 }
 export function clear() {
+  turning++;
   for (const r of [...all]) turn(r, false);
   all.clear();
-  whole = false;
+  whole = begun = false;
   tell();
 }
 /** The same for each of them, one shortly after the other, and as one deed. */
@@ -99,7 +115,7 @@ async function wholly(to: 'archive' | 'trash' | 'spam' | 'inbox' | 'folder', s?:
   const say = { archive: 'look.done.archive', trash: 'look.done.trash', spam: 'look.done.spam', inbox: 'look.done.inbox' } as const;
   app.did('all', () => (to === 'folder' ? t('look.done.folder', { count: x.n, folder: s!.name }) : t(say[to], { count: x.n })), () => (x.back(), app.renewed()));
 }
-export function archive(to: 'archive' | 'trash' | 'spam' = 'archive') {
+export function archive(to: 'archive' | 'inbox' | 'trash' | 'spam' = written().every((l) => app.puts(l) === 'inbox') ? 'inbox' : 'archive') {
   if (to === 'trash' && picked().every((r) => r.letter!.box === 'trash')) {
     const rows = picked();
     // For good, and however many there are: the folder itself is emptied.
@@ -149,7 +165,7 @@ list.el.addEventListener('pointerdown', (e) => {
   if (app.at.phone || thumb(e)) return;
   const face = (e.target as Element).closest('.face');
   const r = list.find(e.clientY);
-  if (e.button || !r?.letter || (!face && !(e.shiftKey || ctrl(e)))) return;
+  if (e.button || !r?.letter || (!face && !begun && !(e.shiftKey || ctrl(e)))) return;
   e.stopImmediatePropagation();
   list.busy = true;
   if (e.shiftKey && last && !last.gone) {
@@ -194,11 +210,11 @@ export function key(e: KeyboardEvent): boolean {
     if (n?.letter) turn(n, true), (last = n);
     return true;
   }
+  if (k === 'escape' && picks()) return clear(), true;
   if (!picked().length) return false;
-  if (k === 'escape') clear();
-  else if (k === 'e') archive();
+  if (k === 'e') archive();
   else if (k === '#' || k === 'delete') archive('trash');
-  else if (k === '!') archive('spam');
+  else if (k === '!') archive(written().every((l) => l.box === 'spam') ? 'inbox' : 'spam');
   else if (k === 'h') whole || later(button('later'));
   else if (k === 'v') move(button('move'));
   else if (k === 'l') label.hidden || label_(label);
@@ -209,13 +225,16 @@ export function key(e: KeyboardEvent): boolean {
   else return false;
   return true;
 }
+/** They are still turning over. Whoever lets go of all of them meanwhile means those as well. */
+let turning = 0;
 export const everything = () => {
   const rows = letters();
   const yes = rows.some((r) => !all.has(r));
+  const one = ++turning;
   // One sees the first of them turn over one after the other.
-  rows.forEach((r, i) => (i < 40 ? after(calm() ? 0 : Math.min(260, i * 14), () => turn(r, yes)) : after(calm() ? 0 : 280, () => turn(r, yes))));
+  rows.forEach((r, i) => after(calm() ? 0 : i < 40 ? Math.min(260, i * 14) : 280, () => one === turning && turn(r, yes)));
 };
-app.onplaces.push(() => all.size && clear());
+app.onplaces.push(() => (all.size || begun) && clear());
 
 /** What lies below them: those next to each other are one drop. */
 app.drops.push(() => {

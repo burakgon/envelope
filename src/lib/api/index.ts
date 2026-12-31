@@ -9,9 +9,11 @@ export interface Pending {
   payload: unknown;
 }
 
-/** What the menu at the top of a Mac's screen asks of a window. */
+/** What the menu at the top of a Mac's screen does with a letter. */
+export type AskedOfLetter = 'reply' | 'replyAll' | 'forward' | 'archive' | 'later' | 'move' | 'star' | 'unread' | 'junk' | 'trash';
+/** What it asks of a window. */
 export interface Asked {
-  what: 'mail' | 'calendar' | 'tasks' | 'contacts' | 'find' | 'settings' | 'keys' | 'news' | 'updates' | 'print' | 'zoom';
+  what: AskedOfLetter | 'mail' | 'calendar' | 'tasks' | 'contacts' | 'find' | 'settings' | 'keys' | 'news' | 'updates' | 'print' | 'zoom';
   by?: 1 | -1 | 0;
 }
 

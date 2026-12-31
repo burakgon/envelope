@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { Thumb } from './thumb.mjs';
 import { serve, walk } from './walk.mjs';
 
-const wanted = process.env.PARTS?.split(',') ?? ['phone', 'folds', 'tablet', 'fields', 'screens'];
+const wanted = process.env.PARTS?.split(',') ?? ['hands', 'phone', 'folds', 'tablet', 'fields', 'screens'];
 const scenes = (await Promise.all(wanted.map((p) => import(`./scenes/${p}.mjs`)))).flatMap((m) => m.default);
 const site = process.env.URL ? null : await serve(process.env.DIST ?? fileURLToPath(new URL('../dist-demo', import.meta.url)));
 const failed = await walk(process.env.URL ?? site.url, scenes, {
