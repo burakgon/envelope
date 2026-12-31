@@ -181,9 +181,11 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 40
     env:
-      # The one that knows phones which fold.
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+      # What `tauri ios build` takes from tauri.ios.conf.json, for Clippy.
+      IPHONEOS_DEPLOYMENT_TARGET: "18.0"
     steps:
+      # The one that knows phones which fold.
+      - run: sudo xcode-select --switch /Applications/Xcode_27.2.app
       - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
       - run: rustup target add aarch64-apple-ios-sim
