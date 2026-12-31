@@ -48,8 +48,15 @@ export function onback(f: (b: Back) => void): ((leads: boolean) => void) | null 
   window.onback = f;
   return (leads) => void ask('back', { leads }).catch(() => {});
 }
+const hear = new Set<(high: number) => void>();
+/** Hears how high the keyboard comes, as soon as it sets off; 0 when it goes. */
+export function onkeyboard(f: (high: number) => void): () => void {
+  if (native) window.onkeyboard = (high) => { for (const f of hear) f(high); };
+  hear.add(f);
+  return () => void hear.delete(f);
+}
 declare global {
-  interface Window { onback?: (b: Back) => void }
+  interface Window { onback?: (b: Back) => void; onkeyboard?: (high: number) => void }
 }
 
 /** There is something to see: what the phone shows while an app starts goes away. */

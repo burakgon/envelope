@@ -138,7 +138,16 @@ impl Client {
         if tokio::fs::metadata(path).await.is_ok_and(|m| m.is_dir()) {
             return Ok(None);
         }
-        self.send_here(path, progress).await.map(Some)
+        let sent = self.send_here(path, progress).await?;
+        let here = PathBuf::from(path);
+        self.inner.sent.lock().insert(sent.path.clone(), here);
+        Ok(Some(sent))
+    }
+
+    /// Where a file is on this computer that the interface chose and the
+    /// server now calls `path`.
+    pub fn sent(&self, path: &str) -> Option<PathBuf> {
+        self.inner.sent.lock().get(path).cloned()
     }
 
     /// Sends a file if it is still here, and gives it the path the server has

@@ -205,9 +205,11 @@ that is not signed in, the page goes to `/?next=/connect/callback?…` (encoded)
 
 ## Web push
 
-- `GET /api/push/key` → `{"key":"<applicationServerKey, base64url>"}`; `{"key":null}` when this server has none.
+- `GET /api/push/key` → `{"key":"<applicationServerKey, base64url>","apple":false}`; `{"key":null}` when this server has
+  none. `apple`: whether it reaches iPhones and iPads, too.
 - `POST /api/push`, body: `subscription.toJSON()` (`{"endpoint","keys":{"p256dh","auth"}}`) → 204. Again is fine. 400
-  when the endpoint is not `https` on the public internet, or the person has 30 browsers already.
+  when the endpoint is not `https` on the public internet, or the person has 30 browsers already. The app on an iPhone
+  says `https://api.push.apple.com/3/device/<token>` (or `api.sandbox.push.apple.com`), and makes the keys itself.
 - `DELETE /api/push` `{"endpoint":"…"}` → 204.
 - `POST /api/push/act/{button}`, `Authorization: Slip <slip>`, no body → 204: what a button of a notification stands for
   (`archive`, `read`, `complete`), pressed where the app does not run and nobody is signed in. 401 when the slip is not
@@ -219,7 +221,7 @@ Pushed when no window of the person is in front, under the same settings as on t
 the words (`native.*` of the catalogs):
 
 ```json
-{"type":"newMail","accountId":1,"count":1,"threads":[{"id":812,"from":"Maya Chen","email":"maya@example.com","subject":"…","snippet":"…"}],"slip":"…","silent":false,"at":1766680000000}
+{"type":"newMail","accountId":1,"count":1,"unread":7,"threads":[{"id":812,"from":"Maya Chen","email":"maya@example.com","subject":"…","snippet":"…"}],"slip":"…","silent":false,"at":1766680000000}
 {"type":"followUp","threadId":812,"subject":"…","silent":true,"at":…}
 {"type":"taskDue","taskId":7,"title":"…","dueAt":…,"silent":false,"at":…}
 {"type":"reminder","eventId":3,"title":"…","start":…,"location":"…","silent":false,"at":…}
@@ -228,7 +230,14 @@ the words (`native.*` of the catalogs):
 ```
 
 - `newMail`: up to 4 threads of `count`; `snippet` only when the list shows them (`previewLines` is not 0);
-  `"machine":true` when it is not from a person.
+  `"machine":true` when it is not from a person. `unread`: how many are unread in the inboxes, for the icon.
 - `silent`: no sound (`notificationSound` is off, or it is not worth one).
 - `slip`: with one message (`count` is 1) and with `taskDue`: lets the buttons do their one thing, and nothing else.
 - Texts are cut to fit; `location` may be null.
+
+Apple does not carry web push to an app. It gets this around the same sealed message, which it cannot read either; a part
+of the app opens it on the device. `about` is what the notification is known by there, as the app writes it.
+
+```json
+{"aps":{"alert":{"title":"Envelope","loc-key":"Something new is waiting for you."},"mutable-content":1,"sound":"default"},"about":"{\"mail\":812}","sealed":"<base64url>"}
+```

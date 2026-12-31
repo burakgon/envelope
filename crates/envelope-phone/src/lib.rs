@@ -329,6 +329,17 @@ impl Phone {
         self.tell("sorts", Sorts { sorts });
     }
 
+    /// The words of notifications that the server sends while the shell does
+    /// not run. Android finds them where the shell keeps them.
+    #[cfg(target_os = "ios")]
+    pub fn words(&self, words: &std::collections::HashMap<String, String>) {
+        #[derive(Serialize)]
+        struct Words<'a> {
+            words: &'a std::collections::HashMap<String, String>,
+        }
+        self.tell("words", Words { words });
+    }
+
     pub fn notify(&self, note: &Note<'_>) {
         self.tell("notify", note);
     }

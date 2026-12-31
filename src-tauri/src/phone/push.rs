@@ -93,13 +93,17 @@ async fn connect(app: &AppHandle) -> R<()> {
     #[derive(Deserialize)]
     struct Key {
         key: Option<String>,
+        /// Whether it reaches iPhones, which only Apple does.
+        #[serde(default)]
+        apple: bool,
     }
     let cloud = cloud(app);
     let answer = cloud.client().request("GET", "/api/push/key", None).await?;
-    let Key { key } = serde_json::from_str(&answer).map_err(crate::account::failed)?;
-    // Without one this server sends none.
-    if let Some(key) = key {
-        phone(app).push(Some(&key), cloud.server().as_str());
+    let Key { key, apple } = serde_json::from_str(&answer).map_err(crate::account::failed)?;
+    match key.filter(|_| apple || cfg!(not(target_os = "ios"))) {
+        Some(key) => phone(app).push(Some(&key), cloud.server().as_str()),
+        // This server sends none here. Envelope tells of what it finds itself.
+        None => set(app, COMES, false)?,
     }
     Ok(())
 }

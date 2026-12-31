@@ -41,6 +41,7 @@ use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+use crate::apple::Apple;
 use crate::commands::{Api, Commands};
 use crate::copies::InStore;
 use crate::push::Pusher;
@@ -406,6 +407,7 @@ impl Server {
                 store,
                 public_url: PUBLIC_URL.parse().unwrap(),
                 vapid_private_key: None,
+                apple_push_key: None,
                 version: "1.2.3".into(),
             },
             setup.people.clone(),

@@ -207,6 +207,8 @@ export interface Api {
   revealPath(path: string): Promise<void>;
   attachmentUrl(id: number): string;
   inlineUrl(messageId: number, contentId: string): string;
+  /** A file somebody has just chosen to attach, by its path since then; empty where a page has the file itself. */
+  sentUrl(path: string): string;
 
   settings(): Promise<Record<string, unknown>>;
   setSetting(key: string, value: unknown): Promise<void>;

@@ -29,6 +29,7 @@ pub struct Config {
     pub google: Option<ProviderClient>,
     pub microsoft: Option<ProviderClient>,
     pub vapid_private_key: Option<String>,
+    pub apple_push_key: Option<String>,
     /// Requests come through Cloudflare, whose headers say who asks.
     pub cloudflare: bool,
     /// Mail servers in private networks may be reached (development, or a
@@ -138,6 +139,7 @@ impl Config {
             google: client("GOOGLE")?,
             microsoft: client("MICROSOFT")?,
             vapid_private_key: var(get, "ENVELOPE_VAPID_PRIVATE_KEY")?,
+            apple_push_key: var(get, "ENVELOPE_APPLE_PUSH_KEY")?,
             cloudflare: yes("ENVELOPE_BEHIND_CLOUDFLARE")?,
             reach_anywhere: yes("ENVELOPE_REACH_ANYWHERE")?,
             operator: Operator {

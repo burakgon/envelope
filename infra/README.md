@@ -277,6 +277,7 @@ machine's disk. Tofu makes the empty places and never touches them again; `secre
 | `ENVELOPE_GOOGLE_CLIENT_ID`, `_SECRET` · `ENVELOPE_MICROSOFT_CLIENT_ID`, `_SECRET` | Nobody has to sign in again. Microsoft's secret ends after two years at most; an alarm tells when a provider refuses it. A provider needs both; one alone is left out, and the journal says so |
 | `ENVELOPE_INVITES` | Codes that are gone from it stop working |
 | `ENVELOPE_VAPID_PRIVATE_KEY` | Every browser has to subscribe to notifications again, so only if it leaked |
+| `ENVELOPE_APPLE_PUSH_KEY` | Nobody notices. The team, the key's name and its file, with a colon between each: `printf '%s' "TEAM:NAME:$(tr -d '\n' < AuthKey_NAME.p8)" \| scripts/cloud/secrets.sh set ENVELOPE_APPLE_PUSH_KEY`. Without one, iPhones look for news themselves now and then |
 | The tunnel's token | In Cloudflare's dashboard: the tunnel, *Refresh token*. Then `scripts/cloud/tunnel-token.sh <account id> <tunnel id> <cell>` (`tofu -chdir=infra/cloudflare output tunnels`) and `deploy.sh --again` |
 | The KMS keys | Rotate by themselves every year; what older ones encrypted stays readable |
 

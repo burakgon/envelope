@@ -64,4 +64,4 @@ list.el.addEventListener('click', (e) => {
 for (const el of [time.field, time.long]) el.addEventListener('click', (e) => !at.phone && thumb(e) && !(e.target as Element).closest('input, .crease') && hand.press(e.target as Element, e.clientX, e.clientY));
 
 // The keyboard of a tablet lies on top of the window. What stands in it moves up.
-onkeys(() => !at.phone && at.H !== innerHeight - app.under() && app.size());
+onkeys(() => at.W && !at.phone && (app.ends(), app.wake()));

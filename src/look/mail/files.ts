@@ -104,8 +104,8 @@ export class Files {
   /** Once all of them are here. */
   ready = async () => { while (this.comes.size) await Promise.allSettled([...this.comes]); };
   async pick() {
-    // A picture somebody chooses on their phone lies there at once.
-    if (api.platform === 'phone') return this.add(await chooseFiles(true));
+    // A page gets the files themselves: what somebody chooses there lies here at once.
+    if (api.platform === 'phone' || api.platform === 'web') return this.add(await chooseFiles(true));
     try {
       const paths = await api.pickFiles();
       if (paths.length) this.put((await api.fileInfo(paths)).map((f) => ({ filename: f.filename, mimeType: f.mimeType, size: f.size, path: f.path })));
@@ -150,7 +150,8 @@ export class Files {
   private chip(a: DraftAttachment) {
     const mime = a.mimeType ?? '';
     const real: AttachmentInfo | undefined = a.attachmentId != null ? { id: a.attachmentId, filename: a.filename, mimeType: mime, size: a.size ?? 0, inline: false } as AttachmentInfo : undefined;
-    const p: Piece = real ? pieceOf(real) : { id: a.path ?? a.filename, name: a.filename, size: size(a.size ?? 0), bytes: a.size ?? 0, mime, src: a.path ? looks.get(a.path) : undefined };
+    const p: Piece = real ? pieceOf(real) : { id: a.path ?? a.filename, name: a.filename, size: size(a.size ?? 0), bytes: a.size ?? 0, mime };
+    if (a.path && !real) p.src = looks.get(a.path) ?? ((fileIconKind(mime, p.name) === 'image' && api.sentUrl(a.path)) || undefined);
     const el = chip(p, () => {
       this.all = this.all.filter((x) => x !== a);
       this.folds().change(() => el.remove());

@@ -830,8 +830,11 @@ await step('last words that did not get through as the page went: the next page 
 await step('a file goes to the server and comes back as an attachment', async () => {
   await w.write();
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), w.click('.writer .acts .icon[title^="Attach"]')]);
-  await chooser.setFiles({ name: 'plan.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
-  await w.sees('.writer .file', 'plan.txt');
+  const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  await chooser.setFiles([{ name: 'plan.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }, { name: 'dot.png', mimeType: 'image/png', buffer: dot }]);
+  await w.sees('.writer .file:not(.comes)', 'plan.txt');
+  // A picture shows what it is.
+  await w.sees('.writer .file:not(.comes):has(img)', 'dot.png');
   truth((await state()).requests.some((r) => r.path === '/api/files' && r.query.includes('plan.txt')), 'the file was not sent');
   await discard();
 });

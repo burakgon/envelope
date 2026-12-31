@@ -296,6 +296,7 @@ links that nobody has used yet. Of a link the database has only the hash of its 
 | `ENVELOPE_SIGN_UPS` | `open`, `invite` (the default) or `closed`; `ENVELOPE_INVITES`: codes for anybody, comma separated ("Inviting others", above) |
 | `ENVELOPE_GOOGLE_CLIENT_ID`, `_SECRET` · `ENVELOPE_MICROSOFT_CLIENT_ID`, `_SECRET` | Web clients; sign-in with a provider shows once it has one |
 | `ENVELOPE_VAPID_PRIVATE_KEY` | Web push |
+| `ENVELOPE_APPLE_PUSH_KEY` | Notifications on iPhones and iPads: `team:name:key`, a key of Apple's for its push service. Only who signs the app can have one |
 | `ENVELOPE_BEHIND_CLOUDFLARE` | `1`: requests come through Cloudflare, whose headers say who asks |
 | `ENVELOPE_REACH_ANYWHERE` | `1`, for development and a server at home: mail servers in private networks may be reached, also without encryption, and an AI that runs there |
 | `ENVELOPE_OPERATOR`, `ENVELOPE_CONTACT`, `ENVELOPE_PLACE` | Who runs the server, how to reach them and where it is, for `/privacy` and `/terms` |

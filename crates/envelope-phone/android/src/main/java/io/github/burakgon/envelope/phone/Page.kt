@@ -14,6 +14,8 @@ import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
+import androidx.core.view.WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.window.layout.FoldingFeature
@@ -33,6 +35,9 @@ internal class Page(private val app: AppCompatActivity) {
     private var angle: Float? = null
     private var last = ""
     private var told = false
+
+    /** How much of the page the keyboard covers. */
+    private var covered = 0
     private val waiting = mutableListOf<(JSObject) -> Unit>()
 
     private val sensors = app.getSystemService(SensorManager::class.java)
@@ -56,8 +61,18 @@ internal class Page(private val app: AppCompatActivity) {
         ViewCompat.setOnApplyWindowInsetsListener(app.window.decorView) { view, now ->
             insets = now
             look()
+            keyboard(now)
             ViewCompat.onApplyWindowInsets(view, now)
         }
+        // With somebody who goes along with it, the keyboard takes its time.
+        ViewCompat.setWindowInsetsAnimationCallback(
+            app.window.decorView,
+            object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                override fun onProgress(
+                    now: WindowInsetsCompat, all: List<WindowInsetsAnimationCompat>
+                ) = now
+            }
+        )
         web.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> look() }
         app.lifecycleScope.launch {
             WindowInfoTracker.getOrCreate(app).windowLayoutInfo(app).collect { info ->
@@ -102,6 +117,18 @@ internal class Page(private val app: AppCompatActivity) {
         if (!told || text == last) return
         last = text
         web?.evaluateJavascript("window.onshape?.($text)", null)
+    }
+
+    /**
+     * The interface hears where the keyboard will be before it sets off, and
+     * makes room together with it. The page itself knows only afterwards.
+     */
+    private fun keyboard(now: WindowInsetsCompat) {
+        val high = now.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        if (high == covered) return
+        covered = high
+        val density = app.resources.displayMetrics.density.toDouble()
+        web?.evaluateJavascript("window.onkeyboard?.(${high / density})", null)
     }
 
     /** `Told` of the interface (src/lib/stores/shape.svelte.ts), in its pixels. */

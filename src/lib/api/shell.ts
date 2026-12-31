@@ -42,8 +42,8 @@ export function subscribe<P>(event: string, cb: (payload: P) => void, target?: s
 /** What the desktop app adds to these (`tauri.ts`). */
 export type Shell = Omit<Api, 'cloud' | 'info' | 'addOAuthAccount' | 'attachmentOpen' | 'setSetting' | 'onEvent'>;
 
-/** The windows and files of this computer, and the engine's commands over `command`. */
-export function shellApi(command: Call): Shell {
+/** The windows and files of this computer, and the engine's commands over `command`. `files`: where the shell shows them. */
+export function shellApi(command: Call, files = 'att://localhost'): Shell {
   const win = getCurrentWindow();
   const openUrl = (url: string) => invoke<void>('open_url', { url });
   const engine = createEngineApi(command, openUrl);
@@ -90,8 +90,9 @@ export function shellApi(command: Call): Shell {
       return typeof r === 'string' ? r : null;
     },
     revealPath: (path) => invoke('reveal_path', { path }),
-    attachmentUrl: (id) => `att://localhost/file/${id}`,
-    inlineUrl: (messageId, cid) => `att://localhost/inline/${messageId}/${encodeURIComponent(cid)}`,
+    attachmentUrl: (id) => `${files}/file/${id}`,
+    inlineUrl: (messageId, cid) => `${files}/inline/${messageId}/${encodeURIComponent(cid)}`,
+    sentUrl: (path) => path.replace(/^upload:([^/]+)\/(.*)$/, (_, id, name) => `${files}/sent/${id}/${encodeURIComponent(name)}`),
 
     setDecorations: (native) => invoke('set_decorations', { native }),
     setNativeStrings: (strings) => invoke('set_native_strings', { strings }),

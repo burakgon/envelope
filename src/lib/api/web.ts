@@ -273,6 +273,7 @@ export async function createWebApi(): Promise<Api> {
     revealPath: async () => {},
     attachmentUrl: (id) => `/api/attachments/${id}${version(attachmentDates.get(id))}`,
     inlineUrl: (message, cid) => `/api/inline/${message}/${encodeURIComponent(cid)}${version(dates.get(message))}`,
+    sentUrl: () => '',
 
     setSetting: async (key, value) => {
       await call('settings_set', { key, value });

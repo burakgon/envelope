@@ -138,13 +138,16 @@ hears('pointerdown', (e) => {
   mine = all.filter((z) => fits(z));
   for (const z of mine) if (z.down?.(f)) quiet(400);
   timer();
-  timer = after(HOLD, () => {
+  const lies = (late: boolean) => {
     if (grip || two || !fingers.has(f.id) || owner === -2) return;
+    // A page that had much to do hears late of everything, also that the finger has long gone again.
+    if (late) return void (timer = after(40, () => lies(false)));
     for (const z of mine) {
       const g = z.hold?.(f);
       if (g) return tick(12), begin(g, f);
     }
-  });
+  };
+  timer = after(HOLD, () => lies(performance.now() - f.at > HOLD + 80));
 });
 addEventListener('pointermove', (e) => {
   const f = fingers.get(e.pointerId);
@@ -198,11 +201,22 @@ addEventListener('pointercancel', (e) => {
   const f = fingers.get(e.pointerId);
   if (f) over(f, true);
 }, true);
+// Where that comes after all, what was pressed has happened. It takes the keys from nobody.
+addEventListener('mousedown', (e) => {
+  if (!e.isTrusted || performance.now() > paid || (e.target as Element).closest('input, textarea, [contenteditable]')) return;
+  e.stopPropagation();
+  e.preventDefault();
+}, true);
 // The click that belongs to letting go opens nothing.
 addEventListener('click', (e) => {
   if (e.isTrusted) {
     owed = null;
-    if (performance.now() < paid) return e.stopPropagation(), e.preventDefault();
+    if (performance.now() < paid) {
+      // An iPhone shows its keyboard only for a click of its own.
+      const on = document.activeElement as HTMLElement | null;
+      if (on?.matches('input, textarea, [contenteditable]')) on.focus({ preventScroll: true });
+      return e.stopPropagation(), e.preventDefault();
+    }
   }
   if (performance.now() > deaf) return;
   if (!e.isTrusted && !e.detail) return;

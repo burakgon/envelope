@@ -51,10 +51,25 @@ if [ -n "${APP_STORE_CONNECT_KEY:-}" ]; then
 fi
 
 # ----- the app -----
+# Whoever signs has a part in the name of the keychain that Envelope shares with what opens its notifications. It stands in Xcode's
+# settings, where only the app itself gets it from Tauri.
+echo "DEVELOPMENT_TEAM = $APPLE_DEVELOPMENT_TEAM" >src-tauri/gen/apple/team.xcconfig
 # Without it the Rust half doesn't find the Swift half since Xcode 27.
 rustup component add llvm-tools
 bun tauri ios build --archive-only --ci --config "{\"bundle\":{\"iOS\":{\"bundleVersion\":\"${BUILD:-1}\"}}}"
 archive=$(find src-tauri/gen/apple/build -maxdepth 1 -name '*.xcarchive' | head -1)
+# With a key of App Store Connect Tauri leaves the archive unsigned. What the app may do stands in its signature, and Xcode only
+# hands on what is there: without this, Apple would tell it of nothing, and it would open nothing.
+if [ ${#asks[@]} -gt 0 ]; then
+  who=$(security find-identity -v -p codesigning | awk '/Apple Development/ && !n++ { print $2 }')
+  [ -n "$who" ] || { echo "There is no \"Apple Development\" identity to sign with." >&2; exit 1; }
+  signs() {
+    sed "s/\$(DEVELOPMENT_TEAM)/$APPLE_DEVELOPMENT_TEAM/" "$2" >"$work/may.plist"
+    codesign --force --sign "$who" --entitlements "$work/may.plist" --generate-entitlement-der "$archive/Products/Applications/$1"
+  }
+  signs Envelope.app/PlugIns/Notices.appex src-tauri/gen/apple/Notices/Notices.entitlements
+  signs Envelope.app src-tauri/gen/apple/envelope_iOS/envelope_iOS.entitlements
+fi
 
 # ----- for whom -----
 if [ "$way" = --store ]; then method=app-store-connect to=upload; else method=release-testing to=export; fi
@@ -86,5 +101,17 @@ app=$(find "$work/in/Payload" -maxdepth 1 -name '*.app')
 codesign --verify --deep --strict "$app"
 said() { plutil -extract "$1" raw "$app/Info.plist"; }
 [ "$(said CFBundleShortVersionString)" = "$version" ] || { echo "This is version $(said CFBundleShortVersionString), and not $version." >&2; exit 1; }
+# Without them an iPhone is told of nothing while Envelope is closed, or not in words.
+notices=$app/PlugIns/Notices.appex
+[ -e "$notices" ] || { echo "The part that opens notifications is missing." >&2; exit 1; }
+for one in CFBundleShortVersionString CFBundleVersion EnvelopeNotices; do
+  [ "$(plutil -extract $one raw "$notices/Info.plist")" = "$(said $one)" ] || { echo "$one is another one in the part that opens notifications." >&2; exit 1; }
+done
+[[ "$(said EnvelopeNotices)" == "$APPLE_DEVELOPMENT_TEAM".* ]] || { echo "The shared keychain is not the team's: $(said EnvelopeNotices)" >&2; exit 1; }
+for one in "$app" "$notices"; do
+  codesign -d --entitlements - --xml "$one" 2>/dev/null >"$work/may.plist"
+  grep -q "$(said EnvelopeNotices)" "$work/may.plist" || { echo "$(basename "$one") may not read the shared keychain." >&2; exit 1; }
+done
+codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q aps-environment || { echo "Apple would tell this app of nothing." >&2; exit 1; }
 [ -e "$app/PrivacyInfo.xcprivacy" ] || { echo "What Envelope tells Apple about privacy is missing." >&2; exit 1; }
 echo "Envelope $version ($(said CFBundleVersion)) for iOS $(said MinimumOSVersion) and later, $(du -h "$out/Envelope.ipa" | cut -f1 | tr -d ' ')"

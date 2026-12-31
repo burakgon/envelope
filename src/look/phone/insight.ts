@@ -16,13 +16,15 @@ function glide(b: HTMLElement, by: number) {
   const k = new Spring(0, [26, 1]).go(1);
   run((dt) => me === going && ((b.scrollTop = mix(from, from + by, k.step(dt))), !k.still(0.002)));
 }
+/** On a tablet it is the window that ends at the keyboard. Its edge takes along what it gets to on its way up. */
+const works = () => at.phone || safe.keys.to > 0;
 function caret() {
   const el = document.activeElement as HTMLElement | null;
-  if (!at.phone || !el) return;
+  if (!works() || !el) return;
   const slip = el.closest<HTMLElement>('.ev.names');
   if (slip) {
     const ev = time.book.get(slip.dataset.id!);
-    time.under_ = at.H - floor() + 6;
+    if (at.phone) time.under_ = at.H - floor() + 6;
     return void (ev && time.see(ev.from, ev.to));
   }
   const b = el.closest<HTMLElement>('.writer .body, .page .body');
@@ -35,16 +37,19 @@ function caret() {
     const n = s.focusNode!;
     r = c.height ? c : (n instanceof HTMLElement ? ((n.childNodes[s.focusOffset] as HTMLElement | undefined) ?? n) : n.parentElement!).getBoundingClientRect?.() ?? r;
   }
-  // The page may still be on its way up. What counts is where it will be: it always ends at the top of the window.
+  // The page may still be on its way up. What counts is where it will be: on a phone it always ends at the top of the
+  // window. On a tablet it has its buttons above, and a letter one writes has them below.
   const lift = b.getBoundingClientRect().top;
-  const low = floor() - EDGE + lift;
-  const high = safe.top + EDGE + lift;
+  const low = at.phone ? floor() - EDGE + lift : at.H - (el.closest('.writer') ? 76 : 36);
+  const high = at.phone ? safe.top + EDGE + lift : lift + 64;
   const by = r.bottom > low ? r.bottom - low : r.top < high ? r.top - high : 0;
-  if (Math.abs(by) > 1) glide(b, by);
+  if (Math.abs(by) <= 1) return;
+  if (at.phone || safe.keys.still(0.5)) glide(b, by);
+  else b.scrollTop += by;
 }
 let asked = false;
 const soon = () => {
-  if (asked || !at.phone) return;
+  if (asked || !works()) return;
   asked = true;
   requestAnimationFrame(() => ((asked = false), caret()));
 };
@@ -55,12 +60,13 @@ document.addEventListener('focusin', soon);
 addEventListener('resize', soon);
 let high = 0;
 onkeys(() => {
-  if (!at.phone) return;
   const k = safe.keys;
-  // There has to be enough below the last line to bring it up that far.
+  if (!at.phone) return caret();
+  // There has to be enough below the last line to bring it up that far. The drops come down to the keyboard, so there is
+  // less between the two than there is otherwise.
   if (k.to !== high) {
     high = k.to;
-    if (high) root.style.setProperty('--keys', `${high}px`), soon();
+    if (high) root.style.setProperty('--keys', `${Math.max(0, high - 56)}px`), soon();
   }
   if (!high && k.still(0.5)) root.style.setProperty('--keys', '0px');
 });

@@ -2,6 +2,8 @@
 //!
 //! - `att://localhost/inline/<message id>/<content id>`
 //! - `att://localhost/file/<attachment id>`
+//! - `att://localhost/sent/<id>/<name>`: what somebody has just attached and
+//!   the server calls `upload:<id>/<name>`. It is still here.
 
 use tauri::http::{Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
@@ -58,6 +60,7 @@ pub fn handle<R: Runtime>(
                 Ok(id) => cloud.attachment(id, version).await.ok(),
                 Err(_) => None,
             },
+            [kind, id, name] if kind == "sent" => cloud.sent(&format!("upload:{id}/{name}")),
             _ => None,
         };
         let response = match result {

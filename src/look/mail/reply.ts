@@ -489,9 +489,9 @@ class Reply extends Desk {
     // Only what was open can have been scrolled. Asking costs a layout of the whole letter.
     if (!on && this.was) this.within.scrollTop = this.el.scrollTop = 0;
     this.was = on;
-    // Whoever has read to the end still sees the end above what they write.
+    // Whoever has read to the end still sees the end above what they write. On a phone there is a lot of room below it.
     const { body } = page;
-    if (now || this.h.still(0.05)) this.follows = !now && body.scrollTop + body.clientHeight > body.scrollHeight - 12;
+    if (now || this.h.still(0.05)) this.follows = !now && body.scrollTop + body.clientHeight > body.scrollHeight - (app.at.phone ? 80 : 12);
     const hh = page.foot.classList.contains('none') ? 0 : on ? Math.min(Math.max(200, page.el.offsetHeight - 220), Math.max(96, this.within.scrollHeight + 50)) : 48;
     now ? this.h.jump(hh) : this.h.go(hh);
     app.rise.go(16 + hh + this.lifted);

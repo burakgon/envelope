@@ -7,6 +7,10 @@ fileGroups: [../../src]
 configs:
   debug: debug
   release: release
+# Whose app it is, for all that is signed (scripts/release-ios.sh writes it).
+configFiles:
+  debug: envelope.xcconfig
+  release: envelope.xcconfig
 settingGroups:
   app:
     base:
@@ -59,10 +63,18 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.14.0
-        CFBundleVersion: "0.14.0"
+        CFBundleShortVersionString: 0.15.0
+        CFBundleVersion: "0.15.0"
+        # Where it leaves something for the part that shows notifications.
+        EnvelopeNotices: $(DEVELOPMENT_TEAM).io.github.burakgon.Envelope.notices
     entitlements:
       path: envelope_iOS/envelope_iOS.entitlements
+      properties:
+        aps-environment: development
+        # The first is where it keeps its own.
+        keychain-access-groups:
+          - $(DEVELOPMENT_TEAM).io.github.burakgon.Envelope
+          - $(DEVELOPMENT_TEAM).io.github.burakgon.Envelope.notices
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full
@@ -79,6 +91,7 @@ targets:
         EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
       groups: [app]
     dependencies:
+      - target: Notices
       - framework: libapp.a
         embed: false
       - sdk: CoreGraphics.framework
@@ -96,3 +109,43 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+  # Opens what the server sends, and shows it. iOS runs it without the app.
+  Notices:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../../../crates/envelope-phone/ios/Told/Sources
+        name: Told
+      - path: ../../../crates/envelope-phone/ios/Told/Service
+        name: Service
+    info:
+      path: Notices/Info.plist
+      properties:
+        CFBundleDisplayName: Envelope
+        EnvelopeNotices: $(DEVELOPMENT_TEAM).io.github.burakgon.Envelope.notices
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).Service
+    entitlements:
+      path: Notices/Notices.entitlements
+      properties:
+        keychain-access-groups:
+          - $(DEVELOPMENT_TEAM).io.github.burakgon.Envelope.notices
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.burakgon.Envelope.Notices
+        SWIFT_VERSION: "6.0"
+        ARCHS: [arm64]
+        APPLICATION_EXTENSION_API_ONLY: true
+        SKIP_INSTALL: true
+    postBuildScripts:
+      # Apple wants both to have the same, and Tauri writes them only into the app.
+      - name: The version of the app
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+          - $(SRCROOT)/envelope_iOS/Info.plist
+        script: |
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            plutil -replace "$key" -string "$(plutil -extract "$key" raw "$SRCROOT/envelope_iOS/Info.plist")" "$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          done

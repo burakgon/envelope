@@ -25,6 +25,7 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -75,6 +76,9 @@ struct Inner {
     wire: Arc<Wire>,
     session: Arc<Session>,
     cache: Cache,
+    /// Files of this computer that the interface chose, by what the server
+    /// calls them.
+    sent: Mutex<HashMap<String, PathBuf>>,
     /// Whether the server answers.
     reach: watch::Sender<Reach>,
     /// Something happened that makes another try worth while.
@@ -134,6 +138,7 @@ impl Client {
                 session: Session::new(wire.clone(), setup.keep),
                 wire,
                 cache: Cache::new(setup.files, setup.files_limit),
+                sent: Mutex::default(),
                 reach: watch::channel(Reach {
                     online: true,
                     since: Instant::now(),
@@ -192,6 +197,7 @@ impl Client {
 
     /// Forgets the attachments and pictures kept here.
     pub async fn forget_files(&self) {
+        self.inner.sent.lock().clear();
         self.inner.cache.clear().await;
     }
 

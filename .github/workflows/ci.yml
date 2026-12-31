@@ -193,6 +193,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
+      # What opens the notifications of the server, which runs without the app.
+      - run: swift test --package-path crates/envelope-phone/ios/Told
       - run: bun tauri ios build --debug --target aarch64-sim --ci
       - run: cargo clippy -p envelope -p envelope-phone --target aarch64-apple-ios-sim -- -D warnings
 

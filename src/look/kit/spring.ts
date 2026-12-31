@@ -30,6 +30,11 @@ export class Spring {
     this.v = 0;
     return this;
   }
+  /** Everything about it lies elsewhere now: it goes on as it was, only there. */
+  shift(by: number) {
+    this.x += by;
+    this.to += by;
+  }
   step(dt: number) {
     if (cut) return (this.v = 0), (this.x = this.to);
     const [w, z] = this.feel;
