@@ -523,8 +523,13 @@ export class List {
     for (const r of old) {
       if (!r.here) continue;
       const { el } = r;
-      if (way && !calm() && r.shown) el.animate([{ translate: '0 0', opacity: 1 }, { translate: `0 ${-way * 26}px`, opacity: 0 }], { duration: 110, easing: 'cubic-bezier(.4,0,.8,.5)', fill: 'forwards' }).onfinish = () => el.remove();
-      else el.remove();
+      if (!way || calm() || !r.shown) {
+        el.remove();
+        continue;
+      }
+      const goes = el.animate([{ translate: '0 0', opacity: 1 }, { translate: `0 ${-way * 26}px`, opacity: 0 }], { duration: 110, easing: 'cubic-bezier(.4,0,.8,.5)', fill: 'forwards' });
+      // It may be the same one that lies there again as soon as one is back.
+      goes.onfinish = () => (this.rows.includes(r) || el.remove(), goes.cancel());
     }
     this.rows = rows;
     this.over = null;
