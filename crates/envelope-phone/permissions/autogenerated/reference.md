@@ -10,6 +10,32 @@
 <tr>
 <td>
 
+`envelope-phone:allow-back`
+
+</td>
+<td>
+
+Enables the back command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`envelope-phone:deny-back`
+
+</td>
+<td>
+
+Denies the back command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `envelope-phone:allow-dress`
 
 </td>

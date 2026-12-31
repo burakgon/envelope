@@ -6,6 +6,7 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "envelope-phone:allow-back",
     "envelope-phone:allow-dress",
     "envelope-phone:allow-shaped",
     "envelope-phone:allow-shown",

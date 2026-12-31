@@ -36,6 +36,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
     implementation("androidx.window:window:1.5.1")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
+    // What the server sends while Envelope does not run (Post.kt).
+    implementation("org.unifiedpush.android:connector:3.3.6")
+    implementation("org.unifiedpush.android:embedded-fcm-distributor:3.1.0")
     // Asks the system whom to trust, for Envelope's own connections (trust.rs).
     implementation("org.rustls:rustls-platform-verifier:0.2.0")
 }

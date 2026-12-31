@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the back command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-back",
+          "markdownDescription": "Enables the back command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the back command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-back",
+          "markdownDescription": "Denies the back command without any pre-configured scope."
+        },
+        {
           "description": "Enables the dress command without any pre-configured scope.",
           "type": "string",
           "const": "allow-dress",

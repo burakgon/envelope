@@ -38,5 +38,19 @@ export async function begins(): Promise<void> {
   await ask<Told>('shaped').then((s) => heard(s), (e) => console.warn('envelope: the phone does not say what shape it has', e));
 }
 
+/** Android's own way back: how far its gesture from the edge has come (`far`, up to 1) and from which side, and at last
+    whether it was meant. */
+export interface Back { how: 'moves' | 'stays' | 'goes'; far?: number; side?: number }
+/** Hears of it. Gives back what to call as soon as a step back leads somewhere, and when it doesn't any more. Elsewhere
+    there is no such thing. */
+export function onback(f: (b: Back) => void): ((leads: boolean) => void) | null {
+  if (!native || ios) return null;
+  window.onback = f;
+  return (leads) => void ask('back', { leads }).catch(() => {});
+}
+declare global {
+  interface Window { onback?: (b: Back) => void }
+}
+
 /** There is something to see: what the phone shows while an app starts goes away. */
 export const shown = () => void (native && setTimeout(() => void ask('shown').catch(() => {}), 0));

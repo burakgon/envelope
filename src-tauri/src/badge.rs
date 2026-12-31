@@ -46,6 +46,8 @@ pub fn refresh(app: &AppHandle) {
         let Some(count) = count(&app).await else {
             return;
         };
+        #[cfg(mobile)]
+        crate::system::push::clear(&app).await;
         if SHOWN.swap(count, Ordering::SeqCst) == count {
             return;
         }

@@ -6,7 +6,12 @@ use tauri::AppHandle;
 use crate::notify::{About, Note, act};
 use crate::strings;
 
+use super::push;
+
 pub fn show(app: &AppHandle, note: Note) {
+    if push::is_off(app) {
+        return;
+    }
     let Ok(about) = serde_json::to_string(&note.about) else {
         return;
     };

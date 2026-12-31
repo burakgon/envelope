@@ -15,7 +15,7 @@ use axum::extract::{Path, State};
 use axum::response::Response;
 use bytes::Bytes;
 use envelope_api::{CallError, Reply};
-use envelope_cloud::{Error, Who};
+use envelope_cloud::{Error, Via, Who};
 use envelope_core::db::misc;
 use futures::{FutureExt, StreamExt, stream};
 use http::HeaderMap;
@@ -25,6 +25,7 @@ use serde::de::IgnoredAny;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
 
 use super::answer::{self, JSON, LINES, With, Written};
 use super::body::{self, Arrived};
@@ -432,6 +433,46 @@ fn address(file: &str) -> String {
     match file.split_once('/') {
         Some((id, name)) => format!("{id}/{}", content::segment(name)),
         None => content::segment(file),
+    }
+}
+
+/// One that a button of a notification stands for: `user` need not be signed
+/// in anywhere for it.
+pub(super) async fn by_a_button(
+    inner: Arc<Inner>,
+    user: Uuid,
+    command: &str,
+    args: &Value,
+) -> Result<(), Refused> {
+    let person = inner.person(user);
+    let request = person.limits.request()?;
+    let (command, args) = (command.to_owned(), args.to_string());
+    let done = tokio::spawn(async move {
+        let _request = request;
+        let room = inner.enter(user).await?;
+        let call = Call {
+            inner,
+            person,
+            who: Who {
+                user,
+                via: Via::App(Uuid::nil()),
+            },
+            command,
+            args: Args::Part(None),
+            key: None,
+            large: None,
+        };
+        Ok::<_, Refused>(call.change(&room, &args, None).await.0)
+    });
+    let outcome = done
+        .await
+        .map_err(|e| Error::internal(format!("a button broke off: {e}")))??;
+    match outcome {
+        Ok(_) => Ok(()),
+        // The phone tries this again, and nothing else.
+        Err(e) if e.kind == "network" => Err(Error::Unavailable(e.message).into()),
+        Err(e) if e.kind == TOO_MANY => Err(Error::TooMany.into()),
+        Err(e) => Err(Error::Invalid(e.message).into()),
     }
 }
 

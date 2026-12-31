@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::state::AppState;
 
-use super::windows;
+use super::{push, windows};
 
 /// The phone says it by itself (`Said::Network`).
 pub fn watch(_: &AppHandle) {}
@@ -19,6 +19,8 @@ pub fn front(app: &AppHandle, yes: bool) {
     windows::looked_at(yes);
     if yes {
         crate::signals::woke(app);
+        crate::badge::refresh(app);
+        push::again(app);
     } else if let Some(state) = app.try_state::<AppState>() {
         // The phone may end Envelope from here on, without a word.
         state.cloud().keep();

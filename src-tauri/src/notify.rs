@@ -115,6 +115,23 @@ fn enabled(app: &AppHandle, key: &str) -> bool {
         .unwrap_or(true)
 }
 
+/// A phone hears of what happens in the mailbox from the server, too, whether
+/// Envelope runs or not.
+fn from_server(app: &AppHandle) -> bool {
+    #[cfg(mobile)]
+    return system::push::tells(app);
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        false
+    }
+}
+
+/// Whether to tell of something in the mailbox.
+fn wanted(app: &AppHandle, key: &str) -> bool {
+    !from_server(app) && enabled(app, key)
+}
+
 /// Shows one, as the system does it.
 fn show(app: &AppHandle, note: Note) {
     *LAST.lock() = Some(Instant::now());
@@ -138,7 +155,7 @@ fn sound(app: &AppHandle, name: &'static str) -> Option<&'static str> {
 pub fn new_mail(app: &AppHandle, account_id: i64, threads: &[ThreadSummary]) {
     let focused = windows::main_in_front(app);
     tracing::debug!(account_id, threads = threads.len(), focused, "new mail");
-    if !enabled(app, "notifications") || focused || threads.is_empty() {
+    if !wanted(app, "notifications") || focused || threads.is_empty() {
         return;
     }
     let (title, line, text, thread) = if let [t] = threads {
@@ -177,7 +194,7 @@ pub fn new_mail(app: &AppHandle, account_id: i64, threads: &[ThreadSummary]) {
 
 /// A sent message got no reply before its follow-up reminder.
 pub fn follow_up(app: &AppHandle, thread_id: i64, subject: &str) {
-    if !enabled(app, "notifications") {
+    if !wanted(app, "notifications") {
         return;
     }
     let note = Note {
@@ -193,7 +210,7 @@ pub fn follow_up(app: &AppHandle, thread_id: i64, subject: &str) {
 /// A task is due at this time of day. Clicking opens it; the button
 /// completes it without opening the window.
 pub fn task_due(app: &AppHandle, task_id: i64, title: &str, due_at: i64) {
-    if !enabled(app, "taskNotifications") {
+    if !wanted(app, "taskNotifications") {
         return;
     }
     let late = (now_ms() - due_at) / 60_000;
@@ -217,7 +234,7 @@ pub fn task_due(app: &AppHandle, task_id: i64, title: &str, due_at: i64) {
 }
 
 pub fn reminder(app: &AppHandle, event_id: i64, title: &str, start: i64, location: Option<&str>) {
-    if !enabled(app, "calendarNotifications") {
+    if !wanted(app, "calendarNotifications") {
         return;
     }
     let when = chrono_like(start);
@@ -256,6 +273,9 @@ fn say(app: &AppHandle, title: String, line: Option<String>, text: String) {
 
 /// A message could not be sent, for good.
 pub fn send_failed(app: &AppHandle, error: &str) {
+    if from_server(app) {
+        return;
+    }
     let title = strings::get("native.notify.notSent", "Message not sent");
     say(app, title, None, error.to_string());
 }
@@ -263,6 +283,9 @@ pub fn send_failed(app: &AppHandle, error: &str) {
 /// A message may have gone out or not, and Envelope could not find out. It is
 /// not sent again unless the person says so.
 pub fn send_unclear(app: &AppHandle, subject: &str) {
+    if from_server(app) {
+        return;
+    }
     let title = strings::get("native.notify.unclear", "Message may not have been sent");
     let subject = Some(subject.trim()).filter(|s| !s.is_empty());
     let advice = strings::get(
@@ -300,7 +323,8 @@ fn now_ms() -> i64 {
 }
 
 fn chrono_like(start_ms: i64) -> String {
-    let mins = (start_ms - now_ms()) / 60_000;
+    // It was on its way for a moment: of ten minutes, nine and a bit are left.
+    let mins = ((start_ms - now_ms()) as f64 / 60_000.0).round() as i64;
     match mins {
         m if m <= 0 => strings::get("native.reminder.now", "Starting now"),
         1 => strings::get("native.reminder.inOneMinute", "In 1 minute"),

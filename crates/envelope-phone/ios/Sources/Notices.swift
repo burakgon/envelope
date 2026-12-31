@@ -25,10 +25,26 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate, Sendable {
     UNUserNotificationCenter.current().delegate = self
   }
 
-  func ask() async {
+  /// Whether Envelope may show them, or iOS would still ask the person.
+  func may() async -> String {
+    switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+    case .notDetermined: "unasked"
+    case .denied: "no"
+    default: "yes"
+    }
+  }
+
+  /// Asks the person, if nobody did before, and says whether Envelope may.
+  func ask() async -> Bool {
+    let may = await may()
+    guard may == "unasked" else { return may == "yes" }
     let center = UNUserNotificationCenter.current()
-    guard await center.notificationSettings().authorizationStatus == .notDetermined else { return }
-    _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+    return (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+  }
+
+  /// What there is to see at the moment, by what each is about.
+  func shown() async -> [String] {
+    await UNUserNotificationCenter.current().deliveredNotifications().map(\.request.identifier)
   }
 
   func show(_ note: Note) async throws {

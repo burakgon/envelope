@@ -110,8 +110,19 @@ final class PhonePlugin: Plugin, @unchecked Sendable {
     invoke.resolve(["kept": kept])
   }
 
+  @objc func mayNotify(_ invoke: Invoke) async throws {
+    invoke.resolve(["may": await notices.may()])
+  }
+
+  /// iOS asks only once.
   @objc func askToNotify(_ invoke: Invoke) async throws {
-    await notices.ask()
+    invoke.resolve(["yes": await notices.ask()])
+  }
+
+  @objc @MainActor func notifySettings(_ invoke: Invoke) async throws {
+    if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+      await UIApplication.shared.open(url)
+    }
     invoke.resolve()
   }
 
@@ -123,6 +134,10 @@ final class PhonePlugin: Plugin, @unchecked Sendable {
   @objc func notify(_ invoke: Invoke) async throws {
     try await notices.show(try invoke.parseArgs(Note.self))
     invoke.resolve()
+  }
+
+  @objc func notified(_ invoke: Invoke) async throws {
+    invoke.resolve(["about": await notices.shown()])
   }
 
   struct About: Decodable { let about: [String] }

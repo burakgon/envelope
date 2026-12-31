@@ -88,6 +88,12 @@ fn shell_commands(invoke: Invoke) -> bool {
         system::files::file_place,
         #[cfg(mobile)]
         system::files::file_keep,
+        #[cfg(mobile)]
+        system::push::push_state,
+        #[cfg(mobile)]
+        system::push::push_enable,
+        #[cfg(mobile)]
+        system::push::push_disable,
         commands::attachment_open,
         commands::file_part_open,
         #[cfg(desktop)]

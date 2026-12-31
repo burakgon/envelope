@@ -1,5 +1,6 @@
 //! The routes of a mailbox (ROUTES.md has them exactly). All of them are for
-//! the person, never for an agent.
+//! the person, never for an agent; the buttons of a notification bring their
+//! own word for it.
 
 mod agents;
 mod ai;
@@ -43,6 +44,7 @@ pub(crate) fn router(inner: Arc<Inner>) -> Router {
         .route("/api/agents/log", get(agents::log))
         .route("/api/push/key", get(push::key))
         .route("/api/push", post(push::add).delete(push::remove))
+        .route("/api/push/act/{button}", post(push::act))
         // Each route reads its body itself, once it is known who sends it, and
         // knows how much it takes. This is for one that would forget it.
         .layer(DefaultBodyLimit::max(limits::BODY))

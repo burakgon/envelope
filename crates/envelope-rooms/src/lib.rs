@@ -24,6 +24,7 @@ mod room;
 mod rooms;
 mod runs;
 mod sign_ins;
+mod slip;
 #[cfg(test)]
 mod tests;
 

@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -56,6 +58,17 @@ internal class SortsArgs {
 }
 
 @InvokeArg
+internal class AskArgs {
+    var again = false
+}
+
+@InvokeArg
+internal class PushArgs {
+    var key: String? = null
+    var server = ""
+}
+
+@InvokeArg
 internal class AboutArgs {
     var about: Array<String> = emptyArray()
 }
@@ -76,6 +89,11 @@ internal class TouchArgs {
 }
 
 @InvokeArg
+internal class BackArgs {
+    var leads = false
+}
+
+@InvokeArg
 internal class DressArgs {
     var dark = false
     var auto = true
@@ -89,6 +107,7 @@ internal class DressArgs {
 class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     private val app = activity as AppCompatActivity
     private val page = Page(app)
+    private val back = Back(app)
     private val browser = Browser(app)
     private val files = Files(app)
     private val notices = Notices(app)
@@ -101,7 +120,25 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun load(webView: WebView) {
         page.load(webView)
+        back.load(webView)
         reach.watch()
+        app.lifecycle.addObserver(looks)
+    }
+
+    /**
+     * Whether somebody looks. Envelope is often in front before this plugin is there, and Tauri tells it only of what
+     * comes afterwards: whoever watches the window itself hears of that, too.
+     */
+    private val looks = object : DefaultLifecycleObserver {
+        override fun onResume(owner: LifecycleOwner) {
+            page.resumed()
+            Ear.look(true)
+        }
+
+        override fun onPause(owner: LifecycleOwner) {
+            page.paused()
+            Ear.look(false)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -132,16 +169,6 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         }
         // Once is enough: turned round, the window has the same again.
         intent.action = Intent.ACTION_MAIN
-    }
-
-    override fun onResume() {
-        page.resumed()
-        Ear.say("front", "yes" to true)
-    }
-
-    override fun onPause() {
-        page.paused()
-        Ear.say("front", "yes" to false)
     }
 
     // ----- what the shell asks
@@ -204,21 +231,38 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun mayNotify(invoke: Invoke) {
+        invoke.resolve(JSObject().put("may", notices.may()))
+    }
+
+    @Command
     fun askToNotify(invoke: Invoke) {
-        notices.ask()
+        notices.ask(invoke.parseArgs(AskArgs::class.java).again) { yes ->
+            invoke.resolve(JSObject().put("yes", yes))
+        }
+    }
+
+    @Command
+    fun notifySettings(invoke: Invoke) {
+        notices.settings()
         invoke.resolve()
     }
 
     @Command
     fun sorts(invoke: Invoke) {
-        notices.name(invoke.parseArgs(SortsArgs::class.java).sorts.toList())
+        Notices.name(app, invoke.parseArgs(SortsArgs::class.java).sorts.toList())
         invoke.resolve()
     }
 
     @Command
     fun notify(invoke: Invoke) {
-        notices.show(invoke.parseArgs(Note::class.java))
+        Notices.show(app, invoke.parseArgs(Note::class.java))
         invoke.resolve()
+    }
+
+    @Command
+    fun notified(invoke: Invoke) {
+        invoke.resolve(JSObject().put("about", JSArray(notices.shown())))
     }
 
     @Command
@@ -235,6 +279,9 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun push(invoke: Invoke) {
+        val args = invoke.parseArgs(PushArgs::class.java)
+        val key = args.key
+        if (key != null) Post.begin(app, key, args.server) else Post.end(app)
         invoke.resolve()
     }
 
@@ -284,6 +331,13 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun shaped(invoke: Invoke) {
         page.shaped { invoke.resolve(it) }
+    }
+
+    /** Whether a step back leads somewhere in Envelope. */
+    @Command
+    fun back(invoke: Invoke) {
+        back.leads(invoke.parseArgs(BackArgs::class.java).leads)
+        invoke.resolve()
     }
 
     /** There is something to see. */

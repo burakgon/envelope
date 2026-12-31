@@ -8,6 +8,11 @@ import app.tauri.plugin.JSObject
  * what it said before the shell listened.
  */
 internal object Ear {
+    /** Whether somebody looks at Envelope. */
+    @Volatile
+    var front = false
+        private set
+
     private var to: Channel? = null
     private val waiting = mutableListOf<JSObject>()
 
@@ -16,6 +21,11 @@ internal object Ear {
         to = channel
         waiting.forEach(channel::send)
         waiting.clear()
+    }
+
+    fun look(yes: Boolean) {
+        front = yes
+        say("front", "yes" to yes)
     }
 
     @Synchronized

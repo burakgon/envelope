@@ -1,17 +1,18 @@
-//! `/api/push`: which browsers get notifications.
+//! `/api/push`: which browsers and phones get notifications, and what the
+//! buttons of these do.
 
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::response::Response;
 use envelope_cloud::{Error, PushTarget};
-use http::StatusCode;
+use http::{HeaderMap, StatusCode, header};
 use serde::Deserialize;
 use serde_json::json;
 
 use super::answer::{self, With};
-use super::{Caller, Refused, body};
+use super::{Caller, Refused, body, call};
 use crate::limits::{PUSH_TARGETS, SMALL_BODY};
 use crate::rooms::Inner;
 
@@ -84,5 +85,32 @@ pub(super) async fn remove(
         .directory
         .remove_push_target(caller.who.user, &endpoint)
         .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/push/act/{button}`: a button of a notification, pressed where
+/// nobody is signed in at that moment. The slip that came with it says who may
+/// do what (slip.rs), and is asked for before anything else.
+pub(super) async fn act(
+    State(inner): State<Arc<Inner>>,
+    Path(button): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, Refused> {
+    let slip = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok()?.strip_prefix("Slip "));
+    let now = envelope_core::db::now_ms();
+    let (Some(pusher), Some(slip)) = (&inner.pusher, slip) else {
+        return Err(Error::SignedOut.into());
+    };
+    let slip = pusher.pen.read(slip, now).ok_or(Error::SignedOut)?;
+    let (command, args) = slip
+        .command(&button)
+        .ok_or_else(|| Error::Invalid("This notification has no such button.".into()))?;
+    let targets = inner.directory.push_targets(slip.user).await?;
+    if !slip.went_to(&targets) {
+        return Err(Error::SignedOut.into());
+    }
+    call::by_a_button(inner, slip.user, command, &args).await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -330,7 +330,8 @@ async function written(push: Push, say: Say, language: string): Promise<Note | n
 }
 
 function until(start: number, say: Say, language: string): string {
-  const minutes = Math.floor((start - Date.now()) / 60_000);
+  // It was on its way for a moment: of ten minutes, nine and a bit are left.
+  const minutes = Math.round((start - Date.now()) / 60_000);
   // It came late, to a phone that was off: when it began, not "now".
   if (minutes < -5) return new Intl.DateTimeFormat(language, { timeStyle: 'short' }).format(start);
   if (minutes <= 0) return say('native.reminder.now');

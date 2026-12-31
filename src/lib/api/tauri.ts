@@ -253,8 +253,11 @@ export async function createTauriApi(own = shellApi): Promise<Api> {
       await inBrowser('account');
       throw cancelled();
     },
-    // The shell shows the notifications itself.
-    push: { state: async () => 'unsupported', enable: async () => {}, disable: async () => {} },
+    // On a computer the shell shows the notifications itself. A phone gets them while Envelope is closed.
+    push:
+      __TARGET__ === 'phone'
+        ? { state: () => invoke('push_state'), enable: () => invoke('push_enable'), disable: () => invoke('push_disable') }
+        : { state: async () => 'unsupported', enable: async () => {}, disable: async () => {} },
     signOut: async () => {
       await nothingWaits();
       await endingSession(async () => leave(await invoke<boolean>('account_sign_out')));

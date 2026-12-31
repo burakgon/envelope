@@ -9,6 +9,7 @@ pub mod files;
 pub mod keep;
 pub mod main_window;
 pub mod notify;
+pub mod push;
 pub mod signals;
 pub mod windows;
 
@@ -73,6 +74,12 @@ pub fn run() {
             if let Some(state) = app.try_state::<AppState>() {
                 state.close();
             }
+            // Android calls it a crash when what is still at work in other
+            // threads meets what a tidy end has taken down already.
+            #[cfg(target_os = "android")]
+            unsafe {
+                libc::_exit(0)
+            }
         }
         _ => {}
     });
@@ -93,7 +100,7 @@ fn hear(app: &AppHandle, said: Said) {
         // iOS gives a copy, not something to read (`RunEvent::Opened`).
         #[cfg(target_os = "ios")]
         Said::File { .. } | Said::Shared { .. } => {}
-        Said::Push { .. } => {}
+        Said::Push { to, why } => push::came(app, to, why),
     }
 }
 
@@ -108,7 +115,7 @@ pub fn in_use(app: &AppHandle) {
             tokio::time::sleep(wait).await;
             let state = app.state::<AppState>();
             if windows::in_front(&app) && state.cloud().has_mailbox().await {
-                return phone(&app).ask_to_notify();
+                return push::begin(&app).await;
             }
             wait *= 2;
         }
@@ -116,7 +123,9 @@ pub fn in_use(app: &AppHandle) {
 }
 
 /// The page to sign in shows.
-pub fn waits(_: &AppHandle) {}
+pub fn waits(app: &AppHandle) {
+    push::end(app);
+}
 
 /// The texts of the notifications are in another language now.
 pub fn relabel(app: &AppHandle) {

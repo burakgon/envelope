@@ -204,13 +204,17 @@ that is not signed in, the page goes to `/?next=/connect/callback?…` (encoded)
 - `POST /api/push`, body: `subscription.toJSON()` (`{"endpoint","keys":{"p256dh","auth"}}`) → 204. Again is fine. 400
   when the endpoint is not `https` on the public internet, or the person has 30 browsers already.
 - `DELETE /api/push` `{"endpoint":"…"}` → 204.
+- `POST /api/push/act/{button}`, `Authorization: Slip <slip>`, no body → 204: what a button of a notification stands for
+  (`archive`, `read`, `complete`), pressed where the app does not run and nobody is signed in. 401 when the slip is not
+  ours, is older than 30 days, or its device gets no notifications any more; 400 for a button the notification does not
+  have. A 5xx or 429 may be tried again.
 
 Pushed when no window of the person is in front, under the same settings as on the desktop (`notifications`,
 `calendarNotifications`, `taskNotifications`, and each account's own). The payload is JSON for the service worker, which has
 the words (`native.*` of the catalogs):
 
 ```json
-{"type":"newMail","accountId":1,"count":1,"threads":[{"id":812,"from":"Maya Chen","subject":"…","snippet":"…"}],"silent":false,"at":1766680000000}
+{"type":"newMail","accountId":1,"count":1,"threads":[{"id":812,"from":"Maya Chen","email":"maya@example.com","subject":"…","snippet":"…"}],"slip":"…","silent":false,"at":1766680000000}
 {"type":"followUp","threadId":812,"subject":"…","silent":true,"at":…}
 {"type":"taskDue","taskId":7,"title":"…","dueAt":…,"silent":false,"at":…}
 {"type":"reminder","eventId":3,"title":"…","start":…,"location":"…","silent":false,"at":…}
@@ -218,6 +222,8 @@ the words (`native.*` of the catalogs):
 {"type":"sendUnclear","outboxId":4,"subject":"…","silent":true,"at":…}
 ```
 
-- `newMail`: up to 4 threads of `count`; `snippet` only when the list shows them (`previewLines` is not 0).
+- `newMail`: up to 4 threads of `count`; `snippet` only when the list shows them (`previewLines` is not 0);
+  `"machine":true` when it is not from a person.
 - `silent`: no sound (`notificationSound` is off, or it is not worth one).
+- `slip`: with one message (`count` is 1) and with `taskDue`: lets the buttons do their one thing, and nothing else.
 - Texts are cut to fit; `location` may be null.

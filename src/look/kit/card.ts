@@ -230,6 +230,17 @@ export class Card {
     const left = f.x + f.w / 2 < s.x + s.w / 2;
     return { x: mix(left ? s.x + 4 : s.x + s.w - 30, f.x, k), y: mix(y - 6, f.y, k), w: mix(26, f.w, k), h: mix(12, f.h, k), r: mix(6, f.r, k) };
   };
+  /** Somebody may be about to go back: so far of 1 it leans towards where it would go. */
+  leans(k: number) {
+    if (this.gone) return;
+    const [f, g] = [this.flap, this.goal];
+    const by = 0.09 * k;
+    this.l.go(mix(g.x, f.x, by), NEAR);
+    this.r.go(mix(g.x + g.w, f.x + f.w, by), NEAR);
+    this.t.go(mix(g.y, f.y, by), NEAR);
+    this.b.go(mix(g.y + g.h, f.y + f.h, by), NEAR);
+    run(this.step);
+  }
   /** What it belongs to has gone somewhere else, and one sees it there. When it shuts it goes there, too. */
   loose(home: () => HTMLElement | null) {
     this.home = home;

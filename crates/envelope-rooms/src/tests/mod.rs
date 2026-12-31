@@ -207,11 +207,14 @@ pub(crate) struct Slow {
     pub most_threads: Arc<AtomicUsize>,
     /// Ends those of `test_slow` and `test_thread` that are under way.
     pub let_go: CancellationToken,
+    /// All that were asked for, by name.
+    pub ran: Mutex<Vec<String>>,
 }
 
 #[async_trait]
 impl Commands for Slow {
     async fn call(&self, engine: &Engine, command: &str, args: &str) -> Result<Reply, CallError> {
+        self.ran.lock().push(command.to_owned());
         let json = |json: &str| Reply {
             json: json.into(),
             download: None,

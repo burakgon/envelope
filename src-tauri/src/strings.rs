@@ -38,11 +38,17 @@ pub fn known() -> bool {
     CURRENT.load(Ordering::Relaxed)
 }
 
-/// Where the translations are kept between starts.
+/// Where the translations are kept between starts. A phone reads them there
+/// too, while Envelope does not run (envelope-phone), and empties the other
+/// place when it likes.
 fn file() -> PathBuf {
-    crate::here::Paths::standard()
-        .cache
-        .join("native-strings.json")
+    let paths = crate::here::Paths::standard();
+    let place = if cfg!(mobile) {
+        paths.data
+    } else {
+        paths.cache
+    };
+    place.join("native-strings.json")
 }
 
 /// Takes the translations kept from before, if any.

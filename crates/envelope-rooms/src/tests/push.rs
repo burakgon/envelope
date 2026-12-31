@@ -126,9 +126,13 @@ async fn who_does_not_look_is_told_by_their_settings() {
     assert_eq!(told["type"], "newMail");
     assert_eq!(told["count"], 1);
     assert_eq!(told["silent"], false);
+    assert!(told["slip"].is_string());
     assert_eq!(
         told["threads"],
-        json!([{ "id": 812, "from": "Maya Chen", "subject": "Lunch", "snippet": "See you there" }])
+        json!([{
+            "id": 812, "from": "Maya Chen", "email": "maya@example.net",
+            "subject": "Lunch", "snippet": "See you there",
+        }])
     );
     room.engine.emit(new_mail(many));
     let told = until_sent(&service, 2).await.remove(1);
@@ -185,6 +189,70 @@ async fn who_does_not_look_is_told_by_their_settings() {
     let told = until_sent(&service, 4).await.remove(3);
     assert_eq!(told["type"], "reminder");
     assert_eq!(told["location"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_button_works_where_nobody_is_signed_in() {
+    let service = MockServer::start().await;
+    answer(&service, "/phone", ResponseTemplate::new(201)).await;
+    let server = server();
+    let who = server.people.join();
+    let on = target(&service, "phone").to_string();
+    server.post(&who, "/api/push", on.clone()).await;
+    let room = server.room(&who).await;
+
+    // One message can be put away or marked as read; of several, none.
+    room.engine.emit(new_mail(vec![thread(812, "Lunch")]));
+    let told = until_sent(&service, 1).await.remove(0);
+    let slip = told["slip"].as_str().unwrap().to_owned();
+    room.engine
+        .emit(new_mail(vec![thread(1, "One"), thread(2, "Two")]));
+    let told = until_sent(&service, 2).await.remove(1);
+    assert!(told.get("slip").is_none(), "{told}");
+
+    let press = |slip: &str, button: &str| {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/api/push/act/{button}"))
+            .header("authorization", format!("Slip {slip}"))
+            .body(Body::empty())
+            .unwrap();
+        let server = &server;
+        async move { server.send(request).await.status() }
+    };
+    assert_eq!(press(&slip, "archive").await, StatusCode::NO_CONTENT);
+    assert_eq!(press(&slip, "read").await, StatusCode::NO_CONTENT);
+    let ran = server.commands.ran.lock().clone();
+    assert_eq!(ran, ["archive_from_inbox", "set_flags"]);
+    // It is for nothing else, and nothing passes for it.
+    assert_eq!(press(&slip, "complete").await, StatusCode::BAD_REQUEST);
+    assert_eq!(press(&slip, "delete").await, StatusCode::BAD_REQUEST);
+    for not_one in ["", "x", &slip[1..], &slip.to_uppercase()] {
+        let got = press(not_one, "archive").await;
+        assert_eq!(got, StatusCode::UNAUTHORIZED, "{not_one:?}");
+    }
+    let bearer = Request::builder()
+        .method("POST")
+        .uri("/api/push/act/archive")
+        .header("authorization", format!("Bearer {slip}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(server.send(bearer).await.status(), StatusCode::UNAUTHORIZED);
+    // Nor does it open anything else.
+    let elsewhere = Request::builder()
+        .uri("/api/push/key")
+        .header("authorization", format!("Slip {slip}"))
+        .body(Body::empty())
+        .unwrap();
+    let got = server.send(elsewhere).await.status();
+    assert_eq!(got, StatusCode::UNAUTHORIZED);
+
+    // With the notifications of a device its slips end.
+    let endpoint = json!({ "endpoint": format!("{}/phone", service.uri()) });
+    let off = ask(&who, "DELETE", "/api/push", endpoint.to_string());
+    assert_eq!(server.send(off).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(press(&slip, "archive").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(server.commands.ran.lock().len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

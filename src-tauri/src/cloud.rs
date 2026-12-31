@@ -857,9 +857,13 @@ impl Cloud {
                 return;
             }
         }
+        #[cfg(mobile)]
+        crate::system::push::catches_up(true);
         let cloud = self.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(TOGETHER).await;
+            #[cfg(mobile)]
+            crate::system::push::catches_up(false);
             let missed = cloud.inner.missed.lock().take().unwrap_or_default();
             if missed.mail.is_empty() && missed.since.is_none() {
                 return;

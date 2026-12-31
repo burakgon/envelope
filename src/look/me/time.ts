@@ -21,7 +21,7 @@ import { calendars, calendarFor } from '../time/book';
 import { cities } from '../time/city';
 import { dye, show, tends } from '../time/which';
 import { accounts, people, person, t } from '../world';
-import { bool, folds, given, hint, link, one, part, picks, row, small, title, words } from './kit';
+import { bool, folds, given, hint, link, one, part, picks, press, row, small, title, words } from './kit';
 
 /** A day of the week as one calls it. `n`: 0 is Sunday. */
 const weekday = (n: number) => new Intl.DateTimeFormat(intlLocale(), { weekday: 'long' }).format(new Date(2024, 8, 1 + n));
@@ -107,14 +107,24 @@ function fill(url: string | null = null) {
 
 // ---------- Notifications ----------
 
-/** Here, in this browser: it has to be asked whether it may. */
+/** Here, in this browser or on this phone: it has to be asked whether it may. */
 function here() {
   const { push } = api.cloud!;
+  const phone = api.platform === 'phone';
   const holder = h('div');
   const look = async () => {
     const now = await push.state().catch(() => 'unsupported' as const);
-    const says = t(now === 'denied' ? 'cloud.push.denied' : now === 'unsupported' ? 'cloud.push.unsupported' : now === 'shared' ? 'cloud.push.shared' : 'cloud.push.desc');
-    if (now !== 'on' && now !== 'off') return holder.replaceChildren(row(t('cloud.push.title'), says));
+    const says = t(now === 'denied' ? (phone ? 'cloud.push.deniedHere' : 'cloud.push.denied') : now === 'unsupported' ? (phone ? 'cloud.push.nobody' : 'cloud.push.unsupported') : now === 'shared' ? 'cloud.push.shared' : 'cloud.push.desc');
+    // Only the phone itself can say yes again. Back from there, it is looked at once more.
+    const goes = phone && now === 'denied' ? press(t('cloud.push.toSettings'), () => {
+      void push.enable();
+      document.addEventListener('visibilitychange', function back() {
+        if (document.hidden) return;
+        document.removeEventListener('visibilitychange', back);
+        void look();
+      });
+    }) : undefined;
+    if (now !== 'on' && now !== 'off') return holder.replaceChildren(row(t('cloud.push.title'), says, goes));
     const el = bool(t('cloud.push.title'), says, now === 'on', (on) => {
       el.classList.add('busy');
       // The browser's own words are English, and meant for whoever writes pages.

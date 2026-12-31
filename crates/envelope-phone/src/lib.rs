@@ -58,6 +58,16 @@ pub struct PushTo {
     pub auth: String,
 }
 
+/// Whether Envelope may show notifications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum May {
+    Yes,
+    No,
+    /// The phone would still ask the person.
+    Unasked,
+}
+
 /// A notification to show.
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -266,10 +276,34 @@ impl Phone {
 
     // ----- notifications ---------------------------------------------------------
 
-    /// Asks the person whether Envelope may show them, if they were not asked
-    /// before.
-    pub fn ask_to_notify(&self) {
-        self.tell("askToNotify", Nothing {});
+    /// Whether Envelope may show any.
+    pub async fn may_notify(&self) -> May {
+        #[derive(Deserialize)]
+        struct Told {
+            may: May,
+        }
+        let told = self.ask::<Told>("mayNotify", Nothing {}).await;
+        told.map_or(May::No, |told| told.may)
+    }
+
+    /// Asks the person, where the phone lets Envelope ask, and answers with
+    /// whether it may. `again`: also when they were asked before.
+    pub async fn ask_to_notify(&self, again: bool) -> bool {
+        #[derive(Serialize)]
+        struct Ask {
+            again: bool,
+        }
+        #[derive(Deserialize)]
+        struct Answer {
+            yes: bool,
+        }
+        let answer = self.ask::<Answer>("askToNotify", Ask { again }).await;
+        answer.is_ok_and(|answer| answer.yes)
+    }
+
+    /// Shows the person where the phone lets them say it.
+    pub fn notify_settings(&self) {
+        self.tell("notifySettings", Nothing {});
     }
 
     /// What the sorts of notifications are called.
@@ -283,6 +317,16 @@ impl Phone {
 
     pub fn notify(&self, note: &Note<'_>) {
         self.tell("notify", note);
+    }
+
+    /// What those are about that the phone shows at the moment.
+    pub async fn notified(&self) -> Vec<String> {
+        #[derive(Deserialize)]
+        struct Notified {
+            about: Vec<String>,
+        }
+        let notified = self.ask::<Notified>("notified", Nothing {}).await;
+        notified.map_or_else(|_| Vec::new(), |notified| notified.about)
     }
 
     /// Takes back those about things nobody has to be told of any more.
@@ -303,15 +347,16 @@ impl Phone {
         self.tell("badge", Badge { count });
     }
 
-    /// Asks for an address where a server can send notifications while
+    /// Asks for an address where `server` can send notifications while
     /// Envelope does not run; `key` is the server's (VAPID). It comes with
-    /// [`Said::Push`].
-    pub fn push(&self, key: Option<&str>) {
+    /// [`Said::Push`]. Without a key it wants none any more.
+    pub fn push(&self, key: Option<&str>, server: &str) {
         #[derive(Serialize)]
         struct Push<'a> {
             key: Option<&'a str>,
+            server: &'a str,
         }
-        self.tell("push", Push { key });
+        self.tell("push", Push { key, server });
     }
 
     /// Envelope has looked for mail, as [`Said::Look`] let it.

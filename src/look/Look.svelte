@@ -84,6 +84,8 @@
       else if (event === 'asked') asked(payload as Asked);
     }
   }
+  /** Whoever asks for something wants to see that, and not the last place that may still be on its way. */
+  const meant = <A,>(does: (asked: A) => void) => (asked: A) => (look?.meant(), does(asked));
   /** The menu at the top of a Mac's screen: what is about a window comes to the one in front, the rest to the main one. */
   function asked({ what, by }: Asked) {
     if (what === 'zoom') ui.zoom(by ?? 0);
@@ -146,14 +148,14 @@
       __SHELL__ ? () => {} : onLaunch(take),
       __TARGET__ === 'web' ? startPwa() : () => {},
       api.cloud ? compose.watch() : () => {},
-      api.onMailto((url) => compose.fromMailto(url)),
-      api.onOpenFile((path) => void look?.given(path)),
-      api.onShare((shared) => void compose.fromShare(shared)),
-      api.onWebcal((url) => (cal.subscribing = url)),
-      api.onOpenThread((id) => look?.openThread(id)),
-      api.onOpenTask((id) => look?.openTask(id)),
-      api.onOpenEvent((event) => look?.openEvent(event)),
-      api.onAsked(asked),
+      api.onMailto(meant((url) => compose.fromMailto(url))),
+      api.onOpenFile(meant((path) => void look?.given(path))),
+      api.onShare(meant((shared) => void compose.fromShare(shared))),
+      api.onWebcal(meant((url) => (cal.subscribing = url))),
+      api.onOpenThread(meant((id) => look?.openThread(id))),
+      api.onOpenTask(meant((id) => look?.openTask(id))),
+      api.onOpenEvent(meant((event) => look?.openEvent(event))),
+      api.onAsked(meant(asked)),
       api.window.onResized(async () => (ui.maximized = await api.window.isMaximized())),
     ];
     (async () => {
