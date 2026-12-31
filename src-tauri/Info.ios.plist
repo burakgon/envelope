@@ -13,6 +13,9 @@
 		<string>fetch</string>
 		<string>remote-notification</string>
 	</array>
+	<!-- All encryption here is of a standard kind, and of that Apple wants no papers. In the App Store of France it would want one. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<!-- What iOS says before the camera, the microphone or the photos are used for a letter. In the other languages it stands in
 	     gen/apple/envelope_iOS/InfoPlist.xcstrings. -->
 	<key>NSCameraUsageDescription</key>
