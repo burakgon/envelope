@@ -200,6 +200,20 @@ await push({ type: 'fromTomorrow', at });
 await push('not json');
 check('one it does not know is shown all the same', await until(async () => (await shown()).length > before));
 
+// What was read on another device or is done goes with the next one that is shown.
+await push(mail(820), mail(821, { at: at + 9000 }), { type: 'taskDue', taskId: 8, title: 'Call', dueAt: at, silent: true, at });
+for (const tag of ['thread-820', 'thread-821', 'task-8']) await find(tag);
+const names = [{ mail: 820 }, { mail: 821 }, { mail: null }, { task: 8 }, { followUp: 9 }].map((name) => JSON.stringify(name));
+await push({ ...mail(1, { gone: names, at: at + 5000 }), count: 2, threads: [6, 7].map((id) => ({ id, from: 'A', subject: `Subject ${id}`, snippet: null })) });
+const left = await until(async () => {
+  const tags = (await shown()).map((n) => n.tag);
+  return !tags.some((tag) => ['thread-820', 'task-8', 'follow-up-9', 'mail-2'].includes(tag)) && tags;
+});
+check('what nobody needs any more goes', !!left, JSON.stringify((await shown()).map((n) => n.tag)));
+check('what came later stays, and the rest', ['thread-821', 'thread-812', 'task-7', 'outbox-4'].every((tag) => left?.includes(tag)), JSON.stringify(left));
+const anew = (await shown()).find((n) => n.tag === 'mail-1');
+check('those that are gone are not counted in', anew?.data.count === 2 && anew.body === '• Subject 6\n• Subject 7', JSON.stringify(anew));
+
 /** A click on a notification, as the browser tells the worker of it. */
 const click = (tag, action = '') =>
   worker().evaluate(

@@ -4,6 +4,14 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+What you read on one device no longer waits for you on the others.
+
+### Added
+- A message you have read elsewhere takes its notification from your phones, and so does a task that is done, also while Envelope is closed there. iPhones and iPads are told only a few times an hour, so there it can take a while, or until the next notification.
+
+### Fixed
+- The keys of a keyboard plugged into an Android phone or tablet work as soon as Envelope opens.
+
 ## [0.15.0] — 2026-12-31
 
 What you write stays in sight above the keyboard, on every phone and every tablet.

@@ -181,7 +181,7 @@ async function forget() {
 // The same words and buttons as on the desktop (src-tauri/src/notify.rs).
 
 /** What the server pushes (crates/envelope-rooms/ROUTES.md). */
-type Push = { silent?: boolean; at?: number } & (
+type Push = { silent?: boolean; at?: number; gone?: string[] } & (
   | { type: 'newMail'; accountId: number; count: number; threads: { id: number; from: string; subject: string; snippet?: string | null }[] }
   | { type: 'followUp'; threadId: number; subject: string }
   | { type: 'taskDue'; taskId: number; title: string; dueAt: number }
@@ -257,6 +257,7 @@ async function show(data: Pushed['data']) {
   // Something is shown for every push, also one from a newer server: browsers take the permission away otherwise.
   note ??= { title: 'Envelope', place: { kind: 'mail' } };
   const { title, body, tag, place, buttons, count, subjects } = note;
+  if (push?.gone) await takeBack(push.gone.map(tagOf), push.at ?? 0, tag);
   await sw.registration.showNotification(title, {
     body,
     tag,
@@ -272,6 +273,23 @@ async function show(data: Pushed['data']) {
   } as NotificationOptions);
 }
 
+/** Takes back what nobody needs any more: it was read on another device, or is done. What came later than `at` stays. */
+async function takeBack(gone: RegExp[], at: number, besides?: string) {
+  for (const note of await sw.registration.getNotifications()) {
+    const { timestamp = 0 } = note as Notification & { timestamp?: number };
+    if (note.tag !== besides && timestamp <= at && gone.some((tag) => tag.test(note.tag))) note.close();
+  }
+}
+
+/** The tag of what the server knows by this name (`About` in src-tauri/src/notify.rs). */
+function tagOf(name: string): RegExp {
+  const { mail, task, followUp } = JSON.parse(name) as { mail?: number | null; task?: number; followUp?: number };
+  // Several together have one for each account here.
+  if (mail === null) return /^mail-\d+$/;
+  const tag = mail !== undefined ? `thread-${mail}` : task !== undefined ? `task-${task}` : `follow-up-${followUp}`;
+  return new RegExp(`^${tag}$`);
+}
+
 type Say = (key: string, params?: Record<string, string | number>) => string;
 
 async function written(push: Push, say: Say, language: string): Promise<Note | null> {
@@ -285,7 +303,8 @@ async function written(push: Push, say: Say, language: string): Promise<Note | n
       }
       // Those of a moment ago that nobody looked at yet are counted in.
       const tag = `mail-${push.accountId}`;
-      const before = (await sw.registration.getNotifications({ tag }))[0]?.data as Shown | undefined;
+      const there = (await sw.registration.getNotifications({ tag }))[0]?.data as Shown | undefined;
+      const before = push.gone?.some((name) => tagOf(name).test(tag)) ? undefined : there;
       const count = push.count + (before?.count ?? 0);
       const subjects = [...push.threads.map((t) => t.subject), ...(before?.subjects ?? [])].slice(0, 4);
       const body = subjects.map((s) => `• ${s}`).join('\n');

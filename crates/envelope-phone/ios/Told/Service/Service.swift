@@ -9,9 +9,7 @@ final class Service: UNNotificationServiceExtension {
   ) {
     let came = request.content
     guard let note = came.mutableCopy() as? UNMutableNotificationContent,
-      let sealed = (came.userInfo["sealed"] as? String).flatMap(Data.init(base64url:)),
-      let opened = try? Kept.keys.read(Keys.self)?.open(sealed),
-      let told = try? JSONDecoder().decode(Told.self, from: opened)
+      let told = (came.userInfo["sealed"] as? String).flatMap(Told.init(sealed:))
     else {
       // As when nobody has unlocked the device since its start: what the
       // server wrote around it says only that there is something.
@@ -23,7 +21,15 @@ final class Service: UNNotificationServiceExtension {
     nonisolated(unsafe) let (shows, written, sent) = (show, note, came)
     UNUserNotificationCenter.current().getDeliveredNotifications { all in
       let before = all.map(\.request.content).first { $0.userInfo["about"] as? String == about }
-      shows(told.write(on: written, words: .kept(), before: before) ? written : sent)
+      let counts = told.isGone(about) ? nil : before
+      nonisolated(unsafe) let shown =
+        told.write(on: written, words: .kept(), before: counts) ? written : sent
+      let old = told.old(among: all.map(Shown.init), besides: about)
+      if old.isEmpty { return shows(shown) }
+      let center = UNUserNotificationCenter.current()
+      center.removeDeliveredNotifications(withIdentifiers: old)
+      // iOS ends this once something shows. When it answers, they are gone.
+      center.getDeliveredNotifications { _ in shows(shown) }
     }
   }
 }

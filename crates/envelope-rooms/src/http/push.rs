@@ -58,6 +58,7 @@ pub(super) async fn add(
         endpoint: subscription.endpoint,
         p256dh: subscription.keys.p256dh,
         auth: subscription.keys.auth,
+        app: None,
     };
     pusher.check(&target)?;
     let known = inner.directory.push_targets(caller.who.user).await?;

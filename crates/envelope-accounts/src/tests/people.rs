@@ -527,6 +527,7 @@ async fn signing_in_again_goes_on_with_what_was_there() {
         endpoint: "https://push.example/1".into(),
         p256dh: URL_SAFE_NO_PAD.encode([4; 65]),
         auth: URL_SAFE_NO_PAD.encode([5; 16]),
+        app: None,
     };
     let who = ada.who().await.unwrap();
     directory

@@ -632,3 +632,41 @@ async fn without_a_word_whom_one_writes_with_comes_first() {
     );
     assert_eq!(fx.engine.suggest_contacts("", 1).expect("one").len(), 1);
 }
+
+/// For as long a notification of it is of use.
+#[tokio::test]
+async fn a_conversation_waits_in_the_inbox_until_it_is_read_or_put_off() {
+    let fx = fixture();
+    let from = ("Maya", "maya@example.com");
+    let letter = |folder: &str, uid: u32, id: &str, flags: i64| {
+        from_named(&fx, folder, uid, id, None, from, 1_000, flags).1
+    };
+    let (one, other) = (letter("INBOX", 1, "a@x", 0), letter("INBOX", 2, "b@x", 0));
+    let read = letter("INBOX", 3, "c@x", Flags::SEEN);
+    let junk = letter("Junk", 4, "d@x", 0);
+    let waits = || {
+        let which = |c: &rusqlite::Connection| {
+            let mut all = vec![one, other, read, junk, 999];
+            all.retain(|t| mail::is_unread_in_inbox(c, *t).expect("asked"));
+            Ok(all)
+        };
+        fx.engine.db.read(which).expect("read")
+    };
+    // That of an account that is turned off is in no list.
+    assert!(waits().is_empty());
+    let on = "UPDATE accounts SET enabled = 1";
+    fx.engine
+        .db
+        .write(|tx| Ok(tx.execute(on, [])?))
+        .expect("on");
+    assert_eq!(waits(), [one, other]);
+    fx.engine.snooze(&[one], Some(i64::MAX)).expect("snooze");
+    assert_eq!(waits(), [other]);
+    fx.engine.snooze(&[one], None).expect("back");
+    let seen = FlagChange {
+        seen: Some(true),
+        flagged: None,
+    };
+    fx.engine.set_flags(&[other], &[], &seen).expect("read");
+    assert_eq!(waits(), [one]);
+}

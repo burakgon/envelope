@@ -3,6 +3,7 @@ package io.github.burakgon.envelope.phone
 import android.app.NotificationManager
 import android.content.Context
 import android.text.format.DateFormat
+import androidx.core.app.NotificationManagerCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Date
@@ -74,6 +75,25 @@ internal fun told(context: Context, push: JSONObject): Note? {
     return note
 }
 
+/**
+ * Takes back what nobody needs any more: it was read on another device, or is
+ * done. What came later than this was said stays, and `note` takes the place
+ * of the one before by itself.
+ */
+internal fun takeBack(context: Context, push: JSONObject, note: Note?) {
+    val gone = gone(push)
+    if (gone.isEmpty()) return
+    val at = push.getLong("at")
+    val old = NotificationManagerCompat.from(context).activeNotifications
+        .filter { it.tag in gone && it.tag != note?.about && it.notification.`when` <= at }
+    Notices.takeBack(context, old.map { it.tag })
+}
+
+private fun gone(push: JSONObject): Set<String> {
+    val all = push.optJSONArray("gone") ?: return emptySet()
+    return (0 until all.length()).mapTo(HashSet()) { all.getString(it) }
+}
+
 private fun newMail(context: Context, words: Words, push: JSONObject): Note? {
     val threads = push.getJSONArray("threads")
     val first = threads.optJSONObject(0) ?: return null
@@ -93,7 +113,8 @@ private fun newMail(context: Context, words: Words, push: JSONObject): Note? {
         about = JSONObject().put("mail", JSONObject.NULL).toString()
         // Those of a moment ago that nobody has looked at yet are counted in.
         val before = context.getSystemService(NotificationManager::class.java)
-            .activeNotifications.firstOrNull { it.tag == about }?.notification?.extras
+            .activeNotifications.firstOrNull { it.tag == about && about !in gone(push) }
+            ?.notification?.extras
         val subjects = (0 until threads.length()).map { threads.getJSONObject(it).text("subject") } +
             before?.getStringArray(Note.SUBJECTS).orEmpty()
         count = push.getInt("count") + (before?.getInt(Note.COUNT) ?: 0)

@@ -135,3 +135,39 @@ import UserNotifications
     #expect(try write(#"{"type":"somethingOfTomorrow"}"#) == nil)
   }
 }
+
+@Suite struct Gone {
+  let one = #"{"mail":812}"#
+  let several = #"{"mail":null}"#
+
+  func told(_ json: String) throws -> Told {
+    try JSONDecoder().decode(Told.self, from: Data(json.utf8))
+  }
+
+  @Test func onlyWhatWasToldBefore() throws {
+    let gone = try told(
+      #"{"type":"gone","gone":["{\"mail\":812}","{\"mail\":null}"],"unread":3,"at":1000}"#)
+    let all = [
+      Shown(id: "a", about: one, at: 900),
+      // Somebody wrote again since.
+      Shown(id: "b", about: one, at: 1100),
+      Shown(id: "c", about: #"{"mail":813}"#, at: 900),
+      Shown(id: "d", about: several, at: 1000),
+      Shown(id: "e", about: nil, at: 1),
+    ]
+    #expect(gone.old(among: all) == ["a", "d"])
+    // Another one about the same is about to take its place.
+    #expect(gone.old(among: all, besides: several) == ["a"])
+    #expect(gone.isGone(several) && !gone.isGone(#"{"mail":813}"#) && !gone.isGone(nil))
+    #expect(gone.unread == 3)
+    #expect(!gone.write(on: UNMutableNotificationContent(), words: Words([:]), before: nil))
+  }
+
+  @Test func nothingWithoutAWord() throws {
+    let letter = try told(#"{"type":"newMail","count":1,"threads":[{"from":"Maya"}],"at":1000}"#)
+    #expect(letter.old(among: [Shown(id: "a", about: one, at: 1)]).isEmpty)
+    let note = UNMutableNotificationContent()
+    #expect(letter.write(on: note, words: Words([:]), before: nil))
+    #expect(note.userInfo["at"] as? Double == 1000)
+  }
+}

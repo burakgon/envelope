@@ -28,6 +28,7 @@ mod sign_ins;
 mod slip;
 #[cfg(test)]
 mod tests;
+mod told;
 
 use std::path::PathBuf;
 use std::sync::Arc;

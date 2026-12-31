@@ -20,6 +20,7 @@ fn target(endpoint: &str) -> PushTarget {
         endpoint: endpoint.into(),
         p256dh: URL_SAFE_NO_PAD.encode([4; 65]),
         auth: URL_SAFE_NO_PAD.encode([5; 16]),
+        app: None,
     }
 }
 
@@ -274,6 +275,21 @@ async fn notifications_go_to_devices_that_are_signed_in() {
         .ok();
     assert!(endpoints(as_ben.user).await.is_empty());
     assert_eq!(world.count("push_targets").await, 0);
+
+    // Which of them is an app of ours is known by how it is signed in.
+    let bearer = format!("Bearer {}", super::oauth::app(&ada).await.access);
+    let headers = HeaderMap::from_iter([(http::header::AUTHORIZATION, bearer.parse().unwrap())]);
+    let app = world.accounts.who(&headers).await.unwrap().unwrap();
+    for (who, endpoint) in [(&as_ada, one), (&app, two)] {
+        directory
+            .add_push_target(who, target(endpoint))
+            .await
+            .unwrap();
+    }
+    let mut apps: Vec<_> = directory.push_targets(as_ada.user).await.unwrap();
+    apps.sort_by(|a, b| a.endpoint.cmp(&b.endpoint));
+    let apps: Vec<_> = apps.into_iter().map(|t| t.app).collect();
+    assert_eq!(apps, [None, Some(app.id())]);
 }
 
 #[tokio::test]

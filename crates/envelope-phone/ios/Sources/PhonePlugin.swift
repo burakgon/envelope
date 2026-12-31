@@ -29,7 +29,7 @@ final class PhonePlugin: Plugin, @unchecked Sendable {
   private let ear = Ear()
   @MainActor private lazy var browser = Browser()
   @MainActor private lazy var files = Files()
-  @MainActor private lazy var post = Post(ear: ear)
+  private let post: Post
   private let notices: Notices
   private let background: Background
   private let reach: Reach
@@ -43,6 +43,7 @@ final class PhonePlugin: Plugin, @unchecked Sendable {
     // Before iOS has begun with the app: what it was started for, a
     // notification that was pressed for one, is told only to who listens then.
     notices = Notices(ear: ear)
+    post = Post(ear: ear)
     background = Background(ear: ear)
     reach = Reach(ear: ear)
     super.init()

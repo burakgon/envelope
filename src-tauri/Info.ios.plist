@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Envelope looks for mail now and then while nobody looks at it (Background.swift). -->
+	<!-- Envelope looks for mail now and then while nobody looks at it (Background.swift), and hears what it need not tell of any more
+	     (Post.swift). -->
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>io.github.burakgon.Envelope.look</string>
@@ -10,6 +11,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
+		<string>remote-notification</string>
 	</array>
 	<!-- What iOS says before the camera, the microphone or the photos are used for a letter. In the other languages it stands in
 	     gen/apple/envelope_iOS/InfoPlist.xcstrings. -->

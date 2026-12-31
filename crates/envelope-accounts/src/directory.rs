@@ -193,7 +193,9 @@ impl Accounts {
         // Only of devices that are still signed in: notifications say what
         // came, and nobody else is to read that.
         let rows = ask!(self.store, db => sqlx::query(
-            "SELECT t.device, t.endpoint, t.p256dh, t.auth FROM push_targets t WHERE t.person = $1 AND ( \
+            "SELECT t.device, t.endpoint, t.p256dh, t.auth, EXISTS (SELECT 1 FROM grants a \
+             WHERE a.id = t.device AND a.kind = 'app') AS app \
+             FROM push_targets t WHERE t.person = $1 AND ( \
              EXISTS (SELECT 1 FROM sessions s WHERE s.person = t.person AND s.id = t.device \
              AND s.expires_at > $2) OR EXISTS (SELECT 1 FROM grants g WHERE g.person = t.person \
              AND g.id = t.device AND (g.expires_at IS NULL OR g.expires_at > $2)))",
@@ -204,12 +206,14 @@ impl Accounts {
         let read = || -> Result<_, sqlx::Error> {
             rows.iter()
                 .map(|row| {
+                    let device = row.try_get("device")?;
                     let target = PushTarget {
                         endpoint: row.try_get("endpoint")?,
                         p256dh: row.try_get("p256dh")?,
                         auth: row.try_get("auth")?,
+                        app: row.try_get::<bool, _>("app")?.then_some(device),
                     };
-                    Ok((row.try_get("device")?, target))
+                    Ok((device, target))
                 })
                 .collect()
         };

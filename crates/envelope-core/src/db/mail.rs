@@ -1980,6 +1980,20 @@ pub fn thread_summaries(c: &Connection, ids: &[i64]) -> Result<Vec<ThreadSummary
     Ok(out)
 }
 
+/// Whether a conversation waits in an inbox to be read, as the list of the
+/// unread there has it: put off, it is in none.
+pub fn is_unread_in_inbox(c: &Connection, thread_id: i64) -> Result<bool> {
+    let mut st = c.prepare_cached(
+        "SELECT 1 FROM thread_folders tf
+         JOIN threads t ON t.id = tf.thread_id
+         JOIN folders f ON f.id = tf.folder_id
+         JOIN accounts a ON a.id = f.account_id
+         WHERE tf.thread_id = ? AND tf.unread > 0 AND f.role = 'inbox' AND a.enabled = 1
+           AND t.snoozed_until IS NULL",
+    )?;
+    Ok(st.exists([thread_id])?)
+}
+
 /// A compiled message-list query (mailbox + filters + optional search).
 pub struct ListSql {
     pub from_where: String,

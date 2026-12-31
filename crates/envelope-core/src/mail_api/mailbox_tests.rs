@@ -372,11 +372,17 @@ async fn follow_ups_can_be_done_or_come_back_later() {
         })
         .expect("follow-up");
     assert_eq!(fx.list(Mailbox::FollowUp), [thread]);
+    let is_due = || {
+        let due = |c: &rusqlite::Connection| misc::followup_is_due(c, thread);
+        fx.engine.db.read(due).expect("due")
+    };
+    assert!(is_due());
 
     fx.engine
         .set_follow_up(&[thread], &FollowUpChange::Done)
         .expect("done");
     assert!(fx.list(Mailbox::FollowUp).is_empty());
+    assert!(!is_due());
     // Done stays done: no new reminder, and nothing to list.
     let due = fx
         .engine

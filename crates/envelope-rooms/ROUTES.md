@@ -227,6 +227,7 @@ the words (`native.*` of the catalogs):
 {"type":"reminder","eventId":3,"title":"…","start":…,"location":"…","silent":false,"at":…}
 {"type":"sendFailed","outboxId":4,"error":"…","silent":true,"at":…}
 {"type":"sendUnclear","outboxId":4,"subject":"…","silent":true,"at":…}
+{"type":"gone","gone":["{\"mail\":812}","{\"task\":7}"],"unread":5,"at":…}
 ```
 
 - `newMail`: up to 4 threads of `count`; `snippet` only when the list shows them (`previewLines` is not 0);
@@ -234,10 +235,20 @@ the words (`native.*` of the catalogs):
 - `silent`: no sound (`notificationSound` is off, or it is not worth one).
 - `slip`: with one message (`count` is 1) and with `taskDue`: lets the buttons do their one thing, and nothing else.
 - Texts are cut to fit; `location` may be null.
+- `gone`, with any of them: what nobody needs any more, because it was read on another device or is done. Each is what the
+  notification was about, as the apps write it; `{"mail":null}` stands for several messages together. A device takes those
+  back that it was told of at `at` or before, and shows the new one. It is said again for twelve hours, as not every device
+  hears everything.
+- A message of the type `gone` shows nothing. Only our own apps get it (browsers have to show something for each), a few
+  seconds after somebody read or did something, and no more often than the service likes: Apple hands over two or three an
+  hour. It has `Urgency: normal` and `Topic: gone`, so that a newer one takes the place of one still waiting.
 
 Apple does not carry web push to an app. It gets this around the same sealed message, which it cannot read either; a part
 of the app opens it on the device. `about` is what the notification is known by there, as the app writes it.
 
 ```json
 {"aps":{"alert":{"title":"Envelope","loc-key":"Something new is waiting for you."},"mutable-content":1,"sound":"default"},"about":"{\"mail\":812}","sealed":"<base64url>"}
+{"aps":{"content-available":1},"sealed":"<base64url>"}
 ```
+
+The second is the one that shows nothing: iOS wakes the app for it.

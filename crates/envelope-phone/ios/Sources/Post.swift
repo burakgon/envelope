@@ -12,8 +12,13 @@ import UIKit
 
   private let ear: Ear
 
-  init(ear: Ear) {
+  nonisolated init(ear: Ear) {
     self.ear = ear
+    // iOS may have started Envelope only for something that shows nothing, and
+    // hands it over right then.
+    NotificationCenter.default.addObserver(
+      forName: UIApplication.didFinishLaunchingNotification, object: nil, queue: nil
+    ) { _ in MainActor.assumeIsolated { self.listen() } }
   }
 
   /// Asks Apple for an address, which comes with `Said`.
@@ -28,7 +33,7 @@ import UIKit
     Kept.keys.forget()
   }
 
-  /// Apple answers the delegate of the app. Tauri's does not know these two.
+  /// Apple answers the delegate of the app. Tauri's does not know these.
   private func listen() {
     let app = UIApplication.shared
     guard Self.delegate == nil, let delegate = app.delegate else { return }
@@ -38,6 +43,17 @@ import UIKit
     let failed: @convention(block) (AnyObject, UIApplication, NSError) -> Void = {
       [ear] _, _, error in ear.say(Said(what: "push", why: error.localizedDescription))
     }
+    // What shows nothing: something was read on another device, or is done.
+    let quiet:
+      @convention(block) (
+        AnyObject, UIApplication, NSDictionary, @escaping (UIBackgroundFetchResult) -> Void
+      ) -> Void = { _, _, info, done in
+        let told = (info["sealed"] as? String).flatMap(Told.init(sealed:))
+        Task {
+          await told?.takeBack()
+          done(told == nil ? .noData : .newData)
+        }
+      }
     let kind: AnyClass = type(of: delegate)
     class_addMethod(
       kind,
@@ -49,6 +65,11 @@ import UIKit
       #selector(
         UIApplicationDelegate.application(_:didFailToRegisterForRemoteNotificationsWithError:)),
       imp_implementationWithBlock(failed), "v@:@@")
+    class_addMethod(
+      kind,
+      #selector(
+        UIApplicationDelegate.application(_:didReceiveRemoteNotification:fetchCompletionHandler:)),
+      imp_implementationWithBlock(quiet), "v@:@@@?")
     // UIKit looks only once at what a delegate knows.
     Self.delegate = delegate
     app.delegate = nil
