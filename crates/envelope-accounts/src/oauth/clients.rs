@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use envelope_cloud::{Error, Result};
+use envelope_cloud::{Error, Result, TO_PHONE};
 use envelope_net::BodyError;
 use http::StatusCode;
 use http::header::{ACCEPT, CACHE_CONTROL};
@@ -29,8 +29,6 @@ use crate::{Accounts, now, secret};
 pub const DESKTOP: &str = "envelope-desktop";
 /// On a phone it comes back to [`TO_PHONE`].
 pub const PHONE: &str = "envelope-phone";
-/// An address that iOS and Android hand to the app.
-const TO_PHONE: &str = "io.github.burakgon.envelope:/signed-in";
 
 /// Somebody who asks for access.
 #[derive(Debug, PartialEq, Eq)]

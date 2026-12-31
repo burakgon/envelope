@@ -591,6 +591,25 @@ async fn signing_in_on_a_phone() {
     assert!(!test.client.is_signed_in().await.unwrap());
 }
 
+/// What comes back is there before Envelope is in front again, and that makes
+/// new connections: what they were with the page of the browser over it, nobody
+/// knows.
+#[tokio::test]
+async fn coming_to_the_front_does_not_break_a_sign_in_off() {
+    let to = "io.github.burakgon.envelope:/signed-in";
+    let test = Test::signed_out(http1).await;
+    let _ = test.client.request("GET", "/healthz", None).await;
+    let sign_in = test.client.sign_in_to(to).unwrap();
+    let back = test.server.at.allow(sign_in.url());
+    test.server.net.die();
+    *test.server.at.tokens_take.lock() = Duration::from_millis(60);
+    let signing = tokio::spawn(async move { sign_in.finish(&back).await });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    test.client.woke();
+    signing.await.unwrap().unwrap();
+    assert!(test.client.is_signed_in().await.unwrap());
+}
+
 #[tokio::test]
 async fn a_sign_in_that_is_not_completed() {
     let test = Test::signed_out(http1).await;

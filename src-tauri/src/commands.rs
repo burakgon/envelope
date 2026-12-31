@@ -150,17 +150,15 @@ pub async fn account_add_oauth(
     mailbox: Option<serde_json::Value>,
 ) -> R<Box<RawValue>> {
     let cloud = state.cloud();
-    #[cfg(desktop)]
-    let connect = cloud.connect(provider, login_hint, mailbox, |page: &str| {
-        crate::desktop::open_link(&app, page)
+    let connect = cloud.connect(provider, login_hint, mailbox, |page| {
+        crate::desktop::show_page(&app, page)
     });
-    #[cfg(mobile)]
-    let connect = system::desktop::visiting(&app, |open| {
-        cloud.connect(provider, login_hint, mailbox, open)
-    });
-    let account = state.in_browser(connect).await?;
-    crate::windows::to_front(&app);
-    Ok(account)
+    let account = state.in_browser(connect).await;
+    // On a phone it puts the page away, however that ended.
+    if account.is_ok() || cfg!(mobile) {
+        crate::windows::to_front(&app);
+    }
+    account
 }
 
 // ----- files and links -----------------------------------------------------------

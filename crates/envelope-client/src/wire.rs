@@ -141,7 +141,7 @@ impl Wire {
     pub async fn tokens(&self, form: &[(&str, &str)], again: bool) -> Result<Tokens, Refusal> {
         let mut tries = 0;
         loop {
-            let failure = match self.ask_for_tokens(form).await {
+            let failure = match self.ask_for_tokens(form, again).await {
                 Err(Refusal::Failed(failure)) => failure,
                 done => return done,
             };
@@ -153,7 +153,7 @@ impl Wire {
         }
     }
 
-    async fn ask_for_tokens(&self, form: &[(&str, &str)]) -> Result<Tokens, Refusal> {
+    async fn ask_for_tokens(&self, form: &[(&str, &str)], again: bool) -> Result<Tokens, Refusal> {
         #[derive(Deserialize)]
         struct Given {
             access_token: String,
@@ -180,7 +180,8 @@ impl Wire {
                 Ok(Err(e)) => return Err(Refusal::Failed(e.into())),
                 Err(_) => return Err(lost()),
             },
-            () = line.lost() => return Err(lost()),
+            // What cannot be asked again gets its time.
+            () = line.lost(), if again => return Err(lost()),
         };
         if status.is_success() {
             // Anything else than tokens did not come from Envelope's server

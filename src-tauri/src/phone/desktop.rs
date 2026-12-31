@@ -1,10 +1,8 @@
 //! Links and files: what the phone does with them, and which it hands over.
 
-use std::future::pending;
 use std::path::Path;
 #[cfg(target_os = "android")]
 use std::path::PathBuf;
-use std::time::Duration;
 
 use envelope_client::Failure;
 use envelope_phone::{Stopped, phone};
@@ -13,14 +11,12 @@ use serde_json::json;
 use tauri::AppHandle;
 #[cfg(target_os = "android")]
 use tauri::Manager;
-use tokio::sync::oneshot;
 
 use crate::main_window;
 #[cfg(target_os = "android")]
 use crate::state::AppState;
 
-/// So long after the page was closed, what was done on it may still be heard.
-const LATE: Duration = Duration::from_millis(1500);
+use super::windows;
 
 /// Hands a link to the app for it.
 pub async fn open(app: &AppHandle, url: &url::Url) -> Result<(), String> {
@@ -35,42 +31,22 @@ pub async fn show(app: &AppHandle, file: &Path) -> Result<(), String> {
 }
 
 /// Shows a page in a browser, until that comes back to Envelope. Answers with
-/// the address it came back to.
+/// the address it came back to, once Envelope is in front again.
 pub async fn visit(app: &AppHandle, page: &str) -> Result<String, Failure> {
     let visited = phone(app).visit(page, super::BACK).await;
+    windows::until_in_front().await;
     visited.map_err(|e| match e {
         Stopped::Cancelled => Failure::new("cancelled", "Cancelled"),
         Stopped::Failed(why) => Failure::new("error", why),
     })
 }
 
-/// `work` has a page to show in a browser, and hears by itself how that ended.
-/// Whoever closes the page before gives it up.
-pub async fn visiting<T, W>(
-    app: &AppHandle,
-    work: impl FnOnce(Box<dyn FnOnce(&str) -> Result<(), String> + Send>) -> W,
-) -> Result<T, Failure>
-where
-    W: Future<Output = Result<T, Failure>>,
-{
-    let (shows, shown) = oneshot::channel::<String>();
-    let work = work(Box::new(move |page| {
-        let _ = shows.send(page.to_owned());
-        Ok(())
-    }));
-    let page = async {
-        let Ok(page) = shown.await else {
-            return pending().await;
-        };
-        if let Err(e) = visit(app, &page).await {
-            tokio::time::sleep(LATE).await;
-            return e;
-        }
-        pending().await
-    };
-    tokio::select! {
-        done = work => done,
-        gone = page => Err(gone),
+/// Shows a page in a browser, until the person has left it: it came back to
+/// Envelope, or they closed it.
+pub async fn show_page(app: &AppHandle, page: String) -> Result<(), Failure> {
+    match visit(app, &page).await {
+        Err(e) if e.kind != "cancelled" => Err(e),
+        _ => Ok(()),
     }
 }
 

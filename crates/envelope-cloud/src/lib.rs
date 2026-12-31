@@ -26,6 +26,10 @@ pub struct Who {
     pub via: Via,
 }
 
+/// Where a page goes back to Envelope on a phone, which has no address on the
+/// web: the app is registered there for it.
+pub const TO_PHONE: &str = "io.github.burakgon.envelope:/signed-in";
+
 /// What a request came with.
 #[derive(Debug, Clone)]
 pub enum Via {

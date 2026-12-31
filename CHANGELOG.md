@@ -22,6 +22,7 @@ Envelope is an app for Android, too, and at home on phones that fold.
 - A reminder ten minutes before an event says ten minutes, and not nine.
 - Letters that are only written on a page of their own keep off its edge.
 - After a look at another place, the inbox could begin with an empty row.
+- Adding a Google or Microsoft account works out even if the connection breaks off while you are at their page.
 - The picture for a day off can be seen again. It lay beside the window.
 - On an iPhone the page no longer grows when you type the code from your mail.
 - Screen readers read a letter in the list as what it is: who, about what and when.

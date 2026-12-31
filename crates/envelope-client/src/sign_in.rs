@@ -152,6 +152,9 @@ impl Asked {
         if let Some(name) = &device {
             form.push(("device_name", name));
         }
+        // The person was away in the browser, and a phone stops an app that
+        // nobody looks at: who knows what became of the connection.
+        self.client.wire().renew();
         match self.client.wire().tokens(&form, false).await {
             Ok(tokens) => {
                 self.client.session().begin(tokens).await;

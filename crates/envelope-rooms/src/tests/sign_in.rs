@@ -157,6 +157,59 @@ async fn somebody_elses_browser_gives_nothing_away() {
     assert_eq!(accounts(&server, &mallory).await, 1);
 }
 
+/// A phone lets an app hear nothing while a page is in front of it: the page
+/// goes back there, and the app asks what came of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_asks_how_it_ended() {
+    let server = Server::new();
+    let who = server.people.join();
+    let app = server.people.sign_in(who.user, Via::App);
+    let other = server.people.join();
+    let begin = async |who: &Who| {
+        let body = r#"{"phone":true}"#;
+        let got = server.post(who, "/api/connect/google", body).await;
+        json_of(got).await["state"].as_str().unwrap().to_owned()
+    };
+    let asked = async |who: &Who, state: &str| {
+        let got = server.get(who, &format!("/api/connect/{state}")).await;
+        (got.status().as_u16(), json_of(got).await)
+    };
+    const HOME: &str = "io.github.burakgon.envelope:/signed-in";
+
+    let state = begin(&app).await;
+    assert_eq!(
+        asked(&app, &state).await,
+        (200, json!({ "state": state, "back": false }))
+    );
+    let query = format!("state={state}&code=good");
+    let page = text_of(come_back(&server, Some(&who), &query).await).await;
+    assert!(page.contains(&format!("<a href=\"{HOME}\">")), "{page}");
+    assert!(
+        page.contains("if (here || true) location.replace("),
+        "{page}"
+    );
+    let (status, message) = asked(&app, &state).await;
+    assert_eq!(status, 200);
+    assert_eq!(message["ok"]["email"], "alex@example.com");
+    // It says so as often as it is asked, and to nobody else.
+    assert_eq!(asked(&app, &state).await.1, message);
+    assert_eq!(asked(&other, &state).await.0, 404);
+    assert_eq!(asked(&app, "google").await.0, 404);
+
+    let state = begin(&app).await;
+    let query = format!("state={state}&error=access_denied");
+    let page = text_of(come_back(&server, Some(&who), &query).await).await;
+    assert!(page.contains(HOME), "{page}");
+    let (_, message) = asked(&app, &state).await;
+    assert_eq!(message["err"]["kind"], "cancelled");
+
+    // A browser stays where it is, whatever it says of itself.
+    let state = begin(&who).await;
+    let query = format!("state={state}&error=access_denied");
+    let page = text_of(come_back(&server, Some(&who), &query).await).await;
+    assert!(!page.contains(HOME), "{page}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sign_in_can_fail_in_many_ways_and_says_how() {
     let server = Server::new();

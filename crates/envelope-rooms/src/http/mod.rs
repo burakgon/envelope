@@ -39,7 +39,10 @@ pub(crate) fn router(inner: Arc<Inner>) -> Router {
         .route("/api/attachments/{id}", get(files::attachment))
         .route("/api/inline/{message}/{cid}", get(files::inline))
         .route("/api/ai/run", post(ai::run))
-        .route("/api/connect/{provider}", post(connect::begin))
+        .route(
+            "/api/connect/{provider}",
+            get(connect::stands).post(connect::begin),
+        )
         .route("/connect/callback", get(connect::callback))
         .route("/api/agents/log", get(agents::log))
         .route("/api/push/key", get(push::key))
