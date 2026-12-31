@@ -78,10 +78,10 @@ const walks = {
     await w.click('.writer .words');
     await w.type('Hello');
     await w.look('a new letter');
-    await w.click('.knob.line .acts .dots');
+    await w.click('.knob.quill .acts .dots');
     await w.look('what else it can have');
     await shut(w);
-    await w.click('.knob.line .acts .clock');
+    await w.click('.knob.quill .acts .clock');
     await w.look('when it goes out');
     await shut(w);
     await w.click('.writer .from');

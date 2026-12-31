@@ -127,6 +127,27 @@ export default [
       await looks(w, 'a Fold, open', 'writing');
     },
   },
+  ...['a Fold, open', 'a Duo, closed'].map((name) => ({
+    name: `folds: ${name}: a question goes along with its button when the keyboard goes`,
+    with: as(name),
+    async run(w) {
+      const keys = (high) => w.page.evaluate((keys) => postMessage({ keys }), high);
+      await w.write('maya', '', 'At noon');
+      const foot = (await w.still('.knob.right .send')).y;
+      await keys(300);
+      await w.until(async () => (await w.box('.knob.right .send')).y < foot - 200, 'the buttons stay below the keyboard');
+      await w.click('.knob.right .send');
+      await w.sees('.question .asks-what', 'without a subject');
+      await w.still('.question');
+      const [, button] = await middle(w, '.kept.send');
+      const [, question] = await middle(w, '.question');
+      await keys(0);
+      await w.until(async () => Math.abs((await w.box('.kept.send')).y - foot) < 1, 'the button stays where the keyboard was');
+      const [[, b], [, q]] = [await middle(w, '.kept.send'), await middle(w, '.question')];
+      w.yes(Math.abs(b - button - (q - question)) < 2, `the button went ${b - button} down, the question ${q - question}`);
+      await looks(w, name, 'the question');
+    },
+  })),
   {
     name: 'folds: unfolded, the day lies on the free page until something is opened there',
     with: as('a Duo, open'),

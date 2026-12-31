@@ -8,6 +8,7 @@ final class Page {
   private weak var web: WKWebView?
   private var shape: ShapeView?
   private let hand = Hand()
+  private let pin = Pin()
   /// The interface was given the shape, and is told how it changes.
   private var told = false
   /// What iOS shows while it starts an app, until there is a page to see.
@@ -33,6 +34,7 @@ final class Page {
     web.scrollView.isScrollEnabled = false
     web.scrollView.bounces = false
     web.scrollView.contentInsetAdjustmentBehavior = .never
+    web.scrollView.delegate = pin
     web.allowsLinkPreview = false
     #if DEBUG
       web.isInspectable = true
@@ -42,17 +44,55 @@ final class Page {
       (UIApplication.didBecomeActiveNotification, true),
       (UIApplication.willResignActiveNotification, false),
     ] {
-      center.addObserver(forName: name, object: nil, queue: .main) { _ in
+      center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         ear.say(Said(what: "front", yes: yes))
+        if yes { MainActor.assumeIsolated { self?.listen() } }
+      }
+    }
+    for name in [
+      UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification,
+    ] {
+      center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+        let goes = note.name == UIResponder.keyboardWillHideNotification
+        let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+        MainActor.assumeIsolated { self?.keyboard(goes ? nil : end) }
       }
     }
   }
 
+  /// The interface hears where the keyboard will be the moment it sets off, and
+  /// makes room together with it. The page itself knows only afterwards.
+  private func keyboard(_ end: CGRect?) {
+    guard let web, let screen = web.window?.screen else { return }
+    let at = end.map { web.convert($0, from: screen.coordinateSpace) }
+    // A page that is shown over this one has a keyboard of its own, and nobody says when that goes.
+    let ours = web.scrollView.subviews.contains(where: \.isFirstResponder)
+    var high = 0.0
+    // On an iPad it can also float, or be in two halves: then it is in nobody's way. The small bar
+    // that is left of it beside a real keyboard says that it lies higher than it does.
+    if ours, let at, at.maxY > web.bounds.maxY - 90, at.width > web.bounds.width / 2 {
+      high = max(0, min(at.height, web.bounds.maxY - at.minY))
+    }
+    web.evaluateJavaScript("window.onkeyboard?.(\(high))")
+  }
+
   var window: UIWindow? { web?.window }
+
+  /// iOS gives a page the keys with the first touch, and is slow about it: its
+  /// click came so late that no keyboard came with it. One that is plugged in
+  /// would have to wait for that touch, too.
+  private func listen() {
+    guard curtain == nil, let web, let root = web.window?.rootViewController,
+      root.presentedViewController == nil,
+      !web.scrollView.subviews.contains(where: \.isFirstResponder)
+    else { return }
+    web.becomeFirstResponder()
+  }
 
   func appear() {
     guard let curtain else { return }
     self.curtain = nil
+    listen()
     UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
       curtain.alpha = 0
     } completion: { _ in curtain.removeFromSuperview() }
@@ -100,6 +140,15 @@ final class Page {
     }
     top.present(controller, animated: true)
     return true
+  }
+}
+
+/// To show what has the cursor above the keyboard, WebKit moves the whole page
+/// up, and leaves it there: the letter one answers is gone, and what one presses
+/// lies below the clock. The interface has made room for both already.
+private final class Pin: NSObject, UIScrollViewDelegate {
+  func scrollViewDidScroll(_ page: UIScrollView) {
+    if page.contentOffset != .zero { page.contentOffset = .zero }
   }
 }
 

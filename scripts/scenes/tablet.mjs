@@ -11,15 +11,8 @@ const carry = async (w, subject, place) => {
   const { y, list } = await row(w, subject);
   const goal = await w.$(`.way[data-way="${place}"]`).boundingBox();
   const from = [list.x + list.width * 0.55, y];
-  // On a busy computer the finger may seem to lie still for a moment, and gets the menu.
-  for (let i = 0; i < 3; i++) {
-    await w.down(...from);
-    await w.to(from[0] - 60, y, 120);
-    if (!(await w.count('.card'))) break;
-    await w.up();
-    await w.key('Escape');
-    await w.gone('.card');
-  }
+  await w.down(...from);
+  await w.to(from[0] - 60, y, 120);
   await w.to(goal.x + goal.width / 2, goal.y + goal.height / 2, 420);
   await w.wait(260);
 };
@@ -266,6 +259,40 @@ export default [
       w.yes(words.y > 0 && send.y + send.height < 430, `Send ends at ${send.y + send.height}`);
       await w.click('.writer .send');
       await w.toast('');
+    },
+  },
+  {
+    name: 'the window rises with the keyboard, and what one writes stays in sight',
+    with: { ...wide, at: '?safe=24,20' },
+    async run(w) {
+      const keys = (high) => w.page.evaluate((keys) => postMessage({ keys }, '*'), high);
+      /** Where the text one writes ends, and where the lower edge of its page is. */
+      const ends = () => w.page.evaluate(() => {
+        const at = getSelection().getRangeAt(0).cloneRange();
+        const last = at.getClientRects()[0] ?? at.startContainer.parentElement.getBoundingClientRect();
+        return { words: Math.round(last.bottom), page: Math.round(document.querySelector('.page.writer').getBoundingClientRect().bottom) };
+      });
+      await w.click('.write');
+      await w.sees('.writer .to input');
+      await w.still('.writer .to input');
+      await w.click('.writer .own-words');
+      for (let i = 1; i < 24; i++) await w.type(`${i}`), await w.key('Enter');
+      await w.type('the end');
+      const before = await ends();
+      w.yes(before.words > 520, `the text only goes down to ${before.words}`);
+      await keys(400);
+      // On its way it is somewhere between: it comes along, and doesn't jump.
+      const way = [];
+      for (let i = 0; i < 40; i++) way.push((await ends()).page), await w.wait(16);
+      await w.wait(300);
+      const now = await ends();
+      w.yes(now.page <= 834 - 400, `the page ends at ${now.page}`);
+      w.yes(way.some((y) => y > now.page + 20 && y < before.page - 20), `it jumped: ${[...new Set(way)].join(' ')}`);
+      w.yes(now.words < now.page, `the text ends at ${now.words}, the page at ${now.page}`);
+      await w.look('a long letter with the keyboard', false);
+      await keys(0);
+      await w.wait(700);
+      w.is((await ends()).page, before.page, 'where the page ends without it');
     },
   },
 ];

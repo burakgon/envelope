@@ -1,4 +1,5 @@
 // What a phone keeps at its edges, and where it folds, for the pages before the app.
+import { onkeyboard } from '../lib/native';
 import { look, onshape, shape } from '../lib/stores/shape.svelte';
 
 /**
@@ -6,11 +7,12 @@ import { look, onshape, shape } from '../lib/stores/shape.svelte';
  * `up` where there are two pages, `across` where the phone stands half open on a table.
  */
 export function edges(el: HTMLElement) {
+  let keys = 0;
   const lay = () => {
     look();
     const { innerWidth: W, innerHeight: H } = window;
     const { top, right, bottom, left, folds, half } = shape;
-    for (const [side, far] of Object.entries({ top, right, bottom, left })) el.style.setProperty(`--e-${side}`, `${far}px`);
+    for (const [side, far] of Object.entries({ top, right, bottom: Math.max(bottom, keys), left, keys })) el.style.setProperty(`--e-${side}`, `${far}px`);
     const within = (from: number, to: number, all: number) => from > all * 0.3 && to < all * 0.7;
     const up = folds.filter((f) => f.h > H * 0.9 && within(f.x, f.x + f.w, W)).at(-1);
     const across = half ? folds.find((f) => f.w > W * 0.9 && within(f.y, f.y + f.h, H)) : undefined;
@@ -22,10 +24,12 @@ export function edges(el: HTMLElement) {
   lay();
   addEventListener('resize', lay);
   const off = onshape(lay);
+  const quiet = onkeyboard((high) => ((keys = high), lay()));
   return {
     destroy: () => {
       removeEventListener('resize', lay);
       off();
+      quiet();
     },
   };
 }

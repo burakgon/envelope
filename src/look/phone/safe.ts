@@ -1,4 +1,5 @@
 // What of the screen isn't there for us: where the camera is, the line at the bottom, and the keyboard.
+import { ios, onkeyboard } from '../../lib/native';
 import { look as looks, shape } from '../../lib/stores/shape.svelte';
 import { Spring } from '../kit/spring';
 import { run } from '../kit/clock';
@@ -30,13 +31,17 @@ const wake = () => { for (const f of all) f(); };
 const step = (dt: number) => (safe.keys.step(dt), wake(), !safe.keys.still(0.1));
 export function keys(high: number) {
   if (Math.abs(high - safe.keys.to) < 1) return;
-  safe.keys.go(high, [high ? 22 : 26, 1]);
+  // As fast as the keyboard is itself. What an iPhone says gets here when that is on its way already.
+  safe.keys.go(high, [ios ? 34 : high ? 24 : 26, 1]);
   run(step);
 }
 // Where a phone is only shown in a window, so is its keyboard.
 const shown = (__TARGET__ === 'demo' || import.meta.env.DEV) && /[?&](safe|shape)=/.test(location.search);
 if (shown) addEventListener('message', (e) => typeof e.data?.keys === 'number' && keys(e.data.keys));
 if (import.meta.env.DEV) Object.assign(window, { __keys: keys });
+/** The phone says it itself, and sooner: a page hears of its keyboard only when that is there. */
+let told = false;
+onkeyboard((high) => ((told = true), keys(high)));
 const v = window.visualViewport;
 /** What is lower than this is no keyboard, but a bar of the browser that comes and goes. In an app of its own there is none:
     what lies there is what the system shows for a keyboard one has plugged in. */
@@ -47,7 +52,7 @@ if (v) {
     // Zoomed in it says something else.
     if (v.scale > 1.02) return;
     const high = innerHeight - v.height - v.offsetTop;
-    keys(high > LEAST ? high : 0);
+    if (!told) keys(high > LEAST ? high : 0);
     if (high > LEAST && (scrollY || v.offsetTop)) scrollTo(0, 0);
   };
   v.addEventListener('resize', see);

@@ -7,7 +7,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { CloudSession } from '../lib/api/types';
 import { emptyDisk, forgetPeople } from '../lib/cloud/disk';
 import { onSignedOut, signedInAgain } from '../lib/cloud/http';
-import { renewed, start } from '../lib/cloud/person';
+import { renewed, start, visitOf } from '../lib/cloud/person';
 import { rawMessages, setLanguage, storedLanguage } from '../lib/i18n';
 import { shown } from '../lib/native';
 import { errorMessage } from '../lib/stores/toasts.svelte';
@@ -38,6 +38,7 @@ async function signIn({ state, error = null, again = null }: { state: AccountSta
     await invoke('page_shown');
     return new Promise(() => {});
   }
+  if (!again) visitOf(null);
   await setLanguage(storedLanguage());
   // The pages in the browser and the menu of the tray speak the same language.
   void invoke('set_native_strings', { strings: rawMessages('native.') }).catch(() => {});
@@ -63,6 +64,7 @@ async function signIn({ state, error = null, again = null }: { state: AccountSta
 }
 
 function open(session: CloudSession) {
+  visitOf(session.user.id);
   start({ session, own: true });
   onSignedOut(() => ended(session));
   onTold((told) => {

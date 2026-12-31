@@ -59,7 +59,7 @@ class Deck {
   readonly more = new Slot('more');
   readonly mid = new Slot('mid');
   /** What one writes in. It is as long as its page, whatever the others do. */
-  readonly pen = new Slot('line');
+  readonly pen = new Slot('quill');
   readonly right = new Slot('right');
   readonly el = h('div.deck', null, h('i.dusk'), this.left.el, this.more.el, this.mid.el, this.pen.el, this.right.el);
   /** How much of each is there. What is in the middle takes the room of the others. */
@@ -182,7 +182,10 @@ class Deck {
     put(this.left.el, this.first(), this.l.x, -18);
     put(this.more.el, this.other(), this.x.x, side ? -18 : 18);
     put(this.right.el, this.last(), this.r.x, 18);
-    put(this.mid.el, this.hub(), this.m.x, 0);
+    const hub = this.hub();
+    put(this.mid.el, hub, this.m.x, 0);
+    // Beside the keyboard there is room for one of several: the one that is chosen.
+    this.mid.el.classList.toggle('squeezed', !!side && hub.h < 130);
     put(this.pen.el, this.line(this.pen.at === 'finder' ? 'list' : 'page'), this.p.x, 0);
     const b = this.line('page');
     const s = this.el.style;

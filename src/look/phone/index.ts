@@ -73,6 +73,11 @@ const aslist = h('button.round.as-list', { type: 'button', 'aria-label': t('look
 time.room = () => (at.phone ? deck.free('page') - safe.top - 140 : time.view);
 time.onlist = (on) => aslist.setAttribute('aria-pressed', String(on));
 const titled = h('div.titled');
+/** Whoever looks through what was found, or takes some of it, doesn't need the keyboard any more. */
+const quits = () => {
+  const on = document.activeElement as HTMLElement | null;
+  if (on?.matches('.finder input, .add input')) on.blur();
+};
 /** The longest names of places ("Boîte de réception") are said a little smaller, and without the number if that isn't enough. */
 const suits = () => {
   const [name, many] = [...titled.children] as HTMLElement[];
@@ -272,6 +277,7 @@ function tell() {
   deck.right.el.classList.toggle('push', right !== 'archive');
   deck.more.turn('archive');
   deck.mid.turn({ calendar: 'scales', several: 'several' }[now as 'several'] ?? '');
+  if (now === 'several') quits();
   deck.pen.turn({ write: 'acts', find: 'finder' }[now as 'find'] ?? '');
   deck.tall = now === 'several' ? 236 : 190;
   // The one who writes has the whole line. In a column nobody is in the way of that.
@@ -497,9 +503,7 @@ zones.push({
     if (covered()) return null;
     const r = f.el.closest('.list') ? list.find(f.y) : null;
     if (way === 'x') return r?.letter && !pick.picked().length ? pull.grip(r) : r?.look?.leaves && f.dx < 0 ? puts(r) : null;
-    // Whoever looks through what was found doesn't need the keyboard any more.
-    const on = document.activeElement as HTMLElement | null;
-    if (on?.matches('.finder input, .add input')) on.blur();
+    quits();
     if (!open.to) list.leave();
     if (r?.letter && f.el.closest('.face') && pick.picked().length) return pick.paint(r);
     mouth.at(f.x);

@@ -20,13 +20,16 @@ export class Thumb extends Hand {
     Object.assign(this, { context, o });
   }
   // ---------- The finger ----------
-  async touch(type, ...points) {
-    this.cdp ??= await this.context.newCDPSession(this.page);
-    await this.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  /** What it does it does in time, however much the page has to do just then: it doesn't wait until that was seen. */
+  touch(type, ...points) {
+    this.cdp ??= this.context.newCDPSession(this.page);
+    const one = this.cdp.then((cdp) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) }));
+    this.seen = Promise.all([this.seen, one]);
+    this.seen.catch(() => {});
   }
   async down(x, y) {
     this.at = [x, y];
-    await this.touch('touchStart', this.at);
+    this.touch('touchStart', this.at);
     await this.wait(16);
   }
   /** On to there, and it stays down. */
@@ -36,13 +39,15 @@ export class Thumb extends Hand {
     const n = Math.max(2, Math.round(ms / 14));
     for (let i = 1; i <= n; i++) {
       this.at = [x0 + ((x - x0) * i) / n, y0 + ((y - y0) * i) / n];
-      await this.touch('touchMove', this.at);
+      this.touch('touchMove', this.at);
       const rest = began + (ms * i) / n - performance.now();
       if (rest > 1) await this.wait(rest);
     }
+    await this.seen;
   }
   async up() {
-    await this.touch('touchEnd');
+    this.touch('touchEnd');
+    await this.seen;
     await this.wait(20);
   }
   async drag(from, to, ms) {
@@ -53,10 +58,10 @@ export class Thumb extends Hand {
   /** Two fingers around a point, first so far from each other and then so far. */
   async pinch(x, y, from, to, ms = 420) {
     const two = (d) => [[x - d / 2, y - d / 3], [x + d / 2, y + d / 3]];
-    await this.touch('touchStart', two(from)[0]);
-    await this.touch('touchStart', ...two(from));
+    this.touch('touchStart', two(from)[0]);
+    this.touch('touchStart', ...two(from));
     const n = Math.round(ms / 14);
-    for (let i = 1; i <= n; i++) await this.touch('touchMove', ...two(from + ((to - from) * i) / n)), await this.wait(12);
+    for (let i = 1; i <= n; i++) this.touch('touchMove', ...two(from + ((to - from) * i) / n)), await this.wait(12);
     await this.up();
   }
   /**
@@ -65,8 +70,9 @@ export class Thumb extends Hand {
    */
   async middle(selector, text) {
     const el = this.$(selector, text);
-    await el.scrollIntoViewIfNeeded();
     let why = 'it was not there';
+    // A row that has just come again is another one, and the one that was meant is gone.
+    await el.scrollIntoViewIfNeeded().catch(async (e) => (/not attached/.test(e.message) ? el.scrollIntoViewIfNeeded() : Promise.reject(e)));
     for (const end = performance.now() + 12_000; performance.now() < end; ) {
       const at = await el.evaluate((el) => new Promise((done) => {
         const first = el.getBoundingClientRect();
@@ -213,7 +219,10 @@ export class Thumb extends Hand {
       await mkdir(dir, { recursive: true });
       await this.page.screenshot({ path: join(dir, `${`${this.o.name} ${String(++this.shown).padStart(2, '0')} ${what}`.replace(/[^\p{L}\d]+/gu, '-').slice(0, 110)}.png`) });
     }
-    const bad = [...(await this.page.evaluate(wide)).map((x) => `sticks out: ${x}`), ...(this.o.size[0] < 340 || !all ? [] : await this.page.evaluate(small, this.o.size[0] > 700)).map((x) => `small: ${x}`)];
+    const measured = async () => [...(await this.page.evaluate(wide)).map((x) => `sticks out: ${x}`), ...(this.o.size[0] < 340 || !all ? [] : await this.page.evaluate(small, this.o.size[0] > 700)).map((x) => `small: ${x}`)];
+    let bad = await measured();
+    // On a busy computer something may still be on its way. What is wrong is still wrong a moment later.
+    if (bad.length) await this.wait(600), (bad = (await measured()).filter((x) => bad.includes(x)));
     for (const x of bad) {
       // The same thing in several places is told once.
       const id = x.replace(/ "[^]*"/, '');

@@ -15,6 +15,33 @@ export default [
     },
   },
   {
+    name: 'whoever comes from the calendar types what they look for at once',
+    run: async (w) => {
+      for (const goes of [() => w.key('/'), () => w.click('.side .find')]) {
+        await w.key('g', 'c');
+        await w.still('.cal');
+        await goes();
+        await w.type('roadmap');
+        await w.rowSees('Q4 roadmap');
+        await w.key('Escape', 'Escape');
+      }
+    },
+  },
+  {
+    name: 'beside a page in a narrow window there are only faces left: whoever looks for something gets the whole list back',
+    with: { size: [834, 900] },
+    run: async (w) => {
+      for (const goes of [() => w.key('/'), () => w.click('.side .find')]) {
+        await w.open('Q4 roadmap');
+        await w.sees('.head.thin');
+        await goes();
+        await w.type('roadmap');
+        await w.rowSees('Q4 roadmap');
+        await w.key('Escape', 'Escape');
+      }
+    },
+  },
+  {
     name: 'from: finds somebody, Enter takes them, and has: goes on',
     run: async (w) => {
       await w.key('/');

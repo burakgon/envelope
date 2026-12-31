@@ -20,7 +20,8 @@ export class Seg {
     // So long as nothing is chosen there is no drop.
     this.drop.style.opacity = '0';
     // It measures itself as soon as it has a size, and again when that changes.
-    new ResizeObserver(() => this.at >= 0 && this.el.offsetWidth && this.go(this.at, true)).observe(this.el);
+    const sees = new ResizeObserver(() => this.at >= 0 && this.el.offsetWidth && this.go(this.at, true));
+    for (const el of [this.el, ...this.all]) sees.observe(el);
   }
   pick(i: number) {
     if (i === this.at) return;

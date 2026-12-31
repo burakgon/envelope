@@ -181,8 +181,17 @@
   .enter :global(.e-scene) {
     transition: width .45s var(--out);
   }
+  .e-first {
+    transition: padding-bottom .45s var(--out);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .enter :global(.e-scene),
+    .e-first {
+      transition: none;
+    }
+  }
   .e-asks :global(.e-scene) {
-    width: min(100% + 40px, 26vh * 16 / 9);
+    width: min(100% + 40px, (100vh - var(--e-keys, 0px)) * .26 * 16 / 9);
   }
   .e-nothing {
     max-width: 320px;

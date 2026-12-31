@@ -4,6 +4,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { chromium, webkit } from 'playwright';
+import { astray } from './frames.mjs';
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 /** Gives out a folder with a build, on a port of its own. */
@@ -242,6 +243,14 @@ export async function visit(browser, { size, lang = 'en-US', zone = 'Europe/Ista
       get: (d, k) => (k === 'now' ? now : Reflect.get(d, k)),
     });
   }, [Date.parse(clock ?? process.env.AT ?? '2026-10-14T08:50:00+03:00'), stands]);
+  // Whoever is led to a field writes at once. One that is hidden at that moment doesn't take the cursor, and nobody hears of it.
+  await context.addInitScript(() => {
+    const { focus } = HTMLElement.prototype;
+    HTMLElement.prototype.focus = function (...how) {
+      focus.apply(this, how);
+      if (this.matches('input, textarea, [contenteditable]') && this !== document.activeElement) console.error(`this can't be written in yet: ${this.parentElement?.className} > ${this.outerHTML.slice(0, 160)}`);
+    };
+  });
   return { context, page };
 }
 /**
@@ -255,7 +264,7 @@ const USUAL = process.env.ENGINE === 'webkit' ? /"interactive-widget" not recogn
 
 /**
  * Runs scenes against `url`. `ONLY="words"` runs those with these words in their name, `JOBS` says how many at once,
- * `SHOTS=folder` keeps a picture of the end of each, `SLOW=8` has the pages take eight times as long for everything,
+ * `SHOTS=folder` keeps a picture of the end of each, of a second try as well, `SLOW=8` has the pages take eight times as long for everything,
  * `HEAD=1` shows them, `AT=2027-01-03T23:50` has them on another day.
  * A scene that is `chromium: true` asks for something only that one can do.
  * What fails is tried once more at the end, when there is nothing beside it, and only counts if it fails again.
@@ -271,7 +280,7 @@ export async function walk(url, scenes, { size = [1440, 900], lang = 'en-US', zo
   const began = Date.now();
   let failed = 0;
   const again = [];
-  const run = async (s, last) => {
+  const run = async (s, last, second = false) => {
     const o = { size, lang, zone, touch, theme: 'dark', ...s.with };
     const { context, page } = await visit(browser, { ...o, session: { ...session, ...o.session }, local: { ...local, ...o.local } });
     const problems = [];
@@ -280,15 +289,16 @@ export async function walk(url, scenes, { size = [1440, 900], lang = 'en-US', zo
     page.on('dialog', (d) => (problems.push(`a dialog of the browser: ${d.message()}`), d.dismiss()));
     if (process.env.SLOW) await (await context.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.SLOW) });
     const w = new hand(page, context, { ...o, name: s.name, shots });
-    const file = shots && join(shots, `${s.name.replace(/[^\p{L}\d]+/gu, '-').slice(0, 80)}.png`);
+    const file = shots && join(shots, `${s.name.replace(/[^\p{L}\d]+/gu, '-').slice(0, 80)}${second ? '-again' : ''}.png`);
     try {
       await page.goto(url + (o.at ?? ''));
       if (o.ready ?? ready) await w.sees(o.ready ?? ready);
       await w.wait(300);
       await s.run(w);
       w.sound?.();
+      for (const f of await astray(page)) problems.push(`Safari has it read out in the wrong place: ${f}`);
       if (problems.length) throw new Error(problems.join('\n     '));
-      console.log(`ok   ${s.name}${last ? ', at the second try' : ''}`);
+      console.log(`ok   ${s.name}${second ? ', at the second try' : ''}`);
     } catch (e) {
       last ? failed++ : again.push(s);
       console.log(`${last ? 'FAIL' : 'once more:'} ${s.name}\n     ${[String(e.message ?? e).split('\n').slice(0, e.whole ? 60 : 5).join('\n     '), ...problems].join('\n     ')}`);
@@ -300,7 +310,7 @@ export async function walk(url, scenes, { size = [1440, 900], lang = 'en-US', zo
   await Promise.all(Array.from({ length: Math.min(jobs, wanted.length) }, async () => {
     while (next < wanted.length) await run(wanted[next++], jobs === 1);
   }));
-  for (const s of [...again]) await run(s, true);
+  for (const s of [...again]) await run(s, true, true);
   await browser.close();
   console.log(`\n${wanted.length} scenes in ${((Date.now() - began) / 1000).toFixed(0)} s${again.length ? `, ${again.length} tried twice` : ''}${failed ? `, ${failed} failed` : ''}`);
   return failed;

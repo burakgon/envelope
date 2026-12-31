@@ -85,16 +85,17 @@ export async function endedHere(person: string) {
   await json('/api/session/sign-out', { body: {}, headers: { 'x-envelope-person': person }, anybody: true }).catch(() => {});
 }
 
-/** In this tab's storage: whose visit it is, and where they were (`stores/release.ts`). */
+/** Whose visit it is, and where they were (`stores/release.ts`): in this tab's storage, and for longer on a phone. */
 const VISIT = 'envelope.person';
 const PLACE = 'envelope.place';
 
-/** What this tab keeps of a visit, down to the words searched for, is for the same person only; null: nobody is signed in. */
+/** What is kept of a visit, down to the words searched for, is for the same person only; null: nobody is signed in. */
 export function visitOf(person: string | null) {
-  if (person && sessionStorage.getItem(VISIT) === person) return;
-  sessionStorage.removeItem(PLACE);
-  if (person) sessionStorage.setItem(VISIT, person);
-  else sessionStorage.removeItem(VISIT);
+  const kept = __TARGET__ === 'phone' ? localStorage : sessionStorage;
+  if (person && kept.getItem(VISIT) === person) return;
+  kept.removeItem(PLACE);
+  if (person) kept.setItem(VISIT, person);
+  else kept.removeItem(VISIT);
 }
 
 /** Forgets the person on this device, with their mail. */

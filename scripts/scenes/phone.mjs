@@ -252,6 +252,8 @@ export default [
     async run(w) {
       await w.click('.head .seek');
       await w.sees('.finder input');
+      const [back, field] = [await w.box('.knob.left'), await w.box('.knob.quill')];
+      w.yes(field.x > back.x + back.width && field.x + field.width < 393, `the field lies from ${field.x} to ${field.x + field.width}, the button ends at ${back.x + back.width}`);
       await w.wait(350);
       await w.look('nothing asked yet');
       await w.type('roadmap');
@@ -432,13 +434,11 @@ export default [
       const high = () => w.page.evaluate(() => Math.round(document.querySelector('.page:not(.writer) .said .text').getBoundingClientRect().height));
       const was = await high();
       await w.pinch(195, 420, 240, 60, 500);
-      await w.rests();
-      w.yes(+(await level()) > 0, `it is still as long as it was: level ${await level()}`);
+      await w.until(async () => +(await level()) > 0, 'it is still as long as it was');
       w.yes((await high()) < was, `it takes as much room as before: ${await high()} of ${was}`);
       await w.look('in short');
       await w.pinch(195, 420, 60, 330, 600);
-      await w.rests();
-      w.yes(+(await level()) <= 0, 'it stays short');
+      await w.until(async () => +(await level()) <= 0, 'it stays short');
     },
   },
   {

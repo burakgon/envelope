@@ -321,9 +321,13 @@ export function more(el: HTMLElement, r: Row, all = false) {
       { label: t(p.machine ? 'look.about.machine' : 'look.about.person'), icon: I.humans, does: () => person(l.who, el, l) },
       isBlocked(p.mail) ? { label: t('message.unblockSender'), icon: I.shieldline, does: () => unblock(p.mail) } : { label: t('message.blockSender'), icon: I.shieldline, does: () => void blocks(p) },
     ]),
-  ], { w: 240, align: beside ? 'start' : 'end', above: phone && often.length ? h('div.tops', null, often.map((x) => h('button.top', { type: 'button', 'data-slide': '', onclick: () => (c.shut(), x.does!()) }, h('i', { html: x.icon! }), h('span', null, x.label)))) : undefined });
+  ], { w: 240, align: beside ? 'start' : 'end', above: phone && often.length ? h('div.tops', null, often.map((x) => h('button.top', { type: 'button', 'data-slide': '', onclick: () => (c.shut(), x.does!()) }, h('i', { html: x.icon! }), h('span', short(x.label), x.label)))) : undefined });
 }
 page.onwhole = (row) => (app.at.alone ? mail.openWindow(row) : void opens(boxes.letterOf(row)));
+/** Two short words stay in one line. */
+function short(label: string) {
+  return label.length < 11 ? { style: { whiteSpace: 'nowrap' } } : null;
+}
 /** What one can do with one message of several. */
 page.onmore = (s, from, l) => {
   const { m } = s;

@@ -9,7 +9,7 @@ import { Spring, clamp, mix, smooth } from './kit/spring';
 import { face } from './kit/face';
 import { fly, middle, sky, type Spot } from './kit/fly';
 import { Toast } from './kit/toast';
-import { mount, room, type Card } from './kit/card';
+import { carded, mount, room, type Card } from './kit/card';
 import { roof, roofed } from './roof';
 import { ORDER, Side, type Place } from './side';
 import { faces, geo, List, Row } from './mail/list';
@@ -135,27 +135,36 @@ onshape((again) => at.W && (again ? size() : wake()));
 /** What of a tablet's screen is the system's at the lower edge: its line, for which the edge of a sheet has room enough, or
     its buttons. And all that the keyboard lies on. */
 const foot = () => (ui.phone ? 0 : Math.max(0, shape.bottom - EDGE));
-export const under = () => (ui.phone ? 0 : Math.round(Math.max(safe.keys.to, foot())));
+const under = (keys = safe.keys.to) => (ui.phone ? 0 : Math.round(Math.max(keys, foot())));
+/** The window ends above that. Its lower edge comes up together with the keyboard, and goes down with it. */
+export function ends() {
+  at.H = innerHeight - under(safe.keys.x);
+  if (ui.phone || room.low === 10 + under()) return;
+  room.low = 10 + under();
+  app.style.setProperty('--covered', `${under()}px`);
+  carded()?.fit();
+}
 export function size() {
   edges();
   at.W = innerWidth;
-  at.H = innerHeight - under();
   at.phone = ui.phone;
   app.classList.toggle('broad', fingers.matches && !at.phone);
   const [top, round] = at.phone ? [0, -1] : roofed();
   // On a tablet it is the clock that stands up there.
   const high = at.phone ? 0 : Math.max(top, shape.top);
-  at.roof = high, room.top = 10 + high, room.low = 10 + innerHeight - at.H, liquid.round = round;
+  at.roof = high, room.top = 10 + high, room.low = 10 + under(), liquid.round = round;
   app.style.setProperty('--roof', `${high}px`), app.style.setProperty('--round', `${Math.max(0, round)}px`);
   app.style.setProperty('--shelf', `${foot()}px`), app.style.setProperty('--covered', `${under()}px`);
+  ends();
   const rail = !at.phone && at.W < 1180;
   at.side = at.phone ? 0 : at.alone ? EDGE : rail ? 70 : at.W > 1900 ? 236 : 220 + side.lens.wants();
   small.size();
   side.size(rail, at.side);
-  liquid.size(at.W, at.H);
+  liquid.size(at.W, innerHeight - foot());
   strip(true);
   if (!mail()) wide.jump(at.W - at.side - EDGE);
   side.go(side.on, true);
+  if (!at.phone) carded()?.fit();
   wake();
 }
 
@@ -238,6 +247,8 @@ function tick(dt: number) {
   live = time.step(dt) || live;
   live = draw() || live;
   for (const f of also) live = f(dt) || live;
+  // By now everything stands where it is in this picture.
+  carded()?.along();
   // What gets somewhere in one step is often what something else waits for, and is painted where it had been before.
   if (less) live = (rest = live ? 2 : rest - 1) > 0;
   return live;
@@ -326,7 +337,7 @@ function draw() {
   const says = other?.el.classList.contains('answer') ? 1 - clamp(open.x * 2) : 1;
   empty.style.opacity = String(there * says);
   say(empty, 'visibility', says ? '' : 'hidden');
-  head.style.visibility = list.el.style.visibility = p.w > 60 ? 'visible' : 'hidden';
+  head.style.visibility = list.el.style.visibility = p.w > 60 || at.place !== 'calendar' ? 'visible' : 'hidden';
   list.draw(lx, ly, lw, view);
   empty.style.transform = `translate3d(${lx}px,${ly}px,0)`;
   empty.style.width = `${lw.toFixed(1)}px`;
@@ -516,10 +527,16 @@ export function lends(l: Letter): Row {
 export let fillEmpty = (_: number) => {};
 export const onEmpty = (f: (n: number) => void) => (fillEmpty = f);
 
+/** One can write only where a field is: beside a page there may be only the faces left of the list, and below the whole calendar nothing is there at all. */
+const seeks = () => {
+  if (head.classList.contains('thin')) shut(), head.classList.toggle('thin', !!open.to);
+  head.style.visibility = 'visible';
+  search.open();
+};
 export function go(p: Place) {
   // There is no other place here.
   if (at.alone) return;
-  if (p === at.place) return void (p === 'find' && search.open());
+  if (p === at.place) return void (p === 'find' && seeks());
   const was = at.place;
   const way = Math.sign(ORDER.indexOf(p) - ORDER.indexOf(was === 'calendar' ? lies : was));
   at.place = p;
@@ -548,7 +565,7 @@ export function go(p: Place) {
       }
       count();
     }
-    if (p === 'find') search.open();
+    if (p === 'find') seeks();
   }
   for (const f of onplaces) f(p, was);
   wake();
@@ -1028,7 +1045,7 @@ export const came = (f: (l: Letter) => void) => void comers.push(f);
 
 /** Paints at once, also when nobody has asked for a picture yet. */
 export { draw as film };
-film.ends.push(() => at.W && draw());
+film.ends.push(() => at.W && (draw(), carded()?.along()));
 side.onmail = () => go(mailed);
 side.onplace = (p) => (p === 'folder' ? onfolder(side.ways.get('folder')!) : go(p));
 list.onopen = (r) => show(r, list.cur && r !== list.cur ? Math.sign(r.y - list.cur.y) : 0);

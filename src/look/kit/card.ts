@@ -58,6 +58,15 @@ const stops = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('a[href]
 
 /** On a phone what one touches grows into what there is to know about it. */
 export const grown = (w: number, home?: () => HTMLElement | null) => ({ w, way: ['over'] as Way[], grows: true, pad: 0, r: 9, home });
+/** Where it is, whatever size it has just now. */
+const middle = (b: DOMRect): [number, number] => [b.left + b.width / 2, b.top + b.height / 2];
+/** Whether one sees it there. It may be scrolled away below something else. */
+const seen = (el: HTMLElement, b: DOMRect) => {
+  let p = el.parentElement;
+  while (p && getComputedStyle(p).overflowY === 'visible') p = p.parentElement;
+  const [y, at] = [middle(b)[1], p?.getBoundingClientRect()];
+  return el.isConnected && b.width > 2 && y > Math.max(0, at?.top ?? 0) && y < Math.min(innerHeight, at?.bottom ?? innerHeight);
+};
 /** What of the window isn't there for a card. */
 export const room = {
   top: 10, low: 10, left: 0, right: 0,
@@ -93,6 +102,8 @@ export class Card {
   /** Where it would lie if there were always room. */
   private wish = 0;
   private flap: Box;
+  /** Where the thing it hangs on has its middle. */
+  private at: [number, number];
   private goal: Box;
   private gone = false;
   private float: (typeof floats)[number];
@@ -119,6 +130,7 @@ export class Card {
     this.pointed = !keyed;
     this.had = document.activeElement as HTMLElement | null;
     const b = from.getBoundingClientRect();
+    this.at = middle(b);
     const pad = opt.pad ?? 0;
     this.flap = { x: b.left - pad, y: b.top - pad, w: b.width + 2 * pad, h: b.height + 2 * pad, r: opt.r ?? Math.min(b.height / 2 + pad, 18) };
     const f = this.flap;
@@ -153,13 +165,14 @@ export class Card {
     let w = opt.w;
     let hh = this.high();
     // What a menu says can be read to its end, if there is room for that.
-    const over_ = Math.max(0, ...[...content.querySelectorAll<HTMLElement>(':scope.menu .item:not(.own) > span')].map((x) => x.scrollWidth - x.clientWidth));
+    const over_ = Math.max(0, ...[...content.querySelectorAll<HTMLElement>(':scope.menu :is(.item:not(.own) > span, .tops)')].map((x) => x.scrollWidth - x.clientWidth));
     if (over_) (w = Math.min(widest(), Math.round(w * 1.5), w + over_ + 1)), (content.style.width = `${w}px`), (hh = this.high());
     const [m, W] = [10 + room.left, innerWidth - room.right];
     const [top, low] = this.edges;
     const fits = (way: Way) => (way === 'over' ? true : way === 'down' ? f.y + f.h + hh < innerHeight - low : way === 'up' ? f.y - hh > top : way === 'left' ? f.x - w > m : f.x + f.w + w < W - 10);
     const ways = (opt.way?.[0] !== 'over' && room.way(from)) || (opt.way ?? ['down', 'up']);
-    const way = ways.find(fits) ?? ways[0];
+    // Low on the page there is no room below, but there is above.
+    const way = ways.find(fits) ?? (ways.includes('down') && fits('up') ? 'up' : ways[0]);
     const along = (a: number, size: number, big: number, from: number, to: number) => clamp(opt.align === 'end' ? a + size - big : opt.align === 'middle' ? a + size / 2 - big / 2 : a, from, Math.max(from, to - big));
     this.solid = !!opt.solid;
     this.up = way === 'up';
@@ -220,6 +233,12 @@ export class Card {
     if (low > c.scrollTop + c.clientHeight) c.scrollTop = Math.min(top, low - c.clientHeight);
     else if (top < c.scrollTop) c.scrollTop = top;
   }
+  /** Where its upper edge lies when it is so high. The drops of a phone keep above the keyboard, and with them what lies on them. */
+  private upper(hh: number) {
+    const [top, low] = this.edges;
+    const y = this.up ? this.flap.y + 1 - hh : this.wish;
+    return Math.max(top, this.up && this.from.closest('.deck') ? y : Math.min(y, innerHeight - hh - low));
+  }
   /** What is in it got higher or lower, or there is less room for it. */
   fit = () => {
     if (this.gone) return;
@@ -227,8 +246,7 @@ export class Card {
     const hh = this.high();
     this.sees();
     const g = this.goal;
-    const [top, low] = this.edges;
-    const y = Math.max(top, Math.min(this.up ? this.flap.y + 1 - hh : this.wish, innerHeight - hh - low));
+    const y = this.upper(hh);
     if (hh === g.h && Math.abs(y - g.y) < 0.5) return;
     this.goal = { ...g, y, h: hh };
     this.t.go(y, NEAR);
@@ -237,6 +255,27 @@ export class Card {
     if (calm()) for (const s of [this.t, this.c, this.b]) s.jump(s.to);
     run(this.step);
   };
+  /** What it hangs on lies somewhere else, as the buttons do that go down with the keyboard: it goes along. */
+  along() {
+    if (this.gone || this.loosed || this.free || !this.from.isConnected) return;
+    const b = this.from.getBoundingClientRect();
+    if (!b.width) return;
+    const [x, y] = middle(b);
+    const [dx, dy] = [x - this.at[0], y - this.at[1]];
+    if (Math.abs(dx) + Math.abs(dy) < 0.2) return;
+    this.at = [x, y];
+    if (!seen(this.from, b)) return this.loose(() => this.from);
+    this.flap = { ...this.flap, x: this.flap.x + dx, y: this.flap.y + dy };
+    const k = this.keep?.style;
+    if (k) (k.left = `${parseFloat(k.left) + dx}px`), (k.top = `${parseFloat(k.top) + dy}px`);
+    this.wish += dy;
+    const g = this.goal;
+    const to = this.upper(g.h);
+    for (const s of [this.t, this.c, this.b]) s.shift(to - g.y);
+    for (const s of [this.l, this.r]) s.shift(dx);
+    this.goal = { ...g, x: g.x + dx, y: to };
+    this.step(0);
+  }
   private sheet = (): Box => ({ x: this.l.x, y: this.t.x, w: Math.max(4, this.r.x - this.l.x), h: Math.max(4, this.b.x - this.t.x), r: mix(this.flap.r, this.goal.r, clamp(this.k.x)) });
   /** What it hangs on. When it lets go, that runs back into it. */
   private held = (): Box => {
@@ -337,8 +376,7 @@ export class Card {
     if (this.loosed) {
       // It isn't there any more, or not to be seen: then it is over where it is.
       const s = this.sheet();
-      const seen = to.isConnected && b.width > 2 && b.bottom > 0 && b.top < innerHeight;
-      this.flap = seen ? { ...this.flap, x: b.left, y: b.top, w: b.width, h: b.height } : { ...this.flap, x: s.x + s.w * 0.12, y: s.y + s.h * 0.12, w: s.w * 0.76, h: s.h * 0.76 };
+      this.flap = seen(to, b) ? { ...this.flap, x: b.left, y: b.top, w: b.width, h: b.height } : { ...this.flap, x: s.x + s.w * 0.12, y: s.y + s.h * 0.12, w: s.w * 0.76, h: s.h * 0.76 };
       return;
     }
     if (!this.was) return;
