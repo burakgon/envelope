@@ -208,11 +208,12 @@ final class PhonePlugin: Plugin, @unchecked Sendable {
   struct Dress: Decodable {
     let dark: Bool
     let auto: Bool
+    let night: Bool
   }
 
   @objc @MainActor func dress(_ invoke: Invoke) async throws {
     let dress = try invoke.parseArgs(Dress.self)
-    page?.dress(dark: dress.dark, auto: dress.auto)
+    page?.dress(dark: dress.dark, auto: dress.auto, night: dress.night)
     invoke.resolve()
   }
 

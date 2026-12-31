@@ -102,6 +102,7 @@ internal class BackArgs {
 internal class DressArgs {
     var dark = false
     var auto = true
+    var night = false
 }
 
 /**
@@ -355,7 +356,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun dress(invoke: Invoke) {
         val args = invoke.parseArgs(DressArgs::class.java)
-        page.dress(args.dark, args.auto)
+        page.dress(args.dark, args.auto, args.night)
         invoke.resolve()
     }
 

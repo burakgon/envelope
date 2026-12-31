@@ -129,8 +129,13 @@ final class Page {
 
   /// Dark or light as Envelope is: the clock, the keyboard, the system's
   /// sheets. `auto`: as the phone is, which the page then follows, too.
-  func dress(dark: Bool, auto: Bool) {
-    window?.overrideUserInterfaceStyle = auto ? .unspecified : dark ? .dark : .light
+  /// `night`: the page itself is dark, which the pages before the app are in
+  /// a light one, too. The clock goes by the window, and the page still hears
+  /// what the phone is.
+  func dress(dark: Bool, auto: Bool, night: Bool) {
+    let own: UIUserInterfaceStyle = auto ? .unspecified : dark ? .dark : .light
+    web?.overrideUserInterfaceStyle = night && !dark ? .light : .unspecified
+    window?.overrideUserInterfaceStyle = night && !dark ? .dark : own
   }
 
   func touch(_ kind: String) {

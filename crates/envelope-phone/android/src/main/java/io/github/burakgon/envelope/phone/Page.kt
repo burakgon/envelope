@@ -36,6 +36,9 @@ internal class Page(private val app: AppCompatActivity) {
     private var last = ""
     private var told = false
 
+    /** Whether the page is dark, once it has said so. */
+    private var night: Boolean? = null
+
     /** How much of the page the keyboard covers. */
     private var covered = 0
     private val waiting = mutableListOf<(JSObject) -> Unit>()
@@ -89,6 +92,8 @@ internal class Page(private val app: AppCompatActivity) {
                 look()
             }
         }
+        // A phone that turns dark or light sets the bars anew, as it is itself.
+        app.addOnConfigurationChangedListener { app.window.decorView.post(::bars) }
         ViewCompat.requestApplyInsets(app.window.decorView)
         look()
     }
@@ -170,9 +175,10 @@ internal class Page(private val app: AppCompatActivity) {
     /**
      * Dark or light as Envelope is: the clock and the bar below on it, and
      * what the phone shows the next time before there is a page. `auto`: as
-     * the phone is.
+     * the phone is. `night`: the page itself is dark, which the pages before
+     * the app are in a light one, too.
      */
-    fun dress(dark: Boolean, auto: Boolean) {
+    fun dress(dark: Boolean, auto: Boolean, night: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             app.getSystemService(UiModeManager::class.java)?.setApplicationNightMode(
                 if (auto) UiModeManager.MODE_NIGHT_AUTO
@@ -180,9 +186,16 @@ internal class Page(private val app: AppCompatActivity) {
                 else UiModeManager.MODE_NIGHT_NO
             )
         }
+        this.night = night
+        bars()
+    }
+
+    /** What is seen of the phone above and below the page, on the page. */
+    private fun bars() {
+        val light = !(night ?: return)
         val bars = WindowCompat.getInsetsController(app.window, app.window.decorView)
-        bars.isAppearanceLightStatusBars = !dark
-        bars.isAppearanceLightNavigationBars = !dark
+        bars.isAppearanceLightStatusBars = light
+        bars.isAppearanceLightNavigationBars = light
     }
 
     fun touch(kind: String) {
