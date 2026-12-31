@@ -2621,6 +2621,15 @@ pub fn messages_without_body(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// How a message begins. Empty as long as its text has not come.
+pub fn snippet(c: &Connection, message_id: i64) -> Result<String> {
+    Ok(c.query_row(
+        "SELECT snippet FROM messages WHERE id = ?",
+        [message_id],
+        |r| r.get(0),
+    )?)
+}
+
 /// Raw headers needed to act on a message (structure for partial fetches).
 pub fn message_structure(c: &Connection, message_id: i64) -> Result<(Option<String>, i64)> {
     Ok(c.query_row(

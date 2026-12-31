@@ -69,6 +69,8 @@ struct Mailbox {
     monsters: Vec<u32>,
     /// Messages with this much more in their headers, in megabytes.
     heavy: BTreeMap<u32, usize>,
+    /// Messages that answer another.
+    replies: BTreeMap<u32, u32>,
     /// Messages that are only just arriving: it names them, and tells nothing
     /// of them when it is asked for so many more times.
     arriving: BTreeMap<u32, usize>,
@@ -607,10 +609,14 @@ fn answer(
                     sent_file().len()
                 );
             }
+            let (re, to) = match inbox.replies.get(&id) {
+                Some(to) => ("Re: ", *to),
+                None => ("", id),
+            };
             let header = format!(
-                "From: Sender {id} <{id}@example.org>\r\nTo: me@example.com\r\nSubject: Letter {id}\r\n\
+                "From: Sender {id} <{id}@example.org>\r\nTo: me@example.com\r\nSubject: {re}Letter {to}\r\n\
                  Date: Tue, 01 Dec 2026 10:00:00 +0000\r\nMessage-ID: <{id}@example.org>\r\n\
-                 List-Unsubscribe: {much}\r\n\r\n"
+                 In-Reply-To: <{to}@example.org>\r\nList-Unsubscribe: {much}\r\n\r\n"
             );
             write!(
                 out,
@@ -651,6 +657,17 @@ impl Told {
             _ => None,
         });
         threads.flatten().collect()
+    }
+
+    /// The new mail told of since the last time: its subjects, and how it
+    /// begins.
+    fn new_mail(&self) -> Vec<(String, String)> {
+        let events = std::mem::take(&mut *self.0.lock());
+        let threads = events.into_iter().filter_map(|e| match e {
+            EngineEvent::NewMail { threads, .. } => Some(threads),
+            _ => None,
+        });
+        threads.flatten().map(|t| (t.subject, t.snippet)).collect()
     }
 }
 
@@ -1761,6 +1778,36 @@ async fn headers_too_large_stop_nobody() {
     assert_eq!(sync(&mut session).await, 42);
     let left_out: Vec<_> = session.left_out[&inbox.id].keys().copied().collect();
     assert_eq!(left_out, [43]);
+}
+
+/// Who is told of new mail reads how it begins, though that comes after the
+/// headers, and never how the message before it in the conversation began.
+#[tokio::test(flavor = "multi_thread")]
+async fn new_mail_is_told_of_with_its_first_line() {
+    let server = Server::start(PLAIN);
+    server.receive(3, "");
+    server.inbox.lock().replies = [(5, 4), (6, 4)].into();
+    let person = Person::new();
+    let mut session = person.connect(&server).await.unwrap();
+    assert!(person.told.new_mail().is_empty());
+    let inbox = session.role_folder(FolderRole::Inbox).unwrap().clone();
+    let mut comes = async |count| {
+        server.receive(count, "");
+        session.sync_folder(&inbox, 1000).await.unwrap();
+        person.told.new_mail()
+    };
+    let told = |subject: &str, text: &str| (subject.to_owned(), text.to_owned());
+    assert_eq!(comes(1).await, [told("Letter 4", "Dear reader 4")]);
+    assert_eq!(comes(1).await, [told("Letter 4", "Dear reader 5")]);
+    // Of several, one is told how many there are. Their texts can wait.
+    server.asked("");
+    let several = [told("Letter 4", ""), told("Letter 7", "")];
+    assert_eq!(BTreeSet::from_iter(comes(2).await), several.into());
+    let asked = std::mem::take(&mut server.inbox.lock().asked);
+    assert!(
+        !asked.iter().any(|a| a.contains("BODY.PEEK[]")),
+        "{asked:?}"
+    );
 }
 
 /// Some servers name a message that is only just arriving before it can be read.

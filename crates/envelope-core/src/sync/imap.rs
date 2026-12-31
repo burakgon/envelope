@@ -494,6 +494,9 @@ struct Touched {
     threads: BTreeSet<i64>,
     /// Folders whose numbers have to be counted again.
     folders: BTreeSet<i64>,
+    /// Conversations that new mail came to the inbox for, with the newest
+    /// message of each: the person has to be told of them.
+    fresh: BTreeMap<i64, i64>,
 }
 
 impl Touched {
@@ -502,12 +505,17 @@ impl Touched {
     /// moment, and the next one finds the messages here and passes them over.
     fn refresh(tx: &Transaction<'_>, threads: BTreeSet<i64>) -> Result<Touched> {
         let folders = mail::refresh_threads(tx, &threads)?;
-        Ok(Touched { threads, folders })
+        Ok(Touched {
+            threads,
+            folders,
+            ..Touched::default()
+        })
     }
 
     fn add(&mut self, other: Touched) {
         self.threads.extend(other.threads);
         self.folders.extend(other.folders);
+        self.fresh.extend(other.fresh);
     }
 }
 
@@ -1050,6 +1058,7 @@ impl Session {
         let Touched {
             threads,
             mut folders,
+            fresh,
         } = touched;
         folders.insert(folder.id);
         let folder_ids = folders.iter().copied().collect();
@@ -1072,9 +1081,50 @@ impl Session {
                 thread_ids: threads.into_iter().filter(|_| told).collect(),
             });
         }
+        self.announce(&fresh).await;
         let more = result?;
         saved?;
         Ok(more)
+    }
+
+    /// Tells of new mail in the inbox. What is told of a single message says
+    /// how it begins, and servers do not send that with the headers: it is
+    /// fetched first.
+    async fn announce(&mut self, fresh: &BTreeMap<i64, i64>) {
+        if fresh.is_empty() {
+            return;
+        }
+        if let Some((_, message)) = fresh.iter().next().filter(|_| fresh.len() == 1)
+            && !self.client.is_broken()
+            && super::ahead_since(&self.engine, &self.account.config).is_ok_and(|at| at.is_some())
+            && let Err(e) = self.fetch_ahead(&[*message]).await
+        {
+            // It is asked for again with all others.
+            tracing::debug!("no first line of a new message: {e}");
+        }
+        let inbox = self.role_folder(FolderRole::Inbox).map(|f| f.id);
+        let threads = self.engine.db.read(|c| {
+            let ids: Vec<i64> = fresh.keys().copied().collect();
+            let mut list = mail::thread_summaries(c, &ids)?;
+            // Only those that are in the inbox still.
+            if let Some(inbox) = inbox {
+                list.retain(|t| t.folder_ids.contains(&inbox) || t.folder_ids.is_empty());
+            }
+            for thread in &mut list {
+                // As long as the text of the newest is missing, a conversation
+                // shows that of the one before.
+                thread.snippet = mail::snippet(c, fresh[&thread.id])?;
+            }
+            Ok(list)
+        });
+        match threads {
+            Ok(threads) if threads.is_empty() => {}
+            Ok(threads) => self.engine.emit(EngineEvent::NewMail {
+                account_id: self.id(),
+                threads,
+            }),
+            Err(e) => tracing::warn!("new mail could not be told of: {e}"),
+        }
     }
 
     /// Brings the messages of a folder up to date. Returns how far it is now,
@@ -1642,13 +1692,13 @@ impl Session {
         let is_junk = folder.role == Some(FolderRole::Junk);
         let folder_remote = folder.remote_id.clone();
         let my_email = self.account.email.to_lowercase();
-        let (stored, mut fresh_unread, arrivals) = self
+        let (stored, mut fresh, arrivals) = self
             .engine
             .db
             .write_async(move |tx| {
                 let leaving = Leaving::of(tx, account_id, &folder_remote)?;
                 let mut threads = BTreeSet::new();
-                let mut fresh_unread = Vec::new();
+                let mut fresh = BTreeMap::new();
                 let mut arrivals = Vec::new();
                 let mine = crate::crypto::my_emails(tx)?;
                 for (uid, meta, attachments, labels) in prepared {
@@ -1675,7 +1725,7 @@ impl Session {
                             misc::record_addresses(tx, std::slice::from_ref(f), false, meta.date)?;
                         }
                         if meta.flags & Flags::SEEN == 0 && !from_me {
-                            fresh_unread.push(stored.thread_id);
+                            fresh.insert(stored.thread_id, stored.message_id);
                         }
                         let in_inbox = is_inbox
                             || labels
@@ -1697,30 +1747,15 @@ impl Session {
                     }
                     threads.insert(stored.thread_id);
                 }
-                Ok((Touched::refresh(tx, threads)?, fresh_unread, arrivals))
+                Ok((Touched::refresh(tx, threads)?, fresh, arrivals))
             })
             .await?;
         touched.add(stored);
         // The user's rules run on new inbox mail before anyone is notified.
         let quiet = crate::rules::apply(&self.engine, &arrivals);
-        fresh_unread.retain(|t| !quiet.contains(t));
-        if notify_new && is_inbox_like && !fresh_unread.is_empty() {
-            let ids: Vec<i64> = fresh_unread;
-            let engine = self.engine.clone();
-            // Notify only for threads that actually landed in the inbox.
-            let summaries = engine.db.read(|c| {
-                let mut list = mail::thread_summaries(c, &ids)?;
-                if let Some(inbox) = inbox {
-                    list.retain(|t| t.folder_ids.contains(&inbox) || t.folder_ids.is_empty());
-                }
-                Ok(list)
-            })?;
-            if !summaries.is_empty() {
-                engine.emit(EngineEvent::NewMail {
-                    account_id,
-                    threads: summaries,
-                });
-            }
+        if notify_new && is_inbox_like {
+            fresh.retain(|thread, _| !quiet.contains(thread));
+            touched.fresh.extend(fresh);
         }
         Ok(())
     }
@@ -1769,7 +1804,14 @@ impl Session {
         }
         let more = ids.len() as i64 > limit;
         let ids: Vec<i64> = ids.into_iter().take(limit as usize).collect();
-        let fetched = fetch_bodies(&self.engine, &self.account, &mut self.client, &ids).await?;
+        self.fetch_ahead(&ids).await?;
+        Ok(more)
+    }
+
+    /// Fetches the bodies of these messages, and shows them in the lists.
+    async fn fetch_ahead(&mut self, ids: &[i64]) -> Result<()> {
+        let account_id = self.id();
+        let fetched = fetch_bodies(&self.engine, &self.account, &mut self.client, ids).await?;
         if fetched > 0 {
             let threads: Vec<i64> = self.engine.db.read(|c| {
                 let placeholders = vec!["?"; ids.len()].join(",");
@@ -1791,7 +1833,7 @@ impl Session {
                 thread_ids: threads,
             });
         }
-        Ok(more)
+        Ok(())
     }
 
     /// Once a day the bodies of the last days that could not be had count as
