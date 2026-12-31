@@ -104,14 +104,39 @@ pub fn set_native_strings(app: AppHandle, strings: std::collections::HashMap<Str
 #[tauri::command]
 pub fn app_info() -> serde_json::Value {
     #[cfg(desktop)]
-    let (tray, updates) = (crate::tray::available(), crate::updates::by_itself());
+    let tray = crate::tray::available();
     #[cfg(mobile)]
-    let (tray, updates) = (false, false);
+    let tray = false;
+    #[cfg(not(target_os = "ios"))]
+    let updates = crate::updates::by_itself();
+    #[cfg(target_os = "ios")]
+    let updates = false;
     serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
         "trayAvailable": tray,
         "updatesItself": updates,
     })
+}
+
+/// The latest version, when it is newer than this one.
+#[cfg(not(target_os = "ios"))]
+#[tauri::command]
+pub async fn newer_release(look: crate::release::Look) -> R<Option<crate::release::Release>> {
+    crate::updates::look(look).await.map_err(failed)
+}
+
+/// Fetches it, to take the place of this one.
+#[cfg(not(target_os = "ios"))]
+#[tauri::command]
+pub async fn release_install(app: AppHandle, asked: bool) -> R<crate::release::Release> {
+    crate::updates::install(&app, asked).await.map_err(failed)
+}
+
+/// Has it take that place now. False when the person thought better of it.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn restart(app: AppHandle) -> R<bool> {
+    crate::updates::restart(&app).await.map_err(failed)
 }
 
 /// Adds a Google or Microsoft account, or the `mailbox` that is shared with one:

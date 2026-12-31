@@ -1,0 +1,3 @@
+# Whoever signs Envelope for Android: the SHA-256 of their certificate. Every phone that has Envelope knows it by
+# this one, and takes no newer one from anybody else (scripts/release-android.sh).
+0df4bfa4cb6aa037ce3027afa529923b4b0f0ffb0b538e2b8b7f62de0650ea5d

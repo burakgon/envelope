@@ -52,9 +52,10 @@ const TAGS = words(`
   strike strong style sub summary sup table tbody td tfoot th thead time tr tt u ul var video wbr
 `);
 const ATTRIBUTES = words(`
-  align alt axis background bgcolor border bordercolor cellpadding cellspacing class clear color cols colspan compact coords
-  datetime dir face headers height hidden href hreflang hspace id lang media name noshade nowrap open poster reversed role
-  rowspan rules scope shape size sizes span src srcset start style summary text title type usemap valign value vspace width
+  align alt axis background bgcolor border bordercolor bottommargin cellpadding cellspacing class clear color cols
+  colspan compact coords datetime dir face headers height hidden href hreflang hspace id lang leftmargin marginheight
+  marginwidth media name noshade nowrap open poster reversed rightmargin role rowspan rules scope shape size sizes span
+  src srcset start style summary text title topmargin type usemap valign value vspace width
 `);
 const tags = new Set(TAGS);
 const attributes = new Set(ATTRIBUTES);
@@ -227,6 +228,14 @@ const mayLoad =
 /** What `<body>` says about the text in it, and not about its own place on the page. */
 const OF_TEXT = /^(?:background|color$|font|letter-spacing|line-height|margin|max-width$|padding|text|word|--)/;
 
+/** The margins of a page, as `<body>` had them before there were styles. */
+const EDGES = [
+  ['top', 'marginheight', 'topmargin'],
+  ['bottom', 'marginheight', 'bottommargin'],
+  ['left', 'marginwidth', 'leftmargin'],
+  ['right', 'marginwidth', 'rightmargin'],
+];
+
 /**
  * What a message says about its whole page, for the page of ours it is shown in: without it, a dark
  * message would be white on white. Taken from `<body>` when that is settled like everything else.
@@ -252,6 +261,10 @@ function wholePage(html: HTMLElement, body: HTMLElement, opts: PrepareOptions, d
   colour('color', body.getAttribute('text'));
   const picture = body.getAttribute('background')?.replace(/["\\\s]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `);
   if (picture) hints.setProperty('background-image', `url("${picture}")`);
+  for (const [side, ...names] of EDGES) {
+    const wide = parseInt(names.map((name) => body.getAttribute(name)).find(Boolean) ?? '', 10);
+    if (wide >= 0) hints.setProperty(`margin-${side}`, `${wide}px`);
+  }
   tameStyle(hints, mayLoad(opts.allowRemote), opts.allowRemote);
   // Dark words on a page that isn't given: ours is dark too in the dark theme.
   if (opts.dark && !designed) for (const from of [style, hints]) from.removeProperty('color');
@@ -476,6 +489,7 @@ function baseCss(dark: boolean, designed: boolean, darken: boolean): string {
   return `
 :root{color-scheme:${scheme};}
 html,body{margin:0;padding:0;}
+${designed ? '/* Unless the message says otherwise, as most newsletters do. */ body{margin:12px;}' : ''}
 body{font:14px/1.6 'Inter Variable',Inter,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif;word-wrap:break-word;overflow-wrap:anywhere;
   ${adaptPlain ? `color:${textColor};background:transparent;` : 'color:#1d1e24;background:#ffffff;'}
   -webkit-font-smoothing:antialiased;}

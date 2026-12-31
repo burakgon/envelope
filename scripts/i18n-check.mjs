@@ -183,10 +183,16 @@ const shell = readdirSync(shellDir, { recursive: true })
   .map((f) => readFileSync(join(shellDir, f), 'utf8'))
   .join('\n');
 const shellKeys = new Set([...shell.matchAll(/"(native\.[\w.]+)"/g)].map((m) => m[1]).filter((k) => !k.startsWith('native.test.')));
-for (const key of shellKeys) if (!(key in en)) warn(sourceFile, `src-tauri uses "${key}", which has no English message`);
+// On Android some are said while the shell does not run (Words.kt).
+const phoneDir = join(root, 'crates/envelope-phone/android/src/main/java');
+for (const f of readdirSync(phoneDir, { recursive: true })) {
+  if (!f.endsWith('.kt')) continue;
+  for (const [, key] of readFileSync(join(phoneDir, f), 'utf8').matchAll(/words\.say\(\s*"([\w.]+)"/g)) shellKeys.add(`native.${key}`);
+}
+for (const key of shellKeys) if (!(key in en)) warn(sourceFile, `the shell uses "${key}", which has no English message`);
 for (const key of Object.keys(en)) {
   if (key.startsWith('native.')) {
-    if (!shellKeys.has(key)) warn(sourceFile, `"${key}" is not used by src-tauri`);
+    if (!shellKeys.has(key)) warn(sourceFile, `"${key}" is not used by the shell`);
     continue;
   }
   if (code.includes(`'${key}'`) || code.includes(`"${key}"`) || code.includes(`\`${key}\``)) continue;

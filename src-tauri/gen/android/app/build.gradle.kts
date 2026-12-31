@@ -39,6 +39,7 @@ android {
             }
         }
         getByName("release") {
+            // Signed afterwards, by scripts/release-android.sh: nothing here ever sees the key.
             optimization {
                enable = true
             }
@@ -56,6 +57,14 @@ android {
     }
     buildFeatures {
         buildConfig = true
+    }
+    // One file for all phones, fetched from GitHub: it had better be small.
+    packaging {
+        jniLibs.useLegacyPackaging = true
+    }
+    // A list of what is in it, which only Google could read.
+    dependenciesInfo {
+        includeInApk = false
     }
 }
 

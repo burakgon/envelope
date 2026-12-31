@@ -65,7 +65,8 @@ export function about() {
     return el;
   };
   function fill() {
-    if (api.platform === 'web' || at.phone) return holder.replaceChildren();
+    // A shop brings it, or it is not there at all.
+    if (api.platform === 'phone' ? !self : api.platform === 'web' || at.phone) return holder.replaceChildren();
     const u = updates.available;
     const does = u && !u.refused ? press(updates.label(u), () => void updates.act(u), '.push') : press(t('updates.checkNow'), () => void updates.check());
     does.classList.toggle('busy', updates.checking || updates.coming);

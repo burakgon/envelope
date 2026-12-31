@@ -44,7 +44,10 @@ base64.workspace = true
 envelope-phone = { path = "../crates/envelope-phone" }
 
 [target.'cfg(target_os = "android")'.dependencies]
+envelope-net = { path = "../crates/envelope-net", default-features = false }
 libc = "0.2"
+minisign-verify = "0.3.2"
+reqwest.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19.0"

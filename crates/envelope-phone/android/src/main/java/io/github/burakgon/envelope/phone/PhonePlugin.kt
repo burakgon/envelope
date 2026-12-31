@@ -84,6 +84,11 @@ internal class LookedArgs {
 }
 
 @InvokeArg
+internal class LaterArgs {
+    var file: String? = null
+}
+
+@InvokeArg
 internal class TouchArgs {
     lateinit var kind: String
 }
@@ -122,6 +127,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         page.load(webView)
         back.load(webView)
         reach.watch()
+        Newer.forget(app)
         app.lifecycle.addObserver(looks)
     }
 
@@ -132,6 +138,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     private val looks = object : DefaultLifecycleObserver {
         override fun onResume(owner: LifecycleOwner) {
             page.resumed()
+            Notices.takeBack(app, listOf(Newer.ABOUT))
             Ear.look(true)
         }
 
@@ -262,12 +269,12 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun notified(invoke: Invoke) {
-        invoke.resolve(JSObject().put("about", JSArray(notices.shown())))
+        invoke.resolve(JSObject().put("about", JSArray(Notices.shown(app))))
     }
 
     @Command
     fun unnotify(invoke: Invoke) {
-        notices.takeBack(invoke.parseArgs(AboutArgs::class.java).about.toList())
+        Notices.takeBack(app, invoke.parseArgs(AboutArgs::class.java).about.toList())
         invoke.resolve()
     }
 
@@ -287,6 +294,30 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun looked(invoke: Invoke) {
+        invoke.resolve()
+    }
+
+    @Command
+    fun mayUpdate(invoke: Invoke) {
+        invoke.resolve(Newer.may(app))
+    }
+
+    /** Whoever still runs to hear the answer is still the one before. */
+    @Command
+    fun update(invoke: Invoke) {
+        val file = File(invoke.parseArgs(FileArgs::class.java).file)
+        thread {
+            try {
+                Newer.put(app, file) { why -> if (why == null) invoke.reject("Cancelled", "cancelled") else invoke.reject(why) }
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: e.toString())
+            }
+        }
+    }
+
+    @Command
+    fun updateLater(invoke: Invoke) {
+        Newer.putLater(app, invoke.parseArgs(LaterArgs::class.java).file)
         invoke.resolve()
     }
 

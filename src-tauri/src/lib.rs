@@ -9,6 +9,8 @@ mod desktop;
 mod here;
 mod notify;
 mod protocol;
+#[cfg(any(desktop, target_os = "android"))]
+mod release;
 mod signals;
 mod state;
 mod strings;
@@ -39,6 +41,8 @@ mod system;
 #[cfg(mobile)]
 #[path = "phone/mod.rs"]
 mod system;
+#[cfg(target_os = "android")]
+use system::updates;
 /// A phone has one window, of its own kind.
 #[cfg(mobile)]
 use system::{main_window, windows};
@@ -60,12 +64,14 @@ fn shell_commands(invoke: Invoke) -> bool {
         #[cfg(desktop)]
         desk::main_release,
         commands::app_info,
-        #[cfg(desktop)]
-        desk::newer_release,
-        #[cfg(desktop)]
-        desk::release_install,
+        #[cfg(any(desktop, target_os = "android"))]
+        commands::newer_release,
+        #[cfg(any(desktop, target_os = "android"))]
+        commands::release_install,
         #[cfg(desktop)]
         desk::restart,
+        #[cfg(target_os = "android")]
+        commands::restart,
         #[cfg(desktop)]
         desk::autostart_get,
         #[cfg(desktop)]

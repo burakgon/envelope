@@ -59,14 +59,11 @@ export function phoneApi(command: Call): Shell {
   const api: Partial<Api> = {
     platform: 'phone',
     windowed: false,
-    updates: {
-      find: async () => null,
-      onFound: never,
-      install: () => Promise.reject(new Error('not here')),
-      onProgress: never,
-      restart: async () => {},
-      onRestartAsked: never,
-    },
+    // Apple brings new versions to iPhones. On Android they come as on a computer, where no shop brings them, and it
+    // is the phone that knows when nobody looks (src-tauri/src/phone/updates.rs).
+    updates: android
+      ? { ...shell.updates, restart: () => invoke('restart'), onRestartAsked: never }
+      : { find: async () => null, onFound: never, install: () => Promise.reject(new Error('not here')), onProgress: never, restart: async () => {}, onRestartAsked: never },
     main: { restored: async () => null, onRelease: never, release: async () => false },
     autostart: { get: async () => false, set: async () => {} },
     mailLinks: null,

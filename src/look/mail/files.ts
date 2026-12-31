@@ -81,7 +81,7 @@ function opens(el: HTMLElement) {
 }
 /** What lies in a letter. */
 export const pieces = (some: Piece[]) =>
-  h('div.files', null, some.map((p) => chip(p)), some.filter((p) => p.real).length > 1 ? h('button.save-all', { type: 'button', onclick: () => void saveAll(some) }, t('message.saveAll')) : null);
+  h('div.files', null, some.map((p) => chip(p)), some.filter((p) => p.real).length > 1 ? h('div.all', null, h('button.save-all', { type: 'button', onclick: () => void saveAll(some) }, t('message.saveAll'))) : null);
 
 // ---------- One's own ----------
 

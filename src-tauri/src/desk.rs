@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::elsewhere::FoundAccount;
 use crate::state::AppState;
 use crate::system;
-use crate::updates::{self, Look, Release};
+use crate::updates;
 
 type R<T> = Result<T, Failure>;
 
@@ -39,18 +39,6 @@ pub fn autostart_get() -> bool {
 #[tauri::command]
 pub async fn autostart_set(enabled: bool) -> R<()> {
     system::autostart::set(enabled).map_err(failed)
-}
-
-/// The latest version, when it is newer than this one.
-#[tauri::command]
-pub async fn newer_release(look: Look) -> R<Option<Release>> {
-    updates::look(look).await.map_err(failed)
-}
-
-/// Puts it in the place of this one, from the next start on.
-#[tauri::command]
-pub async fn release_install(app: AppHandle, asked: bool) -> R<Release> {
-    updates::install(&app, asked).await.map_err(failed)
 }
 
 /// Quits Envelope and starts it again, to show what the main window does (`view`).

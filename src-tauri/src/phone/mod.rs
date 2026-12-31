@@ -11,6 +11,8 @@ pub mod main_window;
 pub mod notify;
 pub mod push;
 pub mod signals;
+#[cfg(target_os = "android")]
+pub mod updates;
 pub mod windows;
 
 use std::time::Duration;
@@ -56,6 +58,8 @@ pub fn run() {
             phone(app).listen(move |said| hear(&heard, said));
             main_window::start(app)?;
             unread::refresh(app);
+            #[cfg(target_os = "android")]
+            updates::keep_up(app);
             Ok(())
         })
         .invoke_handler(crate::answer)

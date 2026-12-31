@@ -26,6 +26,8 @@ pub fn front(app: &AppHandle, yes: bool) {
         state.cloud().keep();
     }
     crate::signals::focus_changed(app);
+    #[cfg(target_os = "android")]
+    super::updates::front(app, yes);
 }
 
 /// The phone lets Envelope look for mail while nobody looks at it: what the

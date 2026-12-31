@@ -40,8 +40,11 @@ export interface Api {
     install(asked: boolean): Promise<T.Release>;
     /** How much of it is here, in percent. */
     onProgress(cb: (percent: number) => void): () => void;
-    /** Quits Envelope and starts it again, for the next one to show what this one does (`view`). */
-    restart(view: unknown): Promise<void>;
+    /**
+     * Quits Envelope and starts it again, for the next one to show what this one does (`view`). A phone may ask the
+     * person first: false when they thought better of it.
+     */
+    restart(view: unknown): Promise<boolean | void>;
     /** Nobody is at the computer: the version that waits could start now, if nothing is lost by it. */
     onRestartAsked(cb: () => void): () => void;
   };

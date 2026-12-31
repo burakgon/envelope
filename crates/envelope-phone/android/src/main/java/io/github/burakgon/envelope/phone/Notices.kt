@@ -114,14 +114,16 @@ internal class Notices(private val app: AppCompatActivity) {
 
     private fun kept() = app.getSharedPreferences("envelope.notices", Context.MODE_PRIVATE)
 
-    /** What there is to see at the moment, by what each is about. */
-    fun shown(): List<String> = NotificationManagerCompat.from(app).activeNotifications.mapNotNull { it.tag }
-
-    fun takeBack(about: List<String>) = about.forEach { NotificationManagerCompat.from(app).cancel(it, 0) }
-
     companion object {
         const val ABOUT = "about"
         private const val ASKED = "asked"
+
+        /** What there is to see at the moment, by what each is about. */
+        fun shown(context: Context): List<String> =
+            NotificationManagerCompat.from(context).activeNotifications.mapNotNull { it.tag }
+
+        fun takeBack(context: Context, about: List<String>) =
+            about.forEach { NotificationManagerCompat.from(context).cancel(it, 0) }
 
         /** The person finds them by these names in the settings of the phone. */
         fun name(context: Context, sorts: List<Sort>) {

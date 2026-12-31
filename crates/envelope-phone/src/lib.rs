@@ -99,6 +99,20 @@ pub struct Sort<'a> {
     pub name: &'a str,
 }
 
+/// Whether Envelope can put a newer version in its own place.
+#[cfg(target_os = "android")]
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MayUpdate {
+    /// No shop has brought it, which would do that.
+    pub itself: bool,
+    /// Android would not ask the person.
+    pub quietly: bool,
+    /// What is fetched now costs them nothing.
+    pub free: bool,
+    /// Which Android it is (its API level).
+    pub system: u32,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Stopped {
     /// The person closed the page.
@@ -366,6 +380,34 @@ impl Phone {
             turn: u32,
         }
         self.tell("looked", Looked { turn });
+    }
+
+    // ----- newer versions --------------------------------------------------------
+
+    #[cfg(target_os = "android")]
+    pub async fn may_update(&self) -> MayUpdate {
+        self.ask("mayUpdate", Nothing {}).await.unwrap_or_default()
+    }
+
+    /// Has the phone put this file in the place of Envelope, which ends then:
+    /// it answers only where that comes to nothing. Until the person has let
+    /// Envelope do that, the phone asks them.
+    #[cfg(target_os = "android")]
+    pub async fn update(&self, file: &Path) -> Stopped {
+        let mime = None;
+        let answer = self.ask::<serde_json::Value>("update", Shown { file, mime });
+        answer.await.err().unwrap_or(Stopped::Cancelled)
+    }
+
+    /// The same once nobody has looked at Envelope for a while, and only where
+    /// the phone asks nobody. Without a file it does not, any more.
+    #[cfg(target_os = "android")]
+    pub fn update_later(&self, file: Option<&Path>) {
+        #[derive(Serialize)]
+        struct Later<'a> {
+            file: Option<&'a Path>,
+        }
+        self.tell("updateLater", Later { file });
     }
 
     // ----- secrets ---------------------------------------------------------------
