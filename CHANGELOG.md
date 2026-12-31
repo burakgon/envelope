@@ -4,6 +4,18 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.15.1] — 2026-12-31
+
+What you read on one device no longer waits for you on the others.
+
+### Added
+- A message you have read elsewhere takes its notification from your phones, and so does a task that is done, also while Envelope is closed there. iPhones and iPads are told only a few times an hour, so there it can take a while, or until the next notification.
+- On an iPhone or iPad, Envelope is there when you share a photo or a file, which goes into a new message.
+
+### Fixed
+- The keys of a keyboard plugged into an Android phone or tablet work as soon as Envelope opens.
+- A message saved as a file can be opened with Envelope on an iPhone without Apple's Mail, too.
+
 ## [0.15.0] — 2026-12-31
 
 What you write stays in sight above the keyboard, on every phone and every tablet.
@@ -489,7 +501,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/burakgon/envelope/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/burakgon/envelope/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/burakgon/envelope/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/burakgon/envelope/compare/v0.12.0...v0.13.0

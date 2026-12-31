@@ -133,16 +133,23 @@ impl Apple {
         });
         #[cfg(test)]
         let endpoint = elsewhere.as_deref().unwrap_or(endpoint);
-        Ok(http
+        let request = http
             .post(endpoint)
             .bearer_auth(self.bearer()?)
             .header("apns-topic", APP)
-            .header("apns-push-type", "alert")
-            .header("apns-priority", "10")
             .header("apns-expiration", until)
-            // One about the same takes the place of the one before.
-            .header("apns-collapse-id", to.about)
-            .json(&around(to)))
+            .json(&around(to));
+        Ok(match to.shows {
+            true => request
+                .header("apns-push-type", "alert")
+                .header("apns-priority", "10")
+                // One about the same takes the place of the one before.
+                .header("apns-collapse-id", to.about),
+            // iOS wakes Envelope for it when that suits the device.
+            false => request
+                .header("apns-push-type", "background")
+                .header("apns-priority", "5"),
+        })
     }
 
     /// Bytes that a message may have before it is sealed.
@@ -161,6 +168,8 @@ pub(crate) struct Letter<'a> {
     /// ours, which says nothing.
     pub about: &'a str,
     pub silent: bool,
+    /// Whether there is anything to see of it.
+    pub shows: bool,
     pub lasts: Duration,
 }
 
@@ -168,6 +177,10 @@ pub(crate) struct Letter<'a> {
 /// are shown where the message cannot be opened: after a restart, before the
 /// device was unlocked for the first time.
 fn around(letter: &Letter<'_>) -> Value {
+    let sealed = BASE64_URL_SAFE_NO_PAD.encode(letter.sealed);
+    if !letter.shows {
+        return json!({ "aps": { "content-available": 1 }, "sealed": sealed });
+    }
     let mut aps = json!({
         "alert": { "title": "Envelope", "loc-key": "Something new is waiting for you." },
         "mutable-content": 1,
@@ -178,7 +191,7 @@ fn around(letter: &Letter<'_>) -> Value {
     json!({
         "aps": aps,
         "about": letter.about,
-        "sealed": BASE64_URL_SAFE_NO_PAD.encode(letter.sealed),
+        "sealed": sealed,
     })
 }
 

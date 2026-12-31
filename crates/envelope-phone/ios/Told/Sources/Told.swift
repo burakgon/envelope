@@ -26,8 +26,20 @@ public struct Told: Decodable, Sendable {
   private let error: String?
   private let dueAt: Double?
   private let start: Double?
-  private let unread: Int?
   private let slip: String?
+  let unread: Int?
+  /// What nobody needs any more, by what each is about, and when that was.
+  let gone: [String]?
+  let at: Double?
+
+  /// Only this device can open it.
+  public init?(sealed: String) {
+    guard let sealed = Data(base64url: sealed),
+      let opened = try? Kept.keys.read(Keys.self)?.open(sealed),
+      let told = try? JSONDecoder().decode(Told.self, from: opened)
+    else { return nil }
+    self = told
+  }
 
   /// The letter, where it is a single one.
   public var letter: Letter? {
@@ -66,7 +78,7 @@ public struct Told: Decodable, Sendable {
       note.say(subject, words.say("notify.followUp", "Follow up on this conversation?"))
     case "taskDue":
       guard let title, let dueAt else { return false }
-      let late = Int((now.timeIntervalSince(at(dueAt)) / 60).rounded(.down))
+      let late = Int((now.timeIntervalSince(date(dueAt)) / 60).rounded(.down))
       note.threadIdentifier = "tasks"
       note.title = title
       note.body =
@@ -78,7 +90,7 @@ public struct Told: Decodable, Sendable {
       guard let title, let start else { return false }
       note.threadIdentifier = "calendar"
       note.title = title
-      note.body = [until(at(start), now, words), location.trimmed]
+      note.body = [until(date(start), now, words), location.trimmed]
         .filter { !$0.isEmpty }.joined(separator: " · ")
     case "sendFailed":
       note.threadIdentifier = "envelope"
@@ -98,6 +110,7 @@ public struct Told: Decodable, Sendable {
       note.userInfo["slip"] = slip
     }
     if let unread { note.badge = unread as NSNumber }
+    if let at { note.userInfo[Shown.at] = at }
     return true
   }
 }
@@ -116,7 +129,7 @@ extension String? {
   }
 }
 
-private func at(_ ms: Double) -> Date {
+private func date(_ ms: Double) -> Date {
   Date(timeIntervalSince1970: ms / 1000)
 }
 

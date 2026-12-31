@@ -127,6 +127,9 @@ pub(crate) struct Timing {
     pub agents_wait: Duration,
     /// …but no longer than this.
     pub agents_most: Duration,
+    /// How long after a change to look at what notifications nobody needs any
+    /// more: who goes through their mail reads several in a row.
+    pub quietly: Duration,
 }
 
 impl Default for Timing {
@@ -154,6 +157,7 @@ impl Default for Timing {
             rest_early: Duration::from_secs(5),
             agents_wait: Duration::from_secs(30),
             agents_most: Duration::from_secs(5 * 60),
+            quietly: Duration::from_secs(3),
         }
     }
 }

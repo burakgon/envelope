@@ -4,7 +4,7 @@
 //! (`src-tauri/src/notify.rs`); the words are those of who shows it, which
 //! knows the person's language.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -13,8 +13,10 @@ use envelope_cloud::{Error, PushTarget, Result};
 use envelope_core::Engine;
 use envelope_core::model::{EngineEvent, FolderRole, ThreadSummary};
 use futures::{StreamExt, stream};
-use http::StatusCode;
+use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use serde_json::{Value, json};
+use tokio::runtime::Handle;
+use tokio::time::Instant;
 use url::Url;
 use uuid::Uuid;
 use web_push_native::WebPushBuilder;
@@ -25,6 +27,7 @@ use crate::apple::{self, Apple, Letter, Took};
 use crate::room::{Room, blocking};
 use crate::rooms::Inner;
 use crate::slip::{About, Pen};
+use crate::told::{By, Found, Note, Of};
 
 /// Conversations told of in one notification.
 const THREADS: usize = 4;
@@ -175,7 +178,7 @@ impl Pusher {
             let answer = http
                 .post(&target.endpoint)
                 .headers(parts.headers.clone())
-                .header("Urgency", "high")
+                .headers(message.haste())
                 .body(body.clone())
                 .send()
                 .await;
@@ -221,6 +224,7 @@ impl Pusher {
             sealed: &sealed,
             about: &message.known_by(),
             silent: message.body["silent"] == true,
+            shows: !message.quiet,
             lasts: message.lasts,
         };
         for last in [false, true] {
@@ -269,6 +273,8 @@ struct Message {
     lasts: Duration,
     /// The one thing that its buttons are about, if it has some.
     about: Option<About>,
+    /// It shows nothing: only what is gone.
+    quiet: bool,
 }
 
 impl Message {
@@ -288,6 +294,27 @@ impl Message {
             text = body.to_string();
         }
         text
+    }
+
+    /// How a push service is to go about it.
+    fn haste(&self) -> HeaderMap {
+        let headers: &[(&str, &str)] = match self.quiet {
+            false => &[("urgency", "high")],
+            // A phone need not wake up for it, and the newest says it all.
+            true => &[("urgency", "normal"), ("topic", "gone")],
+        };
+        let headers = headers.iter().map(|(name, value)| {
+            let name = HeaderName::from_static(name);
+            (name, HeaderValue::from_static(value))
+        });
+        headers.collect()
+    }
+
+    /// What nobody needs any more goes with it.
+    fn takes(&mut self, found: Found) {
+        if !found.gone.is_empty() {
+            self.body["gone"] = found.gone.into();
+        }
     }
 
     /// What it is about, as the shell writes it (`About` in notify.rs): a
@@ -315,7 +342,7 @@ fn shorten(value: &mut Value, most: usize) {
     match value {
         Value::Object(all) => {
             for (key, value) in all {
-                if !matches!(key.as_str(), "type" | "slip" | "email") {
+                if !matches!(key.as_str(), "type" | "slip" | "email" | "gone") {
                     shorten(value, most);
                 }
             }
@@ -363,20 +390,135 @@ pub(crate) async fn notify(inner: &Inner, room: &Arc<Room>, event: &EngineEvent)
         }
     };
     let message = blocking({
-        let (engine, event) = (room.engine.clone(), event.clone());
-        move || Ok(message(&engine, &event))
+        let (room, event) = (room.clone(), event.clone());
+        move || {
+            let message = message(&room.engine, &event);
+            Ok(message.map(|mut message| {
+                let found = room.told.look(&room.engine, note(&event, &message));
+                room.told.all_know(found.last);
+                message.takes(found);
+                message
+            }))
+        }
     })
     .await;
-    let Ok(Some(message)) = message else {
-        return;
+    if let Ok(Some(message)) = message {
+        send_all(inner, room, pusher, targets, &message).await;
+    }
+}
+
+/// Something changed that devices may have been told of. In a moment those that
+/// can hear it quietly are told what nobody needs any more.
+pub(crate) fn changed(inner: &Arc<Inner>, room: &Arc<Room>, event: &EngineEvent, on: &Handle) {
+    if let Some(at) = room.told.changed(event, inner.timing.quietly) {
+        // The mailbox may close meanwhile.
+        on.spawn(take_back(Arc::downgrade(inner), Arc::downgrade(room), at));
+    }
+}
+
+async fn take_back(inner: Weak<Inner>, room: Weak<Room>, at: Instant) {
+    let mut next = Some(at);
+    while let Some(at) = next {
+        tokio::time::sleep_until(at).await;
+        let (Some(inner), Some(room)) = (inner.upgrade(), room.upgrade()) else {
+            return;
+        };
+        if !room.told.is_time(at) {
+            return;
+        }
+        next = tell_gone(&inner, &room).await;
+    }
+}
+
+/// Says when to look again, for those that have to wait.
+async fn tell_gone(inner: &Inner, room: &Arc<Room>) -> Option<Instant> {
+    let pusher = inner.pusher.as_ref()?;
+    if room.is_lost() || room.closing.is_cancelled() {
+        return None;
+    }
+    let found = blocking({
+        let room = room.clone();
+        move || Ok(room.told.look(&room.engine, None))
+    });
+    let found = found.await.ok().filter(|found| !found.gone.is_empty())?;
+    let person = inner.person(room.user);
+    let _sending = person.limits.notification().ok()?;
+    let mut targets = inner.directory.push_targets(room.user).await.ok()?;
+    // An app that somebody looks at takes them back by itself.
+    targets.retain(|t| t.app.is_some_and(|app| !room.is_in_front(app)));
+    let mut wait: Option<Duration> = None;
+    for by in [By::Apple, By::Others] {
+        if !targets.iter().any(|t| service(t) == by) {
+            continue;
+        }
+        let hear = room.told.hear(by, found.last);
+        if hear.is_none_or(|wait| !wait.is_zero()) {
+            targets.retain(|t| service(t) != by);
+            wait = wait.into_iter().chain(hear).min();
+        }
+    }
+    if !targets.is_empty() {
+        let mailbox = room.clone();
+        let unread = blocking(move || Ok(unread(&mailbox.engine))).await.ok()?;
+        let (gone, at) = (found.gone, found.at);
+        let message = Message {
+            body: json!({ "type": "gone", "gone": gone, "unread": unread, "at": at }),
+            lasts: Duration::from_secs(12 * 60 * 60),
+            about: None,
+            quiet: true,
+        };
+        send_all(inner, room, pusher, targets, &message).await;
+    }
+    room.told.looks_in(wait?)
+}
+
+fn service(target: &PushTarget) -> By {
+    let is_apple = |url: Url| Apple::is_for(&url);
+    match target.endpoint.parse().is_ok_and(is_apple) {
+        true => By::Apple,
+        false => By::Others,
+    }
+}
+
+/// What a device may show of an event until nobody needs it any more.
+fn note(event: &EngineEvent, message: &Message) -> Option<Note> {
+    let of = match event {
+        EngineEvent::NewMail { threads, .. } => Of::Mail(
+            threads
+                .iter()
+                .map(|t| t.thread_id.unwrap_or(t.id))
+                .collect(),
+        ),
+        EngineEvent::TaskDue { task_id, .. } => Of::Task(*task_id),
+        EngineEvent::FollowUpDue { thread_id, .. } => Of::FollowUp(*thread_id),
+        _ => return None,
     };
+    Some(Note {
+        about: message.known_by(),
+        of,
+        at: message.body["at"].as_i64()?,
+    })
+}
+
+async fn send_all(
+    inner: &Inner,
+    room: &Room,
+    pusher: &Pusher,
+    targets: Vec<PushTarget>,
+    message: &Message,
+) {
     stream::iter(targets)
         .for_each_concurrent(4, |target| {
-            let message = &message;
             async move {
                 let text = message.text(&pusher.pen, room.user, &target);
+                // Not the address: whoever has it can send to it.
+                let host = target.endpoint.parse::<Url>().ok();
+                let host = host.as_ref().and_then(|u| u.host_str());
                 match pusher.send(&target, &text, message).await {
-                    Sent::Yes => {}
+                    Sent::Yes => {
+                        let what = message.body["type"].as_str();
+                        tracing::debug!(user = %room.user, host, what, "told a device");
+                    }
                     Sent::Gone => {
                         let gone = inner
                             .directory
@@ -386,9 +528,6 @@ pub(crate) async fn notify(inner: &Inner, room: &Arc<Room>, event: &EngineEvent)
                         }
                     }
                     Sent::No(why) => {
-                        // Not the address: whoever has it can send to it.
-                        let host = target.endpoint.parse::<Url>().ok();
-                        let host = host.as_ref().and_then(|u| u.host_str());
                         tracing::warn!(user = %room.user, host, why, "a notification was not sent");
                     }
                 }
@@ -541,7 +680,12 @@ fn message(engine: &Engine, event: &EngineEvent) -> Option<Message> {
         }
         _ => return None,
     };
-    Some(Message { body, lasts, about })
+    Some(Message {
+        body,
+        lasts,
+        about,
+        quiet: false,
+    })
 }
 
 #[cfg(test)]
@@ -571,6 +715,7 @@ mod tests {
                 endpoint: format!("{origin}/push"),
                 p256dh: BASE64_URL_SAFE_NO_PAD.encode(browser.to_sec1_bytes()),
                 auth: BASE64_URL_SAFE_NO_PAD.encode([5; 16]),
+                app: None,
             };
             // A name is only found out as it is connected to.
             let named = origin.contains("localhost");
@@ -579,6 +724,7 @@ mod tests {
                 body: json!({}),
                 lasts: Duration::from_secs(60),
                 about: None,
+                quiet: false,
             };
             let sent = pusher.send(&target, "{}", &message).await;
             assert!(matches!(sent, Sent::No(_)), "{origin}: {sent:?}");

@@ -22,6 +22,7 @@ use uuid::Uuid;
 use crate::copies::{self, Copying, Writer};
 use crate::events::Hub;
 use crate::rooms::{Inner, Timing, unless_deleted};
+use crate::told::Told;
 use crate::{keys, limits, push};
 
 pub(crate) struct Room {
@@ -44,6 +45,8 @@ pub(crate) struct Room {
     /// Something ran since the room last rested.
     stirred: Arc<AtomicBool>,
     devices: Mutex<Devices>,
+    /// What devices show of it where nobody looks.
+    pub told: Told,
     /// Who fetches attachments right now, see [`Room::fetching`].
     fetching: [tokio::sync::Mutex<()>; 16],
 }
@@ -236,14 +239,16 @@ struct Sink {
 
 impl EventSink for Sink {
     fn emit(&self, event: EngineEvent) {
-        if push::may_notify(&event)
-            && let Some((inner, room)) = self.room.get()
+        if let Some((inner, room)) = self.room.get()
             && let (Some(inner), Some(room)) = (inner.upgrade(), room.upgrade())
             && inner.pusher.is_some()
         {
-            let event = event.clone();
-            self.runtime
-                .spawn(async move { push::notify(&inner, &room, &event).await });
+            push::changed(&inner, &room, &event, &self.runtime);
+            if push::may_notify(&event) {
+                let event = event.clone();
+                self.runtime
+                    .spawn(async move { push::notify(&inner, &room, &event).await });
+            }
         }
         self.hub.engine(event);
     }
@@ -444,6 +449,7 @@ impl Room {
             born: Instant::now(),
             stirred,
             devices: Mutex::default(),
+            told: Told::default(),
             fetching: Default::default(),
         });
         let _ = known.set((Arc::downgrade(inner), Arc::downgrade(&room)));
@@ -718,6 +724,15 @@ impl Room {
         let streams = devices.streams.iter().filter_map(|s| s.in_front_until);
         let left = devices.just_left.iter().map(|l| l.until);
         streams.chain(left).any(|until| until > now)
+    }
+
+    /// Whether they look at a window of this session or app right now.
+    pub fn is_in_front(&self, device: Uuid) -> bool {
+        let now = Instant::now();
+        let streams = &self.devices.lock().streams;
+        streams
+            .iter()
+            .any(|s| s.device == device && s.in_front_until.is_some_and(|until| until > now))
     }
 
     pub fn devices(&self) -> usize {

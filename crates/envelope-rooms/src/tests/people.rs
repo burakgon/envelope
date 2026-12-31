@@ -130,6 +130,7 @@ async fn two_people_never_meet() {
         endpoint: "https://push.example.net/1".into(),
         p256dh: String::new(),
         auth: String::new(),
+        app: None,
     };
     let targets = || server.people.targets.lock().get(&a.who.user).cloned();
     server

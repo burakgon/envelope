@@ -1320,6 +1320,17 @@ pub fn followups_to_check(c: &Connection, now: i64) -> Result<Vec<FollowUp>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Whether a conversation is still one to follow up: nobody replied, and the
+/// person did not say that it is done.
+pub fn followup_is_due(c: &Connection, thread_id: i64) -> Result<bool> {
+    let mut st = c.prepare_cached(
+        "SELECT 1 FROM followups f
+         JOIN messages m ON m.account_id = f.account_id AND m.message_id = f.message_id
+         WHERE m.thread_id = ? AND f.notified = ?",
+    )?;
+    Ok(st.exists(params![thread_id, FOLLOWUP_DUE])?)
+}
+
 /// When the next follow-up is due after `now` (one that is due already waits
 /// for its message to be synced).
 pub fn followup_next_due(c: &Connection, now: i64) -> Result<Option<i64>> {

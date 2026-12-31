@@ -163,7 +163,8 @@ impl Directory for People {
         self.answer(self.targets.lock().get(&user).cloned().unwrap_or_default())
     }
 
-    async fn add_push_target(&self, who: &Who, target: PushTarget) -> Result<()> {
+    async fn add_push_target(&self, who: &Who, mut target: PushTarget) -> Result<()> {
+        target.app = matches!(who.via, Via::App(_)).then(|| who.id());
         let mut targets = self.targets.lock();
         let own = targets.entry(who.user).or_default();
         own.retain(|t| t.endpoint != target.endpoint);

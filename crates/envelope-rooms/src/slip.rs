@@ -125,6 +125,7 @@ mod tests {
 
     fn at(endpoint: &str) -> PushTarget {
         PushTarget {
+            app: None,
             endpoint: endpoint.into(),
             p256dh: String::new(),
             auth: String::new(),

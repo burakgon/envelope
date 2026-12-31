@@ -56,7 +56,8 @@ class PostService : PushService() {
     override fun onMessage(message: PushMessage, instance: String) {
         if (!message.decrypted) return
         val note = try {
-            told(this, JSONObject(message.content.decodeToString()))
+            val push = JSONObject(message.content.decodeToString())
+            told(this, push).also { takeBack(this, push, it) }
         } catch (_: JSONException) {
             null
         } ?: return

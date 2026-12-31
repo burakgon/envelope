@@ -368,7 +368,7 @@ fn server_with_apple(service: &MockServer) -> (Server, ES256KeyPair) {
     apple.at = Some(service.uri());
     let server = Server::with(Setup {
         pusher: Some(pusher().plain().with_apple(apple)),
-        ..Setup::default()
+        ..hears_soon()
     });
     (server, pair)
 }
@@ -525,4 +525,196 @@ async fn iphones_are_not_taken_without_a_key_nor_by_a_wrong_name() {
     for wrong in ["", "TEAM:KEY", "TEAM:KEY:nonsense!", "TEAM:KEY:AAAA"] {
         assert!(Apple::new(wrong).is_err(), "{wrong}");
     }
+}
+
+// ----- what nobody needs any more ------------------------------------------------
+
+/// Letters that wait to be read, as conversations.
+async fn letters(server: &Server, who: &Who, n: u32) -> Vec<ThreadSummary> {
+    let room = server.room(who).await;
+    let account = files::seed_account(&room.engine);
+    let letter = |uid: u32| {
+        let raw = format!(
+            "From: Maya Chen <maya@example.net>\r\nTo: alex@example.com\r\nSubject: Letter {uid}\r\n\
+             Message-ID: <{uid}@example.net>\r\n\r\nSee you there\r\n"
+        );
+        let message = files::seed_message(&room.engine, account, uid, &raw);
+        let of = "SELECT thread_id FROM messages WHERE id = ?";
+        let thread = |c: &rusqlite::Connection| {
+            let thread = c.query_row(of, [message], |r| r.get(0))?;
+            envelope_core::db::mail::thread_summary(c, thread)
+        };
+        room.engine.db.read(thread).unwrap()
+    };
+    (1..=n).map(letter).collect()
+}
+
+/// Somebody with letters, a browser and a phone, which get notifications.
+async fn at_two_places(server: &Server, service: &MockServer) -> (Who, Who, Vec<ThreadSummary>) {
+    let browser = server.people.join();
+    let phone = server.people.sign_in(browser.user, Via::App);
+    for (who, name) in [(&browser, "browser"), (&phone, "phone")] {
+        answer(service, &format!("/{name}"), ResponseTemplate::new(201)).await;
+        let on = target(service, name).to_string();
+        let got = server.post(who, "/api/push", on).await;
+        assert_eq!(got.status(), StatusCode::NO_CONTENT);
+    }
+    let letters = letters(server, &browser, 4).await;
+    (browser, phone, letters)
+}
+
+fn hears_soon() -> Setup {
+    Setup {
+        pusher: Some(pusher().plain()),
+        timing: Timing {
+            quietly: Duration::from_millis(30),
+            ..Timing::default()
+        },
+        ..Setup::default()
+    }
+}
+
+async fn reads(server: &Server, who: &Who, thread: &ThreadSummary) {
+    let args = json!({ "threadIds": [thread.id], "messageIds": [], "change": { "seen": true } });
+    server.ok(who, "set_flags", args).await;
+}
+
+fn anything() -> EngineEvent {
+    EngineEvent::MailChanged {
+        account_id: 1,
+        folder_ids: Vec::new(),
+        thread_ids: Vec::new(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_hears_quietly_what_was_read_elsewhere() {
+    let service = MockServer::start().await;
+    let server = Server::with(hears_soon());
+    let (who, phone, letters) = at_two_places(&server, &service).await;
+    let room = server.room(&who).await;
+    let several = r#"{"mail":null}"#;
+    let known = |letter: &ThreadSummary| format!(r#"{{"mail":{}}}"#, letter.id);
+
+    // Of several together all have to be read.
+    room.engine.emit(new_mail(letters[..2].to_vec()));
+    until_sent(&service, 2).await;
+    reads(&server, &who, &letters[0]).await;
+    until_sent(&service, 2).await;
+    reads(&server, &who, &letters[1]).await;
+    let told = until_sent(&service, 3).await.remove(2);
+    assert_eq!(told["type"], "gone");
+    assert_eq!(told["gone"], json!([several]));
+    assert_eq!(told["unread"], 2);
+    let now = envelope_core::db::now_ms();
+    assert!((now - told["at"].as_i64().unwrap()).abs() < 10_000);
+    // A browser would have to show something for it.
+    let request = service.received_requests().await.unwrap().remove(2);
+    assert_eq!(request.url.path(), "/phone");
+    assert_eq!(request.headers["urgency"], "normal");
+    assert_eq!(request.headers["topic"], "gone");
+
+    // It hears of it with the next one that shows.
+    room.engine.emit(new_mail(vec![letters[2].clone()]));
+    for told in until_sent(&service, 5).await.split_off(3) {
+        assert_eq!(told["type"], "newMail");
+        assert_eq!(told["gone"], json!([several]));
+    }
+
+    // Envelope on the phone takes them back by itself while it is in front.
+    let mut device = server.listen(&phone).await;
+    let stream = device.expect("hello").await.data["stream"].clone();
+    let focus = |focused: bool| {
+        let body = json!({ "stream": stream, "focused": focused }).to_string();
+        server.post(&phone, "/api/presence", body)
+    };
+    assert_eq!(focus(true).await.status(), StatusCode::NO_CONTENT);
+    reads(&server, &who, &letters[2]).await;
+    until_sent(&service, 5).await;
+    assert_eq!(focus(false).await.status(), StatusCode::NO_CONTENT);
+    room.engine.emit(new_mail(vec![letters[3].clone()]));
+    for told in until_sent(&service, 7).await.split_off(5) {
+        assert_eq!(told["gone"], json!([several, known(&letters[2])]));
+    }
+    // Once is enough.
+    room.engine.emit(anything());
+    until_sent(&service, 7).await;
+
+    // One that was put off comes again as it was, read: it stays.
+    room.engine.emit(new_mail(vec![letters[2].clone()]));
+    until_sent(&service, 9).await;
+    room.engine.emit(anything());
+    until_sent(&service, 9).await;
+    reads(&server, &who, &letters[3]).await;
+    let told = until_sent(&service, 10).await.remove(9);
+    assert_eq!(told["gone"], json!([several, known(&letters[3])]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_hears_of_a_task_that_was_done_and_after_a_new_start() {
+    let service = MockServer::start().await;
+    let server = Server::with(hears_soon());
+    let (who, _, letters) = at_two_places(&server, &service).await;
+    let room = server.room(&who).await;
+    let task = json!({
+        "listId": room.engine.ensure_local_task_list().unwrap(),
+        "title": "Water the plants",
+        "dueAt": envelope_core::db::now_ms() - 1000,
+    });
+    let task = server
+        .ok(&who, "task_create", json!({ "input": task }))
+        .await;
+    // The engine says by itself that it is due.
+    let told = until_sent(&service, 2).await.pop().unwrap();
+    assert_eq!(told["type"], "taskDue");
+    let args = json!({ "id": task["id"], "completed": true });
+    server.ok(&who, "task_complete", args).await;
+    let told = until_sent(&service, 3).await.pop().unwrap();
+    let done = format!(r#"{{"task":{}}}"#, task["id"]);
+    assert_eq!(told["gone"], json!([done]));
+
+    // What the devices were told of outlives the server.
+    room.engine.emit(new_mail(vec![letters[0].clone()]));
+    until_sent(&service, 5).await;
+    drop(room);
+    server.rooms.close().await;
+    let next = Server::with(Setup {
+        people: server.people.clone(),
+        store: server.store.clone(),
+        ..hears_soon()
+    });
+    reads(&next, &who, &letters[0]).await;
+    let told = until_sent(&service, 6).await.pop().unwrap();
+    let known = format!(r#"{{"mail":{}}}"#, letters[0].id);
+    assert_eq!(told["gone"], json!([done, known]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_iphone_is_woken_and_shows_nothing_for_what_is_gone() {
+    let service = MockServer::start().await;
+    let token = "0b".repeat(32);
+    let at = format!("/3/device/{token}");
+    answer(&service, &at, ResponseTemplate::new(200)).await;
+    let (server, _) = server_with_apple(&service);
+    let who = server.people.join();
+    let phone = server.people.sign_in(who.user, Via::App);
+    let got = server.post(&phone, "/api/push", iphone(&token).to_string());
+    assert_eq!(got.await.status(), StatusCode::NO_CONTENT);
+    let letters = letters(&server, &who, 1).await;
+    let room = server.room(&who).await;
+    room.engine.emit(new_mail(letters.clone()));
+    asked(&service, 1).await;
+    reads(&server, &who, &letters[0]).await;
+    let request = asked(&service, 2).await.remove(1);
+    let head = |name: &str| request.headers[name].to_str().unwrap();
+    assert_eq!(head("apns-push-type"), "background");
+    assert_eq!(head("apns-priority"), "5");
+    let outside: Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(outside["aps"], json!({ "content-available": 1 }));
+    let sealed = BASE64.decode(outside["sealed"].as_str().unwrap()).unwrap();
+    let inside = web_push_native::decrypt(sealed, &browser_key(), &AUTH).unwrap();
+    let inside: Value = serde_json::from_slice(&inside).unwrap();
+    let known = format!(r#"{{"mail":{}}}"#, letters[0].id);
+    assert_eq!(inside["gone"], json!([known]));
+    assert_eq!(inside["unread"], 0);
 }

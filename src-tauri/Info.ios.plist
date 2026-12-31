@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Envelope looks for mail now and then while nobody looks at it (Background.swift). -->
+	<!-- Envelope looks for mail now and then while nobody looks at it (Background.swift), and hears what it need not tell of any more
+	     (Post.swift). -->
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>io.github.burakgon.Envelope.look</string>
@@ -10,7 +11,11 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
+		<string>remote-notification</string>
 	</array>
+	<!-- All encryption here is of a standard kind, and of that Apple wants no papers. In the App Store of France it would want one. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<!-- What iOS says before the camera, the microphone or the photos are used for a letter. In the other languages it stands in
 	     gen/apple/envelope_iOS/InfoPlist.xcstrings. -->
 	<key>NSCameraUsageDescription</key>
@@ -19,7 +24,8 @@
 	<string>Record the sound of a video that you put into a message.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save a picture from a message to your photos.</string>
-	<!-- Letters, invitations and cards in files. iOS puts a copy into Envelope's own folder. -->
+	<!-- Letters, invitations and cards in files, to read, and whatever else somebody shares, to send. iOS puts a copy into Envelope's own
+	     folder. -->
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -53,9 +59,45 @@
 				<string>public.vcard</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>File</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<!-- Only Apple's Mail tells iOS what a letter in a file is, and whoever reads here may have removed that. -->
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.apple.mail.email</string>
+			<key>UTTypeDescription</key>
+			<string>Email Message</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.email-message</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>eml</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>message/rfc822</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

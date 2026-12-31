@@ -80,12 +80,17 @@ impl Grant {
     }
 }
 
-/// Where a browser wants its notifications (the Push API's subscription).
+/// Where a browser wants its notifications (the Push API's subscription), or
+/// Envelope on a phone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushTarget {
     pub endpoint: String,
     pub p256dh: String,
     pub auth: String,
+    /// Which app of Envelope's this is, by its grant: it can hear something
+    /// and show nothing. The directory says so of those it knows.
+    #[serde(default)]
+    pub app: Option<Uuid>,
 }
 
 /// The people the server knows. `envelope-accounts` keeps them; tests bring

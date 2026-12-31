@@ -907,6 +907,14 @@ pub fn due_unnotified(c: &Connection, now: i64) -> Result<Vec<(i64, String, i64)
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Whether a task is open still, and due at a time up to `now`.
+pub fn is_due(c: &Connection, id: i64, now: i64) -> Result<bool> {
+    let mut st = c.prepare_cached(&format!(
+        "SELECT 1 {TASK_FROM} WHERE t.id = ? AND {VISIBLE} AND t.completed_at IS NULL AND t.due_at <= ?"
+    ))?;
+    Ok(st.exists(params![id, now])?)
+}
+
 pub fn mark_notified(tx: &Transaction<'_>, ids: &[i64]) -> Result<()> {
     for id in ids {
         tx.execute("UPDATE tasks SET notified = 1 WHERE id = ?", [id])?;
@@ -1782,6 +1790,10 @@ mod tests {
             db.read(|c| next_due_at(c, now)).expect("next"),
             Some(now + 60_000)
         );
+        let is_due = |id: i64| db.read(|c| is_due(c, id, now)).expect("due");
+        assert!(is_due(id), "whoever was told of it still has to do it");
+        assert!(!is_due(id + 1), "later");
+        assert!(!is_due(99), "no such task");
         // Same due time: still announced; a new one: announced again.
         let row = db.read(|c| get_task(c, id)).expect("row");
         let mut f = row.fields();
@@ -1793,5 +1805,9 @@ mod tests {
         db.write(|tx| update_local(tx, id, &f, SYNCED))
             .expect("edit");
         assert_eq!(db.read(|c| due_unnotified(c, now)).expect("due").len(), 1);
+        f.completed_at = Some(now);
+        db.write(|tx| update_local(tx, id, &f, SYNCED))
+            .expect("done");
+        assert!(!is_due(id));
     }
 }
