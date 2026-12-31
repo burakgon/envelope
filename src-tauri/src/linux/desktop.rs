@@ -86,6 +86,27 @@ pub fn outside(command: &mut std::process::Command) {
             None => command.env_remove(name),
         };
     }
+    let_go(command);
+}
+
+/// An AppImage stays mounted, with its file on the disk, for as long as
+/// anybody holds the pipe that its program began with. The next Envelope would
+/// hold those of all that came before it, and a browser would hold this one's.
+fn let_go(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: all that happens between the two processes is a call to the
+    // system. One that does not know it (before Linux 5.11) changes nothing.
+    unsafe {
+        command.pre_exec(|| {
+            libc::syscall(
+                libc::SYS_close_range,
+                3 as libc::c_uint,
+                libc::c_uint::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            );
+            Ok(())
+        });
+    }
 }
 
 /// Has the next Envelope start as a desktop starts it, so that its window may
@@ -195,5 +216,22 @@ mod tests {
                 expect("XDG_DATA_DIRS", Some("/usr/share:/usr/local/share")),
             ]
         );
+    }
+
+    #[test]
+    fn what_starts_does_not_hold_what_this_one_began_with() {
+        // SAFETY: a second number for this program's output, which others get.
+        let held = unsafe { libc::dup(1) };
+        assert!(held > 2);
+        let mut other = std::process::Command::new("sh");
+        other
+            .arg("-c")
+            .arg(format!("test -e /proc/$$/fd/{held}"))
+            .stdout(std::process::Stdio::null());
+        assert!(other.status().unwrap().success());
+        let_go(&mut other);
+        assert!(!other.status().unwrap().success());
+        // SAFETY: it is ours, and nobody has it any more.
+        unsafe { libc::close(held) };
     }
 }
