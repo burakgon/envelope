@@ -18,7 +18,7 @@ runs:
       shell: bash
       run: |
         ndk=30.0.16248370
-        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+        { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
           "platforms;android-37.0" "build-tools;37.0.0" "ndk;$ndk" >/dev/null
         echo "NDK_HOME=$ANDROID_HOME/ndk/$ndk" >>"$GITHUB_ENV"
         echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >>"$GITHUB_ENV"
