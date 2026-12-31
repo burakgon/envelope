@@ -4,6 +4,30 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-31
+
+What you write stays in sight above the keyboard, on every phone and every tablet.
+
+### Added
+- A photo you attach shows what is on it, however it got there: chosen, dropped or shared from another app.
+- The server can tell iPhones and iPads of new mail through Apple, for those who build the app for them, with a key of their own ([docs/CLOUD.md](docs/CLOUD.md)).
+
+### Changed
+- What you write in comes up together with the keyboard, on tablets and on the page to sign in as well, and the end of the message you answer stays in sight above it.
+- Selecting messages on a phone puts the keyboard away.
+- A menu or a question goes along when the button it belongs to moves.
+- Your devices are listed in your language.
+
+### Fixed
+- Whoever goes to the search from the whole calendar, or from an open page in a narrow window, can type at once.
+- On phones the field to search in has its right shape again.
+- Subscribing to a calendar and looking for somebody’s key fit on the screen of a phone.
+- The words at the top of a message’s menu fit in every language, and a menu low on the screen opens above its button.
+- Where a phone has its clock at the side, the message no longer shows through behind it.
+- A quick tap while a phone has much to do is not taken for a long one.
+- Screen readers and voice control find rows, menus and switches where you see them, in Safari and in the apps for Apple’s devices.
+- Signing out on a phone forgets where you were and what you had searched for, too.
+
 ## [0.14.0] — 2026-12-31
 
 Envelope is an app for Android, too, and at home on phones that fold.
@@ -465,7 +489,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/burakgon/envelope/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/burakgon/envelope/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/burakgon/envelope/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/burakgon/envelope/compare/v0.11.4...v0.12.0
