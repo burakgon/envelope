@@ -12,6 +12,8 @@ pub mod notify;
 pub mod push;
 pub mod signals;
 #[cfg(target_os = "android")]
+mod start;
+#[cfg(target_os = "android")]
 pub mod updates;
 pub mod windows;
 
@@ -27,7 +29,7 @@ use crate::{badge as unread, protocol, strings};
 /// Where a browser comes back to after a sign-in.
 pub const BACK: &str = "io.github.burakgon.envelope:/signed-in";
 
-#[tauri::mobile_entry_point]
+#[cfg_attr(target_os = "ios", tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "ios")]
     tauri::log_stdout();
