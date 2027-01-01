@@ -1866,7 +1866,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3206,7 +3206,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3754,7 +3754,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 9.0.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6863,7 +6863,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7397,7 +7397,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7455,7 +7455,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -9022,10 +9022,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -10030,7 +10030,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -10591,9 +10591,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "6.11.1"
+version = "6.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f5d46d7b6e3404f3c333cd18f628991141ba5eb5af92f66fd4f358f2135ffca"
+checksum = "fd203c4e2f4b1ab4d0f23aa334d6efccbddb6d2b749602c57cf8a851a8fdc28f"
 dependencies = [
  "async-trait",
  "bitflags",
@@ -10620,9 +10620,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "6.11.1"
+version = "6.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "681247bdd0bae41f81cf1de7e53b4560b9d561fc9e40864ddab890b4f2cf1ba4"
+checksum = "bb4adef236520c0d218d9fa3bb383b48298a1b7e4985adca4c1645abf30065c5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -10632,9 +10632,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_utils"
-version = "6.2.2"
+version = "6.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5b2310dfa134c532b09cb7449ff9ffa9eae99b4bbfb405dc65d8a9e1dce0e9b"
+checksum = "3cdf7a966acbc1cdf6692f6c11bab4d3a014a0048f5c7bdd35cfe31a2be7c7b4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -10749,9 +10749,9 @@ dependencies = [
 
 [[package]]
 name = "zgvariant"
-version = "2.0.0"
+version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5576e785f58266b3c26ef3b35d5914991981226733376d8ce34d185c0fccb240"
+checksum = "1dd2b698bea4c6217c505a57ec23de2e70d962a5a86e4cb1350c0a4d415a8150"
 dependencies = [
  "endi",
  "serde",
@@ -10764,9 +10764,9 @@ dependencies = [
 
 [[package]]
 name = "zgvariant_derive"
-version = "2.0.0"
+version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd6ca94bb7097734710aa30f08cc9979045b220e743ca3a5d6cda1bed58396e9"
+checksum = "df55932184f645d5ae17102286d2a5bd5716388d5e91d836eae92faacbd1214c"
 dependencies = [
  "proc-macro2",
  "quote",

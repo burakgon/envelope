@@ -289,6 +289,9 @@ await walk([
   ['kept in a place where nobody can take it, it comes out of there', async () => {
     const { high, wide } = await room();
     for (const [why, x, y] of [['below the menu bar', 0, 0], ['beyond the right side', wide - 90, 120], ['below the display', 200, high - 10], ['on a display that is gone', -2400, 300]]) {
+      // Another app may have come in front of it, which would get the key.
+      await run('open', APP);
+      await until(async () => /envelope/i.test(await front()), 'Envelope does not come to the front');
       await hand('key', 'cmd+q');
       await ended();
       // As AppKit writes it down: from the bottom left, and then the display it was on.
