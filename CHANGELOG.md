@@ -4,6 +4,9 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+- On Linux, two libraries that Envelope talks to the desktop with had flaws: another program of yours could have made it stand still or end ([RUSTSEC-2026-0752](https://rustsec.org/advisories/RUSTSEC-2026-0752.html), [RUSTSEC-2026-0751](https://rustsec.org/advisories/RUSTSEC-2026-0751.html)).
+
 ## [0.17.1] — 2027-01-01
 
 ### Fixed
