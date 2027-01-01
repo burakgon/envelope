@@ -101,29 +101,47 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate, Sendable {
     try await UNUserNotificationCenter.current().setBadgeCount(count)
   }
 
+  // The `async` kinds of these two answer from any thread. UIKit ends the app
+  // for that when a notification is pressed while Envelope is behind, so both
+  // answer from the main thread themselves.
+
   func userNotificationCenter(
-    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-  ) async {
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler done: @escaping () -> Void
+  ) {
+    let work = pressed(response)
+    nonisolated(unsafe) let done = done
+    Task { @MainActor in
+      await work?()
+      done()
+    }
+  }
+
+  /// Passes it on, and gives back what iOS has to wait for.
+  private func pressed(_ response: UNNotificationResponse) -> (@Sendable () async -> Void)? {
     let action = response.actionIdentifier
-    if action == UNNotificationDismissActionIdentifier { return }
+    if action == UNNotificationDismissActionIdentifier { return nil }
     let request = response.notification.request
     let itself = action == UNNotificationDefaultActionIdentifier
     if !itself, let slip = request.content.userInfo["slip"] as? String {
-      return await Post.act(action, slip: slip)
+      return { await Post.act(action, slip: slip) }
     }
     ear.say(Said(what: "pressed", about: request.about, action: itself ? "" : action))
+    return nil
   }
 
   /// The shell shows none that nobody needs. What it shows while Envelope is
   /// in front, a reminder, is meant to be seen. Mail that the server was still
   /// telling of is in the list already.
   func userNotificationCenter(
-    _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-  ) async -> UNNotificationPresentationOptions {
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
     let request = notification.request
     let late =
       request.trigger is UNPushNotificationTrigger && request.content.threadIdentifier == "mail"
-    return late ? [] : [.banner, .list, .sound]
+    nonisolated(unsafe) let show = show
+    Task { @MainActor in show(late ? [] : [.banner, .list, .sound]) }
   }
 }
 

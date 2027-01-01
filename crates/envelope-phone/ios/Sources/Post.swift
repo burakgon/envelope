@@ -49,7 +49,7 @@ import UIKit
         AnyObject, UIApplication, NSDictionary, @escaping (UIBackgroundFetchResult) -> Void
       ) -> Void = { _, _, info, done in
         let told = (info["sealed"] as? String).flatMap(Told.init(sealed:))
-        Task {
+        Task { @MainActor in
           await told?.takeBack()
           done(told == nil ? .noData : .newData)
         }
