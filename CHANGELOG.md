@@ -4,7 +4,10 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.17.1] — 2027-01-01
+
 ### Fixed
+- On an iPhone or iPad, Envelope closed when somebody pressed a notification, or *Archive* or *Mark as read* in it. Now the message opens.
 - On Linux, the file of an earlier version stayed on the disk after every update, until the computer was turned off.
 - On an Android phone with the light theme, the clock could not be read above the page to sign in.
 
@@ -555,7 +558,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/burakgon/envelope/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/burakgon/envelope/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/burakgon/envelope/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/burakgon/envelope/compare/v0.15.0...v0.15.1
