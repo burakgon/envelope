@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::wire::Pace;
-use crate::{Client, Event, Failure, Keep, Pages, Reply, Server, Setup};
+use crate::{Begun, Client, Event, Failure, Keep, Pages, Reply, Server, Setup};
 use server::{Stand, Turn};
 
 /// A keyring that writes down when it is used, and can be locked.
@@ -589,6 +589,31 @@ async fn signing_in_on_a_phone() {
     let failure = sign_in.finish(&no).await.unwrap_err();
     assert_eq!(failure.kind, "cancelled");
     assert!(!test.client.is_signed_in().await.unwrap());
+}
+
+/// Android ends an app that nobody looks at, also while its person is at the
+/// server's page. What that comes back with starts it anew.
+#[tokio::test]
+async fn a_sign_in_outlives_the_app_that_began_it() {
+    let to = "io.github.burakgon.envelope:/signed-in";
+    let test = Test::signed_out(http1).await;
+    let sign_in = test.client.sign_in_to(to).unwrap();
+    let back = test.server.at.allow(sign_in.url());
+    let kept = serde_json::to_string(&sign_in.begun()).unwrap();
+    drop(sign_in);
+
+    let begun: Begun = serde_json::from_str(&kept).unwrap();
+    // Of another one, or nobody's.
+    assert!(!begun.is_answered_by(&back.replace("state=", "state=x")));
+    assert!(!begun.is_answered_by("io.github.burakgon.envelope:/signed-in"));
+    assert!(begun.is_answered_by(&back));
+    test.client
+        .sign_in_begun(begun)
+        .finish(&back)
+        .await
+        .unwrap();
+    assert!(test.client.is_signed_in().await.unwrap());
+    test.ask().await.unwrap();
 }
 
 /// What comes back is there before Envelope is in front again, and that makes

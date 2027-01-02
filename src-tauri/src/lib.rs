@@ -117,6 +117,8 @@ fn shell_commands(invoke: Invoke) -> bool {
         commands::ai_cancel,
         account::account_state,
         account::account_sign_in,
+        #[cfg(target_os = "android")]
+        account::account_came_back,
         account::account_sign_in_cancel,
         account::account_sign_out,
         account::account_request,

@@ -3,6 +3,8 @@
 //! phone shows and puts away as it likes.
 
 pub mod badge;
+#[cfg(target_os = "android")]
+pub mod begun;
 pub mod desktop;
 pub mod files;
 #[cfg(target_os = "android")]

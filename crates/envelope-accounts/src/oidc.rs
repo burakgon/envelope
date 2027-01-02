@@ -1,6 +1,6 @@
 //! Signing in with Google or Microsoft: OpenID Connect's authorization code
 //! flow with PKCE and a nonce. The `state` belongs to one browser, by a
-//! cookie, and works once.
+//! cookie, and works once; for a moment that browser hears the same again.
 //!
 //! Somebody is (provider, subject), never an e-mail address: addresses change
 //! hands, and whoever runs a tenant writes any of them into its accounts. So
@@ -18,8 +18,8 @@ use axum::routing::get;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use envelope_cloud::{Directory, Error, Result};
-use http::HeaderMap;
 use http::header::SET_COOKIE;
+use http::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use tokio::sync::Mutex;
@@ -29,9 +29,10 @@ use uuid::Uuid;
 use crate::limit::{Client, Kind};
 use crate::passkeys::PENDING;
 use crate::people::{MAX_INVITE, NewPerson, NoSignUp, clean_name};
+use crate::secret::{self, Digest};
 use crate::session::{self, Browser, NotNow, SignedIn};
 use crate::store::{Failed, Store, ask, transaction};
-use crate::{Accounts, Config, ProviderClient, now, secret};
+use crate::{Accounts, Config, ProviderClient, now};
 
 pub fn routes() -> Router<Accounts> {
     Router::new()
@@ -128,6 +129,39 @@ impl Providers {
     }
 }
 
+/// How the visits ended that came back a moment ago, by their `state` and the
+/// browser's cookie. Chrome on Android asks for a page, and may then give it to
+/// an app that takes this server's links, which Envelope's own web app on the
+/// home screen does: that one asks once more, and nobody gets the first answer.
+pub type Visits = moka::future::Cache<(Digest, Digest), Ended>;
+
+pub fn visits() -> Visits {
+    moka::future::Cache::builder()
+        .max_capacity(10_000)
+        .time_to_live(AGAIN)
+        .build()
+}
+
+/// For how long the same is said to a browser that asks again.
+const AGAIN: Duration = Duration::from_secs(60);
+
+/// Where somebody goes when they are back, and the session they have then.
+#[derive(Clone)]
+pub struct Ended {
+    to: String,
+    cookie: Option<HeaderValue>,
+}
+
+impl IntoResponse for Ended {
+    fn into_response(self) -> Response {
+        let to = Redirect::to(&self.to);
+        match self.cookie {
+            Some(cookie) => (AppendHeaders([(SET_COOKIE, cookie)]), to).into_response(),
+            None => to.into_response(),
+        }
+    }
+}
+
 /// A visit to a provider, from here to there and back.
 #[derive(Serialize, Deserialize)]
 struct Visit {
@@ -176,8 +210,8 @@ impl Why {
     }
 }
 
-/// To the web app, which says it in the person's language.
-fn back(provider: Provider, next: &str, why: &Why) -> Response {
+/// Where the web app says it, in the person's language.
+fn back(provider: Provider, next: &str, why: &Why) -> String {
     let error = match why {
         Why::Failed(e) => Some(e),
         _ => None,
@@ -189,7 +223,7 @@ fn back(provider: Provider, next: &str, why: &Why) -> Response {
         .append_pair("signInError", why)
         .append_pair("provider", provider_name)
         .append_pair("next", next);
-    Redirect::to(&format!("/?{}", query.finish())).into_response()
+    format!("/?{}", query.finish())
 }
 
 #[derive(Deserialize)]
@@ -212,7 +246,7 @@ async fn start(
         Ok(response) => response,
         // No link of ours leads here like that.
         Err(e @ (Error::Forbidden(_) | Error::SignedOut | Error::NotFound(_))) => e.into_response(),
-        Err(e) => back(provider, &next, &e.into()),
+        Err(e) => Redirect::to(&back(provider, &next, &e.into())).into_response(),
     }
 }
 
@@ -249,7 +283,10 @@ async fn begin(
             }
             match accounts.just_signed_in(headers).await {
                 Ok(who) => Some(who.user),
-                Err(NotNow::SignInAgain) => return Ok(back(provider, next, &Why::Again)),
+                Err(NotNow::SignInAgain) => {
+                    let to = back(provider, next, &Why::Again);
+                    return Ok(Redirect::to(&to).into_response());
+                }
                 Err(NotNow::Other(e)) => return Err(e),
             }
         }
@@ -307,29 +344,17 @@ async fn callback(
     headers: HeaderMap,
 ) -> Response {
     if let Err(e) = accounts.limits.take(Kind::SignIn, client) {
-        return back(provider, "/", &e.into());
+        return Redirect::to(&back(provider, "/", &e.into())).into_response();
     }
-    let state = answer.state.as_deref().unwrap_or_default();
-    let visit = match accounts.take_pending::<Visit>("visit", state).await {
-        Ok(Some(visit)) => visit,
-        Ok(None) => return back(provider, "/", &Why::Expired),
-        Err(e) => return back(provider, "/", &e.into()),
-    };
-    match accounts
-        .come_back(provider, &visit, answer, &browser, &headers)
-        .await
-    {
-        Ok(Some(signed_in)) => {
-            signed_in.done(&accounts, provider.as_str(), &browser).await;
-            (
-                AppendHeaders([(SET_COOKIE, signed_in.cookie)]),
-                Redirect::to(&visit.next),
-            )
-                .into_response()
-        }
-        // Another way to sign in was added; the session stays.
-        Ok(None) => Redirect::to(&visit.next).into_response(),
-        Err(why) => back(provider, &visit.next, &why),
+    let of = |value: Option<&str>| secret::digest(value.unwrap_or_default().as_bytes());
+    let visit = (
+        of(answer.state.as_deref()),
+        of(session::cookie(&headers, accounts.visit_cookie())),
+    );
+    let ended = accounts.end_visit(provider, answer, &browser, &headers);
+    match accounts.visits.try_get_with(visit, ended).await {
+        Ok(ended) => ended.into_response(),
+        Err(to) => Redirect::to(&to).into_response(),
     }
 }
 
@@ -356,6 +381,34 @@ impl Accounts {
             // `//host` is another site once more when it stands alone.
             .filter(|path| !path.starts_with("//"))
             .unwrap_or_else(|| "/".into())
+    }
+
+    /// What comes of an answer. An error is where to go when there is no such
+    /// visit, or nobody knows: that may be otherwise a moment later.
+    async fn end_visit(
+        &self,
+        provider: Provider,
+        answer: Answer,
+        browser: &Browser,
+        headers: &HeaderMap,
+    ) -> Result<Ended, String> {
+        let state = answer.state.as_deref().unwrap_or_default();
+        let visit = match self.take_pending::<Visit>("visit", state).await {
+            Ok(Some(visit)) => visit,
+            Ok(None) => return Err(back(provider, "/", &Why::Expired)),
+            Err(e) => return Err(back(provider, "/", &e.into())),
+        };
+        let came = self.come_back(provider, &visit, answer, browser, headers);
+        let (to, cookie) = match came.await {
+            Ok(Some(signed_in)) => {
+                signed_in.done(self, provider.as_str(), browser).await;
+                (visit.next, Some(signed_in.cookie))
+            }
+            // Another way to sign in was added; the session stays.
+            Ok(None) => (visit.next, None),
+            Err(why) => (back(provider, &visit.next, &why), None),
+        };
+        Ok(Ended { to, cookie })
     }
 
     async fn come_back(

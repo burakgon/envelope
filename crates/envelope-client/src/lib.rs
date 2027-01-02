@@ -45,7 +45,7 @@ pub use files::{LARGEST_FILE, Uploaded};
 pub use keyring::Keyring;
 pub use server::Server;
 pub use session::Keep;
-pub use sign_in::{AppSignIn, Page, Pages, SignIn};
+pub use sign_in::{AppSignIn, Begun, Page, Pages, SignIn};
 
 use cache::Cache;
 use session::Session;

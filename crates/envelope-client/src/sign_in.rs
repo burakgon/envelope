@@ -12,6 +12,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::RngExt;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -55,13 +56,39 @@ impl Default for Pages {
     }
 }
 
-/// What the server's page is asked for, and what only this app knows of it.
-struct Asked {
-    client: Client,
+/// A sign-in that somebody has begun: what the server's page is asked for, and
+/// what only this app knows of it. An app that may be ended while its person is
+/// at that page keeps this, and goes on with it ([`Client::sign_in_begun`]).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Begun {
     url: String,
     redirect: String,
     state: String,
     verifier: String,
+}
+
+impl Begun {
+    /// Whether the browser came back to `address` from the page of this one.
+    pub fn is_answered_by(&self, address: &str) -> bool {
+        self.is_of_this(&said(address))
+    }
+
+    fn is_of_this(&self, given: &HashMap<String, String>) -> bool {
+        given.get("state") == Some(&self.state)
+    }
+}
+
+/// What an address says that the browser came back to.
+fn said(address: &str) -> HashMap<String, String> {
+    Url::parse(address)
+        .map(|url| url.query_pairs().into_owned().collect())
+        .unwrap_or_default()
+}
+
+/// The same, with the server that is asked.
+struct Asked {
+    client: Client,
+    begun: Begun,
 }
 
 /// A sign-in under way on a computer. Dropping it, or [`SignIn::finish`],
@@ -103,6 +130,14 @@ impl Client {
         let asked = Asked::new(self, redirect.to_owned())?;
         Ok(AppSignIn { asked })
     }
+
+    /// Goes on with a sign-in that was begun before the app was ended.
+    pub fn sign_in_begun(&self, begun: Begun) -> AppSignIn {
+        let client = self.clone();
+        AppSignIn {
+            asked: Asked { client, begun },
+        }
+    }
 }
 
 /// 256 bits nobody can guess.
@@ -127,16 +162,13 @@ impl Asked {
             .append_pair("code_challenge_method", "S256");
         Ok(Asked {
             client: client.clone(),
-            url: url.into(),
-            redirect,
-            state,
-            verifier,
+            begun: Begun {
+                url: url.into(),
+                redirect,
+                state,
+                verifier,
+            },
         })
-    }
-
-    /// Whether this came back from the page that was asked.
-    fn is_of_this(&self, given: &HashMap<String, String>) -> bool {
-        given.get("state") == Some(&self.state)
     }
 
     async fn signed_in(&self, code: &str) -> Result<()> {
@@ -145,8 +177,8 @@ impl Asked {
             ("grant_type", "authorization_code"),
             ("code", code),
             ("client_id", CLIENT_ID),
-            ("code_verifier", self.verifier.as_str()),
-            ("redirect_uri", self.redirect.as_str()),
+            ("code_verifier", self.begun.verifier.as_str()),
+            ("redirect_uri", self.begun.redirect.as_str()),
         ];
         // Said this once, for the person's list of devices.
         if let Some(name) = &device {
@@ -172,16 +204,19 @@ impl Asked {
 impl AppSignIn {
     /// The server's page for the person's browser.
     pub fn url(&self) -> &str {
-        &self.asked.url
+        &self.asked.begun.url
+    }
+
+    /// What to keep of it, in case that the app is ended meanwhile.
+    pub fn begun(&self) -> Begun {
+        self.asked.begun.clone()
     }
 
     /// Signs in with the address that the browser came back to.
     pub async fn finish(self, address: &str) -> Result<()> {
-        let given: HashMap<String, String> = Url::parse(address)
-            .map(|url| url.query_pairs().into_owned().collect())
-            .unwrap_or_default();
+        let given = said(address);
         // Of an older page that was still open, perhaps.
-        if !self.asked.is_of_this(&given) {
+        if !self.asked.begun.is_of_this(&given) {
             return Err(Failure::new(
                 "auth",
                 "This answer is of another sign-in. Try again.",
@@ -195,7 +230,7 @@ impl AppSignIn {
 impl SignIn {
     /// The server's page for the person's browser.
     pub fn url(&self) -> &str {
-        &self.asked.url
+        &self.asked.begun.url
     }
 
     /// Waits until the person is done in the browser, for ten minutes at most,
@@ -240,7 +275,7 @@ impl SignIn {
                     let Ok(Some((mut stream, given))) = asked else { continue };
                     // Not of this sign-in: an old tab, or somebody who tries
                     // to end it. The person may still be at it.
-                    if !self.asked.is_of_this(&given) {
+                    if !self.asked.begun.is_of_this(&given) {
                         let page = html(&pages.failed, false);
                         let _ = say(&mut stream, "400 Bad Request", &page).await;
                         continue;

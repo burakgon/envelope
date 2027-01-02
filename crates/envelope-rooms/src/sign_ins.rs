@@ -49,6 +49,11 @@ enum Stands {
 pub(crate) enum Found {
     /// Its sign-in, which can be taken once, and whether it goes back to a phone.
     Yes(Box<SignIn>, bool),
+    /// It was here before, and what comes of that is all there is to say; the
+    /// same about the phone. Chrome on Android asks for a page, and may then
+    /// give it to an app that takes this server's links, which asks once more:
+    /// Envelope's own web app on the home screen does.
+    Again(bool),
     /// There is one, but nobody is signed in in this browser.
     SignInFirst,
     No,
@@ -112,7 +117,7 @@ impl SignIns {
             Stands::Away(sign_in) => Found::Yes(sign_in, pending.phone),
             earlier => {
                 pending.stands = earlier;
-                Found::No
+                Found::Again(pending.phone)
             }
         }
     }

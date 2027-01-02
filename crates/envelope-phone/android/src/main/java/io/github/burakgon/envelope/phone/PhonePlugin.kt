@@ -139,12 +139,14 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     private val looks = object : DefaultLifecycleObserver {
         override fun onResume(owner: LifecycleOwner) {
             page.resumed()
+            browser.resumed()
             Notices.takeBack(app, listOf(Newer.ABOUT))
             Ear.look(true)
         }
 
         override fun onPause(owner: LifecycleOwner) {
             page.paused()
+            browser.paused()
             Ear.look(false)
         }
     }
@@ -167,12 +169,13 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         val shared = shared(intent)
         when {
             link?.scheme == ContentResolver.SCHEME_CONTENT -> Ear.say("file", "file" to link.toString())
-            link?.scheme in setOf("webcal", "webcals") -> Ear.say("link", "link" to link.toString())
             link?.scheme == "mailto" || shared != null -> Ear.say(
                 "shared",
                 "letter" to letter(intent),
                 "files" to JSArray(shared.orEmpty().map(Uri::toString)),
             )
+            // A calendar, or what a page came back with when nobody waited for it.
+            link != null -> Ear.say("link", "link" to link.toString())
             else -> return
         }
         // Once is enough: turned round, the window has the same again.
