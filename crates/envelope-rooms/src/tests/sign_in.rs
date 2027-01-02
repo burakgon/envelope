@@ -111,9 +111,42 @@ async fn an_account_is_added_where_it_was_asked_for_and_once() {
     assert_eq!(event.data["ok"], message["ok"]);
     assert_eq!(accounts(&server, &who).await, 1);
 
-    // Again: nothing.
+    // Again: the same is said, and nothing is done.
     let page = come_back(&server, Some(&who), &format!("state={state}&code=good")).await;
-    assert_eq!(told(&text_of(page).await)["err"]["kind"], "invalid");
+    assert_eq!(told(&text_of(page).await), message);
+    assert_eq!(accounts(&server, &who).await, 1);
+    assert_eq!(server.commands.begun.load(Ordering::SeqCst), 1);
+}
+
+/// Chrome on Android asks for the page, and gives it to Envelope's web app on
+/// the home screen before it has an answer: that asks for it once more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_may_come_twice_at_once() {
+    let server = Server::new();
+    let who = server.people.join();
+    let app = server.people.sign_in(who.user, Via::App);
+    for (answer, kind) in [("code=good", "ok"), ("error=access_denied", "err")] {
+        let got = server
+            .post(&app, "/api/connect/google", r#"{"phone":true}"#)
+            .await;
+        let begun = json_of(got).await;
+        let query = format!("state={}&{answer}", begun["state"].as_str().unwrap());
+        let (one, two) = tokio::join!(
+            come_back(&server, Some(&who), &query),
+            come_back(&server, Some(&who), &query),
+        );
+        let (one, two) = (text_of(one).await, text_of(two).await);
+        assert!(told(&one)[kind].is_object(), "{one}");
+        assert_eq!(told(&one), told(&two));
+        // Whichever of them the person sees, it leads back to the phone.
+        for page in [one, two] {
+            assert!(
+                page.contains("if (here || true) location.replace("),
+                "{page}"
+            );
+        }
+    }
+    assert_eq!(server.commands.begun.load(Ordering::SeqCst), 1);
     assert_eq!(accounts(&server, &who).await, 1);
 }
 
@@ -153,6 +186,9 @@ async fn somebody_elses_browser_gives_nothing_away() {
     assert_eq!(told(&text_of(page).await)["err"]["kind"], "invalid");
     let page = come_back(&server, Some(&same), &query(&from_app)).await;
     assert!(told(&text_of(page).await)["ok"].is_object());
+    // And what came of it is theirs as well.
+    let page = come_back(&server, Some(&victim), &query(&from_app)).await;
+    assert_eq!(told(&text_of(page).await)["err"]["kind"], "invalid");
     assert_eq!(accounts(&server, &victim).await, 0);
     assert_eq!(accounts(&server, &mallory).await, 1);
 }

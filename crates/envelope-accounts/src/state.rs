@@ -14,7 +14,7 @@ use crate::directory::Targets;
 use crate::keys::{self, Keys};
 use crate::limit::Limits;
 use crate::oauth::Documents;
-use crate::oidc::{self, Provider, Providers};
+use crate::oidc::{self, Provider, Providers, Visits};
 use crate::secret::Mark;
 use crate::session::{self, Known};
 use crate::store::{Aws, Store};
@@ -27,6 +27,7 @@ pub struct Inner {
     pub(crate) webauthn: Option<Webauthn>,
     pub(crate) http: reqwest::Client,
     pub(crate) providers: Providers,
+    pub(crate) visits: Visits,
     pub(crate) documents: Documents,
     /// Of session cookies, access and refresh tokens.
     pub(crate) mark: Mark,
@@ -87,6 +88,7 @@ impl Inner {
             keys: keys::from_config(&config.keys, &aws).await?,
             webauthn: webauthn(&config.public_url)?,
             providers: Providers::new(&config, outside.google, outside.microsoft),
+            visits: oidc::visits(),
             documents: Documents::new(outside.http.clone(), outside.documents),
             http: outside.http,
             known: Known::new(),

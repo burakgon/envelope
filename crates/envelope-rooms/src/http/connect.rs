@@ -4,6 +4,7 @@
 //! `GET /api/connect/{state}`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -25,6 +26,9 @@ use crate::rooms::Inner;
 use crate::sign_ins::Found;
 
 const CALLBACK: &str = "/connect/callback";
+
+/// How often a page that came twice looks whether the account is there.
+const AGAIN: Duration = Duration::from_millis(200);
 
 #[derive(Deserialize)]
 pub(super) struct Begin {
@@ -127,17 +131,23 @@ pub(super) async fn callback(
             return failed(CallError::new("network", e.to_string()));
         }
     };
-    let (sign_in, phone) = match inner.sign_ins.take(&back.state, who.as_ref()) {
+    let found = inner.sign_ins.take(&back.state, who.as_ref());
+    // Found::Yes and Found::Again are for somebody.
+    let user = who.map(|who| who.user).unwrap_or_default();
+    let (sign_in, phone) = match found {
         Found::Yes(sign_in, phone) => (sign_in, phone),
+        Found::Again(phone) => loop {
+            match inner.sign_ins.stands(&back.state, user) {
+                Some(Ok(message)) => return page(&message, phone),
+                Some(Err(_)) => tokio::time::sleep(AGAIN).await,
+                None => return failed(over()),
+            }
+        },
         Found::No => return failed(over()),
         Found::SignInFirst => {
             let here = uri.path_and_query().map_or(CALLBACK, |p| p.as_str());
             return go_to(&format!("/?next={}", content::segment(here)));
         }
-    };
-    // Found::Yes is for somebody.
-    let Some(user) = who.map(|who| who.user) else {
-        return failed(over());
     };
 
     // A task of its own: the person may close the window by now.

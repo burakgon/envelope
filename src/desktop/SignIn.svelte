@@ -8,8 +8,9 @@
   import type { CloudSession } from '../lib/api/types';
   import { t } from '../lib/i18n';
   import { errorMessage } from '../lib/stores/toasts.svelte';
-  import { leaveBrowser, loadAnew, onTold, signIn, type AccountState } from './account';
+  import { cameBack, leaveBrowser, loadAnew, onCameBack, onTold, signIn, type AccountState } from './account';
   import { NOT_TOLD, WELCOMED } from './marks';
+  import Newer from './Newer.svelte';
 
   let {
     state: found,
@@ -31,7 +32,7 @@
   const before = untrack(() => again ?? found?.session?.user ?? null);
   const notTold = untrack(() => !again && !!sessionStorage.getItem(NOT_TOLD));
 
-  let step = $state<'start' | 'browser' | 'opening'>('start');
+  let step = $state<'start' | 'browser' | 'opening'>(untrack(() => (found?.cameBack ? 'opening' : 'start')));
   let error = $state(untrack(() => why));
   let other = $state(untrack(() => !!found?.ownServer));
   let server = $state(untrack(() => (found?.ownServer ? found.server : '')));
@@ -46,7 +47,7 @@
     sessionStorage.removeItem(NOT_TOLD);
     let unlisten: (() => void) | null = null;
     // A phone has no frame around it, and shows the page of the browser over this one.
-    if (__TARGET__ === 'phone') return;
+    if (__TARGET__ === 'phone') return onCameBack(late);
     void win.isDecorated().then((yes) => (framed = yes));
     const look = async () => (maximized = await win.isMaximized());
     void look();
@@ -67,14 +68,30 @@
     return () => page.remove('e-clear');
   });
 
-  async function begin() {
+  function begin() {
     const address = other ? server.trim() : '';
     step = 'browser';
-    error = null;
     page = null;
     copied = false;
+    return goes(signIn(address || null));
+  }
+
+  let finishing = false;
+  /** The browser came back when nobody waited for it any more. */
+  async function late() {
+    if (finishing) return;
+    finishing = true;
+    step = 'opening';
+    await goes(cameBack());
+    finishing = false;
+  }
+
+  /** Goes on with `who` signs in, if anybody does. */
+  async function goes(who: Promise<CloudSession | null>) {
+    error = null;
     try {
-      const session = await signIn(address || null);
+      const session = await who;
+      if (!session) return void (step = 'start');
       step = 'opening';
       sessionStorage.setItem(WELCOMED, '1');
       onsigned(session);
@@ -142,6 +159,7 @@
             {#if !before}<p class="e-hint">{t('desktop.welcome.accountHint')}</p>{/if}
           </form>
           {#if !other}<div class="e-words"><button class="e-word" type="button" onclick={() => (other = true)}>{t('desktop.welcome.otherServer')}</button></div>{/if}
+          {#if __TARGET__ === 'phone'}<Newer />{/if}
         {/if}
       </div>
     {/key}

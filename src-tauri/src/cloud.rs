@@ -303,8 +303,33 @@ impl Cloud {
         visit: impl AsyncFnOnce(&str) -> Result<String>,
     ) -> Result<Box<RawValue>> {
         let sign_in = self.inner.client.sign_in_to(crate::system::BACK)?;
+        #[cfg(target_os = "android")]
+        crate::system::begun::keep(self.server(), sign_in.begun());
         let address = visit(sign_in.url()).await?;
-        sign_in.finish(&address).await?;
+        self.finish(sign_in, &address).await
+    }
+
+    /// Goes on with a sign-in that nobody waited for any more when the browser
+    /// came back to `address`. Answers with who it is.
+    #[cfg(target_os = "android")]
+    pub async fn sign_in_begun(
+        &self,
+        begun: envelope_client::Begun,
+        address: &str,
+    ) -> Result<Box<RawValue>> {
+        let sign_in = self.inner.client.sign_in_begun(begun);
+        self.finish(sign_in, address).await
+    }
+
+    #[cfg(mobile)]
+    async fn finish(
+        &self,
+        sign_in: envelope_client::AppSignIn,
+        address: &str,
+    ) -> Result<Box<RawValue>> {
+        sign_in.finish(address).await?;
+        #[cfg(target_os = "android")]
+        crate::system::begun::forget();
         self.signed_in().await
     }
 

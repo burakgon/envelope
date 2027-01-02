@@ -63,8 +63,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.17.1
-        CFBundleVersion: "0.17.1"
+        CFBundleShortVersionString: 0.17.2
+        CFBundleVersion: "0.17.2"
         # Where it leaves something for the part that shows notifications.
         EnvelopeNotices: $(DEVELOPMENT_TEAM).io.github.burakgon.Envelope.notices
     entitlements:

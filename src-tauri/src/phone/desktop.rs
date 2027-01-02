@@ -79,7 +79,11 @@ pub fn link(app: &AppHandle, link: &str) {
     match scheme.to_ascii_lowercase().as_str() {
         "mailto" => main_window::deliver(app, "mailto", link),
         "webcal" | "webcals" => main_window::deliver(app, "webcal", link),
-        // What a page came back with, which its sign-in hears by itself.
+        // What the browser came back with, which a sign-in under way hears by
+        // itself.
+        #[cfg(target_os = "android")]
+        _ => super::begun::came_back(app, link),
+        #[cfg(target_os = "ios")]
         _ => tracing::debug!(scheme, "a link that nobody waits for"),
     }
 }

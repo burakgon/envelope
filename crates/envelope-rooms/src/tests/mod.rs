@@ -334,6 +334,8 @@ impl Commands for Slow {
         code: &str,
     ) -> Result<Account, CallError> {
         self.begun.fetch_add(1, Ordering::SeqCst);
+        // The provider and its server are asked.
+        tokio::time::sleep(Duration::from_millis(50)).await;
         if code != "good" {
             return Err(CallError::new(
                 "auth",

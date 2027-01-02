@@ -256,6 +256,7 @@ async fn a_visit_belongs_to_one_browser_and_ends_once() {
     let before = ada.cookie();
     assert_eq!(why_not_or_in(&visit.back(&ada).await), "");
     ada.set_cookies(&before);
+    world.accounts.visits.invalidate_all();
     assert_eq!(why_not(&visit.back(&ada).await), "expired");
 
     // Two tabs at once are fine.
@@ -272,6 +273,45 @@ async fn a_visit_belongs_to_one_browser_and_ends_once() {
     for nonsense in ["", "?state=", "?state=x&code=y", "?error=access_denied"] {
         let answer = ada.get(&format!("/auth/google/callback{nonsense}")).await;
         assert_eq!(why_not(&answer), "expired");
+    }
+}
+
+#[tokio::test]
+async fn a_browser_that_asks_twice_hears_the_same() {
+    let world = world!();
+    publish_keys(&world).await;
+    let tab = world.browser();
+    let visit = Visit::start(&tab, "google", "next=/oauth/authorize?a=1").await;
+    let token = signed(&header(), &visit.claims("1"), &keys()[0]);
+    visit.answered_with(&world, token).await;
+    // The web app on the home screen, which got the page from the tab while
+    // that was still asking, and a browser with a visit of its own.
+    let [app, late, other] = [(); 3].map(|()| world.browser());
+    app.set_cookies(&tab.cookie());
+    late.set_cookies(&tab.cookie());
+    Visit::start(&other, "google", "").await;
+    let (one, two) = tokio::join!(visit.back(&tab), visit.back(&app));
+    for answer in [one, two] {
+        assert_eq!(answer.location().path(), "/oauth/authorize");
+    }
+    assert_eq!(tab.cookie(), app.cookie());
+    assert_eq!(app.id().await, tab.id().await);
+    assert_eq!(world.count("sessions").await, 1);
+    // Nobody else hears it, and nobody later.
+    assert_eq!(why_not(&visit.back(&other).await), "expired");
+    world.accounts.visits.invalidate_all();
+    assert_eq!(why_not(&visit.back(&late).await), "expired");
+    assert!(other.who().await.is_none() && late.who().await.is_none());
+
+    // The same when nothing came of it.
+    let visit = Visit::start(&late, "google", "next=/settings").await;
+    let no = format!(
+        "/auth/google/callback?state={}&error=access_denied",
+        visit.asked["state"]
+    );
+    for answer in [late.get(&no).await, late.get(&no).await] {
+        assert_eq!(why_not(&answer), "cancelled");
+        assert_eq!(query(&answer.location())["next"], "/settings");
     }
 }
 

@@ -4,7 +4,15 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.17.2] — 2027-01-02
+
+### Added
+- On an Android phone, the page to sign in says as well when a newer version is there, and puts it in place.
+
 ### Fixed
+- On an Android phone with Envelope's web app on the home screen, nobody could sign in to the app: the web app took the page, and the app went on as if nothing had happened. The page opens in your browser now, and Envelope takes its answer whichever way it comes.
+- On an Android phone, signing in came to nothing if the phone had closed Envelope while the page was open.
+- On an Android phone with that web app, the way back from Google or Microsoft ended nowhere: signing in with them failed, and the page for adding an account stayed open although the account was there.
 - On Linux, two libraries that Envelope talks to the desktop with had flaws: another program of yours could have made it stand still or end ([RUSTSEC-2026-0752](https://rustsec.org/advisories/RUSTSEC-2026-0752.html), [RUSTSEC-2026-0751](https://rustsec.org/advisories/RUSTSEC-2026-0751.html)).
 
 ## [0.17.1] — 2027-01-01
@@ -561,7 +569,8 @@ Envelope becomes one account with the same mailbox on every device. The app for 
 - Tray icon with the unread count, running in the background and starting at login (through the Background portal in Flatpak).
 - Packages: .deb, .rpm, AppImage, a Flatpak manifest and a PKGBUILD.
 
-[Unreleased]: https://github.com/burakgon/envelope/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/burakgon/envelope/compare/v0.17.2...HEAD
+[0.17.2]: https://github.com/burakgon/envelope/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/burakgon/envelope/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/burakgon/envelope/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/burakgon/envelope/compare/v0.15.1...v0.16.0

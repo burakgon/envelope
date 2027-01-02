@@ -27,6 +27,10 @@ pub async fn account_state(state: State<'_, AppState>) -> R<Value> {
     answer["server"] = json!(server.as_str());
     // Somebody's own.
     answer["ownServer"] = json!(*server != Server::default());
+    #[cfg(target_os = "android")]
+    {
+        answer["cameBack"] = json!(system::begun::is_back());
+    }
     Ok(answer)
 }
 
@@ -38,17 +42,42 @@ pub async fn account_sign_in(
     state: State<'_, AppState>,
     server: Option<String>,
 ) -> R<Box<RawValue>> {
-    let cloud = state.cloud();
-    let other = match server {
-        Some(address) => Some(Server::parse(&address)?).filter(|s| s != cloud.server()),
-        None => None,
+    let server = server.map(|address| Server::parse(&address)).transpose()?;
+    let sign_in = async |cloud: &Cloud| in_browser(&app, &state, cloud).await;
+    on(server, &app, &state, sign_in).await
+}
+
+/// Finishes the sign-in that the browser came back from when nobody waited for
+/// it. `None`: there is none.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn account_came_back(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> R<Option<Box<RawValue>>> {
+    let Some((server, begun, address)) = system::begun::take() else {
+        return Ok(None);
     };
-    let Some(server) = other else {
-        return in_browser(&app, &state, &cloud).await;
+    system::windows::until_in_front().await;
+    let sign_in = async |cloud: &Cloud| cloud.sign_in_begun(begun, &address).await;
+    on(Some(server), &app, &state, sign_in).await.map(Some)
+}
+
+/// Has somebody sign in on `server`, which is the one from then on, or else on
+/// the one used last.
+async fn on(
+    server: Option<Server>,
+    app: &AppHandle,
+    state: &AppState,
+    sign_in: impl AsyncFnOnce(&Cloud) -> R<Box<RawValue>>,
+) -> R<Box<RawValue>> {
+    let cloud = state.cloud();
+    let Some(server) = server.filter(|s| s != cloud.server()) else {
+        return sign_in(&cloud).await;
     };
     let (computer, device) = (state.computer.clone(), state.device.clone());
-    let cloud = Cloud::open(&app, server, &state.paths, computer, device)?;
-    let session = in_browser(&app, &state, &cloud).await?;
+    let cloud = Cloud::open(app, server, &state.paths, computer, device)?;
+    let session = sign_in(&cloud).await?;
     state.computer.set_server(cloud.server()).map_err(failed)?;
     cloud.listen();
     state.switch(cloud).await;
