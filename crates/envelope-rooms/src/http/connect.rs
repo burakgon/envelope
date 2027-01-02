@@ -222,7 +222,9 @@ fn in_script(value: &Value) -> String {
 /// The page the person comes back to. It has a sign and no words: the window
 /// that opened it speaks their language. Then it closes itself, or goes back
 /// to the app when that was in this tab or is on this `phone`; where a browser
-/// does not let it, the name leads back.
+/// does not let it, the name leads back. On a phone that is a button: Chrome
+/// asks the person first when the page is in Envelope's own web app, and
+/// nothing else is there once that question has gone.
 fn page(message: &Value, phone: bool) -> Response {
     let nonce = Uuid::new_v4().simple();
     let good = message.get("ok").is_some();
@@ -234,7 +236,11 @@ fn page(message: &Value, phone: bool) -> Response {
     let mut message = message.clone();
     message["type"] = "envelope-connect".into();
     let message = in_script(&message);
-    let home = if phone { TO_PHONE } else { "/" };
+    let (home, way) = if phone {
+        (TO_PHONE, "button")
+    } else {
+        ("/", "")
+    };
     let html = format!(
         r##"<!doctype html>
 <html><head><meta charset="utf-8"><title>Envelope</title>
@@ -245,8 +251,9 @@ body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; backgr
 main {{ display: grid; justify-items: center; gap: 18px }}
 svg {{ width: 56px; height: 56px; fill: none; stroke: {color}; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }}
 a {{ color: light-dark(#505050, #ababab); text-decoration: none }}
+.button {{ padding: 13px 28px; border-radius: 99px; background: light-dark(#171717, #f2f2f2); color: light-dark(#fff, #111); font-size: 16px; font-weight: 600 }}
 </style></head>
-<body><main><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{sign}"/></svg><a href="{home}">Envelope</a></main>
+<body><main><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{sign}"/></svg><a class="{way}" href="{home}">Envelope</a></main>
 <script nonce="{nonce}">
 const message = {message};
 history.replaceState(null, '', '{CALLBACK}');

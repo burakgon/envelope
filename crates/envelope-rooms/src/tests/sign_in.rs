@@ -219,7 +219,8 @@ async fn a_phone_asks_how_it_ended() {
     );
     let query = format!("state={state}&code=good");
     let page = text_of(come_back(&server, Some(&who), &query).await).await;
-    assert!(page.contains(&format!("<a href=\"{HOME}\">")), "{page}");
+    let button = format!("<a class=\"button\" href=\"{HOME}\">");
+    assert!(page.contains(&button), "{page}");
     assert!(
         page.contains("if (here || true) location.replace("),
         "{page}"
