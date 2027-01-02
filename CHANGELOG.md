@@ -4,6 +4,9 @@ All notable changes to Envelope are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+- On a phone, the page that Google and Microsoft lead back to has a button to Envelope, for browsers that do not go there by themselves.
+
 ## [0.17.2] — 2027-01-02
 
 ### Added
