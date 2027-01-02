@@ -1172,6 +1172,10 @@ fn what_others_write_meanwhile_is_not_cut_off() {
                 conn.execute("INSERT INTO t (x) VALUES (randomblob(9000))", [])
                     .unwrap();
                 written += 1;
+                if written >= 3000 {
+                    // On a crowded core nobody else may have had a turn so far.
+                    std::thread::sleep(Duration::from_millis(1));
+                }
             }
             written
         }
